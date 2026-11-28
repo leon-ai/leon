@@ -191,8 +191,9 @@ export const sessionsRoutes: FastifyPluginAsync<APIOptions> = async (
       const workspaceId = session?.workspaceId ?? null
       const workspace = workspaceId ? CONVERSATION_REPOSITORY.workspaces.get(workspaceId) : null
       const candidates = CONVERSATION_REPOSITORY.findFileReferences(filename ?? null, workspaceId)
+      const profile = getProfilePaths()
       const folders = [
-        getProfilePaths().files,
+        profile.files,
         ...workspace?.resources.filter((resource) => resource.kind === WorkspaceResourceKind.Folder &&
           (!resource.device || resource.device === CORE_DEVICE_SELECTION))
           .map((resource) => resource.location) ?? []
@@ -202,6 +203,28 @@ export const sessionsRoutes: FastifyPluginAsync<APIOptions> = async (
         : []
       const matches = []
       const seen = new Set<string>()
+      if (filename && filename !== '.' && filename !== '..' &&
+        path.posix.basename(filename) === filename && path.win32.basename(filename) === filename) {
+        // Probe exact paths so an absent default folder does not lead to a scan.
+        for (const folder of [profile.files, profile.root, ...folders.slice(1)]) {
+          if (matches.length >= MAX_FILE_MATCHES) {
+            break
+          }
+
+          const canonicalFolder = await fs.realpath(folder).catch(() => null)
+          if (!canonicalFolder) {
+            continue
+          }
+
+          const resolved = await fs.realpath(path.join(canonicalFolder, filename)).catch(() => null)
+          if (resolved && !seen.has(resolved) && containsFile(canonicalFolder, resolved) &&
+            (await fs.stat(resolved).catch(() => null))?.isFile()) {
+            seen.add(resolved)
+            matches.push({ path: resolved, filename })
+          }
+        }
+      }
+
       for (const candidate of candidates) {
         if (matches.length >= MAX_FILE_MATCHES) {
           break
