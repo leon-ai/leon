@@ -6,6 +6,7 @@ import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario
 import { inScenarioWorkspace } from '../../scenario-fixture'
 
 const FILENAME = 'inspection-notes.md'
+const LEGACY_FILENAME = 'dock-handoff.md'
 const FIRST_LINES = [
   'Site: North Dock',
   'Inspector: Celia Trent',
@@ -53,11 +54,29 @@ const scenario: RealAgentScenario = {
       }
       assert.ok(!turn.output.includes(LATER_LINE), turn.output)
 
-      await fs.rename(filename, path.join(context.profilePath, FILENAME))
-      const existing = await context.runTurn(`What is the batch code in ${FILENAME}, the file you saved for me?`)
+      const legacyPath = path.join(context.profilePath, LEGACY_FILENAME)
+      await fs.rename(filename, legacyPath)
+      await fs.rmdir(path.dirname(filename))
+      const unrelated = path.join(context.profilePath, 'unrelated')
+      await fs.mkdir(unrelated)
+      await Promise.all(Array.from({ length: 128 }, (_, index) =>
+        fs.writeFile(path.join(unrelated, `notes-${index}.md`), LATER_LINE)
+      ))
+
+      const existing = await context.runTurn(`Show me the first five lines of ${LEGACY_FILENAME}, the notes we saved earlier.`)
       assert.equal(existing.historyBeforeTurn, 0)
       assert.equal(existing.finalIntent, 'answer', existing.output)
-      assert.ok(existing.output.includes('QUARTZ-81'), existing.output)
+      assert.ok(existing.executionHistory.some(({ function: name, status }) =>
+        name === 'structured_knowledge.sessions.findFiles' && status === 'success'))
+      const resolvedPath = await fs.realpath(legacyPath)
+      assert.ok(existing.toolCalls.some(({ toolId, functionName, parsedInput }) =>
+        toolId === 'file' && functionName === 'read' && parsedInput?.['path'] === resolvedPath))
+      assert.ok(!existing.toolCalls.some(({ toolkitId, toolId }) =>
+        toolkitId === 'file_system' && toolId === 'ripgrep'))
+      for (const line of FIRST_LINES) {
+        assert.ok(existing.output.includes(line), existing.output)
+      }
+      assert.ok(!existing.output.includes(LATER_LINE), existing.output)
 
       return { created, turn, existing }
     })

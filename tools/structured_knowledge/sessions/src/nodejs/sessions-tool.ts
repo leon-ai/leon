@@ -122,7 +122,7 @@ export default class SessionsTool extends Tool {
   }
 
   /**
-   * Finds a named chat attachment or recent file references in the current workspace.
+   * Finds an exact saved filename or recent file references in the current workspace.
    */
   public async findFiles(filename?: string): Promise<unknown> {
     return this.requestLeon('/sessions/files/find', {
