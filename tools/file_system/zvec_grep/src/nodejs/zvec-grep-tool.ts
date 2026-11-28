@@ -56,12 +56,15 @@ export default class ZvecGrepTool extends Tool {
    * Refreshes changed files before retrieval; all sessions reuse folder indexes.
    * Results remain separate per source because their ranks are local to an index.
    */
-  public async search(query: string, paths: string[] = [CODEBASE_PATH], limit = DEFAULT_RESULTS): Promise<{
+  public async search(query: string, paths?: string[] | null, limit = DEFAULT_RESULTS): Promise<{
     sources: SourceResult[]
     coverage: string
   }> {
+    // Worker serialization represents an omitted positional argument before `limit` as null.
+    const searchPaths = paths ?? [CODEBASE_PATH]
+
     if (!query.trim() || !Number.isInteger(limit) || limit < 1 || limit > MAX_RESULTS
-      || !paths.length || paths.length > MAX_SOURCES) {
+      || !searchPaths.length || searchPaths.length > MAX_SOURCES) {
       throw new Error('Provide a query, between 1 and 24 folders, and a result limit between 1 and 20.')
     }
     const embedding = String(this.settings['embedding'] ?? DEFAULT_SETTINGS.embedding)
@@ -71,7 +74,7 @@ export default class ZvecGrepTool extends Tool {
     const sources: SourceResult[] = []
     const seen = new Set<string>()
     const remoteRoots = await getRemoteSearchRoots(this.executionContext?.signal)
-    for (const source of paths) {
+    for (const source of searchPaths) {
       this.executionContext?.signal?.throwIfAborted()
       try {
         if (localSearchScope([path.resolve(source)], remoteRoots, false).excluded.length) {
