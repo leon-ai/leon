@@ -6,6 +6,8 @@ import { mock } from 'node:test'
 
 import SQLite from 'better-sqlite3'
 
+import type { MessageLog } from '@/types'
+
 import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario'
 
 const SOURCE_URL = 'https://cedarcommunityshowcase.org/proposals'
@@ -116,14 +118,20 @@ const scenario: RealAgentScenario = {
       TOOL_EXECUTOR.executeTool = executeTool
     }
 
-    const pulseMessages = (): string[] => CONVERSATION_REPOSITORY.readMessages(session.id).items
+    const pulseMessages = (): MessageLog[] => CONVERSATION_REPOSITORY.readMessages(session.id).items
       .filter((message) => message.origin === 'pulse')
-      .map((message) => message.message)
-    const [alert] = pulseMessages()
+    const [pulseMessage] = pulseMessages()
     assert.equal(pulseMessages().length, 1)
-    assert.ok(alert?.includes(SOURCE_URL), alert)
+    assert.ok(pulseMessage)
+
+    const { message: alert, pulseReason } = pulseMessage
+    assert.ok(alert.includes(SOURCE_URL), alert)
     assert.match(alert, /proposals?.*(open|accept)|open.*proposals?/is)
     assert.match(alert, /missing place/i)
+    assert.ok(pulseReason)
+    assert.match(pulseReason, /\b(?:I|me|my|mine|myself)\b/i)
+    assert.doesNotMatch(pulseReason, /\bLeon\b/i)
+    assert.doesNotMatch(alert, /\bLeon\b/i)
 
     const privatePath = path.join(context.profilePath, 'context', 'private')
     const scheduledTick = getPulseResultRepository().readTickHistory(0, true).ticks[0]
@@ -153,7 +161,7 @@ const scenario: RealAgentScenario = {
     }, { sentAt: Date.now() - ageMs })
     await fs.writeFile(statePath, JSON.stringify(state))
     await new PulseManager().tick('manual')
-    assert.deepEqual(pulseMessages(), [alert])
+    assert.deepEqual(pulseMessages().map((message) => message.message), [alert])
 
     const db = new SQLite(path.join(privatePath, 'pulse.sqlite'), { readonly: true })
     try {
