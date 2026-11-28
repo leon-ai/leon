@@ -3,13 +3,14 @@ import type { CSSProperties, MouseEvent  } from 'react'
 import { Link } from '@tanstack/react-router'
 
 import { Tooltip } from '@/components/tooltip'
-import { getPublicAssetPath, LEON_VERSION, LEON_VERSION_SUFFIX } from '@/config'
+import { getPublicAssetPath, LEON_DISPLAY_VERSION } from '@/config'
 import { useAmbientConditions } from '@/data/ambient-conditions'
 import { AppShortcutKey, getAppShortcutAria } from '@/utils/keyboard-shortcuts'
 
 import './sidebar-footer.sass'
 
 const DISCORD_URL = 'https://discord.gg/MNQqqKg'
+const [displayVersion, buildMetadata] = LEON_DISPLAY_VERSION.split('+', 2)
 
 export type Mood = 'sad' | 'cocky' | 'tired' | 'angry' | 'happy'
 
@@ -78,8 +79,8 @@ export function SidebarFooter({
         </Tooltip>
         <span className="sidebar-footer-status-label">
           <span className="sidebar-footer-version">
-            {LEON_VERSION}
-            {LEON_VERSION_SUFFIX && <><wbr />{LEON_VERSION_SUFFIX}</>}
+            {displayVersion}
+            {buildMetadata && <><wbr />+{buildMetadata}</>}
           </span>
         </span>
         <div className="sidebar-footer-mood">

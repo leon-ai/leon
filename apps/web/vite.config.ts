@@ -8,9 +8,10 @@ import { tsImport } from 'tsx/esm/api'
 import YAML from 'yaml'
 
 import { PROFILE_CONFIG_PATH } from '../../server/src/leon-roots.ts'
+import PACKAGE from '../../package.json' with { type: 'json' }
 import type { ModelProvider } from './src/data/model-catalog.ts'
 import { auroraSandbox } from './vite/aurora-sandbox.ts'
-import { readDevelopmentVersionSuffix } from './vite/development-version.ts'
+import { readBuildVersionLabel } from './vite/development-version.ts'
 
 const WEB_APP_DEV_SERVER_PORT = 5_173
 const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -110,7 +111,7 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
     base: leonServer ? '/' : '/web-app/',
     define: {
       LEON_MODEL_PROVIDERS: JSON.stringify(await readModelProviders()),
-      LEON_BUILD_VERSION_SUFFIX: JSON.stringify(readDevelopmentVersionSuffix(PROJECT_ROOT))
+      LEON_BUILD_VERSION_LABEL: JSON.stringify(readBuildVersionLabel(PROJECT_ROOT, PACKAGE.version))
     },
     resolve: {
       alias: [
