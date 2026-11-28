@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 
-import { readDevelopmentVersionSuffix } from '../../../apps/web/vite/development-version'
+import { readBuildVersionLabel } from '../../../apps/web/vite/development-version'
 import { WorkspaceResourceKind } from '../../../bridges/runtime/contracts/workspace'
 import PACKAGE from '../../../package.json' with { type: 'json' }
 
@@ -8,7 +8,7 @@ import type { Page, Route } from '@playwright/test'
 
 import { test, expect, SESSION_ID, SESSION_URL, finishFiniteAnimations, setFixtureTheme, expectTrailingSelection } from './fixtures'
 
-const SIDEBAR_VERSION = PACKAGE.version + readDevelopmentVersionSuffix(fileURLToPath(new URL('../../../', import.meta.url)))
+const SIDEBAR_VERSION = readBuildVersionLabel(fileURLToPath(new URL('../../../', import.meta.url)), PACKAGE.version)
 
 async function mockFolders(page: Page): Promise<void> {
   const home = '/home/owner/'
