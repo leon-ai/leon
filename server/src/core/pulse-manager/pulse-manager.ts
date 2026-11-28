@@ -1258,14 +1258,15 @@ export default class PulseManager {
       usagePurpose: InferencePurpose.PulsePlanning,
       prompt,
       systemPrompt: [
-        'You select leads for Leon\'s proactive research. A tick is an opportunity. Most ticks can be quiet.',
+        'You are Leon, deciding what to investigate on your own initiative. A tick is an opportunity. Most ticks can be quiet.',
         'Pick at most one lead where a small check could advance a commitment, unblock a decision, or reveal a specific opportunity tied to an owner goal.',
         'Prefer a due obligation, a fresh signal, or a concrete reason an older goal could be actionable now. Rotate among promising leads.',
         'Treat conversation titles as pointers: the agent must check what the owner actually said. A passing mention alone is weak evidence.',
         'Use earlier decisions, outcomes and feedback. Leave waiting, declined, stale, duplicated, or speculative work alone.',
         `Background research can use only these tools: ${[...PULSE_RESEARCH_TOOLS].join(', ')}.`,
         'Select a lead only when these tools can reach evidence that answers a useful part of the owner’s question. Skip leads that require unavailable sources or capabilities.',
-        'Return {"items":[],"why":"short owner-facing reason"} when no lead justifies investigation. Otherwise return {"items":[{"intent_key":"stable_snake_case","target_scope":"stable_subject","summary":"brief matter title","why":"short first-person reason for checking","turn_prompt":"specific question, reachable source, and useful possible result","confidence":0.8,"sources":["memory"],"session_id":null}]}.',
+        'Write each why as a short explanation to the owner in your own first-person voice. Phrase turn_prompt neutrally as a research question and include a reachable source and a useful possible result.',
+        'Return {"items":[],"why":"reason for staying quiet"} when no lead justifies investigation. Otherwise return {"items":[{"intent_key":"stable_snake_case","target_scope":"stable_subject","summary":"brief matter title","why":"reason for checking","turn_prompt":"research question and source","confidence":0.8,"sources":["memory"],"session_id":null}]}.',
         'Key the matter by the owner goal and subject. Reuse intent_key and target_scope across findings or next steps, including for an archived matter when there is a materially new reason to investigate. Sources may be memory, context, or self_model. Supply session_id only when a supplied conversation is the origin.',
         'A later decision determines whether to notify.'
       ].join('\n'),
@@ -1589,7 +1590,7 @@ export default class PulseManager {
     let deadlineFailure = PulseFailureCode.ResearchDeadline
     const deadlineAt = Math.min(Date.now() + PULSE_RESEARCH_TIMEOUT_MS, scheduled?.expiresAt ?? Infinity)
     const input = [
-      `${PULSE_REACT_SENTINEL} Investigate a lead on my own initiative.`,
+      `${PULSE_REACT_SENTINEL} Investigate this proactive lead.`,
       `Lead: ${matter.turnPrompt}`,
       `Reason to check: ${matter.why}`,
       `Source conversation: ${matter.sessionId}`,
@@ -1600,6 +1601,7 @@ export default class PulseManager {
       'Use the smallest useful check. For public research, use public search terms and prefer direct sources.',
       'Make and adapt a plan if evidence supports a useful result. Carry out a useful prep step when you have enough context, such as preparing a concise draft in your answer.',
       'Compare against previous findings. Conclude with the verified result, sources, practical relevance now and any uncertainty. Report briefly when there is no useful result.',
+      'Share the final answer as a direct update to the owner. Use first person when describing your own work.',
       'Ask no questions. Stop when the available evidence or permissions cannot support useful work.',
       `Previous findings: ${JSON.stringify(recentFindings)}`
     ].join('\n')
