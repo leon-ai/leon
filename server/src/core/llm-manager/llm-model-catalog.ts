@@ -158,7 +158,7 @@ const AUTO_SPEED = ['auto'] as const satisfies readonly LLMModelSpeed[]
 const GLM_53_REASONING = ['auto', 'low', 'high', 'max'] as const satisfies readonly LLMModelReasoning[]
 const MAGNUS_REASONING = ['auto', 'none', 'low', 'medium', 'xhigh'] as const satisfies readonly LLMModelReasoning[]
 const GEMINI_REASONING = ['auto', 'low', 'medium', 'high'] as const satisfies readonly LLMModelReasoning[]
-const GEMINI_HYDROGEN_REASONING = [...GEMINI_REASONING, 'xhigh'] as const satisfies readonly LLMModelReasoning[]
+const GEMINI_XHIGH_REASONING = [...GEMINI_REASONING, 'xhigh'] as const satisfies readonly LLMModelReasoning[]
 const MUSE_REASONING = ['auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly LLMModelReasoning[]
 const QWEN_REASONING = ['auto', 'none', 'low', 'medium', 'high'] as const satisfies readonly LLMModelReasoning[]
 const ROUTABLE_SPEED = [
@@ -620,6 +620,18 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     inputMediaTypes: MULTIMODAL_INPUTS
   },
   /**
+   * @see https://openrouter.ai/google/gemini-4-neon
+   */
+  {
+    provider: LLMProviders.OpenRouter,
+    model: 'google/gemini-4-neon',
+    contextWindowTokens: 1_048_576,
+    label: 'google/gemini-4-neon',
+    reasoning: GEMINI_XHIGH_REASONING,
+    speed: ROUTABLE_SPEED,
+    inputMediaTypes: MULTIMODAL_INPUTS
+  },
+  /**
    * @see https://openrouter.ai/google/gemini-4-hydrogen
    */
   {
@@ -628,7 +640,19 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     contextWindowTokens: 1_048_576,
     label: 'google/gemini-4-hydrogen',
     defaultReasoningEffort: 'medium',
-    reasoning: GEMINI_HYDROGEN_REASONING,
+    reasoning: GEMINI_XHIGH_REASONING,
+    speed: ROUTABLE_SPEED,
+    inputMediaTypes: MULTIMODAL_INPUTS
+  },
+  /**
+   * @see https://openrouter.ai/google/gemini-4-argon
+   */
+  {
+    provider: LLMProviders.OpenRouter,
+    model: 'google/gemini-4-argon',
+    contextWindowTokens: 1_048_576,
+    label: 'google/gemini-4-argon',
+    reasoning: GEMINI_REASONING,
     speed: ROUTABLE_SPEED,
     inputMediaTypes: MULTIMODAL_INPUTS
   },
