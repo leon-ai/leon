@@ -77,6 +77,11 @@
   align-items: center
   justify-content: flex-end
   gap: var(--space-sm)
+  font-size: var(--font-size-md)
+
+  .button:not(.button-icon-only)
+    font-size: var(--font-size-md)
+    line-height: var(--line-height-md)
 
   .workspace-color-options
     display: grid
@@ -85,12 +90,6 @@
 .settings-placeholder
   color: var(--color-text-secondary)
   padding-block: var(--space-xl)
-
-.settings-theme
-  display: flex
-  flex-wrap: wrap
-  justify-content: flex-end
-  gap: var(--space-xs)
 
 @media (max-width: 680px)
   .settings-navigation
@@ -104,6 +103,5 @@
     grid-template-columns: minmax(0, 1fr)
     gap: var(--space-sm)
 
-  .setting-row-controls,
-  .settings-theme
+  .setting-row-controls
     justify-content: flex-start
