@@ -1,6 +1,6 @@
 ---
 name: document-authoring
-description: Create, inspect and deliver charts, PDFs, Word documents and spreadsheets, and open animated browser presentations.
+description: Create, inspect and deliver charts, PDFs, Word documents, spreadsheets and images of documents, and open animated browser presentations.
 ---
 
 # Document Authoring
@@ -12,6 +12,7 @@ description: Create, inspect and deliver charts, PDFs, Word documents and spread
    - PDF: write a local `.typ` source with the file tool, then call `document.typst.compile`. Keep the source and selected assets together in a project directory. Use the smallest `rootPath` containing that project. Built-in/local assets require no generation-provider account or package download.
    - Editable Word: use `document.document.create` with `format=docx`. Typst does not export DOCX.
    - SVG/PNG: compile Typst with the requested format. Each selected page becomes an image artifact. For a standalone figure, set the page dimensions to fit the figure rather than exporting a full report page.
+   - Image of an existing Markdown or HTML document: when the approved renderer command and working directory are known, batch input checks, destination overwrite protection, the renderer command and output validation into one bounded execution. Stop before writing if a check fails. Let the renderer read the source from disk and capture the entire document. If preparation is needed, batch parsing, relative asset resolution, rendering and output checks in a short local script. Return the image path, dimensions and any missing assets, font failures or capture limits. Inspect the source when the renderer reports a problem or when the visual check needs more evidence. Preserve text, links and the requested theme. Represent non-renderable media with its source link and a clear label. Inspect the actual image, including the bottom and any important multilingual or visual sections, before attaching it.
    - Plain text, CSV, Markdown and source files: use existing file writing.
    - Hosted generation or Office formats requiring a provider: inspect `document.document.capabilities`, then use `generate` with the configured defaults. Reserve `generateWithModel` for an explicitly owner-requested provider/model.
 
