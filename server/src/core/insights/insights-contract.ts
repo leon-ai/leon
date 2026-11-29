@@ -4,6 +4,8 @@ import type { OwnerTurnOutcome } from '../turn-lifecycle/observability/timing-co
 export const INSIGHTS_RANGES = [7, 14, 30, 90, 180, 365] as const
 export const INSIGHTS_INTERVALS = ['day', 'week', 'month'] as const
 export type InsightsInterval = typeof INSIGHTS_INTERVALS[number]
+export const DEFAULT_INSIGHTS_DAYS = 30
+export const UTC_DAY_MS = 86_400_000
 
 export const PULSE_INSIGHTS_RETENTION_DAYS = 30
 
@@ -114,11 +116,14 @@ export interface UsageTurnView extends UsageTotals {
 }
 
 export interface InsightsUsage {
+  through: number
   firstOwnerMessageAt: number | null
   unreadableRecords: number
   current: UsageSummary
   previous: UsageSummary
   series: (UsageSummary & { day: number, previous: UsageSummary })[]
+  dailyActivity: UsageDay[]
+  calendarModels?: Pick<ModelUsage, 'provider' | 'model'>[]
   models: ModelUsage[]
   contextPage: number
   contextPages: number
@@ -126,6 +131,122 @@ export interface InsightsUsage {
   recentTurns: UsageTurnView[]
   repeatedQueries: { message: string, occurrences: number, turns: UsageTurnView[] }[]
 }
+
+export interface UsageDay {
+  day: number
+  turns: number
+  reportedTokens: number | null
+}
+
+export interface UsageBreakdownScope {
+  days?: number
+  interval?: InsightsInterval
+  provider?: string
+  model?: string
+  through?: number
+  bucket?: number
+  calendar?: boolean
+}
+
+export interface UsageBreakdownQuery extends UsageBreakdownScope {
+  session?: string
+  turn?: string
+  page?: number
+  chartPage?: number
+}
+
+export interface UsageSessionIdentity {
+  key: string
+  sessionId: string | null
+  title: string
+  conversationAvailable: boolean
+}
+
+export interface UsageSessionView extends UsageSessionIdentity, UsageTotals {
+  turns: number
+  toolCalls: number
+}
+
+export interface UsageBreakdownTurn extends UsageTurnView {
+  id: string
+  prompt: string | null
+}
+
+export interface UsageToolCall {
+  id: string
+  name: string
+  outcome: string
+  startedAt: number | null
+  durationMs: number | null
+  savedOutputBytes: number | null
+}
+
+export interface UsageRequestChanges {
+  changedInputs: string[]
+  toolChanges?: { added: number, removed: number, modified: number, reordered: boolean }
+}
+
+export interface UsageModelActivity {
+  kind: 'model'
+  id: string
+  startedAt: number
+  durationMs: number
+  phase: string | null
+  purpose: string
+  provider: string
+  model: string
+  outcome: string
+  inputTokens: number | null
+  outputTokens: number | null
+  cachedInputTokens: number | null
+  requestChanges: UsageRequestChanges | null
+}
+
+export type UsageActivity = (UsageToolCall & { kind: 'tool' }) | UsageModelActivity
+
+export interface UsageChartPage<T> {
+  page: number
+  pages: number
+  offset: number
+  total: number
+  items: T[]
+}
+
+export type UsageBreakdown = {
+  through: number
+  from: number
+  until: number
+  unreadableRecords: number
+  page: number
+  pages: number
+} & (
+  | {
+      level: 'sessions'
+      totals: UsageTotals
+      sessions: UsageSessionView[]
+      models: Pick<ModelUsage, 'provider' | 'model'>[]
+      chartSessions: UsageSessionView[]
+      sessionCount: number
+    }
+  | {
+      level: 'session'
+      session: UsageSessionView
+      turns: UsageBreakdownTurn[]
+      chartTurns: UsageChartPage<UsageBreakdownTurn>
+    }
+  | {
+      level: 'turn'
+      session: UsageSessionIdentity
+      turn: UsageBreakdownTurn
+      activity: UsageActivity[]
+      savedToolCalls: number
+      savedToolOutputBytes: number
+      chartRequests: UsageChartPage<UsageModelActivity>
+      chartToolDuration: UsageToolCall[]
+      chartToolOutput: UsageToolCall[]
+    }
+  | { level: 'missing' }
+)
 
 export interface TelemetrySetting {
   enabled: boolean

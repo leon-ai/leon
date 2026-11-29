@@ -13,6 +13,7 @@ import {
 import { createProfileServiceProxy } from '@/core/profile-runtime/profile-runtime-manager'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import type { AgentResponseToolCall, MessageLog } from '@/types'
+import type { UsageRequestChanges, UsageToolCall } from '@/core/insights/insights-contract'
 import type { AgentProgressMessage } from '@/core/llm-manager/agent-progress-contract'
 import { FyiKind, type Fyi } from '@/core/fyi/fyi-contract'
 import { FYI_VISIONS } from '@/core/fyi/visions'
@@ -827,6 +828,56 @@ export class ConversationRepository {
       .get(sessionId, `${turnId}:leon`)
 
     return typeof row?.['metrics'] === 'string' ? JSON.parse(row['metrics']) : undefined
+  }
+
+  /**
+   * Projects saved tool activity without materializing tool inputs or outputs in memory.
+   */
+  public readAnswerToolActivity(sessionId: string, turnId: string): UsageToolCall[] {
+    return this.db.prepare(`SELECT
+      json_extract(call.value, '$.id') AS id,
+      json_extract(call.value, '$.name') AS name,
+      json_extract(call.value, '$.status') AS outcome,
+      json_extract(call.value, '$.startedAt') AS startedAt,
+      json_extract(call.value, '$.durationMs') AS durationMs,
+      length(CAST(CASE json_type(call.value, '$.output')
+        WHEN 'text' THEN json_extract(call.value, '$.output')
+        WHEN 'null' THEN NULL
+        ELSE call.value -> '$.output'
+      END AS BLOB)) AS savedOutputBytes
+      FROM conversation_messages AS message,
+        json_each(message.payload, '$.agentResponseTrace.toolCalls') AS call
+      WHERE message.session_id = ? AND message.id = ? AND message.role = 'leon'
+      ORDER BY call.key`)
+      .all(sessionId, `${turnId}:leon`)
+      .map((row) => ({
+        id: String(row['id']),
+        name: String(row['name']),
+        outcome: String(row['outcome']),
+        startedAt: typeof row['startedAt'] === 'number' ? row['startedAt'] : null,
+        durationMs: typeof row['durationMs'] === 'number' ? row['durationMs'] : null,
+        savedOutputBytes: typeof row['savedOutputBytes'] === 'number' ? row['savedOutputBytes'] : null
+      }))
+  }
+
+  /**
+   * Reads observed changes by provider attempt without exposing request fingerprints.
+   */
+  public readAnswerRequestChanges(sessionId: string, turnId: string): Map<string, UsageRequestChanges> {
+    const rows = this.db.prepare(`SELECT json_extract(attempt.value, '$.attemptId') AS attemptId,
+      json_extract(attempt.value, '$.promptCache.changedInputs') AS changedInputs,
+      json_extract(attempt.value, '$.promptCache.toolChanges') AS toolChanges
+      FROM conversation_messages AS message,
+        json_each(message.summary, '$.agentResponseTrace.inferences') AS attempt
+      WHERE message.session_id = ? AND message.id = ? AND message.role = 'leon'
+        AND json_type(attempt.value, '$.promptCache.changedInputs') = 'array'`)
+      .all(sessionId, `${turnId}:leon`)
+
+    return new Map(rows.map((row) => [String(row['attemptId']), {
+      changedInputs: JSON.parse(String(row['changedInputs'])) as string[],
+      ...(typeof row['toolChanges'] === 'string'
+        ? { toolChanges: JSON.parse(row['toolChanges']) as NonNullable<UsageRequestChanges['toolChanges']> } : {})
+    }]))
   }
 
   /**

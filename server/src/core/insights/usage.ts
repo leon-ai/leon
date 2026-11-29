@@ -6,23 +6,39 @@ import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 
 import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-repository'
 
-import type {
-  InsightsInterval, UsageSummary, UsageTurnView, InsightsUsage, ModelUsage, UsageTotals
+import {
+  DEFAULT_INSIGHTS_DAYS, UTC_DAY_MS, type InsightsInterval, type UsageSummary, type UsageTurnView,
+  type InsightsUsage, type ModelUsage, type UsageTotals, type UsageBreakdown, type UsageBreakdownQuery,
+  type UsageActivity, type UsageSessionIdentity, type UsageSessionView, type UsageBreakdownTurn,
+  type UsageChartPage, type UsageToolCall
 } from './insights-contract'
 
-export const UTC_DAY_MS = 86_400_000
+export { UTC_DAY_MS } from './insights-contract'
 const RECENT_TURN_LIMIT = 30
 const REPEAT_CANDIDATE_LIMIT = 2_000
 const REPEAT_GROUP_LIMIT = 80
 const REPEAT_TURN_LIMIT = 100
 const REPEAT_MESSAGE_LIMIT = 280
+const BREAKDOWN_PAGE_SIZE = 30
+const CHART_PAGE_SIZE = 24
+const RANKED_CHART_LIMIT = 8
+const UNATTRIBUTED_SESSION_KEY = '~'
+
+type BreakdownAttempt = Omit<Extract<UsageActivity, { kind: 'model' }>, 'requestChanges'> & {
+  attemptId: string | undefined
+}
+
+interface ActivityModel extends ModelUsage {
+  durationMs: number
+}
 
 interface ActivityTurn extends Omit<UsageTurnView, 'provider' | 'model'> {
   id: string
   sessionId: string | null
-  models: Map<string, ModelUsage>
+  models: Map<string, ActivityModel>
   primaryModel?: ModelUsage
   failure?: OwnerTurnFailureCode
+  attempts?: BreakdownAttempt[]
 }
 
 function emptyUsage(): UsageTotals {
@@ -64,7 +80,9 @@ function makeTurn(
   }
 }
 
-function addInference(turn: ActivityTurn, entry: Pick<InferenceUsageRecord, 'provider' | 'model' | 'outcome' | 'usage'>): void {
+function addInference(
+  turn: ActivityTurn, entry: Pick<InferenceUsageRecord, 'provider' | 'model' | 'outcome' | 'usage'>, durationMs = 0
+): void {
   const input = measuredNumber(entry.usage.inputTokens)
   const output = measuredNumber(entry.usage.outputTokens)
   const cached = measuredNumber(entry.usage.cachedInputTokens)
@@ -80,9 +98,10 @@ function addInference(turn: ActivityTurn, entry: Pick<InferenceUsageRecord, 'pro
     cacheComparableCalls: Number(cacheComparable)
   }
   const key = JSON.stringify([entry.provider, entry.model])
-  const model = turn.models.get(key) ?? { ...emptyUsage(), provider: entry.provider, model: entry.model }
+  const model = turn.models.get(key) ?? { ...emptyUsage(), provider: entry.provider, model: entry.model, durationMs: 0 }
   addUsage(turn, usage)
   addUsage(model, usage)
+  model.durationMs += durationMs
   turn.models.set(key, model)
   if (!turn.primaryModel || model.modelCalls > turn.primaryModel.modelCalls) {
     turn.primaryModel = model
@@ -134,6 +153,9 @@ export async function readUsageTurns(
     profile?: string
     explicitOwnerOnly?: boolean
     onUnreadableRecord?: () => void
+    turnId?: string
+    sessionId?: string | null
+    activityThrough?: number
   } = {}
 ): Promise<ActivityTurn[]> {
   const paths = getProfilePaths(options.profile)
@@ -147,9 +169,23 @@ export async function readUsageTurns(
     firstOutputAt?: number
   }
   const rows = new Map<string, TimingTotals>()
+  const attemptPhases = new Map<string, string>()
+  const target = options.turnId === undefined ? {} : { turnId: options.turnId }
+  const activityLimit = (options.activityThrough ?? until) + UTC_DAY_MS
+  let activityUntil = until + UTC_DAY_MS
 
-  // Read the next date as well so a turn that starts before midnight keeps its calls.
-  for await (const record of readTurnHistory({ from, until: until + UTC_DAY_MS }, paths, options.onUnreadableRecord)) {
+  // Ordinary turns can cross midnight. A bucket follows longer turns to their
+  // recorded completion within the same history limit used by Overview.
+  async function* timingRecords(): AsyncGenerator<Record<string, unknown>> {
+    let cursor = from
+    while (cursor < activityUntil) {
+      const end = activityUntil
+      yield* readTurnHistory({ ...target, from: cursor, until: end }, paths, options.onUnreadableRecord)
+      cursor = end
+    }
+  }
+
+  for await (const record of timingRecords()) {
     const id = record['turnId']
     if (typeof id !== 'string' || record['taskId'] || record['stage'] === TurnStage.PostTurn) {
       continue
@@ -167,10 +203,12 @@ export async function readUsageTurns(
         context?: unknown
         failure?: OwnerTurnFailureCode
       } | undefined
-      if (owner || !options.explicitOwnerOnly) {
+      if ((owner || !options.explicitOwnerOnly) &&
+        (options.sessionId === undefined || (record['sessionId'] ?? null) === options.sessionId)) {
         const outcome = owner?.outcome ?? (record['outcome'] === 'completed' ? 'answered' : 'failed')
         const turn = makeTurn(id, record['sessionId'], Number(record['startedAt']),
           measuredNumber(record['durationMs']) ?? 0, outcome)
+        activityUntil = Math.min(activityLimit, Math.max(activityUntil, turn.startedAt + turn.durationMs + 1))
         const context = readContextUsage(owner?.context)
         if (context) {
           turn.context = context
@@ -195,6 +233,12 @@ export async function readUsageTurns(
     const duration = measuredNumber(record['durationMs']) ?? 0
     if (record['kind'] === 'inference') {
       row.modelDurationMs += duration
+      if (options.turnId !== undefined && typeof record['goal'] === 'string') {
+        const key = record['usageId'] ?? record['id']
+        if (typeof key === 'string') {
+          attemptPhases.set(key, record['goal'])
+        }
+      }
       const firstOutput = measuredNumber(record['firstOutputMs'])
       if (firstOutput !== undefined) {
         const timestamp = Number(record['startedAt']) + firstOutput
@@ -221,13 +265,26 @@ export async function readUsageTurns(
 
   if (rows.size > 0) {
     for await (const entry of readInferenceUsage(
-      { from, until: until + UTC_DAY_MS, stage: TurnStage.AgentLoop }, paths, options.onUnreadableRecord
+      { ...target, from, until: activityUntil, stage: TurnStage.AgentLoop }, paths, options.onUnreadableRecord
     )) {
       const turn = entry.turnId ? rows.get(entry.turnId)?.turn : undefined
       if (!turn) {
         continue
       }
-      addInference(turn, entry)
+      const durationMs = measuredNumber(entry.finishedAt - entry.startedAt) ?? 0
+      addInference(turn, entry, durationMs)
+      if (options.turnId !== undefined) {
+        turn.attempts ??= []
+        turn.attempts.push({
+          kind: 'model', id: entry.id, attemptId: entry.attemptId, startedAt: entry.startedAt,
+          durationMs,
+          phase: attemptPhases.get(entry.id) ?? attemptPhases.get(entry.attemptId ?? '') ?? null,
+          purpose: entry.purpose, provider: entry.provider, model: entry.model, outcome: entry.outcome,
+          inputTokens: measuredNumber(entry.usage.inputTokens) ?? null,
+          outputTokens: measuredNumber(entry.usage.outputTokens) ?? null,
+          cachedInputTokens: measuredNumber(entry.usage.cachedInputTokens) ?? null
+        })
+      }
     }
   }
 
@@ -410,11 +467,223 @@ function contextModel(turn: ActivityTurn): Pick<ModelUsage, 'provider' | 'model'
   return turn.context.contextTarget ?? (turn.models.size === 1 ? turn.primaryModel : undefined)
 }
 
+function periodStart(days: number, through: number): number {
+  return intervalStart(through, 'day') - (days - 1) * UTC_DAY_MS
+}
+
+function calendarStart(through: number): number {
+  const date = new Date(through)
+  const year = date.getUTCFullYear() - 1
+  const month = date.getUTCMonth()
+  // A leap-day anniversary falls on the last day of February in a non-leap year.
+  const monthEnd = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  return Date.UTC(year, month, Math.min(date.getUTCDate(), monthEnd))
+}
+
+/**
+ * Attributes request measurements to the models that reported them. Turn timings,
+ * outcomes and tool calls describe the whole matching turn.
+ */
+function filterUsageTurns(turns: ActivityTurn[], provider?: string, model?: string, includeContextOnly = false): ActivityTurn[] {
+  if (!provider && !model) {
+    return turns
+  }
+
+  const matches = (target: Pick<ModelUsage, 'provider' | 'model'> | undefined): boolean =>
+    (!provider || target?.provider === provider) && (!model || target?.model === model)
+
+  return turns.flatMap((turn) => {
+    const totals = emptyUsage()
+    const context = matches(contextModel(turn)) ? turn.context : undefined
+    let primaryModel: ActivityModel | undefined
+    let modelDurationMs = 0
+    for (const candidate of turn.models.values()) {
+      if (matches(candidate)) {
+        addUsage(totals, candidate)
+        modelDurationMs += candidate.durationMs
+        if (!primaryModel || candidate.modelCalls > primaryModel.modelCalls) {
+          primaryModel = candidate
+        }
+      }
+    }
+    if (!primaryModel && !(includeContextOnly && context)) {
+      return []
+    }
+
+    const scoped = { ...turn, ...totals, modelDurationMs }
+    if (primaryModel) {
+      scoped.primaryModel = primaryModel
+    } else {
+      delete scoped.primaryModel
+    }
+    if (context === undefined) {
+      delete scoped.context
+    }
+    if (scoped.attempts) {
+      scoped.attempts = scoped.attempts.filter(matches)
+    }
+
+    return [scoped]
+  })
+}
+
+function sessionIdentity(sessionId: string | null): UsageSessionIdentity {
+  const session = sessionId === null ? null : CONVERSATION_REPOSITORY.readSession(sessionId)
+  const key = sessionId?.startsWith(UNATTRIBUTED_SESSION_KEY) ? `${UNATTRIBUTED_SESSION_KEY}${sessionId}` : sessionId
+
+  return {
+    key: key ?? UNATTRIBUTED_SESSION_KEY, sessionId,
+    title: session?.title ?? (sessionId === null ? 'Unattributed turns' : 'Unavailable session'),
+    conversationAvailable: session !== null
+  }
+}
+
+function sessionView(sessionId: string | null, group: { totals: UsageTotals, turns: number, toolCalls: number }): UsageSessionView {
+  return { ...sessionIdentity(sessionId), ...group.totals, turns: group.turns, toolCalls: group.toolCalls }
+}
+
+function breakdownTurn(turn: ActivityTurn): UsageBreakdownTurn {
+  const owner = turn.sessionId === null ? null : CONVERSATION_REPOSITORY.readMessage(turn.sessionId, turn.id, { summary: true })
+  const message = owner?.who === 'owner' ? owner.message.trim() : ''
+
+  return {
+    ...toTurnView(turn), id: turn.id,
+    prompt: message.length > REPEAT_MESSAGE_LIMIT ? `${message.slice(0, REPEAT_MESSAGE_LIMIT)}…` : message || null
+  }
+}
+
+function breakdownPage<T>(items: T[], requestedPage: number, size = BREAKDOWN_PAGE_SIZE): UsageChartPage<T> {
+  const pages = Math.ceil(items.length / size)
+  const page = Math.max(0, Math.min(requestedPage, pages - 1))
+  const offset = page * size
+
+  return { page, pages, offset, total: items.length, items: items.slice(offset, offset + size) }
+}
+
+function rankTools(tools: UsageToolCall[], metric: 'durationMs' | 'savedOutputBytes'): UsageToolCall[] {
+  return tools.filter((tool) => tool[metric] !== null)
+    .sort((a, b) => (b[metric] ?? 0) - (a[metric] ?? 0)).slice(0, RANKED_CHART_LIMIT)
+}
+
+/**
+ * Uses the same turn start, foreground accounting and model attribution as Overview.
+ * A chart bucket clips the selection to the days included in that Overview point.
+ */
+export async function getInsightsUsageBreakdown({
+  days = DEFAULT_INSIGHTS_DAYS, provider, model, interval = 'day', bucket, through = Date.now(),
+  session, turn, page = 0, chartPage = 0, calendar = false
+}: UsageBreakdownQuery): Promise<UsageBreakdown> {
+  through = Math.min(through, Date.now())
+  let from = calendar ? calendarStart(through) : periodStart(days, through)
+  let until = through
+  let unreadableRecords = 0
+  const sessionId = session === UNATTRIBUTED_SESSION_KEY ? null
+    : session?.startsWith(UNATTRIBUTED_SESSION_KEY.repeat(2)) ? session.slice(1) : session
+
+  if (bucket !== undefined) {
+    if (bucket < intervalStart(from, interval) || bucket > through || intervalStart(bucket, interval) !== bucket) {
+      return { level: 'missing', through, from, until, unreadableRecords, page: 0, pages: 0 }
+    }
+
+    const date = new Date(bucket)
+    const end = interval === 'month' ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)
+      : bucket + (interval === 'week' ? 7 : 1) * UTC_DAY_MS
+    from = Math.max(from, bucket)
+    until = Math.min(until, end)
+  }
+
+  const availableTurns = await readUsageTurns(from, until, {
+    ...(turn === undefined ? {} : { turnId: turn }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+    activityThrough: through,
+    onUnreadableRecord: () => { unreadableRecords++ }
+  })
+  const turns = filterUsageTurns(availableTurns, provider, model)
+  const base = { through, from, until, unreadableRecords }
+
+  if (turn !== undefined) {
+    const row = turns[0]
+    if (!row || sessionId === undefined) {
+      return { ...base, level: 'missing', page: 0, pages: 0 }
+    }
+
+    const tools = sessionId === null ? [] : CONVERSATION_REPOSITORY.readAnswerToolActivity(sessionId, row.id)
+    const requestChanges = sessionId === null ? null : CONVERSATION_REPOSITORY.readAnswerRequestChanges(sessionId, row.id)
+    const attempts = (row.attempts ?? []).map(({ attemptId, ...attempt }) => ({
+      ...attempt, requestChanges: attemptId === undefined ? null : requestChanges?.get(attemptId) ?? null
+    })).sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
+    const timeline: UsageActivity[] = [...attempts, ...tools.map((tool) => ({ ...tool, kind: 'tool' as const }))]
+    timeline.sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity) || a.id.localeCompare(b.id))
+    const result = breakdownPage(timeline, page)
+    const savedToolOutputBytes = tools.reduce((total, { savedOutputBytes }) => total + (savedOutputBytes ?? 0), 0)
+
+    return { ...base, level: 'turn', session: sessionIdentity(sessionId),
+      turn: breakdownTurn(row), activity: result.items, savedToolCalls: tools.length, savedToolOutputBytes,
+      chartRequests: breakdownPage(attempts, chartPage, CHART_PAGE_SIZE),
+      chartToolDuration: rankTools(tools, 'durationMs'), chartToolOutput: rankTools(tools, 'savedOutputBytes'),
+      page: result.page, pages: result.pages }
+  }
+
+  const groups = new Map<string | null, { totals: UsageTotals, turns: number, toolCalls: number }>()
+  const totals = emptyUsage()
+  for (const row of turns) {
+    const group = groups.get(row.sessionId) ?? { totals: emptyUsage(), turns: 0, toolCalls: 0 }
+    addUsage(group.totals, row)
+    addUsage(totals, row)
+    group.turns++
+    group.toolCalls += row.toolCalls
+    groups.set(row.sessionId, group)
+  }
+
+  if (sessionId !== undefined) {
+    const group = groups.get(sessionId)
+    if (!group) {
+      return { ...base, level: 'missing', page: 0, pages: 0 }
+    }
+
+    const chart = breakdownPage(turns.sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id)),
+      chartPage, CHART_PAGE_SIZE)
+    turns.sort((a, b) => b.inputTokens - a.inputTokens || b.startedAt - a.startedAt || a.id.localeCompare(b.id))
+    const result = breakdownPage(turns, page)
+    const views = new Map<string, UsageBreakdownTurn>()
+    for (const row of [...chart.items, ...result.items]) {
+      if (!views.has(row.id)) {
+        views.set(row.id, breakdownTurn(row))
+      }
+    }
+    return { ...base, level: 'session', session: sessionView(sessionId, group),
+      chartTurns: { ...chart, items: chart.items.map((row) => views.get(row.id)!) },
+      turns: result.items.map((row) => views.get(row.id)!), page: result.page, pages: result.pages }
+  }
+
+  const ranked = [...groups].sort(([aId, a], [bId, b]) => b.totals.inputTokens - a.totals.inputTokens ||
+    b.totals.modelCalls - a.totals.modelCalls || (aId ?? '').localeCompare(bId ?? ''))
+  const result = breakdownPage(ranked, page)
+  const models = new Map<string, Pick<ModelUsage, 'provider' | 'model'>>()
+  for (const row of availableTurns) {
+    for (const [key, { provider, model }] of row.models) {
+      models.set(key, { provider, model })
+    }
+  }
+
+  const top = ranked.slice(0, RANKED_CHART_LIMIT)
+  const views = new Map<string | null, UsageSessionView>()
+  for (const [id, group] of [...top, ...result.items]) {
+    if (!views.has(id)) {
+      views.set(id, sessionView(id, group))
+    }
+  }
+
+  return { ...base, level: 'sessions', totals, models: [...models.values()], sessionCount: ranked.length,
+    chartSessions: top.map(([id]) => views.get(id)!), sessions: result.items.map(([id]) => views.get(id)!),
+    page: result.page, pages: result.pages }
+}
+
 /**
  * Compares equal UTC periods and matches repeated wording from first turns in the profile.
  */
 export async function getInsightsUsage({
-  days = 30, provider, model, repeated = false, interval = 'day', contextPage
+  days = DEFAULT_INSIGHTS_DAYS, provider, model, repeated = false, interval = 'day', contextPage, calendar = false
 }: {
   days?: number
   provider?: string
@@ -422,14 +691,15 @@ export async function getInsightsUsage({
   repeated?: boolean
   interval?: InsightsInterval
   contextPage?: number
+  calendar?: boolean
 }): Promise<InsightsUsage> {
   const until = Date.now()
-  const today = Math.floor(until / UTC_DAY_MS) * UTC_DAY_MS
-  const from = today - (days - 1) * UTC_DAY_MS
+  const from = periodStart(days, until)
   const previousFrom = from - days * UTC_DAY_MS
+  const dailyFrom = calendar ? calendarStart(until) : from
   let unreadableRecords = 0
   // Local charts can still show readable history when older journal entries are damaged.
-  const all = await readUsageTurns(previousFrom, until, {
+  const all = await readUsageTurns(Math.min(previousFrom, dailyFrom), until, {
     onUnreadableRecord: () => {
       unreadableRecords++
     }
@@ -448,23 +718,28 @@ export async function getInsightsUsage({
     }
   }
 
-  const matchesModel = (turn: ActivityTurn): boolean => {
-    const target = contextPage !== undefined ? contextModel(turn) : turn.primaryModel
-    return (!provider || target?.provider === provider) && (!model || target?.model === model)
-  }
-  const current = all.filter((turn) => turn.startedAt >= from && matchesModel(turn))
   const previousUntil = until - days * UTC_DAY_MS
-  const previous = all.filter((turn) => turn.startedAt < previousUntil && matchesModel(turn))
+  const scoped = filterUsageTurns(all, provider, model, contextPage !== undefined)
+  const current = scoped.filter((turn) => turn.startedAt >= from)
+  const previous = scoped.filter((turn) => turn.startedAt >= previousFrom && turn.startedAt < previousUntil)
   const buckets = bucketActivity(current, interval)
+  const daily = calendar ? bucketActivity(scoped.filter((turn) => turn.startedAt >= dailyFrom), 'day')
+    : interval === 'day' ? buckets : bucketActivity(current, 'day')
   const precedingBuckets = bucketActivity(previous, interval, days * UTC_DAY_MS)
-  const displayDays = new Set(Array.from({ length: days }, (_, index) =>
-    intervalStart(from + index * UTC_DAY_MS, interval)
-  ))
+  const dates = Array.from({ length: days }, (_, index) => from + index * UTC_DAY_MS)
+  const displayDays = new Set(dates.map((day) => intervalStart(day, interval)))
   const models = new Map<string, ModelUsage>()
   const contextModels = new Map<string, Pick<ModelUsage, 'provider' | 'model'>>()
+  const calendarModels = new Map<string, Pick<ModelUsage, 'provider' | 'model'>>()
 
   for (const turn of all) {
-    if (turn.startedAt < from) {
+    if (calendar && turn.startedAt >= dailyFrom) {
+      for (const [key, { provider, model }] of turn.models) {
+        calendarModels.set(key, { provider, model })
+      }
+    }
+    const inCurrentPeriod = turn.startedAt >= from
+    if (!inCurrentPeriod && !(contextPage !== undefined && turn.startedAt >= previousFrom && turn.startedAt < previousUntil)) {
       continue
     }
     const snapshotTarget = contextModel(turn)
@@ -473,9 +748,14 @@ export async function getInsightsUsage({
       contextModels.set(JSON.stringify([provider, model]), { provider, model })
     }
     for (const [key, source] of turn.models) {
-      const target = models.get(key) ?? { ...emptyUsage(), provider: source.provider, model: source.model }
-      addUsage(target, source)
-      models.set(key, target)
+      if (contextPage !== undefined && !contextModels.has(key)) {
+        contextModels.set(key, { provider: source.provider, model: source.model })
+      }
+      if (inCurrentPeriod) {
+        const target = models.get(key) ?? { ...emptyUsage(), provider: source.provider, model: source.model }
+        addUsage(target, source)
+        models.set(key, target)
+      }
     }
   }
 
@@ -486,6 +766,7 @@ export async function getInsightsUsage({
   const offset = page * RECENT_TURN_LIMIT
 
   return {
+    through: until,
     firstOwnerMessageAt: CONVERSATION_REPOSITORY.readFirstOwnerMessageAt(),
     unreadableRecords,
     current: summarizeUsage(current),
@@ -494,6 +775,18 @@ export async function getInsightsUsage({
       day, ...summarizeUsage(buckets.get(day) ?? []),
       previous: summarizeUsage(precedingBuckets.get(day) ?? [])
     })),
+    dailyActivity: Array.from({ length: Math.floor((until - dailyFrom) / UTC_DAY_MS) + 1 }, (_, index) => {
+      const day = dailyFrom + index * UTC_DAY_MS
+      const rows = daily.get(day) ?? []
+      let reportedTokens: number | null = null
+      for (const row of rows) {
+        if (row.tokenReportedCalls) {
+          reportedTokens = (reportedTokens ?? 0) + row.inputTokens + row.outputTokens
+        }
+      }
+      return { day, turns: rows.length, reportedTokens }
+    }),
+    ...(calendar ? { calendarModels: [...calendarModels.values()] } : {}),
     models: [...models.values()].sort((a, b) => b.modelCalls - a.modelCalls),
     contextModels: [...contextModels.values()],
     contextPage: page, contextPages,
