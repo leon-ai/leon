@@ -35,7 +35,7 @@ These expectations guide agents. The MIT license governs copying, modification, 
 ## Releases, publishing and distribution
 
 - Read the release guide before changing versioning, publishing, release content or update delivery. Keep policy and implementation aligned and distinguish planned delivery from supported behavior. [RELEASING.md](docs/reference/RELEASING.md)
-- Merge reviewed work into `develop` as it’s ready for source builds. Freeze a batch for verification by cutting `release/<version>` from its reviewed `origin/develop` commit.
+- Merge reviewed work into `develop` as it’s ready for source builds. Once the release batch, version bump and notes are ready on `develop`, cut `release/<version>` from that reviewed `origin/develop` commit. Keep merging reviewed work into `develop` while release CI verifies the candidate.
 - For each Leon-owned component, use its latest version on the upstream integration branch (`origin/develop` for the product), in an upstream release tag or in a published distribution as the baseline. Topic-branch bumps stay pending until then. Apply one bump to combined changes and reuse it for follow-ups and reviews. Recalculate from the baseline if the SemVer level changes. Inspect upstream history or metadata as needed and preserve established versions. Update third-party dependencies through upstream releases.
 - Keep release tooling minimal and independent of legacy scripts. Match source versions, tags and metadata. Preserve preview and stable channel continuity and publish after applicable checks pass and required assets are ready.
 
