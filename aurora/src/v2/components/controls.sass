@@ -62,7 +62,7 @@
     &:has(input:disabled)
       opacity: .5
 
-    span
+    > span
       display: flex
       align-items: center
       justify-content: center
@@ -77,6 +77,9 @@
       line-height: var(--line-height-sm)
       text-align: center
       transition: background-color var(--transition-duration-main) var(--transition-timing-main), color var(--transition-duration-main) var(--transition-timing-main), box-shadow var(--transition-duration-main) var(--transition-timing-main)
+
+    &[data-icon-only] > span
+      font-size: var(--font-size-md)
 
     input:not(:disabled):not(:checked):hover + span
       background: var(--color-surface-hover)

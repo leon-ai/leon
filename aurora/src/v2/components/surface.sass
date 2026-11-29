@@ -90,6 +90,16 @@
     background-color: var(--color-surface-elevated)
     color: var(--color-text)
 
+.aurora-standalone-switch
+  display: inline-grid
+  place-items: center
+  min-height: var(--button-md-icon-only-size)
+  cursor: pointer
+
+  &:has(input:disabled)
+    cursor: default
+    opacity: .5
+
 .aurora-choice
   display: flex
   align-items: center

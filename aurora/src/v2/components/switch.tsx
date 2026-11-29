@@ -6,9 +6,16 @@ import './surface.sass'
 /**
  * Provides an on/off control with native keyboard and form semantics.
  */
-export function Switch({ label, description, ...props }: Omit<SelectionProps, 'multiple'>) {
+export function Switch({ label, description, standalone, ...props }: Omit<SelectionProps, 'multiple'> & { standalone?: boolean }) {
+  const control = <SelectionControl {...props} type="checkbox" role="switch"
+    aria-label={props['aria-label'] ?? (standalone ? label : undefined)} />
+
+  if (standalone) {
+    return <label className="aurora-standalone-switch">{control}</label>
+  }
+
   return <label className="aurora-choice">
-    <SelectionControl {...props} type="checkbox" role="switch" />
+    {control}
     <span>{label}{description && <small>{description}</small>}</span>
   </label>
 }

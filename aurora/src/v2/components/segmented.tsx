@@ -1,10 +1,10 @@
-import { useId, type InputHTMLAttributes } from 'react'
+import { useId, type InputHTMLAttributes, type ReactNode } from 'react'
 
 import './controls.sass'
 
 export interface SegmentedProps {
   label: string
-  options: readonly { value: string, label: string, disabled?: boolean }[]
+  options: readonly { value: string, label: string, icon?: ReactNode, disabled?: boolean }[]
   value?: string
   defaultValue?: string
   name?: string
@@ -23,11 +23,13 @@ export function Segmented({ label, options, value, defaultValue, name, disabled,
       {options.map((option) => {
         const selection: InputHTMLAttributes<HTMLInputElement> = value === undefined
           ? { defaultChecked: option.value === defaultValue } : { checked: option.value === value }
+        const iconOnly = option.icon != null
 
-        return <label key={option.value}>
+        return <label key={option.value} data-icon-only={iconOnly || undefined}>
           <input {...selection} type="radio" name={name ?? id} value={option.value} disabled={option.disabled}
+            aria-label={iconOnly ? option.label : undefined} title={iconOnly ? option.label : undefined}
             onChange={() => onValueChange?.(option.value)} />
-          <span>{option.label}</span>
+          <span aria-hidden={iconOnly || undefined}>{option.icon ?? option.label}</span>
         </label>
       })}
     </div>
