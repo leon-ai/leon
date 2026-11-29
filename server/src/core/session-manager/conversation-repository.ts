@@ -1272,6 +1272,18 @@ export class ConversationRepository {
   }
 
   /**
+   * Streams saved query times without loading message text or recounting copied messages.
+   */
+  public *readOwnerMessageTimesBefore(until: number): Iterable<number> {
+    const rows = this.db.prepare(`SELECT min(sent_at) AS sent_at FROM conversation_messages
+      WHERE role = 'owner' AND visible = 1 AND sent_at < ? GROUP BY id`).iterate(until)
+
+    for (const row of rows) {
+      yield Number(row['sent_at'])
+    }
+  }
+
+  /**
    * Computes sidebar counts from indexed metadata, not serialized history bodies.
    */
   public getMessageStats(sessionId: string): { count: number, lastMessageAt: number | null } {

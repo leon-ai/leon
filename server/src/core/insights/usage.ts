@@ -8,7 +8,7 @@ import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-rep
 
 import {
   DEFAULT_INSIGHTS_DAYS, UTC_DAY_MS, type InsightsInterval, type UsageSummary, type UsageTurnView,
-  type InsightsUsage, type ModelUsage, type UsageTotals, type UsageBreakdown, type UsageBreakdownQuery,
+  type InsightsUsage, type InsightsLifetime, type ModelUsage, type UsageTotals, type UsageBreakdown, type UsageBreakdownQuery,
   type UsageActivity, type UsageSessionIdentity, type UsageSessionView, type UsageBreakdownTurn,
   type UsageChartPage, type UsageToolCall
 } from './insights-contract'
@@ -153,6 +153,7 @@ export async function readUsageTurns(
     profile?: string
     explicitOwnerOnly?: boolean
     onUnreadableRecord?: () => void
+    onHistoricalUsage?: (record: InferenceUsageRecord) => void
     turnId?: string
     sessionId?: string | null
     activityThrough?: number
@@ -263,10 +264,18 @@ export async function readUsageTurns(
     }
   }
 
-  if (rows.size > 0) {
+  if (rows.size > 0 || options.onHistoricalUsage) {
     for await (const entry of readInferenceUsage(
-      { ...target, from, until: activityUntil, stage: TurnStage.AgentLoop }, paths, options.onUnreadableRecord
+      { ...target, from, until: activityUntil, ...(options.onHistoricalUsage ? {} : { stage: TurnStage.AgentLoop }) },
+      paths, options.onUnreadableRecord
     )) {
+      // The original turn totals were backfilled before per-attempt usage existed.
+      if (entry.historical && entry.startedAt < until) {
+        options.onHistoricalUsage?.(entry)
+      }
+      if (entry.stage !== TurnStage.AgentLoop) {
+        continue
+      }
       const turn = entry.turnId ? rows.get(entry.turnId)?.turn : undefined
       if (!turn) {
         continue
@@ -677,6 +686,75 @@ export async function getInsightsUsageBreakdown({
   return { ...base, level: 'sessions', totals, models: [...models.values()], sessionCount: ranked.length,
     chartSessions: top.map(([id]) => views.get(id)!), sessions: result.items.map(([id]) => views.get(id)!),
     page: result.page, pages: result.pages }
+}
+
+/**
+ * Summarizes the active profile's retained activity, including pre-journal history.
+ */
+export async function getInsightsLifetime(): Promise<InsightsLifetime> {
+  const through = Date.now()
+  const activeDays = new Set<number>()
+  const models = new Map<string, Pick<ModelUsage, 'provider' | 'model' | 'modelCalls'>>()
+  let durationMs = 0
+  let inputTokens = 0
+  let hasTokenUsage = false
+  let firstTurnAt = Infinity
+
+  function countModel(provider: string, model: string, calls: number): void {
+    const key = JSON.stringify([provider, model])
+    const usage = models.get(key) ?? { provider, model, modelCalls: 0 }
+    usage.modelCalls += calls
+    models.set(key, usage)
+  }
+
+  const turns = await readUsageTurns(0, through, {
+    // An unreadable record must not hide the rest of the owner's history.
+    onUnreadableRecord: () => {},
+    onHistoricalUsage: (record) => {
+      const tokens = measuredNumber(record.usage.inputTokens)
+      if (tokens !== undefined) {
+        inputTokens += tokens
+        hasTokenUsage = true
+      }
+      if (record.inference && record.historical?.completionCount) {
+        countModel(record.provider, record.model, record.historical.completionCount)
+      }
+    }
+  })
+
+  for (const turn of turns) {
+    firstTurnAt = Math.min(firstTurnAt, turn.startedAt)
+    activeDays.add(intervalStart(turn.startedAt, 'day'))
+    durationMs += turn.durationMs
+    inputTokens += turn.inputTokens
+    hasTokenUsage ||= turn.inputTokens > 0 || turn.meteredCalls > 0
+
+    for (const { provider, model, modelCalls } of turn.models.values()) {
+      countModel(provider, model, modelCalls)
+    }
+  }
+
+  // Legacy owner messages lack a common turn ID. The earliest journal day stays
+  // with the timed history so a message saved just before its turn counts once.
+  const archivedBefore = Number.isFinite(firstTurnAt) ? intervalStart(firstTurnAt, 'day') : through
+  let archivedQueries = 0
+  for (const timestamp of CONVERSATION_REPOSITORY.readOwnerMessageTimesBefore(archivedBefore)) {
+    activeDays.add(intervalStart(timestamp, 'day'))
+    archivedQueries++
+  }
+
+  const firstSavedMessageAt = CONVERSATION_REPOSITORY.readFirstOwnerMessageAt()
+  const favorite = [...models.values()].sort((a, b) => b.modelCalls - a.modelCalls)[0]
+
+  return {
+    through,
+    firstOwnerMessageAt: firstSavedMessageAt ?? (Number.isFinite(firstTurnAt) ? firstTurnAt : null),
+    turns: turns.length + archivedQueries,
+    durationMs,
+    inputTokens: hasTokenUsage ? inputTokens : null,
+    activeDays: activeDays.size,
+    favoriteModel: favorite ? { provider: favorite.provider, model: favorite.model } : null
+  }
 }
 
 /**

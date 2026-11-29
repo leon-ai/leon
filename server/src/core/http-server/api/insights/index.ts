@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 
 import { CONFIG_MANAGER } from '@/config'
-import { getInsightsUsage, getInsightsUsageBreakdown } from '@/core/insights/usage'
+import { getInsightsLifetime, getInsightsUsage, getInsightsUsageBreakdown } from '@/core/insights/usage'
 import { INSIGHTS_INTERVALS, INSIGHTS_RANGES, EVALUATION_SOURCES,
   type InsightsInterval, type EvaluationQuery, type UsageBreakdownQuery } from '@/core/insights/insights-contract'
 import { getTelemetrySetting, setTelemetrySetting } from '@/core/telemetry/profile-telemetry'
@@ -70,6 +70,11 @@ export const insightsPlugin: FastifyPluginAsync<APIOptions> = async (fastify, op
   }, async (request, reply) => {
     reply.header('cache-control', 'no-store')
     return getInsightsUsage(request.query)
+  })
+
+  fastify.get(`${root}/lifetime`, async (_request, reply) => {
+    reply.header('cache-control', 'private, no-store')
+    return getInsightsLifetime()
   })
 
   fastify.get<{ Querystring: UsageBreakdownQuery }>(`${root}/breakdown`, {

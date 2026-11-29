@@ -132,6 +132,16 @@ export interface InsightsUsage {
   repeatedQueries: { message: string, occurrences: number, turns: UsageTurnView[] }[]
 }
 
+export interface InsightsLifetime {
+  through: number
+  firstOwnerMessageAt: number | null
+  turns: number
+  durationMs: number
+  inputTokens: number | null
+  activeDays: number
+  favoriteModel: Pick<ModelUsage, 'provider' | 'model'> | null
+}
+
 export interface UsageDay {
   day: number
   turns: number
