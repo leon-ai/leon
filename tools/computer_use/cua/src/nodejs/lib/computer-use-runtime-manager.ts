@@ -13,7 +13,12 @@ import path from 'node:path'
 import { LogHelper } from '@/helpers/log-helper'
 
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
-import { COMPUTER_USE_SCREEN_CAPTURE_ACTIONS, CUA_FOREGROUND_DELIVERY_MODE } from './constants'
+import {
+  COMPUTER_USE_SCREEN_CAPTURE_ACTIONS,
+  CUA_FOREGROUND_DELIVERY_MODE,
+  CUA_POST_ACTION_WAIT_PARAMETER,
+  CUA_SKIP_POST_ACTION_WAIT
+} from './constants'
 import { asRecord, hasCuaError, hasText } from './utils'
 
 const CUA_EXECUTABLE_TOKEN_PATTERN = /^[^"\s]+$/u
@@ -372,7 +377,8 @@ export class ComputerUseRuntimeManager {
   ): Promise<
     Pick<
       ManagedComputerUseRuntime,
-      'sessionAwareActions' | 'foregroundCapableActions' | 'zoomCapableActions' | 'supportsExplicitClickAction'
+      'sessionAwareActions' | 'foregroundCapableActions' | 'zoomCapableActions' |
+      'supportsExplicitClickAction' | 'supportsClickWithoutPostActionWait'
     >
   > {
     const catalog = asRecord(JSON.parse(await driver.listToolsJson()))
@@ -381,6 +387,7 @@ export class ComputerUseRuntimeManager {
     const foregroundCapableActions = new Set<string>()
     const zoomCapableActions = new Set<string>()
     let supportsExplicitClickAction = false
+    let supportsClickWithoutPostActionWait = false
 
     for (const tool of tools) {
       const toolRecord = asRecord(tool)
@@ -401,9 +408,14 @@ export class ComputerUseRuntimeManager {
       }
       if (name === 'click') {
         supportsExplicitClickAction = Boolean(properties?.['action'])
+        const waitModes = asRecord(properties?.[CUA_POST_ACTION_WAIT_PARAMETER])?.['enum']
+        supportsClickWithoutPostActionWait = Array.isArray(waitModes) && waitModes.includes(CUA_SKIP_POST_ACTION_WAIT)
       }
     }
 
-    return { sessionAwareActions, foregroundCapableActions, zoomCapableActions, supportsExplicitClickAction }
+    return {
+      sessionAwareActions, foregroundCapableActions, zoomCapableActions,
+      supportsExplicitClickAction, supportsClickWithoutPostActionWait
+    }
   }
 }

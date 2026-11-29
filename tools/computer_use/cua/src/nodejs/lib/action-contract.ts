@@ -3,6 +3,7 @@ const COMPUTER_USE_SEQUENCE_TARGET_FIELDS = [
 ]
 
 export const COMPUTER_USE_FOCUSED_SEQUENCE_NAME = 'act'
+export const COMPUTER_USE_OPEN_APP_NAME = 'open_app'
 
 /**
  * Cua input names shared by its evidence capture and the agent repetition guard.

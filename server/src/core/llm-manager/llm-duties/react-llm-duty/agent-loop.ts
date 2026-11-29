@@ -694,8 +694,7 @@ function getToolkitRoutingLabels(toolkit: AgentToolkitSummary): string[][] {
 
 /**
  * Selects one toolkit only when its exact registry label is unambiguous.
- * Descriptive, multi-toolkit, and cross-language requests retain model-led
- * discovery instead of trusting local semantic guesses.
+ * An explicit computer-use toolkit can also name an app that has its own tool.
  */
 export function findHighConfidenceAgentToolSelection(input: string): {
   toolkitId: string
@@ -738,6 +737,16 @@ export function findHighConfidenceAgentToolSelection(input: string): {
   }
 
   if (exactMatches.size !== 1) {
+    if (exactMatches.has(COMPUTER_USE_TOOLKIT_ID)) {
+      const explicitlyNamedToolkits = toolkits.filter(({ id, name }) =>
+        [id, name].some((label) => containsTokenSequence(inputTokens, tokenizeAgentToolkitRoutingText(label)))
+      )
+      // The other tool name can identify the native app, as in a request to
+      // use computer use for Spotify. Two toolkit names still need discovery.
+      if (explicitlyNamedToolkits.length === 1 && explicitlyNamedToolkits[0]?.id === COMPUTER_USE_TOOLKIT_ID) {
+        return { toolkitId: COMPUTER_USE_TOOLKIT_ID }
+      }
+    }
     return null
   }
 

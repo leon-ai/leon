@@ -2,6 +2,8 @@ import type {
   CuaExecutionContext as ToolExecutionContext,
   ComputerUseDriver
 } from '../types'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua-desktop-setup'
 import { CuaWaylandCaptureAdapter } from './cua-wayland-capture'
 
@@ -16,6 +18,21 @@ import { shouldUseCuaSafeX11Input } from '../computer-use-coordinate-mapper'
 
 const CUA_MAX_SESSION_TTL_SECONDS = 28_800n
 const CUA_MAX_IDLE_TTL_SECONDS = 1_800n
+const MACOS_OPEN_PATH = '/usr/bin/open'
+const MACOS_OPEN_TIMEOUT_MS = 5_000
+const CUA_PERMISSION_HOST_BUNDLE_IDS = new Set(['com.trycua.driver', 'com.trycua.driver.local'])
+const execFileAsync = promisify(execFile)
+
+/** Asks LaunchServices to open or activate one registered app. */
+async function openRegisteredApplication(bundleId: string, signal?: AbortSignal): Promise<void> {
+  if (bundleId.startsWith('-') || CUA_PERMISSION_HOST_BUNDLE_IDS.has(bundleId.toLowerCase())) {
+    throw new Error('This application cannot be opened through computer use.')
+  }
+
+  // LaunchServices reuses a running instance by default. Passing only a
+  // registered bundle ID keeps file, URL and process arguments out of this path.
+  await execFileAsync(MACOS_OPEN_PATH, ['-b', bundleId], { signal, timeout: MACOS_OPEN_TIMEOUT_MS })
+}
 
 /**
  * Creates the configured Cua adapter without exposing it to the provider.
@@ -53,6 +70,9 @@ export async function createCuaDriverAdapter(
     }
   }
   const driver = CuaDriver.createConfigured(options) as unknown as ComputerUseDriver
+  if (process.platform === 'darwin') {
+    driver.openRegisteredApplication = openRegisteredApplication
+  }
   const gnomeWayland = isCuaWaylandSession(process.platform, process.env) &&
     process.env['XDG_CURRENT_DESKTOP']?.toLowerCase().split(':').includes('gnome') &&
     process.env['CUA_DRIVER_RS_ENABLE_WAYLAND'] === '1'

@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { createCuaDriverAdapter } from '@@/tools/computer_use/cua/src/nodejs/lib/cua/cua-driver-adapter'
 import { CuaDesktopSetupState } from '@@/tools/computer_use/cua/src/nodejs/lib/cua/cua-desktop-setup'
+import { COMPUTER_USE_OPEN_APP_NAME } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 
 it('keeps native Cua action arguments compatible with the installed driver', async () => {
   const manifest = JSON.parse(
@@ -39,7 +40,7 @@ it('keeps native Cua action arguments compatible with the installed driver', asy
       hotkey: ['capture_after', 'settle_ms']
     }
     for (const name of Object.keys(manifest.functions)) {
-      if (name === 'perform_actions' || name === 'act' || name === 'copy_text' || name === 'observe') {
+      if (name === 'perform_actions' || name === 'act' || name === 'copy_text' || name === 'observe' || name === COMPUTER_USE_OPEN_APP_NAME) {
         continue
       }
 

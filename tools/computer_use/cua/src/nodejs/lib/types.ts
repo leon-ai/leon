@@ -20,6 +20,7 @@ export interface ComputerUseDriver extends Pick<
   'callTool' | 'isAvailable' | 'listToolsJson' | 'shutdown'
 > {
   supportsPostActionCapture?: boolean
+  openRegisteredApplication?(bundleId: string, signal?: AbortSignal): Promise<void>
   setAgentCursorEnabled?: CuaDriverLike['setAgentCursorEnabled']
   uniffiDestroy(): void
 }
@@ -71,6 +72,7 @@ export interface ManagedComputerUseRuntime {
   foregroundCapableActions: Set<string>
   zoomCapableActions: Set<string>
   supportsExplicitClickAction: boolean
+  supportsClickWithoutPostActionWait: boolean
   initializedSessions: Set<string>
   activityOverlaySessions: Set<string>
   /**

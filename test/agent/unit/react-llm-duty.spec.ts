@@ -4943,6 +4943,25 @@ describe('continuous agent loop', () => {
       .toEqual({ toolkitId: 'weather', toolIds: ['openmeteo'] })
   })
 
+  it('distinguishes an app named in a computer-use request from a second toolkit', () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      {
+        toolkitId: 'computer_use', toolkitName: 'Computer Use',
+        toolkitDescription: 'Work with native applications.',
+        toolId: 'cua', toolName: 'Cua Driver', toolDescription: 'Operate windows.'
+      },
+      {
+        toolkitId: 'music_audio', toolkitName: 'Music & Audio',
+        toolkitDescription: 'Work with music services.',
+        toolId: 'spotify', toolName: 'Spotify', toolDescription: 'Playback controls.'
+      }
+    ])
+
+    expect(findHighConfidenceAgentToolSelection('Using Spotify computer use, continue playing.'))
+      .toEqual({ toolkitId: 'computer_use' })
+    expect(findHighConfidenceAgentToolSelection('Use Music & Audio and Computer Use.')).toBeNull()
+  })
+
   it('keeps model-led discovery when registry metadata is ambiguous', () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       {
