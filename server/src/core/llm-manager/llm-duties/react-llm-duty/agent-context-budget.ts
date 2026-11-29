@@ -30,6 +30,7 @@ const UI_TOOLKIT_IDS = ['computer_use', 'browser_use'] as const
 const SUMMARY_RECENT_EXCHANGES = 8
 const OLDER_UI_OBSERVATION_MAX_CHARS = 1_500
 const RETAINED_RESULT_PREVIEW_MAX_CHARS = 4_096
+const ARCHIVED_RESULT_REPLAY_MAX_CHARS = TOOL_RESULT_INLINE_MAX_CHARS
 const IMPLICIT_SOURCE_PAGE_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 3)
 const COMMAND_OUTPUT_PREVIEW_MAX_CHARS = RETAINED_RESULT_PREVIEW_MAX_CHARS
 const MAX_RETAINED_TOOL_IMAGE_BYTES = 1_024 * 1_024
@@ -461,13 +462,23 @@ export function buildBoundedToolObservation(
     return serialized
   }
 
+  return buildRetainedToolObservation(observation, Math.max(Math.floor(maxChars * 0.7), 1))
+}
+
+// Older results can keep just the source when their combined previews fill the replay budget.
+function buildRetainedToolObservation(
+  observation: Record<string, unknown>,
+  previewMaxChars?: number
+): string {
   const outputLogPath = observation['output_log_path']
   const retainedExecution = readRecord(observation['execution']) ||
     readRecord(readRecord(readRecord(observation['data'])?.['output'])?.['execution'])
   const execution = typeof retainedExecution?.['id'] === 'string'
     ? { id: retainedExecution['id'], state: retainedExecution['state'] }
     : null
-  const previewMaxChars = Math.max(Math.floor(maxChars * 0.7), 1)
+  const fileNote = previewMaxChars === undefined
+    ? 'The complete tool result is stored at output_log_path. Read only the needed section.'
+    : 'The complete tool result is stored at output_log_path. Read only the needed section if the preview is insufficient.'
   const compacted = {
     status: observation['status'],
     ...(observation['raw_status'] !== undefined
@@ -483,15 +494,15 @@ export function buildBoundedToolObservation(
           output_log_path: outputLogPath,
           artifact_note: execution
             ? 'output_log_path is a diagnostic log; use the retained execution to query structured output.'
-            : 'The complete tool result is stored at output_log_path. Read only the needed section if the preview is insufficient.'
+            : fileNote
         }
       : {}),
-    data_preview: createAgentTextPreview(
-      JSON.stringify(observation['data'] ?? null),
-      execution
-        ? Math.min(previewMaxChars, RETAINED_RESULT_PREVIEW_MAX_CHARS)
-        : previewMaxChars
-    ),
+    ...(previewMaxChars === undefined ? {} : {
+      data_preview: createAgentTextPreview(
+        JSON.stringify(observation['data'] ?? null),
+        execution ? Math.min(previewMaxChars, RETAINED_RESULT_PREVIEW_MAX_CHARS) : previewMaxChars
+      )
+    }),
     ...(observation['observed_tool_failure'] !== undefined
       ? { observed_tool_failure: observation['observed_tool_failure'] }
       : {}),
@@ -558,12 +569,18 @@ export function projectSettledAgentEvidence(
   const recentExchanges = atTurnBoundary ? 1 : SUMMARY_RECENT_EXCHANGES
   const exchanges = findCompletedToolExchanges(transcript).slice(0, -recentExchanges)
   const replacements = new Map<ToolTranscriptMessage, ToolTranscriptMessage>()
+  const archived: Array<{ message: ToolTranscriptMessage, observation: Record<string, unknown> }> = []
+  const lastOwnerRequest = atTurnBoundary
+    ? transcript.findLastIndex((message) => message.role === 'user' && !message.runtimeContext)
+    : -1
+  let archivedChars = 0
   let savedChars = 0
 
   for (const exchange of exchanges) {
+    const isArchived = exchange.endIndex < lastOwnerRequest
     for (const message of exchange.toolMessages) {
       if (message.files?.length || typeof message.content !== 'string' ||
-        message.content.length <= RETAINED_RESULT_PREVIEW_MAX_CHARS) {
+        (!isArchived && message.content.length <= RETAINED_RESULT_PREVIEW_MAX_CHARS)) {
         continue
       }
 
@@ -574,15 +591,38 @@ export function projectSettledAgentEvidence(
         continue
       }
       if (!observation || observation['status'] !== 'success' ||
-        observation['observation_compacted'] || observation['observed_tool_failure'] ||
+        observation['observed_tool_failure'] ||
         (typeof observation['output_log_path'] !== 'string' &&
           typeof readRecord(observation['execution'])?.['id'] !== 'string')) {
         continue
       }
 
-      const content = buildBoundedToolObservation(observation, RETAINED_RESULT_PREVIEW_MAX_CHARS)
+      let content = message.content
+      if (!observation['observation_compacted'] && content.length > RETAINED_RESULT_PREVIEW_MAX_CHARS) {
+        content = buildBoundedToolObservation(observation, RETAINED_RESULT_PREVIEW_MAX_CHARS)
+        replacements.set(message, { ...message, content })
+        savedChars += message.content.length - content.length
+      }
+      if (isArchived) {
+        archived.push({ message, observation })
+        archivedChars += content.length
+      }
+    }
+  }
+
+  // Keep recent evidence at full fidelity. Replace the oldest recoverable previews first
+  // so a long series of individually small results still has a bounded replay cost.
+  for (const { message, observation } of archived) {
+    if (archivedChars <= ARCHIVED_RESULT_REPLAY_MAX_CHARS) {
+      break
+    }
+    const previous = replacements.get(message)?.content ?? message.content
+    const content = buildRetainedToolObservation(observation)
+    const reducedChars = previous.length - content.length
+    if (reducedChars > 0) {
       replacements.set(message, { ...message, content })
-      savedChars += message.content.length - content.length
+      archivedChars -= reducedChars
+      savedChars += reducedChars
     }
   }
 
