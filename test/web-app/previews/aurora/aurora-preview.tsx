@@ -18,6 +18,7 @@ import { ArtifactFiles } from '@/components/artifact-attachments/artifact-files'
 import { CopyButton } from '@/components/copy-button'
 import { InputDropdown } from '@/components/input-dropdown/input-dropdown'
 import { Dropdown } from '@/components/dropdown'
+import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
 import { Input as AppInput } from '@/components/input'
 import { Icon } from '@/components/icon'
 import { VisualPreviewProvider } from '@/components/visual-preview/visual-preview'
@@ -230,6 +231,7 @@ function PreparationDemo() {
 }
 
 function ButtonDemo() {
+  const [layout, setLayout] = useState('cards')
   const [selected, setSelected] = useState(false)
   const [disabled, setDisabled] = useState(true)
 
@@ -250,6 +252,8 @@ function ButtonDemo() {
       <Button variant="primary" disabled={disabled}>Ready when you are</Button>
       <Button variant="secondary" onClick={() => setDisabled((value) => !value)}>Toggle availability</Button>
       <DropdownDemo />
+      <DropdownPicker label="Layout" value={layout} onChange={setLayout}
+        options={[{ value: 'cards', label: 'Cards' }, { value: 'list', label: 'List' }]} />
       <UpdateDialogDemo />
     </div>
   </div>

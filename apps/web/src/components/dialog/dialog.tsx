@@ -76,12 +76,20 @@ export function Dialog({
     }
 
     // Input popups live in a portal to escape the scrolling body's clipping.
-    const ownedPopups = (): HTMLElement[] => Array.from(overlayRef.current?.querySelectorAll<HTMLElement>('[aria-controls]') ?? [])
-      .flatMap((control) => {
-        const popup = document.getElementById(control.getAttribute('aria-controls') ?? '')
-
-        return popup?.classList.contains('dropdown-content-open') ? [popup] : []
-      })
+    const ownedPopups = (): HTMLElement[] => {
+      const popups = new Set<HTMLElement>()
+      const roots: (HTMLElement | null)[] = [overlayRef.current]
+      for (const root of roots) {
+        for (const control of root?.querySelectorAll<HTMLElement>('[aria-controls]') ?? []) {
+          const popup = document.getElementById(control.getAttribute('aria-controls') ?? '')
+          if (popup?.matches('.dropdown-content-open, .dropdown-content-grouped[data-state="open"]') && !popups.has(popup)) {
+            popups.add(popup)
+            roots.push(popup)
+          }
+        }
+      }
+      return [...popups]
+    }
     const focusable = (): HTMLElement[] => [overlayRef.current, ...ownedPopups()].flatMap((root) => Array.from(root?.querySelectorAll<HTMLElement>(
       'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'
     ) ?? [])).filter((element) => element.getClientRects().length > 0 && !element.closest('[inert]'))
