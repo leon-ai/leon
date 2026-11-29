@@ -1,0 +1,51 @@
+.dialog-section
+  display: grid
+  gap: var(--space-sm)
+  min-width: 0
+
+.dialog-section-header
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  justify-content: space-between
+  gap: var(--space-sm)
+  padding-inline: calc(1px + var(--space-lg))
+
+  > h3
+    margin: 0
+    color: var(--color-text)
+    font-size: var(--font-size-md)
+    font-weight: var(--font-weight-semi-bold)
+
+.dialog-section-surface
+  min-width: 0
+  border: 1px solid var(--color-border)
+  border-radius: var(--border-radius-md)
+
+.dialog-section-surface-padded
+  display: grid
+  gap: var(--space-md)
+
+.dialog-section-surface-padded,
+.dialog-section-row
+  min-width: 0
+  padding: var(--space-md) var(--space-lg)
+
+.dialog-section-row
+  color: var(--color-text)
+
+  & + &
+    border-block-start: 1px solid var(--color-border-secondary)
+
+.dialog-section-row-copy
+  display: grid
+  gap: var(--space-xs)
+
+  > p
+    margin: 0
+    color: var(--color-text-secondary)
+    font-size: var(--font-size-sm)
+    line-height: var(--line-height-sm)
+
+.dialog-section-row-title
+  font-weight: var(--font-weight-regular)

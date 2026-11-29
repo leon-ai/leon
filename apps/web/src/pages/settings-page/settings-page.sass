@@ -1,37 +1,6 @@
-.routed-dialog-settings > .dialog-body
-  overflow: hidden
-  padding: var(--space-lg) 0 0
-
-.settings-layout
-  display: grid
-  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr)
-  height: 100%
-  min-width: 0
-  border-block-start: 1px solid var(--color-border-secondary)
-
-.settings-sidebar
-  display: flex
-  flex-direction: column
-  gap: var(--space-sm)
-  min-height: 0
-  padding: var(--space-lg) var(--space-md)
-  border-inline-end: 1px solid var(--color-border-secondary)
-  background-color: var(--color-surface)
-
 .settings-navigation
   flex: 1 1 auto
   min-height: 0
-
-  nav
-    display: grid
-    gap: var(--space-xs)
-
-  .menu-item
-    &:hover
-      background-color: var(--color-surface-hover)
-
-    &.menu-item-active
-      background-color: var(--color-sidebar-background-active)
 
 .settings-search
   position: relative
@@ -89,60 +58,18 @@
 .settings-search-empty
   padding: var(--space-sm)
 
-.settings-content
-  min-width: 0
-  min-height: 0
-  overflow-y: auto
-  overscroll-behavior: contain
-  padding: var(--space-xl)
-  background-color: var(--color-surface-elevated)
-
-.setting-section
-  display: grid
-  gap: var(--space-sm)
-
-  > h3
-    margin: 0
-    padding-inline-start: calc(1px + var(--space-lg))
-    color: var(--color-text)
-    font-size: var(--font-size-md)
-    font-weight: var(--font-weight-semi-bold)
-
-.setting-section-surface
-  min-width: 0
-  border: 1px solid var(--color-border)
-  border-radius: var(--border-radius-md)
-
-  > .catalog-list
-    padding: var(--space-lg)
+.dialog-section-surface > .catalog-list
+  padding: var(--space-lg)
 
 .setting-row
   display: grid
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr)
   align-items: center
   gap: var(--space-lg)
-  padding: var(--space-md) var(--space-lg)
-  color: var(--color-text)
 
   // Reserve enough room for the palette beside the setting label.
   &:where(:has(.workspace-color-options))
     grid-template-columns: minmax(0, 1fr) minmax(max-content, 1.35fr)
-
-  & + &
-    border-block-start: 1px solid var(--color-border-secondary)
-
-  p
-    margin: 0
-    color: var(--color-text-secondary)
-    font-size: var(--font-size-sm)
-    line-height: var(--line-height-sm)
-
-.setting-row-copy
-  display: grid
-  gap: var(--space-xs)
-
-.setting-row-name
-  font-weight: var(--font-weight-regular)
 
 .setting-row-controls
   display: flex
@@ -166,23 +93,11 @@
   gap: var(--space-xs)
 
 @media (max-width: 680px)
-  .settings-layout
-    grid-template-columns: minmax(0, 1fr)
-    grid-template-rows: auto minmax(0, 1fr)
-
-  .settings-sidebar
-    padding: var(--space-sm) var(--space-md)
-    border-inline-end: 0
-    border-block-end: 1px solid var(--color-border-secondary)
-
   .settings-navigation
     max-height: 144px
 
     nav
       grid-template-columns: repeat(2, minmax(0, 1fr))
-
-  .settings-content
-    padding: var(--space-md)
 
 @media (max-width: 500px)
   .setting-row
