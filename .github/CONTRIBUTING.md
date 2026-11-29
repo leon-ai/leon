@@ -132,7 +132,9 @@ Small contributions are welcome too. If this is your first pull request, tell us
 
 The commit message guideline is adapted from the [AngularJS Git Commit Guidelines](https://github.com/angular/angular.js/blob/master/DEVELOPERS.md#-git-commit-guidelines).
 
-Use `type(scope): description`, or `type: description` when no single scope fits. The description must be between 1 and 50 characters. An optional body follows the subject on separate lines. The commit hook validates the subject with [`scripts/commit-msg.js`](../scripts/commit-msg.js).
+Use `type(scope): description`, or `type: description` when no single scope fits. The description must be between 1 and 50 characters. The commit hook validates the subject with [`scripts/commit-msg.js`](../scripts/commit-msg.js).
+
+Include a body for changes to behavior, performance, compatibility or dependencies. For release-note context, leave a blank line after the subject, then write one or two sentences explaining what changes in Leon, what improves and why it matters. For dependency updates, state the known impact on Leon. Before committing, check that the body adds information beyond the subject. Use a subject alone only for housekeeping fully described by the subject.
 
 ### Types
 
