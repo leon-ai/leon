@@ -5,7 +5,7 @@ import '@/styles/main.sass'
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  AURORA_CATALOG, Status, BooleanChoiceWidget, Button, ChoiceWidget,
+  AURORA_CATALOG, Status, Chip, BooleanChoiceWidget, Button, ChoiceWidget,
   FormWidget, Input, Loader, PreparationStatus, PreparationWidget, Progress,
   Selection, Range, Surface, Switch, Segmented, Tabs, NumberStepper, SearchSelect,
   DataTableWidget, ComparisonWidget
@@ -76,6 +76,15 @@ const ARTIFACTS = [
 
 function Artifacts() {
   return <ArtifactFiles title="A little inspiration" items={ARTIFACTS} />
+}
+
+function ChipDemo() {
+  const [active, setActive] = useState(true)
+
+  return <div className="aurora-actions">
+    {active ? <Chip label="OpenAI" removeLabel="Remove OpenAI filter" removeIcon={<Icon name="close-line" />}
+      onRemove={() => setActive(false)} /> : <Button onClick={() => setActive(true)}>Add OpenAI filter</Button>}
+  </div>
 }
 
 function StatusDemo() {
@@ -349,6 +358,8 @@ function Example({ id }: { id: string }) {
       return <ButtonDemo />
     case 'status':
       return <StatusDemo />
+    case 'chip':
+      return <ChipDemo />
     case 'callout':
       return <div className="demo-stack">
         <Callout>I use your workspace brief and relevant folder content to keep help grounded in what you are working on.</Callout>
@@ -365,9 +376,11 @@ function Example({ id }: { id: string }) {
     case 'switch':
       return <Switch label="A little background music" defaultChecked />
     case 'segmented':
-      return <Segmented label="A pace for today" defaultValue="gentle" options={[
-        { value: 'gentle', label: 'Gentle' }, { value: 'focused', label: 'Focused' }
-      ]} />
+      return <div className="aurora-actions">
+        <Segmented label="A pace for today" defaultValue="gentle" options={[
+          { value: 'gentle', label: 'Gentle' }, { value: 'focused', label: 'Focused' }
+        ]} />
+      </div>
     case 'tabs':
       return <Tabs label="Project views" items={[
         { value: 'ideas', label: 'Ideas', content: <p>A little room to explore.</p> },

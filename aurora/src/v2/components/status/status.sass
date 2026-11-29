@@ -48,3 +48,36 @@
   &.status-warning
     background-color: var(--color-status-warning-soft)
     color: var(--color-status-warning)
+
+.status.aurora-chip
+  flex: 0 1 auto
+  min-width: 0
+  min-height: 24px
+  max-width: 100%
+  border: 0
+  cursor: pointer
+  transition: background-color var(--transition-duration-main) var(--transition-timing-main), color var(--transition-duration-main) var(--transition-timing-main)
+
+  &:hover
+    background-color: var(--color-surface-hover)
+    color: var(--color-text)
+
+  &:active
+    background-color: var(--color-surface-active)
+    box-shadow: var(--shadow-control-pressed)
+
+  &:focus-visible
+    outline: 2px solid var(--color-accent)
+    outline-offset: 2px
+
+  @media (prefers-reduced-motion: reduce)
+    transition: none
+
+.aurora-chip-label
+  overflow: hidden
+  text-overflow: ellipsis
+
+.aurora-chip-icon
+  display: inline-flex
+  flex: 0 0 auto
+  font-size: var(--font-size-sm)

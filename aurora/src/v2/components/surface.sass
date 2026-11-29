@@ -85,6 +85,11 @@
   font-family: var(--font-family)
   font-size: var(--font-size-md)
 
+  // Native popups need an opaque surface behind their themed text.
+  :is(option, optgroup)
+    background-color: var(--color-surface-elevated)
+    color: var(--color-text)
+
 .aurora-choice
   display: flex
   align-items: center

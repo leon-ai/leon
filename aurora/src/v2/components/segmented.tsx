@@ -18,8 +18,7 @@ export interface SegmentedProps {
 export function Segmented({ label, options, value, defaultValue, name, disabled, onValueChange }: SegmentedProps) {
   const id = useId()
 
-  return <fieldset className="aurora-segmented" disabled={disabled}>
-    <legend className="aurora-control-label">{label}</legend>
+  return <fieldset className="aurora-segmented" disabled={disabled} aria-label={label}>
     <div className="aurora-segments">
       {options.map((option) => {
         const selection: InputHTMLAttributes<HTMLInputElement> = value === undefined
