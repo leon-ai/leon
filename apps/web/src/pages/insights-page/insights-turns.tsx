@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { getModelProviderLabel } from '@/data/model-catalog'
-import { DialogSection, DialogSectionRow } from '@/components/dialog/dialog-section'
+import { DialogSection, DialogSectionRow, DialogSectionTable } from '@/components/dialog/dialog-section'
 import { Button } from '@/components/button'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
 import { Input } from '@/components/input'
@@ -33,18 +33,16 @@ const CONTEXT_COMPARISONS = [
 ] as const
 
 function ContextPeriodComparison({ current, previous }: { current: UsageSummary, previous: UsageSummary }) {
-  return <div className="insights-table-scroll">
-    <table className="insights-context-periods" aria-label="Context period comparison">
-      <thead><tr><th scope="col">Metric</th><th scope="col">Selected period</th><th scope="col">Previous period</th></tr></thead>
-      <tbody>{CONTEXT_COMPARISONS.map(({ label, unit, records, value, measured, available }) => <tr key={label}>
-        <th scope="row">{label}</th>
-        {[current, previous].map((summary, index) => <td key={index}>
-          <strong>{formatMetric(value(summary), unit)}</strong>
-          <small>{formatMetric(measured(summary))} of {formatMetric(available(summary))} {records} measured</small>
-        </td>)}
-      </tr>)}</tbody>
-    </table>
-  </div>
+  return <DialogSectionTable label="Context period comparison">
+    <thead><tr><th scope="col">Metric</th><th scope="col">Selected period</th><th scope="col">Previous period</th></tr></thead>
+    <tbody>{CONTEXT_COMPARISONS.map(({ label, unit, records, value, measured, available }) => <tr key={label}>
+      <th scope="row">{label}</th>
+      {[current, previous].map((summary, index) => <td key={index}>
+        {formatMetric(value(summary), unit)}
+        <small>{formatMetric(measured(summary))} of {formatMetric(available(summary))} {records} measured</small>
+      </td>)}
+    </tr>)}</tbody>
+  </DialogSectionTable>
 }
 
 function turnModel(turn: UsageTurnView): string {
@@ -63,23 +61,21 @@ function turnTokens(turn: UsageTurnView | undefined): number | null {
 }
 
 function TurnTable({ turns }: { turns: UsageTurnView[] }) {
-  return <div className="insights-table-scroll">
-    <table aria-label="Compared turns">
-      <thead><tr>
-        <th scope="col">Turn</th><th scope="col">Tokens</th><th scope="col">Cache</th>
-        <th scope="col">Duration</th><th scope="col">Calls</th><th scope="col">Context</th>
-      </tr></thead>
-      <tbody>{turns.map((turn, index) => <tr key={`${turn.startedAt}-${index}`}>
-        <th scope="row">{turnLabel(turn)}<small>{turn.outcome}</small></th>
-        <td>{formatMetric(turn.tokenReportedCalls > 0 ? turn.inputTokens + turn.outputTokens : null)}
-          {turn.tokenReportedCalls > 0 && turn.meteredCalls < turn.modelCalls && <small>Partial</small>}</td>
-        <td>{formatMetric(turn.cacheReportedCalls > 0 ? turn.cachedInputTokens : null)}</td>
-        <td>{formatMetric(metricSeconds(turn.durationMs), ' s')}</td>
-        <td>{turn.modelCalls} model<small>{turn.toolCalls} tool</small></td>
-        <td>{formatMetric(turn.context?.contextUsagePercent, '%')}</td>
-      </tr>)}</tbody>
-    </table>
-  </div>
+  return <DialogSectionTable label="Compared turns">
+    <thead><tr>
+      <th scope="col">Turn</th><th scope="col">Tokens</th><th scope="col">Cache</th>
+      <th scope="col">Duration</th><th scope="col">Calls</th><th scope="col">Context</th>
+    </tr></thead>
+    <tbody>{turns.map((turn, index) => <tr key={`${turn.startedAt}-${index}`}>
+      <th scope="row">{turnLabel(turn)}<small>{turn.outcome}</small></th>
+      <td>{formatMetric(turn.tokenReportedCalls > 0 ? turn.inputTokens + turn.outputTokens : null)}
+        {turn.tokenReportedCalls > 0 && turn.meteredCalls < turn.modelCalls && <small>Partial</small>}</td>
+      <td>{formatMetric(turn.cacheReportedCalls > 0 ? turn.cachedInputTokens : null)}</td>
+      <td>{formatMetric(metricSeconds(turn.durationMs), ' s')}</td>
+      <td>{turn.modelCalls} model<small>{turn.toolCalls} tool</small></td>
+      <td>{formatMetric(turn.context?.contextUsagePercent, '%')}</td>
+    </tr>)}</tbody>
+  </DialogSectionTable>
 }
 
 /**
@@ -132,11 +128,8 @@ export function InsightsContextWindow({ usage, interval, changePage }: {
               changePage(usage.contextPage + 1)
             }}>Older turns</Button>
         </div>}
-        <div className="insights-field">
-          <span>Turn</span>
-          <DropdownPicker label="Turn" value={available[selection] ? selection : 0} onChange={setSelection} stretch
-            options={available.map((turn, index) => ({ value: index, label: turnLabel(turn, true) }))} />
-        </div>
+        <DropdownPicker label="Turn" value={available[selection] ? selection : 0} onChange={setSelection} stretch
+          options={available.map((turn, index) => ({ value: index, label: turnLabel(turn, true) }))} />
       </DialogSectionRow>
       <InsightsChart title="Context window used and available" kind="bar" stacked percent unit="%" labels={['Selected turn']}
         description={`${context.contextUsageEstimated ? 'Estimated input' : 'Reported input'} ${formatMetric(context.contextUsedTokens)} tokens · context limit ${formatMetric(context.contextWindowTokens)} tokens.`}
@@ -148,17 +141,15 @@ export function InsightsContextWindow({ usage, interval, changePage }: {
         unit="%" labels={['Selected turn']} description="Estimated input shares."
         series={shares.map(({ part, prompt }) => ({ label: CONTEXT_LABELS[part], values: [prompt] }))} />}
       <DialogSectionRow>
-        {shares.length > 0 ? <div className="insights-table-scroll">
-          <table aria-label="Context component breakdown">
-            <thead><tr><th scope="col">Context component</th><th scope="col">Estimated tokens</th>
-              <th scope="col">Share of prompt</th><th scope="col">Share of window</th></tr></thead>
-            <tbody>{shares.map(({ part, tokens, prompt }) => <tr key={part}>
-              <th scope="row">{CONTEXT_LABELS[part]}</th><td>{formatMetric(tokens)}</td>
-              <td>{formatMetric(prompt, '%')}</td>
-              <td>{formatMetric(prompt === null || occupancy === null ? null : prompt * occupancy / 100, '%')}</td>
-            </tr>)}</tbody>
-          </table>
-        </div> : <p className="insights-note">I have only the input count for this turn.</p>}
+        {shares.length > 0 ? <DialogSectionTable label="Context component breakdown">
+          <thead><tr><th scope="col">Context component</th><th scope="col">Estimated tokens</th>
+            <th scope="col">Share of prompt</th><th scope="col">Share of window</th></tr></thead>
+          <tbody>{shares.map(({ part, tokens, prompt }) => <tr key={part}>
+            <th scope="row">{CONTEXT_LABELS[part]}</th><td>{formatMetric(tokens)}</td>
+            <td>{formatMetric(prompt, '%')}</td>
+            <td>{formatMetric(prompt === null || occupancy === null ? null : prompt * occupancy / 100, '%')}</td>
+          </tr>)}</tbody>
+        </DialogSectionTable> : <p className="insights-note">I have only the input count for this turn.</p>}
       </DialogSectionRow>
     </DialogSection> : <p className="insights-note">I have no saved context snapshots for this period.</p>}
   </div>

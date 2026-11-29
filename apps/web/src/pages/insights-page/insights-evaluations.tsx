@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
-import { DialogSection } from '@/components/dialog/dialog-section'
-import { Button } from '@/components/button'
+import { DialogSection, DialogSectionPagination, DialogSectionTable } from '@/components/dialog/dialog-section'
 import { Loader } from '@/components/loader'
 import { useInsightsEvaluations } from '@/data/insights'
 import { EVALUATION_STATUSES, EVALUATION_UNKNOWN_SUITE, type EvaluationMetrics, type EvaluationQuery }
@@ -105,32 +104,25 @@ export default function InsightsEvaluations() {
           ]} />
         </DialogSection>
         <DialogSection padded title="Evaluation runs">
-          <div className="insights-table-scroll">
-            <table aria-label="Evaluation runs">
-              <thead><tr><th scope="col">Commit date</th><th scope="col">Commit</th><th scope="col">Source</th><th scope="col">Suite revision</th>
-                <th scope="col">Result</th><th scope="col">Samples</th></tr></thead>
-              <tbody>{data.rows.map((run) => <tr key={run.id}>
-                <th scope="row" title={`Evaluated ${INSIGHTS_DATE.format(run.recordedAt)}`}>
-                  {INSIGHTS_DATE.format(run.committedAt ?? run.recordedAt)}{run.committedAt === undefined && <small>Run date</small>}
-                </th>
-                <td><code title={run.sha}>{run.sha.slice(0, 12)}</code></td>
-                <td>{run.source === 'release' && run.version ? `Leon ${run.version}` : SOURCE_LABELS[run.source ?? 'local']}
-                  {run.runUrl && <small><a href={run.runUrl} target="_blank" rel="noreferrer">CI run {run.runId}</a></small>}
-                </td>
-                <td><code title={run.suiteRevision}>{suiteLabel(run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE)}</code></td>
-                <td>{EVALUATION_STATUSES.flatMap((status) => run.outcomes[status]
-                  ? [scenario ? status : `${run.outcomes[status]} ${status.toLowerCase()}`] : []).join(' · ')}</td>
-                <td>{run.samples}</td>
-              </tr>)}</tbody>
-            </table>
-          </div>
-          {data.pages > 1 && <div className="insights-actions" role="group" aria-label="Evaluation run pages">
-            <Button size="sm" disabled={isFetching || data.page === 0}
-              onClick={() => setFilters({ ...filters, page: data.page - 1 })}>Previous page</Button>
-            <span>Page {data.page + 1} of {data.pages}</span>
-            <Button size="sm" disabled={isFetching || data.page + 1 === data.pages}
-              onClick={() => setFilters({ ...filters, page: data.page + 1 })}>Next page</Button>
-          </div>}
+          <DialogSectionTable label="Evaluation runs">
+            <thead><tr><th scope="col">Commit date</th><th scope="col">Commit</th><th scope="col">Source</th><th scope="col">Suite revision</th>
+              <th scope="col">Result</th><th scope="col">Samples</th></tr></thead>
+            <tbody>{data.rows.map((run) => <tr key={run.id}>
+              <th scope="row" title={`Evaluated ${INSIGHTS_DATE.format(run.recordedAt)}`}>
+                {INSIGHTS_DATE.format(run.committedAt ?? run.recordedAt)}{run.committedAt === undefined && <small>Run date</small>}
+              </th>
+              <td><code title={run.sha}>{run.sha.slice(0, 12)}</code></td>
+              <td>{run.source === 'release' && run.version ? `Leon ${run.version}` : SOURCE_LABELS[run.source ?? 'local']}
+                {run.runUrl && <small><a className="inline-link" href={run.runUrl} target="_blank" rel="noreferrer">CI run {run.runId}</a></small>}
+              </td>
+              <td><code title={run.suiteRevision}>{suiteLabel(run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE)}</code></td>
+              <td>{EVALUATION_STATUSES.flatMap((status) => run.outcomes[status]
+                ? [scenario ? status : `${run.outcomes[status]} ${status.toLowerCase()}`] : []).join(' · ')}</td>
+              <td>{run.samples}</td>
+            </tr>)}</tbody>
+          </DialogSectionTable>
+          <DialogSectionPagination label="Evaluation run" page={data.page} pages={data.pages} disabled={isFetching}
+            onPageChange={(page) => setFilters({ ...filters, page })} />
         </DialogSection>
       </>}
     </>}

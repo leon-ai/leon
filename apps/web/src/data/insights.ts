@@ -2,7 +2,7 @@ import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient, type 
 
 import { useToast } from '@/components/toast'
 import type {
-  InsightsInterval, InsightsUsage, EvaluationHistoryView, EvaluationQuery, PulseInsights, TelemetrySetting,
+  InsightsInterval, InsightsLifetime, InsightsUsage, EvaluationHistoryView, EvaluationQuery, PulseInsights, TelemetrySetting,
   UsageBreakdown, UsageBreakdownQuery
 } from '../../../../server/src/core/insights/insights-contract'
 
@@ -13,6 +13,22 @@ const INSIGHTS_STALE_MS = 60_000
 const EVALUATION_STALE_MS = 5 * 60_000
 const INSIGHTS_ENDPOINT = 'insights'
 const PROFILE_HEADER = 'x-leon-insights-profile'
+
+/**
+ * Loads lifetime activity once per profile, independently of the overview filters.
+ */
+export function useInsightsLifetime(): UseQueryResult<InsightsLifetime> {
+  const profile = useProfile()
+
+  return useQuery({
+    queryKey: ['insights-lifetime', profile],
+    queryFn: ({ signal }) => requestAPI<InsightsLifetime>(`${INSIGHTS_ENDPOINT}/lifetime`, {
+      signal, headers: { [PROFILE_HEADER]: profile }
+    }),
+    staleTime: INSIGHTS_STALE_MS,
+    enabled: Boolean(profile)
+  })
+}
 
 /**
  * Reads only the active owner's activity and cancels obsolete filter requests.

@@ -1,6 +1,6 @@
 import { test, expect, SESSION_ID, SESSION_URL } from './fixtures'
 import type { ToolCatalogEntry } from '../../../server/src/core/tool-manager/tool-source'
-import { PulseTickOutcome, type EvaluationRun, type EvaluationQuery, type PulseInsights, type PulseTick }
+import { PulseTickOutcome, type EvaluationRun, type EvaluationQuery, type InsightsLifetime, type PulseInsights, type PulseTick }
   from '../../../server/src/core/insights/insights-contract'
 import { projectEvaluationHistory } from '../../../server/src/core/insights/evaluation-view'
 import { SETTINGS_SECTIONS } from '../../../apps/web/src/data/settings-sections'
@@ -312,6 +312,17 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const repeated = { message: ownerQuery, occurrences: 2, turns: [
     { ...turn, startedAt: day + 3_600_000, inputTokens: 19_000 }, turn
   ] }
+  const lifetime: InsightsLifetime = {
+    through: day + 3_600_000, firstOwnerMessageAt: Date.UTC(2023, 4, 15),
+    turns: 52, durationMs: 7_200_000, inputTokens: 150_000, activeDays: 24,
+    favoriteModel: { provider: 'anthropic', model: 'my-longest-serving-model-with-a-long-name' }
+  }
+  let lifetimeReads = 0
+  await page.route('**/api/v1/insights/lifetime', async (route) => {
+    expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
+    lifetimeReads++
+    await route.fulfill({ json: lifetime })
+  })
   let sharing = false
   await page.route('**/api/v1/insights?**', async (route) => {
     expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
@@ -364,8 +375,10 @@ test('compares measured turns and controlled evaluations while sharing is off', 
       await route.fulfill({ json: { ...base, level: 'session', session, turns: [selectedTurn],
         chartTurns: { page: 0, pages: 1, offset: 0, total: 1, items: [selectedTurn] } } })
     } else {
-      await route.fulfill({ json: { ...base, level: 'sessions', totals: summary, sessions: [session], models: [model],
-        chartSessions: [session], sessionCount: 1 } })
+      const page = Number(searchParams.get('page') ?? 0)
+      await route.fulfill({ json: { ...base, page, pages: 8, level: 'sessions', totals: summary,
+        sessions: [page === 0 ? session : { ...session, title: 'Later session' }], models: [model],
+        chartSessions: [session], sessionCount: 8 } })
     }
   })
   await page.route('**/api/v1/insights/telemetry', async (route) => {
@@ -391,7 +404,7 @@ test('compares measured turns and controlled evaluations while sharing is off', 
     ]
   }
   const archived: EvaluationRun = { ...evaluation, id: 'archived-eval', sha: '1234abcdef56', source: 'development',
-    committedAt: Date.UTC(2030, 0, 29, 12) }
+    committedAt: Date.UTC(2030, 0, 29, 12), runId: '1234', runUrl: 'https://github.com/leon-ai/leon/actions/runs/1234' }
   const releaseRun: EvaluationRun = { ...evaluation, id: 'release-eval', sha: 'fedcba654321', source: 'release',
     committedAt: Date.UTC(2030, 0, 30, 12), suiteRevision: 'b'.repeat(64) }
   await page.route('**/api/v1/insights/evaluations**', async (route) => {
@@ -434,20 +447,54 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const tokensPerTurn = page.getByRole('figure', { name: 'Tokens per turn', exact: true })
   const reportedTokens = page.getByRole('figure', { name: 'Tokens', exact: true })
   const turnOutcomes = page.getByRole('figure', { name: 'Agent turn outcomes', exact: true })
-  const dailyActivity = insights.getByRole('region', { name: 'Daily activity', exact: true })
-  const calendar = dailyActivity.getByRole('figure', { name: 'Daily activity calendar' })
+  const rhythm = insights.getByRole('region', { name: 'Our rhythm', exact: true })
+  const story = insights.getByRole('region', { name: 'Lifetime activity', exact: true })
+  const calendar = rhythm.getByRole('figure', { name: 'Daily activity calendar' })
   const calendarDay = calendar.getByRole('link', { name: /November 30, 2026 · 2 turns/ })
   const calendarWeeks = calendar.getByRole('region', { name: 'Calendar weeks' })
   await expect(calendarDay).toBeVisible()
   await expect(calendar.getByRole('img', { name: /November 30, 2025 · 0 turns/ })).toBeVisible()
   await expect(calendarWeeks.locator('.insights-calendar-day')).toHaveCount(366)
   expect(await calendarWeeks.evaluate((element) => element.scrollWidth)).toBe(await calendarWeeks.evaluate((element) => element.clientWidth))
-  await expect(dailyActivity.getByRole('heading')).toHaveCSS('font-weight', '600')
+  await expect(rhythm.getByRole('heading')).toHaveCSS('font-weight', '600')
   await expect(tokensPerTurn.getByRole('heading', { name: 'Tokens per turn' })).toHaveCSS('font-weight', '400')
   await expect(calendarWeeks.getByText('Nov', { exact: true })).toHaveCount(1)
   await expect(calendarWeeks.getByText('Dec', { exact: true })).toBeVisible()
   await expect(insights.getByRole('link', { name: 'Browse sessions' })).toHaveCount(0)
-  await expect(insights.getByRole('region', { name: 'Usage totals' }).locator('dt')).toHaveText(['Turns', 'Tokens', 'Time spent'])
+  await expect(rhythm.locator('dt')).toHaveText(['Turns', 'Tokens', 'Time spent'])
+  await expect(rhythm.locator('dd > span:first-child')).toHaveText(['2', '35,000', '3s'])
+  await expect(rhythm.locator('dd').first()).toHaveCSS('text-align', 'end')
+  await expect(rhythm.locator('dd > span').first()).toHaveCSS('font-size', '16px')
+  const cacheRow = insights.locator('.insights-metric-row').filter({ hasText: 'Cached input tokens' })
+  await expect(cacheRow.locator('dd > *')).toHaveText(['15,000', 'Previous 15,000'])
+  await expect(cacheRow.locator('dt')).toHaveCSS('color', await cacheRow.locator('dd').evaluate((value) => getComputedStyle(value).color))
+  await expect(cacheRow.locator('dd > :last-child')).toHaveCSS('font-size', '14px')
+
+  function copySpacing(copy: ReturnType<typeof page.locator>): Promise<{ gap: string, lineHeights: string[] }> {
+    return copy.evaluate((element) => ({
+      gap: getComputedStyle(element).rowGap,
+      lineHeights: [...element.children].map((child) => getComputedStyle(child).lineHeight)
+    }))
+  }
+
+  const metricSpacing = await Promise.all([...await rhythm.locator('dd').all(), cacheRow.locator('dd')].map(copySpacing))
+  const storyCards = story.getByRole('listitem')
+  const storyCopy = [
+    'We first met 3 years ago, on May 15, 2023.',
+    'I spent 2h working on your queries.',
+    'I’ve been fed with 150,000 input tokens.',
+    'You sent me 52 queries.',
+    'I used my-longest-serving-model-with-a-long-name from Anthropic most often.',
+    'We worked together on 24 different days.'
+  ]
+  await expect(storyCards).toHaveText(storyCopy)
+  await expect(story.getByRole('heading')).toHaveCount(0)
+  await expect(story.locator('.insights-story-icon')).toHaveCount(storyCopy.length)
+  await expect(storyCards.filter({ hasText: 'We first met' }).locator('.app-icon')).toHaveCSS('mask-image', /icons\/cake-2\.svg/)
+  await expect(storyCards.filter({ hasText: 'I’ve been fed with' }).locator('.app-icon')).toHaveAttribute('data-icon', 'copper-coin')
+  await expect(storyCards.filter({ hasText: 'We worked together' }).locator('.app-icon')).toHaveCSS('mask-image', /icons\/user-community\.svg/)
+  await expect(story.locator('.llm-provider-icon')).toHaveCount(1)
+  await expect(story.locator('.insights-story-icon .llm-provider-icon')).toHaveCSS('mask-image', /providers\/anthropic\.svg/)
   await calendarDay.hover()
   await expect(page.getByRole('tooltip')).toContainText('November 30, 2026 · 2 turns')
   await expect(calendarDay).not.toHaveAttribute('title', /./)
@@ -455,6 +502,11 @@ test('compares measured turns and controlled evaluations while sharing is off', 
 
   const overview = insights.getByRole('region', { name: 'Overview', exact: true })
   const period = overview.getByRole('button', { name: /^Period ·/ })
+  const [storyBounds, periodBounds, rhythmBounds] = await Promise.all([
+    story.boundingBox(), period.boundingBox(), rhythm.boundingBox()
+  ])
+  expect(storyBounds!.y + storyBounds!.height).toBeLessThan(periodBounds!.y)
+  expect(periodBounds!.y).toBeLessThan(rhythmBounds!.y)
   const periodChoices = page.getByRole('menu', { name: 'Period', exact: true })
   await expect(period).toHaveText('Last 30 days')
   await expect(overview.getByText('Period', { exact: true })).toHaveCount(0)
@@ -525,9 +577,11 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await expect(filters).toBeFocused()
   await providerChip.click()
   await expect(providerChip).toHaveCount(0)
+  await expect(storyCards).toHaveText(storyCopy)
+  expect(lifetimeReads).toBe(1)
 
-  const turnsRadio = dailyActivity.getByRole('radio', { name: 'Turns' })
-  const tokensRadio = dailyActivity.getByRole('radio', { name: 'Tokens' })
+  const turnsRadio = rhythm.getByRole('radio', { name: 'Turns' })
+  const tokensRadio = rhythm.getByRole('radio', { name: 'Tokens' })
   const [turnsBox, tokensBox, filterBox, periodBox] = await Promise.all([
     turnsRadio.boundingBox(), tokensRadio.boundingBox(), filters.boundingBox(), period.boundingBox()
   ])
@@ -542,7 +596,7 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await expect(calendar.getByRole('link', { name: /Tokens unavailable/ })).toBeVisible()
   await tokensRadio.press('ArrowLeft')
   await expect(turnsRadio).toBeChecked()
-  await expect(dailyActivity.getByRole('button', { name: 'Browse activity by date' })).toHaveCount(0)
+  await expect(rhythm.getByRole('button', { name: 'Browse activity by date' })).toHaveCount(0)
 
   async function expectChart(figure: ReturnType<typeof page.getByRole>): Promise<void> {
     await figure.scrollIntoViewIfNeeded()
@@ -552,7 +606,6 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await expectChart(reportedTokens)
   await expectChart(tokensPerTurn)
   await expect(tokensPerTurn.locator('canvas')).toHaveAttribute('data-area-gradient', 'true')
-  await expect(page.getByText('I first met you on', { exact: false })).toBeVisible()
   await expectChart(turnOutcomes)
   const promptCacheShare = page.getByRole('figure', { name: 'Prompt cache share', exact: true })
   await expectChart(promptCacheShare)
@@ -567,13 +620,37 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await expectChart(page.getByRole('figure', { name: 'Answer latency', exact: true }))
   const providerChart = page.getByRole('figure', { name: 'Usage by provider', exact: true })
   await expectChart(providerChart)
-  await providerChart.getByText('View data').click()
+  const providerData = providerChart.getByRole('button', { name: 'View data' })
+  await expect(providerData).toHaveAttribute('aria-expanded', 'false')
+  await providerData.press('Enter')
+  await expect(providerData).toHaveAttribute('aria-expanded', 'true')
   await expect(providerChart.getByRole('row', { name: 'OpenAI 3 100%' })).toBeVisible()
+
+  async function expectTableFlush(viewport: ReturnType<typeof page.getByRole>): Promise<void> {
+    const edges = await viewport.evaluate((element) => {
+      const surface = element.closest<HTMLElement>('.dialog-section-surface')!
+      const table = element.getBoundingClientRect()
+      const { left } = surface.getBoundingClientRect()
+      const surfaceStart = left + surface.clientLeft
+      return [table.left - surfaceStart, surfaceStart + surface.clientWidth - table.right]
+    })
+    expect(edges[0]).toBeCloseTo(0)
+    expect(edges[1]).toBeCloseTo(0)
+  }
+
+  await expectTableFlush(providerChart.getByRole('region', { name: 'Usage by provider data scroll area' }))
+  await expect(providerChart.getByRole('columnheader', { name: 'Category' })).toHaveCSS('font-weight', '600')
+  await expect(providerChart.getByRole('rowheader', { name: 'OpenAI' })).toHaveCSS('font-weight', '400')
   await expectChart(page.getByRole('figure', { name: 'Usage by model', exact: true }))
+  await insights.getByRole('button', { name: 'Model usage details' }).click()
+  await expect(insights.getByRole('table', { name: 'Model usage details' }).getByRole('rowheader')).toHaveCSS('font-weight', '400')
   expect(sharing).toBe(false)
 
   await section('Context window').press('Enter')
   await expect(insights.getByRole('heading', { name: 'Context is everything' })).toBeVisible()
+  const turnInspector = insights.getByRole('region', { name: 'Inspect a turn' })
+  await expect(turnInspector.getByRole('button', { name: /^Turn ·/ })).toBeVisible()
+  await expect(turnInspector.getByText('Turn', { exact: true })).toHaveCount(0)
   const periods = insights.getByRole('table', { name: 'Context period comparison' })
   const occupancy = periods.getByRole('row', { name: /Median window used/ }).getByRole('cell')
   const tokensPerPeriod = periods.getByRole('row', { name: /Median tokens per turn/ }).getByRole('cell')
@@ -619,9 +696,21 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await expectChart(tokens)
   await expect(evaluations).toContainText('abcdef123456')
   await expect(evaluations).toContainText('fedcba654321')
+  await expectTableFlush(insights.getByRole('region', { name: 'Evaluation runs scroll area' }))
   const archivedRow = evaluations.getByRole('row').filter({ hasText: '1234abcdef56' })
   await expect(archivedRow).toContainText('Jan 29, 2030')
   await expect(archivedRow).toContainText('1 passed · 5 warning')
+  const evaluationHeading = insights.getByRole('heading', { name: 'Evaluation runs' })
+  const primaryTextColor = await evaluationHeading.evaluate((element) => getComputedStyle(element).color)
+  await expect(evaluations.getByRole('columnheader', { name: 'Commit date' })).toHaveCSS('font-weight', '600')
+  await expect(evaluations.getByRole('columnheader', { name: 'Commit date' })).toHaveCSS('text-align', 'start')
+  await expect(archivedRow.getByRole('rowheader')).toHaveCSS('font-weight', '400')
+  await expect(archivedRow.getByRole('rowheader')).toHaveCSS('text-align', 'start')
+  await expect(archivedRow.getByRole('cell', { name: '1234abcdef56' })).toHaveCSS('color', primaryTextColor)
+  await expect(archivedRow.getByRole('cell', { name: '1234abcdef56' })).toHaveCSS('text-align', 'start')
+  const runLink = archivedRow.getByRole('link', { name: 'CI run 1234' })
+  await expect(runLink).toHaveAttribute('href', archived.runUrl!)
+  await expect(runLink).toHaveCSS('text-decoration-line', 'none')
   await tokens.getByText('View data').click()
   await expect(tokens.getByRole('row').filter({ hasText: 'fedcba654321' }).getByRole('cell', { name: '12,000' })).toHaveCount(2)
   await expect(tokens.getByRole('row').filter({ hasText: '1234abcdef56' }).getByRole('cell', { name: '12,000' })).toHaveCount(2)
@@ -647,18 +736,44 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await calendarDay.press('Enter')
   await expect(page).toHaveURL(/\/insights\/sessions\?.*bucket=/u)
   const usage = page.getByRole('region', { name: 'Session usage' })
+  await expect(usage.getByText('Foreground agent usage', { exact: false })).toHaveCount(0)
+  await expect(usage.getByRole('button', { name: 'Show whole period' })).toBeVisible()
   const sessionsChart = usage.getByRole('figure', { name: 'Input tokens by session' })
   const turnsChart = usage.getByRole('figure', { name: 'Input tokens by turn' })
   const requestsChart = usage.getByRole('figure', { name: 'Input and cache use by request' })
   const durationChart = usage.getByRole('figure', { name: 'Time spent in tools' })
   const sessionsCanvas = sessionsChart.locator('canvas')
   await expect(sessionsCanvas).toBeVisible()
-  await expect(usage.getByRole('table', { name: 'Usage by session' })).toBeVisible()
+  const sessionTableViewport = usage.getByRole('region', { name: 'Usage by session scroll area' })
+  await expect(sessionTableViewport.getByRole('columnheader', { name: 'Session', exact: true })).toHaveCSS('vertical-align', 'middle')
+  expect(await sessionTableViewport.evaluate((element) => {
+    const surface = element.closest<HTMLElement>('.dialog-section-surface')!
+    return element.getBoundingClientRect().top - surface.getBoundingClientRect().top - surface.clientTop
+  })).toBeCloseTo(0)
+  const sessionPages = usage.getByRole('navigation', { name: 'Usage details pages' })
+  const previousPage = sessionPages.getByRole('button', { name: 'Previous page' })
+  const nextPage = sessionPages.getByRole('button', { name: 'Next page' })
+  await expect(sessionPages.getByRole('status')).toHaveText('1/8')
+  await expect(previousPage).toBeDisabled()
+  await expect(previousPage).toHaveText('')
+  await expect(nextPage).toHaveText('')
+  await nextPage.press('Enter')
+  await expect(sessionPages.getByRole('status')).toHaveText('2/8')
+  await expect(usage.getByRole('link', { name: 'Later session' })).toBeVisible()
+  await previousPage.click()
+  await expect(sessionPages.getByRole('status')).toHaveText('1/8')
   const sessionsBounds = (await sessionsCanvas.boundingBox())!
   await sessionsCanvas.click({ position: { x: sessionsBounds.width * 0.6, y: sessionsBounds.height / 2 - 9 } })
   await expectChart(turnsChart)
-  await expect(usage.getByRole('table', { name: 'Usage by turn' })).toBeVisible()
-  await usage.getByRole('link', { name: ownerQuery }).press('Enter')
+  const usageByTurn = usage.getByRole('table', { name: 'Usage by turn' })
+  await expect(usageByTurn).toBeVisible()
+  const sessionTotal = usageByTurn.getByRole('row', { name: /^Session total/ })
+  await expect(sessionTotal).toHaveCSS('border-top-width', '1px')
+  await expect(sessionTotal.getByRole('rowheader')).toHaveCSS('border-bottom-width', '0px')
+  const turnLink = usage.getByRole('link', { name: ownerQuery })
+  await expect(turnLink).toHaveCSS('text-decoration-line', 'none')
+  await expect(turnLink).toHaveCSS('font-weight', '400')
+  await turnLink.press('Enter')
   await expect(page).toHaveURL(/\/insights\/sessions\/[^/]+\/turns\/owner-turn\?/u)
   const turnUrl = page.url()
   const turnActivity = page.getByRole('table', { name: 'Turn activity' })
@@ -701,6 +816,9 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await page.keyboard.press('Escape')
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.getByRole('link', { name: 'Privacy and security', exact: true }).click()
+  const settingCopy = page.getByRole('group', { name: 'Share usage metrics' }).locator('.dialog-section-row-copy')
+  const settingSpacing = await copySpacing(settingCopy)
+  expect(metricSpacing).toEqual(metricSpacing.map(() => settingSpacing))
   await page.getByRole('button', { name: 'Share usage', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Stop sharing usage' })).toBeVisible()
   await page.getByRole('button', { name: 'Stop sharing usage' }).click()
@@ -713,6 +831,8 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await expect(page.locator('.new-session-page')).toBeVisible()
   await expect(navigation).toBeHidden()
   await expect(picker).toHaveText('Overview')
+  await expect(storyCards).toHaveText(storyCopy)
+  expect(await story.evaluate((element) => element.scrollWidth)).toBe(await story.evaluate((element) => element.clientWidth))
   const sectionChoices = page.getByRole('menu', { name: 'Insights section', exact: true })
   await expect(calendarDay).toBeVisible()
   expect(await calendarWeeks.evaluate((element) => element.scrollWidth)).toBeGreaterThan(await calendarWeeks.evaluate((element) => element.clientWidth))
@@ -757,6 +877,11 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   expect(durationBounds.x).toBeCloseTo(requestBounds.x)
   expect(durationBounds.width).toBeCloseTo(requestBounds.width)
   await expect(turnActivity).toBeVisible()
+  const activityViewport = usage.getByRole('region', { name: 'Turn activity scroll area' })
+  await expectTableFlush(activityViewport)
+  expect(await activityViewport.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+  await activityViewport.press('ArrowRight')
+  await expect.poll(() => activityViewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0)
 
   expect(sharing).toBe(false)
 })

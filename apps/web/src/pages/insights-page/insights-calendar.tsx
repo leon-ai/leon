@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 
 import { DialogSection } from '@/components/dialog/dialog-section'
 import { Tooltip } from '@/components/tooltip'
@@ -11,6 +11,7 @@ import { formatMetric } from './insights-charts'
 import { UsageBreakdownLink } from './insights-sessions'
 
 const DAYS_PER_WEEK = 7
+const ACTIVITY_TITLE = 'Our rhythm'
 const MINIMUM_MONTH_LABEL_WEEKS = 3
 const CALENDAR_TARGET = 'insights-calendar-link'
 const YEAR_RANGE = 365
@@ -24,17 +25,18 @@ const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone:
 type CalendarMetric = (typeof DAILY_METRICS)[number]['value']
 
 /**
- * Displays one point per UTC turn-start date and carries the exact day into session usage.
+ * Pairs the activity calendar with the period totals and links each active date to session usage.
  */
-export function InsightsCalendar({ days, sessions, open }: {
+export function InsightsCalendar({ days, sessions, open, children }: {
   days: UsageDay[]
   sessions: UsageDrilldownView | undefined
   open: (view: UsageDrilldownView, push?: boolean) => void
+  children: ReactNode
 }) {
   const [metric, setMetric] = useState<CalendarMetric>('turns')
   const first = days[0]?.day
   if (first === undefined) {
-    return null
+    return <DialogSection title={ACTIVITY_TITLE}>{children}</DialogSection>
   }
 
   const offset = (new Date(first).getUTCDay() + DAYS_PER_WEEK - 1) % DAYS_PER_WEEK
@@ -59,11 +61,11 @@ export function InsightsCalendar({ days, sessions, open }: {
     return sessions && { ...sessions, scope: { ...sessions.scope, days: YEAR_RANGE, calendar: true, interval: 'day', bucket: day } }
   }
 
-  return <DialogSection title="Daily activity" padded actions={
+  return <DialogSection title={ACTIVITY_TITLE} actions={
     <Segmented label="Activity metric" options={DAILY_METRICS} value={metric}
       onValueChange={(value) => setMetric(value === 'reportedTokens' ? 'reportedTokens' : 'turns')} />
   }>
-    <figure className="insights-calendar" aria-label="Daily activity calendar">
+    <figure className="insights-calendar dialog-section-row" aria-label="Daily activity calendar">
       <div className="insights-calendar-scroll" tabIndex={0} role="region" aria-label="Calendar weeks">
         <Tooltip className="insights-calendar-tooltip" targetSelector={`.${CALENDAR_TARGET}`} position="top" multiline blurOnClick={false}
           message={(target) => target.getAttribute('aria-label') ?? ''}>
@@ -106,5 +108,6 @@ export function InsightsCalendar({ days, sessions, open }: {
         <span className="insights-calendar-range">{DATE_RANGE.formatRange(first, days.at(-1)?.day ?? first)}</span>
       </figcaption>
     </figure>
+    {children}
   </DialogSection>
 }

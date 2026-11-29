@@ -1,5 +1,8 @@
-import { useId, type ComponentPropsWithoutRef, type ReactNode } from 'react'
+import { useId, type ComponentProps, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { clsx } from 'clsx'
+
+import { Icon } from '@/components/icon'
+import { Pagination } from '../../../../../aurora/src/v2/components/pagination'
 
 import './dialog-section.sass'
 
@@ -29,4 +32,26 @@ export function DialogSection({ title, id, actions, padded, children }: {
  */
 export function DialogSectionRow({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
   return <div {...props} className={clsx('dialog-section-row', className)} />
+}
+
+/**
+ * Gives dialog tables a full-width, keyboard-scrollable viewport inside padded rows.
+ */
+export function DialogSectionTable({ label, children, id, hidden }: {
+  label: string
+  children: ReactNode
+  id?: string
+  hidden?: boolean
+}) {
+  return <div id={id} hidden={hidden} className="dialog-section-table" role="region"
+    aria-label={`${label} scroll area`} tabIndex={0}>
+    {!hidden && <table aria-label={label}>{children}</table>}
+  </div>
+}
+
+/**
+ * Uses compact pagination with the application's shared arrow icons for dialog tables.
+ */
+export function DialogSectionPagination(props: Omit<ComponentProps<typeof Pagination>, 'icons'>) {
+  return <Pagination {...props} icons={{ previous: <Icon name="arrow-left-s-line" />, next: <Icon name="arrow-right-s-line" /> }} />
 }

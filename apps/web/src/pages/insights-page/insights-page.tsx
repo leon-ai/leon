@@ -17,6 +17,7 @@ import { filterOptions, InsightsFilters, InsightsPeriod } from './insights-contr
 import { InsightsOverview } from './insights-overview'
 import { InsightsPulse } from './insights-pulse'
 import { InsightsSessions } from './insights-sessions'
+import { InsightsStory } from './insights-story'
 import { InsightsContextWindow, InsightsRepeatedFirstTurns } from './insights-turns'
 
 import './insights-page.sass'
@@ -110,6 +111,7 @@ export function Insights({ view, open }: {
     </div>
     <section ref={content} className="routed-dialog-content" aria-label={SECTIONS[tab].label}>
       <div className="insights-usage">
+        {tab === 'overview' && <InsightsStory />}
         {showUsage && <>
           <InsightsFilters key={tab}
             period={<InsightsPeriod days={days} change={(nextDays) => {

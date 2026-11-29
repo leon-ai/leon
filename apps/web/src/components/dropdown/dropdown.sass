@@ -117,16 +117,5 @@
     width: 100%
     min-height: var(--button-md-icon-only-size)
 
-    .button-icon
-      transform: rotate(90deg)
-      transition: transform var(--transition-duration-main) var(--transition-timing-main)
-
-    &[aria-expanded='true'] .button-icon
-      transform: rotate(-90deg)
-
-    @media (prefers-reduced-motion: reduce)
-      .button-icon
-        transition: none
-
 .dropdown-picker-stretch
   display: grid

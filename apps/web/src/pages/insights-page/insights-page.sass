@@ -65,6 +65,25 @@
     .insights-previous
       font-weight: var(--font-weight-regular)
 
+  .insights-metric-rows
+    margin: 0
+
+  .insights-metric-rows + .dialog-section-row,
+  .dialog-section-row + .insights-metric-rows
+    border-block-start: 1px solid var(--color-border-secondary)
+
+  .insights-metric-row
+    display: grid
+    grid-template-columns: repeat(2, minmax(0, 1fr))
+    align-items: center
+    gap: var(--space-lg)
+    font-size: var(--font-size-md)
+    overflow-wrap: anywhere
+
+    dd
+      text-align: end
+      font-variant-numeric: tabular-nums
+
   .insights-note, figcaption p, small, .insights-empty
     color: var(--color-text-secondary)
     font-size: var(--font-size-sm)
@@ -73,6 +92,48 @@
     display: grid
     gap: var(--space-lg)
     min-width: 0
+
+  .insights-story
+    display: grid
+    justify-items: start
+    gap: var(--space-md)
+    min-width: 0
+
+  .insights-story-cards
+    display: grid
+    grid-template-columns: repeat(3, minmax(0, 1fr))
+    gap: var(--space-sm)
+    width: 100%
+    margin: 0
+    padding: 0
+    list-style: none
+
+    @container (max-width: 580px)
+      grid-template-columns: repeat(2, minmax(0, 1fr))
+
+    @container (max-width: 315px)
+      grid-template-columns: minmax(0, 1fr)
+
+  .insights-story-card
+    display: grid
+    align-content: start
+    gap: var(--space-sm)
+    min-width: 0
+    padding: var(--space-md) var(--space-lg)
+    border: 1px solid var(--color-border)
+    border-radius: var(--border-radius-md)
+    overflow-wrap: anywhere
+
+    p
+      margin: 0
+      color: var(--color-text)
+      font-size: var(--font-size-md)
+      line-height: var(--line-height-md)
+
+    .insights-story-icon
+      display: flex
+      justify-self: start
+      font-size: var(--font-size-3xl)
 
   .insights-chart-stack, .insights-request-selection
     display: grid
@@ -230,31 +291,8 @@
     gap: var(--space-sm)
     align-items: center
 
-  .insights-table-scroll
-    overflow-x: auto
-
-  table
-    width: 100%
-    border-collapse: collapse
-    text-align: left
-    font-variant-numeric: tabular-nums
-
-  th, td
-    padding: var(--space-sm)
-    border-bottom: 1px solid var(--color-border-secondary)
-    vertical-align: top
-    overflow-wrap: anywhere
-
-  td small, .insights-sessions th small
-    display: block
-
-  .insights-link
-    display: inline-flex
-    align-items: center
-    min-height: 24px
-    color: var(--color-text)
-    text-decoration: underline
-    text-underline-offset: 0.2em
+  .insights-data-disclosure
+    margin-block-start: var(--space-xs)
 
   summary
     display: list-item

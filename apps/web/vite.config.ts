@@ -103,13 +103,16 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
   // isolated previews remain independent of any owner profile or live server.
   const leonServer = command === 'serve' && !isPreview ? readLeonServerConfig() : undefined
   const { providers, providerLabels } = await readModelCatalog()
+  const providerIconFiles = fs.readdirSync(new URL('./public/img/providers/', import.meta.url))
+    .filter((name) => name.endsWith('.svg')).sort()
 
   return {
     root: 'apps/web',
     base: leonServer ? '/' : '/web-app/',
     define: {
       LEON_MODEL_PROVIDERS: JSON.stringify(providers),
-      LEON_MODEL_PROVIDER_LABELS: JSON.stringify(providerLabels)
+      LEON_MODEL_PROVIDER_LABELS: JSON.stringify(providerLabels),
+      LEON_PROVIDER_ICON_FILES: JSON.stringify(providerIconFiles)
     },
     resolve: {
       alias: [

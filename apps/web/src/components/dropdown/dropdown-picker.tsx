@@ -28,7 +28,7 @@ export function DropdownPicker<Value extends string | number>({ label, value, op
         }
       }
     }))}>
-      {(open, contentId) => <Button variant="secondary" size="sm" className="dropdown-picker-trigger"
+      {(open, contentId) => <Button variant="secondary" size="sm" className="dropdown-picker-trigger button-disclosure"
         iconName="arrow-right-s" iconPosition="right" ariaHasPopup="menu" ariaExpanded={open}
         ariaControls={open ? contentId : undefined} ariaLabel={selection ? `${label} · ${selection.label}` : label}>
         {selection?.label ?? label}

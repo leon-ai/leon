@@ -6,6 +6,8 @@ import { useNearViewport } from '../../../../../aurora/src/v2/hooks/use-near-vie
 import type { ChartInstance } from '../../../../../aurora/src/v2/widgets/chart'
 import type { UsageTotals } from '../../../../../server/src/core/insights/insights-contract'
 
+import { InsightsDataDisclosure } from './insights-data-disclosure'
+
 export const INSIGHTS_NUMBER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
 const AXIS_NUMBER = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 export const INSIGHTS_DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -62,7 +64,6 @@ export function InsightsChart({
   const { ref: figure, visible } = useNearViewport<HTMLElement>()
   const root = useRef<HTMLDivElement>(null)
   const chart = useRef<ChartInstance>(null)
-  const [dataOpen, setDataOpen] = useState(false)
   const [failed, setFailed] = useState(false)
   const hasValues = series.some(({ values }) => values.some((value) => value !== null))
   const pieValues = kind === 'pie' ? series[0]?.values : undefined
@@ -177,21 +178,17 @@ export function InsightsChart({
           style={horizontal ? { height: Math.max(108, labels.length * 26 + 50) } : undefined} />
         : <p className="insights-empty">{dataTable ? 'No measurements in this period.' : failed
           ? 'I couldn’t draw this chart.' : 'I have no measurements here.'}</p>}
-      {hasValues && dataTable && <details open={failed || dataOpen} onToggle={(event) => setDataOpen(event.currentTarget.open)}>
-        <summary>{failed ? 'Chart unavailable · view data' : 'View data'}</summary>
-        {(dataOpen || failed) && <div className="insights-table-scroll">
-          <table aria-label={`${title} data`}>
-            <thead><tr><th scope="col">{kind === 'pie' ? 'Category' : 'Period or sample'}</th>
-              {series.map(({ label }) => <th key={label} scope="col">{label}</th>)}
-              {pieValues && <th scope="col">Share</th>}</tr></thead>
-            <tbody>{labels.map((label, index) => <tr key={`${label}-${index}`}>
-              <th scope="row">{renderPeriod?.(label, index) ?? details?.[index] ?? label}</th>
-              {series.map((item) => <td key={item.label}>{formatMetric(item.values[index], unit)}</td>)}
-              {pieValues && <td>{formatMetric(metricRatio((pieValues[index] ?? 0) * 100, pieTotal), '%')}</td>}
-            </tr>)}</tbody>
-          </table>
-        </div>}
-      </details>}
+      {hasValues && dataTable && <InsightsDataDisclosure tableLabel={`${title} data`} defaultOpen={failed}
+        label={failed ? 'Chart unavailable · view data' : 'View data'}>
+        <thead><tr><th scope="col">{kind === 'pie' ? 'Category' : 'Period or sample'}</th>
+          {series.map(({ label }) => <th key={label} scope="col">{label}</th>)}
+          {pieValues && <th scope="col">Share</th>}</tr></thead>
+        <tbody>{labels.map((label, index) => <tr key={`${label}-${index}`}>
+          <th scope="row">{renderPeriod?.(label, index) ?? details?.[index] ?? label}</th>
+          {series.map((item) => <td key={item.label}>{formatMetric(item.values[index], unit)}</td>)}
+          {pieValues && <td>{formatMetric(metricRatio((pieValues[index] ?? 0) * 100, pieTotal), '%')}</td>}
+        </tr>)}</tbody>
+      </InsightsDataDisclosure>}
     </figure>
   </DialogSectionRow>
 }

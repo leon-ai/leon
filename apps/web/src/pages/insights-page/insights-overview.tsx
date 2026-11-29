@@ -7,9 +7,10 @@ import type {
 } from '../../../../../server/src/core/insights/insights-contract'
 
 import {
-  INSIGHTS_DATE, InsightsChart, cacheShare, metricRatio, metricSeconds, formatMetric, type InsightsSeries
+  InsightsChart, cacheShare, metricRatio, metricSeconds, formatMetric, type InsightsSeries
 } from './insights-charts'
 import { InsightsCalendar } from './insights-calendar'
+import { InsightsDataDisclosure } from './insights-data-disclosure'
 import { UsageBreakdownLink } from './insights-sessions'
 import type { UsageDrilldownView } from '@/layout/app-layout/dialog-navigation'
 
@@ -24,17 +25,23 @@ export function insightsBucketLabels(usage: InsightsUsage, interval: InsightsInt
   return usage.series.map(({ day }) => formatter.format(day))
 }
 
-function PeriodValue({ label, current, previous, unit }: {
+function PeriodValue({ label, current, previous, format = formatMetric }: {
   label: string
   current: number | null
   previous: number | null
-  unit?: string
+  format?: (value: number | null) => string
 }) {
-  return <div className="insights-value">
-    <dt>{label}</dt>
-    <dd>{formatMetric(current, unit)}</dd>
-    {previous !== null && <dd className="insights-previous">Previous {formatMetric(previous, unit)}</dd>}
-  </div>
+  return <DialogSectionRow className="insights-metric-row">
+    <dt className="dialog-section-row-title">{label}</dt>
+    <dd className="dialog-section-row-copy">
+      <span>{format(current)}</span>
+      {previous !== null && <p>Previous {format(previous)}</p>}
+    </dd>
+  </DialogSectionRow>
+}
+
+function formatDuration(value: number | null): string {
+  return value ? formatToolDuration(value, DurationFormat.Compact) : '0s'
 }
 
 function reportedTokens(summary: UsageSummary): number | null {
@@ -46,7 +53,7 @@ function meanTokens(summary: UsageSummary): number | null {
 }
 
 /**
- * Shows daily activity first, with detailed trends for the selected period.
+ * Shows the activity calendar, period totals, and detailed usage trends.
  */
 export function InsightsOverview({ usage, interval, provider, model, sessions, open }: {
   usage: InsightsUsage
@@ -58,12 +65,6 @@ export function InsightsOverview({ usage, interval, provider, model, sessions, o
 }) {
   const { current, previous } = usage
   const labels = insightsBucketLabels(usage, interval)
-  const providerCounts = new Map<string, number>()
-  for (const row of usage.models) {
-    providerCounts.set(row.provider, (providerCounts.get(row.provider) ?? 0) + row.modelCalls)
-  }
-  const favoriteProvider = [...providerCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-  const favoriteModel = usage.models[0]?.model
   const curve = (
     label: string, read: (summary: UsageSummary) => number | null, prior = false
   ): InsightsSeries => ({
@@ -89,24 +90,13 @@ export function InsightsOverview({ usage, interval, provider, model, sessions, o
   }
 
   return <div className="insights-panel">
-    <InsightsCalendar days={usage.dailyActivity} sessions={usageView} open={open} />
-    {current.turns === 0 && previous.turns === 0 && <p className="insights-note">I have no turns in these periods.</p>}
-    <DialogSection title="Usage totals">
-      <DialogSectionRow>
-        <dl className="insights-values">
-          <PeriodValue label="Turns" current={current.turns} previous={previous.turns} />
-          <PeriodValue label="Tokens" current={reportedTokens(current)} previous={reportedTokens(previous)} />
-          <div className="insights-value">
-            <dt>Time spent</dt>
-            <dd>{current.durationMs ? formatToolDuration(current.durationMs, DurationFormat.Compact) : '0s'}</dd>
-            <dd className="insights-previous">Previous {previous.durationMs ? formatToolDuration(previous.durationMs, DurationFormat.Compact) : '0s'}</dd>
-          </div>
-        </dl>
-      </DialogSectionRow>
-      {usage.firstOwnerMessageAt && <DialogSectionRow>
-        <p className="insights-note">I first met you on {INSIGHTS_DATE.format(usage.firstOwnerMessageAt)}.</p>
-      </DialogSectionRow>}
-    </DialogSection>
+    <InsightsCalendar days={usage.dailyActivity} sessions={usageView} open={open}>
+      <dl className="insights-metric-rows">
+        <PeriodValue label="Turns" current={current.turns} previous={previous.turns} />
+        <PeriodValue label="Tokens" current={reportedTokens(current)} previous={reportedTokens(previous)} />
+        <PeriodValue label="Time spent" current={current.durationMs} previous={previous.durationMs} format={formatDuration} />
+      </dl>
+    </InsightsCalendar>
     <DialogSection title="Token trend">
       <InsightsChart title="Tokens" labels={labels} series={[
         curve('Input', (s) => s.tokenReportedCalls ? s.inputTokens : null),
@@ -123,12 +113,10 @@ export function InsightsOverview({ usage, interval, provider, model, sessions, o
       }} />
     </DialogSection>
     <DialogSection title="Usage and cache">
-      <DialogSectionRow>
-        <dl className="insights-values">
-          <PeriodValue label="Cached input tokens" current={current.cacheReportedCalls ? current.cachedInputTokens : null}
-            previous={previous.cacheReportedCalls ? previous.cachedInputTokens : null} />
-        </dl>
-      </DialogSectionRow>
+      <dl className="insights-metric-rows">
+        <PeriodValue label="Cached input tokens" current={current.cacheReportedCalls ? current.cachedInputTokens : null}
+          previous={previous.cacheReportedCalls ? previous.cachedInputTokens : null} />
+      </dl>
       <InsightsChart title="Tokens per turn" labels={labels} details={labels.map((label, index) =>
         `${label} · ${formatMetric(usage.series[index]?.fullyMeasuredTurns)} measured turns · previous ${formatMetric(usage.series[index]?.previous?.fullyMeasuredTurns)}`
       )}
@@ -142,12 +130,10 @@ export function InsightsOverview({ usage, interval, provider, model, sessions, o
         series={[curve('Cached input', cacheShare), curve('Previous cached input', cacheShare, true)]} />
     </DialogSection>
     <DialogSection title="Activity and latency">
-      <DialogSectionRow>
-        <dl className="insights-values">
-          <PeriodValue label="Model calls" current={current.modelCalls} previous={previous.modelCalls} />
-          <PeriodValue label="Tool calls" current={current.toolCalls} previous={previous.toolCalls} />
-        </dl>
-      </DialogSectionRow>
+      <dl className="insights-metric-rows">
+        <PeriodValue label="Model calls" current={current.modelCalls} previous={previous.modelCalls} />
+        <PeriodValue label="Tool calls" current={current.toolCalls} previous={previous.toolCalls} />
+      </dl>
       <InsightsChart title="Agent turn outcomes" labels={labels} kind="bar" stacked series={[
         curve('Answered', (s) => s.finishedTurns), curve('Clarification', (s) => s.clarificationTurns),
         curve('Blocked', (s) => s.blockedTurns ?? 0), curve('Failed', (s) => s.failedTurns),
@@ -175,9 +161,6 @@ export function InsightsOverview({ usage, interval, provider, model, sessions, o
         ]} />
     </DialogSection>
     <DialogSection title="Providers and models">
-      {!provider && !model && favoriteProvider && favoriteModel && <DialogSectionRow>
-        <p className="insights-note">I called <strong>{getModelProviderLabel(favoriteProvider)}</strong> and used <strong>{favoriteModel}</strong> most often.</p>
-      </DialogSectionRow>}
       <InsightsChart title="Usage by provider" kind="pie"
         labels={providerUsage.map(([providerId]) => getModelProviderLabel(providerId))}
         series={[{ label: 'Model calls', values: providerUsage.map(([, calls]) => calls) }]} />
@@ -185,22 +168,17 @@ export function InsightsOverview({ usage, interval, provider, model, sessions, o
         labels={filteredModels.map((row) => `${getModelProviderLabel(row.provider)} / ${row.model}`)}
         series={[{ label: 'Model calls', values: filteredModels.map((row) => row.modelCalls) }]} />
       {filteredModels.length > 0 && <DialogSectionRow>
-        <details>
-          <summary>Model usage details</summary>
-          <div className="insights-table-scroll">
-            <table>
-              <thead><tr><th scope="col">Model</th><th scope="col">Calls</th>
-                <th scope="col">Failed</th><th scope="col">Tokens</th>
-                <th scope="col">Cached input</th></tr></thead>
-              <tbody>{filteredModels.map((row) => <tr key={JSON.stringify([row.provider, row.model])}>
-                <th scope="row">{row.model}<small>{getModelProviderLabel(row.provider)}</small></th>
-                <td>{formatMetric(row.modelCalls)}</td><td>{formatMetric(row.failedModelCalls)}</td>
-                <td>{formatMetric(row.tokenReportedCalls > 0 ? row.inputTokens + row.outputTokens : null)}</td>
-                <td>{formatMetric(row.cacheReportedCalls > 0 ? row.cachedInputTokens : null)}</td>
-              </tr>)}</tbody>
-            </table>
-          </div>
-        </details>
+        <InsightsDataDisclosure label="Model usage details" tableLabel="Model usage details">
+          <thead><tr><th scope="col">Model</th><th scope="col">Calls</th>
+            <th scope="col">Failed</th><th scope="col">Tokens</th>
+            <th scope="col">Cached input</th></tr></thead>
+          <tbody>{filteredModels.map((row) => <tr key={JSON.stringify([row.provider, row.model])}>
+            <th scope="row">{row.model}<small>{getModelProviderLabel(row.provider)}</small></th>
+            <td>{formatMetric(row.modelCalls)}</td><td>{formatMetric(row.failedModelCalls)}</td>
+            <td>{formatMetric(row.tokenReportedCalls > 0 ? row.inputTokens + row.outputTokens : null)}</td>
+            <td>{formatMetric(row.cacheReportedCalls > 0 ? row.cachedInputTokens : null)}</td>
+          </tr>)}</tbody>
+        </InsightsDataDisclosure>
       </DialogSectionRow>}
     </DialogSection>
   </div>

@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { Fragment, type ReactNode } from 'react'
 
 import { getModelProviderLabel } from '@/data/model-catalog'
-import { DialogSection } from '@/components/dialog/dialog-section'
+import { DialogSection, DialogSectionPagination, DialogSectionTable } from '@/components/dialog/dialog-section'
 import { Button } from '@/components/button'
 import { Icon } from '@/components/icon'
 import { Loader } from '@/components/loader'
@@ -15,7 +15,6 @@ import { formatMetric, INSIGHTS_DATE, metricRatio, metricSeconds } from './insig
 import { filterOptions, InsightsFilters, InsightsPeriod } from './insights-controls'
 import { describeRequestChanges, UsageBreakdownCharts } from './insights-usage-charts'
 
-const PERIOD_DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 const UTC_TIME = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium', timeZone: 'UTC' })
 
 type NavigateUsage = (view: UsageDrilldownView, push?: boolean) => void
@@ -23,7 +22,7 @@ type NavigateUsage = (view: UsageDrilldownView, push?: boolean) => void
 /**
  * Opens usage inside the dialog on a regular click and keeps a shareable browser link.
  */
-export function UsageBreakdownLink({ view, open, children, className = 'insights-link', label }: {
+export function UsageBreakdownLink({ view, open, children, className = 'inline-link', label }: {
   view: UsageDrilldownView
   open: NavigateUsage
   children: ReactNode
@@ -93,7 +92,7 @@ function UsageDetails({ data, view, open, pending }: {
   const periodTotal = data.level === 'sessions' ? data.totals.inputTokens : 0
 
   return <DialogSection padded title="Usage details">
-    {data.level === 'sessions' && <div className="insights-table-scroll"><table aria-label="Usage by session">
+    {data.level === 'sessions' && <DialogSectionTable label="Usage by session">
       <thead><tr><th scope="col">Session</th><UsageColumns /><th scope="col">Turns</th>
         <th scope="col">Tool calls</th><th scope="col">Share of input</th></tr></thead>
       <tbody>{data.sessions.map((row) => <tr key={row.key}>
@@ -103,8 +102,8 @@ function UsageDetails({ data, view, open, pending }: {
         <UsageCells totals={row} /><td>{formatMetric(row.turns)}</td><td>{formatMetric(row.toolCalls)}</td>
         <td>{formatMetric(metricRatio(row.inputTokens * 100, periodTotal), '%')}</td>
       </tr>)}</tbody>
-    </table></div>}
-    {data.level === 'session' && <div className="insights-table-scroll"><table aria-label="Usage by turn">
+    </DialogSectionTable>}
+    {data.level === 'session' && <DialogSectionTable label="Usage by turn">
       <thead><tr><th scope="col">Turn</th><th scope="col">Outcome</th><UsageColumns />
         <th scope="col">Tool calls</th><th scope="col">Duration</th></tr></thead>
       <tbody>{data.turns.map((row) => <tr key={row.id}>
@@ -116,34 +115,27 @@ function UsageDetails({ data, view, open, pending }: {
       </tr>)}</tbody>
       <tfoot><tr><th scope="row">Session total</th><td /><UsageCells totals={data.session} />
         <td>{formatMetric(data.session.toolCalls)}</td><td /></tr></tfoot>
-    </table></div>}
+    </DialogSectionTable>}
     {data.level === 'turn' && <>
-      <div className="insights-table-scroll"><table aria-label="Turn totals">
+      <DialogSectionTable label="Turn totals">
         <thead><tr><th scope="col">Usage</th><UsageColumns /><th scope="col">Tool calls</th></tr></thead>
         <tbody><tr><th scope="row">Turn total</th><UsageCells totals={data.turn} />
           <td>{formatMetric(data.turn.toolCalls)}</td></tr></tbody>
-      </table></div>
+      </DialogSectionTable>
       {data.savedToolCalls < data.turn.toolCalls && <p className="insights-note">
         I saved details for {formatMetric(data.savedToolCalls)} of {formatMetric(data.turn.toolCalls)} tool calls.
       </p>}
       {data.activity.length === 0 ? <p className="insights-empty">I have no activity for this turn.</p>
-        : <div className="insights-table-scroll"><table aria-label="Turn activity">
+        : <DialogSectionTable label="Turn activity">
           <thead><tr><th scope="col">Activity</th><th scope="col">Start (UTC)</th><th scope="col">Outcome</th>
             <th scope="col">Duration</th><th scope="col">Input</th><th scope="col">Cached input</th>
             <th scope="col">Output</th><th scope="col">Saved tool output</th></tr></thead>
           <tbody>{data.activity.map((row) => <ActivityRow key={`${row.kind}-${row.id}`} row={row}
             savedToolOutputBytes={data.savedToolOutputBytes} />)}</tbody>
-        </table></div>}
+        </DialogSectionTable>}
     </>}
-    {data.pages > 1 && <div className="insights-actions">
-      <Button size="sm" variant="secondary" disabled={pending || data.page === 0} onClick={() => {
-        open({ ...view, page: data.page - 1 })
-      }}>Previous page</Button>
-      <span>Page {data.page + 1} of {data.pages}</span>
-      <Button size="sm" variant="secondary" disabled={pending || data.page + 1 === data.pages} onClick={() => {
-        open({ ...view, page: data.page + 1 })
-      }}>Next page</Button>
-    </div>}
+    <DialogSectionPagination label="Usage details" page={data.page} pages={data.pages} disabled={pending}
+      onPageChange={(page) => open({ ...view, page })} />
   </DialogSection>
 }
 
@@ -161,6 +153,9 @@ export function InsightsSessions({ view, open }: { view: UsageDrilldownView, ope
   const title = data?.level === 'session' || data?.level === 'turn' ? data.session.title : undefined
   const conversationId = data?.level === 'session' || data?.level === 'turn'
     ? data.session.conversationAvailable ? data.session.sessionId : null : null
+  const showWholePeriod = scope.bucket !== undefined && session === undefined
+  const scopeLabel = scope.model || (scope.provider ? getModelProviderLabel(scope.provider) : '')
+  const showHeading = data?.level === 'session' || data?.level === 'turn' || showWholePeriod || Boolean(scopeLabel)
   const models = data?.level === 'sessions' ? data.models : []
   const providers = [...new Set([...models.map(({ provider }) => provider), scope.provider ?? ''])].sort()
   const modelNames = [...new Set([...models.filter(({ provider }) => !scope.provider || scope.provider === provider)
@@ -188,7 +183,7 @@ export function InsightsSessions({ view, open }: { view: UsageDrilldownView, ope
           <UsageBreakdownLink view={sessionView} open={open}>{title ?? 'Session'}</UsageBreakdownLink>
         </>}
       </nav>
-      {conversationId && <Link to="/session/$sessionId" params={{ sessionId: conversationId }} className="insights-link">
+      {conversationId && <Link to="/session/$sessionId" params={{ sessionId: conversationId }} className="inline-link">
         Open conversation
       </Link>}
     </div>}
@@ -196,22 +191,21 @@ export function InsightsSessions({ view, open }: { view: UsageDrilldownView, ope
     {query.isError && <Button size="sm" onClick={() => void query.refetch()}>Retry loading session usage</Button>}
     {data?.level === 'missing' && <p className="insights-empty">No matching activity.</p>}
     {data?.level === 'sessions' && data.sessionCount === 0 && <p className="insights-empty">No turns in this period.</p>}
-    {data && data.level !== 'missing' && <header className="insights-session-heading">
+    {data && data.level !== 'missing' && showHeading && <header className="insights-session-heading">
       {data.level === 'session' && <h2>{data.session.title}</h2>}
       {data.level === 'turn' && <>
         <h2>{displayTurn(data.turn)}</h2>
         <p className="insights-note">{INSIGHTS_DATE.format(data.turn.startedAt)} · {data.turn.outcome} · {formatMetric(metricSeconds(data.turn.durationMs), ' s')}</p>
       </>}
-      <div className="insights-actions">
-        <p className="insights-note">{PERIOD_DATE.formatRange(data.from, Math.max(data.from, data.until - 1))} UTC · Foreground agent usage</p>
-        {scope.bucket !== undefined && session === undefined && <Button size="sm" variant="secondary" onClick={() => {
+      {showWholePeriod && <div className="insights-actions">
+        <Button size="sm" variant="secondary" onClick={() => {
           const period = { ...pinnedScope }
           delete period.bucket
           open({ ...root, scope: period })
-        }}>Show whole period</Button>}
-      </div>
-      {(scope.provider || scope.model) && <p className="insights-note">
-        {scope.model || getModelProviderLabel(scope.provider ?? '')} · Time and tools include the whole turn.
+        }}>Show whole period</Button>
+      </div>}
+      {scopeLabel && <p className="insights-note">
+        {scopeLabel} · Time and tools include the whole turn.
       </p>}
     </header>}
     {data && data.level !== 'missing' && (data.level !== 'sessions' || data.sessionCount > 0) &&
