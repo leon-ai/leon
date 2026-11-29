@@ -1,12 +1,15 @@
 import { useState } from 'react'
 
+import { getModelProviderLabel } from '@/data/model-catalog'
+import { DialogSection, DialogSectionRow } from '@/components/dialog/dialog-section'
 import { Button } from '@/components/button'
+import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
 import { Input } from '@/components/input'
 import type {
-  InsightsInterval, UsageTurnView, InsightsUsage
+  InsightsInterval, UsageSummary, UsageTurnView, InsightsUsage
 } from '../../../../../server/src/core/insights/insights-contract'
 
-import { INSIGHTS_DATE, InsightsChart, metricRatio, metricSeconds, formatMetric } from './insights-charts'
+import { INSIGHTS_DATE, InsightsChart, cacheShare, metricRatio, metricSeconds, formatMetric } from './insights-charts'
 import { insightsBucketLabels } from './insights-overview'
 
 const CONTEXT_LABELS = {
@@ -14,13 +17,43 @@ const CONTEXT_LABELS = {
   images: 'Images', compaction: 'Compaction summaries'
 } as const
 
+const CONTEXT_COMPARISONS = [
+  {
+    label: 'Median window used', unit: '%', records: 'turns', value: (summary: UsageSummary): number | null => summary.medianContextPercent,
+    measured: (summary: UsageSummary): number => summary.contextCount, available: (summary: UsageSummary): number => summary.turns
+  },
+  {
+    label: 'Median tokens per turn', unit: '', records: 'turns', value: (summary: UsageSummary): number | null => summary.medianTurnTokens,
+    measured: (summary: UsageSummary): number => summary.fullyMeasuredTurns, available: (summary: UsageSummary): number => summary.turns
+  },
+  {
+    label: 'Prompt cache share', unit: '%', records: 'requests', value: cacheShare,
+    measured: (summary: UsageSummary): number => summary.cacheComparableCalls, available: (summary: UsageSummary): number => summary.modelCalls
+  }
+] as const
+
+function ContextPeriodComparison({ current, previous }: { current: UsageSummary, previous: UsageSummary }) {
+  return <div className="insights-table-scroll">
+    <table className="insights-context-periods" aria-label="Context period comparison">
+      <thead><tr><th scope="col">Metric</th><th scope="col">Selected period</th><th scope="col">Previous period</th></tr></thead>
+      <tbody>{CONTEXT_COMPARISONS.map(({ label, unit, records, value, measured, available }) => <tr key={label}>
+        <th scope="row">{label}</th>
+        {[current, previous].map((summary, index) => <td key={index}>
+          <strong>{formatMetric(value(summary), unit)}</strong>
+          <small>{formatMetric(measured(summary))} of {formatMetric(available(summary))} {records} measured</small>
+        </td>)}
+      </tr>)}</tbody>
+    </table>
+  </div>
+}
+
 function turnModel(turn: UsageTurnView): string {
-  return [turn.provider, turn.model].filter(Boolean).join(' / ') || 'Unknown model'
+  return [turn.provider && getModelProviderLabel(turn.provider), turn.model].filter(Boolean).join(' / ') || 'Unknown model'
 }
 
 function turnLabel(turn: UsageTurnView, context = false): string {
   const target = context ? turn.context?.contextTarget : undefined
-  const model = target ? `${target.provider} / ${target.model}` : turnModel(turn)
+  const model = target ? `${getModelProviderLabel(target.provider)} / ${target.model}` : turnModel(turn)
   return `${INSIGHTS_DATE.format(turn.startedAt)} · ${model}${turn.version ? ` · Leon ${turn.version}` : ''}`
 }
 
@@ -70,54 +103,64 @@ export function InsightsContextWindow({ usage, interval, changePage }: {
   }))
 
   return <div className="insights-panel">
-    <p className="insights-note">
-      Context is everything. Keep track of how much room each turn has to work with.
-    </p>
-    <InsightsChart title="Measured context occupancy over time" unit="%" labels={insightsBucketLabels(usage, interval)}
-      description={`${formatMetric(usage.current.contextCount)} turns with a provider-reported input count and a known context limit.`}
-      details={insightsBucketLabels(usage, interval).map((label, index) =>
-        `${label} · ${formatMetric(usage.series[index]?.contextCount)} measured turns`
-      )}
-      series={[
-        { label: 'Median', values: usage.series.map((row) => row.medianContextPercent ?? null) },
-        { label: 'p95', values: usage.series.map((row) => row.p95ContextPercent ?? null) },
-        { label: 'Previous median', values: usage.series.map((row) => row.previous?.medianContextPercent ?? null), previous: true }
-      ]} />
-    {selected && context ? <>
-      {usage.contextPages > 1 && <div className="insights-actions" aria-label="Context turn pages">
-        <Button size="sm" disabled={usage.contextPage === 0} onClick={() => changePage(usage.contextPage - 1)}>Newer turns</Button>
-        <span>Page {usage.contextPage + 1} of {usage.contextPages}</span>
-        <Button size="sm" disabled={usage.contextPage + 1 >= usage.contextPages}
-          onClick={() => changePage(usage.contextPage + 1)}>Older turns</Button>
-      </div>}
-      <label>Turn
-        <select value={available[selection] ? selection : 0} onChange={(event) => setSelection(Number(event.currentTarget.value))}>
-          {available.map((turn, index) => <option key={`${turn.startedAt}-${index}`} value={index}>{turnLabel(turn, true)}</option>)}
-        </select>
-      </label>
-      <div className="insights-chart-grid">
-        <InsightsChart title="Context window used and available" kind="bar" stacked percent unit="%" labels={['Selected turn']}
-          description={`${context.contextUsageEstimated ? 'Estimated input' : 'Reported input'} ${formatMetric(context.contextUsedTokens)} tokens · context limit ${formatMetric(context.contextWindowTokens)} tokens.`}
-          series={[
-            { label: 'Used', values: [occupancy === null ? null : Math.min(occupancy, 100)] },
-            { label: 'Available', values: [occupancy === null ? null : Math.max(0, 100 - occupancy)] }
-          ]} />
-        {shares.length > 0 && <InsightsChart title="Prepared prompt composition" kind="bar" stacked percent
-          unit="%" labels={['Selected turn']} description="Estimated share of the prepared input."
-          series={shares.map(({ part, prompt }) => ({ label: CONTEXT_LABELS[part], values: [prompt] }))} />}
-      </div>
-      {shares.length > 0 ? <div className="insights-table-scroll">
-        <table aria-label="Context component breakdown">
-          <thead><tr><th scope="col">Context component</th><th scope="col">Estimated tokens</th>
-            <th scope="col">Share of prompt</th><th scope="col">Share of window</th></tr></thead>
-          <tbody>{shares.map(({ part, tokens, prompt }) => <tr key={part}>
-            <th scope="row">{CONTEXT_LABELS[part]}</th><td>{formatMetric(tokens)}</td>
-            <td>{formatMetric(prompt, '%')}</td>
-            <td>{formatMetric(prompt === null || occupancy === null ? null : prompt * occupancy / 100, '%')}</td>
-          </tr>)}</tbody>
-        </table>
-      </div> : <p className="insights-note">This saved turn has an input count but no per-component breakdown.</p>}
-    </> : <p>No saved context snapshots in this period.</p>}
+    <DialogSection title="Context is everything">
+      <DialogSectionRow>
+        <ContextPeriodComparison current={usage.current} previous={usage.previous} />
+      </DialogSectionRow>
+      <InsightsChart title="Measured context occupancy over time" unit="%" labels={insightsBucketLabels(usage, interval)}
+        description={`I measured ${formatMetric(usage.current.contextCount)} turns.`}
+        details={insightsBucketLabels(usage, interval).map((label, index) =>
+          `${label} · ${formatMetric(usage.series[index]?.contextCount)} measured turns`
+        )}
+        series={[
+          { label: 'Median', values: usage.series.map((row) => row.medianContextPercent ?? null) },
+          { label: 'p95', values: usage.series.map((row) => row.p95ContextPercent ?? null) },
+          { label: 'Previous median', values: usage.series.map((row) => row.previous?.medianContextPercent ?? null), previous: true }
+        ]} />
+    </DialogSection>
+    {selected && context ? <DialogSection title="Inspect a turn">
+      <DialogSectionRow className="insights-chart-stack">
+        {usage.contextPages > 1 && <div className="insights-actions" aria-label="Context turn pages">
+          <Button size="sm" disabled={usage.contextPage === 0} onClick={() => {
+            setSelection(0)
+            changePage(usage.contextPage - 1)
+          }}>Newer turns</Button>
+          <span>Page {usage.contextPage + 1} of {usage.contextPages}</span>
+          <Button size="sm" disabled={usage.contextPage + 1 >= usage.contextPages}
+            onClick={() => {
+              setSelection(0)
+              changePage(usage.contextPage + 1)
+            }}>Older turns</Button>
+        </div>}
+        <div className="insights-field">
+          <span>Turn</span>
+          <DropdownPicker label="Turn" value={available[selection] ? selection : 0} onChange={setSelection} stretch
+            options={available.map((turn, index) => ({ value: index, label: turnLabel(turn, true) }))} />
+        </div>
+      </DialogSectionRow>
+      <InsightsChart title="Context window used and available" kind="bar" stacked percent unit="%" labels={['Selected turn']}
+        description={`${context.contextUsageEstimated ? 'Estimated input' : 'Reported input'} ${formatMetric(context.contextUsedTokens)} tokens · context limit ${formatMetric(context.contextWindowTokens)} tokens.`}
+        series={[
+          { label: 'Used', values: [occupancy === null ? null : Math.min(occupancy, 100)] },
+          { label: 'Available', values: [occupancy === null ? null : Math.max(0, 100 - occupancy)] }
+        ]} />
+      {shares.length > 0 && <InsightsChart title="Prepared prompt composition" kind="bar" stacked percent
+        unit="%" labels={['Selected turn']} description="Estimated input shares."
+        series={shares.map(({ part, prompt }) => ({ label: CONTEXT_LABELS[part], values: [prompt] }))} />}
+      <DialogSectionRow>
+        {shares.length > 0 ? <div className="insights-table-scroll">
+          <table aria-label="Context component breakdown">
+            <thead><tr><th scope="col">Context component</th><th scope="col">Estimated tokens</th>
+              <th scope="col">Share of prompt</th><th scope="col">Share of window</th></tr></thead>
+            <tbody>{shares.map(({ part, tokens, prompt }) => <tr key={part}>
+              <th scope="row">{CONTEXT_LABELS[part]}</th><td>{formatMetric(tokens)}</td>
+              <td>{formatMetric(prompt, '%')}</td>
+              <td>{formatMetric(prompt === null || occupancy === null ? null : prompt * occupancy / 100, '%')}</td>
+            </tr>)}</tbody>
+          </table>
+        </div> : <p className="insights-note">I have only the input count for this turn.</p>}
+      </DialogSectionRow>
+    </DialogSection> : <p className="insights-note">I have no saved context snapshots for this period.</p>}
   </div>
 }
 
@@ -136,21 +179,23 @@ function RepeatedComparison({ group }: { group: RepeatedGroup }) {
   const details = turns.map((turn) => turnLabel(turn))
 
   return <div className="insights-panel">
-    <label>Baseline occurrence
-      <select value={baselineIndex} onChange={(event) => setBaselineIndex(Number(event.currentTarget.value))}>
-        {turns.map((turn, index) => <option key={`${turn.startedAt}-${index}`} value={index}>{turnLabel(turn)}</option>)}
-      </select>
-    </label>
+    <div className="insights-field">
+      <span>Baseline occurrence</span>
+      <DropdownPicker label="Baseline occurrence" value={baselineIndex} onChange={setBaselineIndex} stretch
+        options={turns.map((turn, index) => ({ value: index, label: turnLabel(turn) }))} />
+    </div>
     <p className="insights-note">
-      {group.occurrences} matching first turns in the scanned history.
+      I found {group.occurrences} matching first turns.
       {delta !== null && ` Latest measured occurrence ${formatMetric(latestTokens)} tokens · baseline ${formatMetric(baselineTokens)} tokens · ${delta > 0 ? '+' : ''}${formatMetric(delta, '%')}.`}
     </p>
-    <div className="insights-chart-grid">
+    <DialogSection title="Token usage">
       <InsightsChart title="Tokens for the same query" labels={dates} details={details} series={[
         { label: 'Measured input + output', values: turns.map(turnTokens) },
         { label: 'Selected baseline', values: turns.map(() => baselineTokens), previous: true },
         { label: 'Reported cached input', values: turns.map((turn) => turn.cacheReportedCalls ? turn.cachedInputTokens : null) }
       ]} />
+    </DialogSection>
+    <DialogSection title="Calls, timing and context">
       <InsightsChart title="Latency for the same query" labels={dates} details={details} unit=" s" series={[
         { label: 'Turn duration', values: turns.map((turn) => metricSeconds(turn.durationMs)) },
         { label: 'Selected baseline', values: turns.map(() => metricSeconds(baseline?.durationMs)), previous: true },
@@ -165,12 +210,12 @@ function RepeatedComparison({ group }: { group: RepeatedGroup }) {
         { label: 'Selected baseline', values: turns.map(() => baseline?.context?.contextUsagePercent ?? null), previous: true }
       ]} />
       <InsightsChart title="Output rate for the same query" labels={dates} details={details} unit=" tok/s"
-        description="Reported output tokens divided by recorded model time, including provider wait."
+        description="Includes provider wait time."
         series={[{ label: 'Output rate', values: turns.map((turn) =>
           turnTokens(turn) === null ? null : metricRatio(turn.outputTokens * 1_000, turn.modelDurationMs)
         ) }]} />
-    </div>
-    <TurnTable turns={turns} />
+      <DialogSectionRow><TurnTable turns={turns} /></DialogSectionRow>
+    </DialogSection>
   </div>
 }
 
@@ -185,21 +230,22 @@ export function InsightsRepeatedFirstTurns({ usage }: { usage: InsightsUsage }) 
 
   return <div className="insights-panel">
     <p className="insights-note">
-      I only compare the first message you send in each session. Queries match after trimming surrounding whitespace and ignoring case.
+      I compare first messages, ignoring case and surrounding spaces.
     </p>
-    <label>Find a first-turn query
-      <Input ariaLabel="Find a first-turn query" value={search} onChange={(event) => {
-        setSearch(event.currentTarget.value)
-        setSelection(0)
-      }} />
-    </label>
-    {selected ? <>
-      <label>Repeated wording
-        <select value={groups[selection] ? selection : 0} onChange={(event) => setSelection(Number(event.currentTarget.value))}>
-          {groups.map((group, index) => <option key={index} value={index}>{group.message} · {group.occurrences}</option>)}
-        </select>
+    <div className="insights-filters">
+      <label>Find a first-turn query
+        <Input ariaLabel="Find a first-turn query" value={search} onChange={(event) => {
+          setSearch(event.currentTarget.value)
+          setSelection(0)
+        }} />
       </label>
-      <RepeatedComparison key={`${selection}-${selected.turns.at(-1)?.startedAt}-${selected.turns.length}`} group={selected} />
-    </> : <p>No repeated first-turn queries found for this period.</p>}
+      {selected && <div className="insights-field">
+        <span>Repeated wording</span>
+        <DropdownPicker label="Repeated wording" value={groups[selection] ? selection : 0} onChange={setSelection} stretch
+          options={groups.map((group, index) => ({ value: index, label: `${group.message} · ${group.occurrences}` }))} />
+      </div>}
+    </div>
+    {selected ? <RepeatedComparison key={`${selection}-${selected.turns.at(-1)?.startedAt}-${selected.turns.length}`} group={selected} />
+      : <p className="insights-note">I didn’t find any repeated first turns in this period.</p>}
   </div>
 }

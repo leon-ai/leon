@@ -1,12 +1,17 @@
 import { DurationFormat, formatToolDuration } from '@/utils/format-tool-duration'
 
+import { getModelProviderLabel } from '@/data/model-catalog'
+import { DialogSection, DialogSectionRow } from '@/components/dialog/dialog-section'
 import type {
   InsightsInterval, UsageSummary, InsightsUsage
 } from '../../../../../server/src/core/insights/insights-contract'
 
 import {
-  INSIGHTS_DATE, InsightsChart, metricRatio, metricSeconds, formatMetric, type InsightsSeries
+  INSIGHTS_DATE, InsightsChart, cacheShare, metricRatio, metricSeconds, formatMetric, type InsightsSeries
 } from './insights-charts'
+import { InsightsCalendar } from './insights-calendar'
+import { UsageBreakdownLink } from './insights-sessions'
+import type { UsageDrilldownView } from '@/layout/app-layout/dialog-navigation'
 
 const UTC_DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
 const UTC_MONTH = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' })
@@ -40,18 +45,16 @@ function meanTokens(summary: UsageSummary): number | null {
   return metricRatio(summary.fullyMeasuredTokens, summary.fullyMeasuredTurns)
 }
 
-function cacheShare(summary: UsageSummary): number | null {
-  return metricRatio(summary.cacheComparableCachedTokens * 100, summary.cacheComparableInputTokens)
-}
-
 /**
- * Puts activity, token distributions and latency trends side by side.
+ * Shows daily activity first, with detailed trends for the selected period.
  */
-export function InsightsOverview({ usage, interval, provider, model }: {
+export function InsightsOverview({ usage, interval, provider, model, sessions, open }: {
   usage: InsightsUsage
   interval: InsightsInterval
   provider: string
   model: string
+  sessions?: UsageDrilldownView
+  open: (view: UsageDrilldownView, push?: boolean) => void
 }) {
   const { current, previous } = usage
   const labels = insightsBucketLabels(usage, interval)
@@ -75,43 +78,76 @@ export function InsightsOverview({ usage, interval, provider, model }: {
     filteredProviders.set(row.provider, (filteredProviders.get(row.provider) ?? 0) + row.modelCalls)
   }
   const providerUsage = [...filteredProviders].sort((a, b) => b[1] - a[1])
+  const usageView = sessions && { ...sessions, scope: { ...sessions.scope, through: usage.through } }
+
+  function bucketView(index: number): UsageDrilldownView | undefined {
+    const bucket = usage.series[index]
+    if (usageView && bucket?.turns) {
+      return { ...usageView, scope: { ...usageView.scope, bucket: bucket.day } }
+    }
+    return undefined
+  }
 
   return <div className="insights-panel">
-    {usage.firstOwnerMessageAt && <p className="insights-note">
-      I first met you on {INSIGHTS_DATE.format(usage.firstOwnerMessageAt)} in the conversation history I still have.
-    </p>}
-    {current.turns === 0 && previous.turns === 0 && <p>No recorded agent turns in these periods.</p>}
-    <dl className="insights-values">
-      <PeriodValue label="Reported tokens" current={reportedTokens(current)} previous={reportedTokens(previous)} />
-      <PeriodValue label="Agent turns" current={current.turns} previous={previous.turns} />
-      <div className="insights-value">
-        <dt>Time spent</dt>
-        <dd>{current.durationMs ? formatToolDuration(current.durationMs, DurationFormat.Compact) : '0s'}</dd>
-        <dd className="insights-previous">Previous {previous.durationMs ? formatToolDuration(previous.durationMs, DurationFormat.Compact) : '0s'}</dd>
-      </div>
-      <PeriodValue label="Model calls" current={current.modelCalls} previous={previous.modelCalls} />
-      <PeriodValue label="Tool calls" current={current.toolCalls} previous={previous.toolCalls} />
-      <PeriodValue label="Cached input tokens" current={current.cacheReportedCalls ? current.cachedInputTokens : null}
-        previous={previous.cacheReportedCalls ? previous.cachedInputTokens : null} />
-    </dl>
-    {!provider && !model && favoriteProvider && favoriteModel && <p className="insights-note">
-      Most-used provider <strong>{favoriteProvider}</strong> · Most-used model <strong>{favoriteModel}</strong>
-    </p>}
-    <div className="insights-chart-grid">
+    <InsightsCalendar days={usage.dailyActivity} sessions={usageView} open={open} />
+    {current.turns === 0 && previous.turns === 0 && <p className="insights-note">I have no turns in these periods.</p>}
+    <DialogSection title="Usage totals">
+      <DialogSectionRow>
+        <dl className="insights-values">
+          <PeriodValue label="Turns" current={current.turns} previous={previous.turns} />
+          <PeriodValue label="Tokens" current={reportedTokens(current)} previous={reportedTokens(previous)} />
+          <div className="insights-value">
+            <dt>Time spent</dt>
+            <dd>{current.durationMs ? formatToolDuration(current.durationMs, DurationFormat.Compact) : '0s'}</dd>
+            <dd className="insights-previous">Previous {previous.durationMs ? formatToolDuration(previous.durationMs, DurationFormat.Compact) : '0s'}</dd>
+          </div>
+        </dl>
+      </DialogSectionRow>
+      {usage.firstOwnerMessageAt && <DialogSectionRow>
+        <p className="insights-note">I first met you on {INSIGHTS_DATE.format(usage.firstOwnerMessageAt)}.</p>
+      </DialogSectionRow>}
+    </DialogSection>
+    <DialogSection title="Token trend">
+      <InsightsChart title="Tokens" labels={labels} series={[
+        curve('Input', (s) => s.tokenReportedCalls ? s.inputTokens : null),
+        curve('Output', (s) => s.tokenReportedCalls ? s.outputTokens : null),
+        curve('Cached input', (s) => s.cacheReportedCalls ? s.cachedInputTokens : null)
+      ]} selectPoint={(index) => {
+        const target = bucketView(index)
+        if (target) {
+          open(target, true)
+        }
+      }} renderPeriod={(label, index) => {
+        const target = bucketView(index)
+        return target ? <UsageBreakdownLink view={target} open={open}>{label}</UsageBreakdownLink> : label
+      }} />
+    </DialogSection>
+    <DialogSection title="Usage and cache">
+      <DialogSectionRow>
+        <dl className="insights-values">
+          <PeriodValue label="Cached input tokens" current={current.cacheReportedCalls ? current.cachedInputTokens : null}
+            previous={previous.cacheReportedCalls ? previous.cachedInputTokens : null} />
+        </dl>
+      </DialogSectionRow>
       <InsightsChart title="Tokens per turn" labels={labels} details={labels.map((label, index) =>
         `${label} · ${formatMetric(usage.series[index]?.fullyMeasuredTurns)} measured turns · previous ${formatMetric(usage.series[index]?.previous?.fullyMeasuredTurns)}`
       )}
-        description={`Period mean ${formatMetric(meanTokens(current))} tokens · previous ${formatMetric(meanTokens(previous))}. Complete accounting for ${formatMetric(current.fullyMeasuredTurns)} of ${formatMetric(current.turns)} turns.`}
+        description={`I measured ${formatMetric(current.fullyMeasuredTurns)} of ${formatMetric(current.turns)} turns.`}
         series={[
           curve('Mean', meanTokens), curve('Median', (s) => s.medianTurnTokens), curve('p95', (s) => s.p95TurnTokens),
           curve('Previous mean', meanTokens, true)
         ]} />
-      <InsightsChart title="Reported tokens" labels={labels}
-        description="Cached input is included in the input total." series={[
-        curve('Input', (s) => s.tokenReportedCalls ? s.inputTokens : null),
-        curve('Output', (s) => s.tokenReportedCalls ? s.outputTokens : null),
-        curve('Cached input', (s) => s.cacheReportedCalls ? s.cachedInputTokens : null)
-      ]} />
+      <InsightsChart title="Prompt cache share" labels={labels} unit="%" percent
+        description={`I measured ${formatMetric(current.cacheComparableCalls)} calls.`}
+        series={[curve('Cached input', cacheShare), curve('Previous cached input', cacheShare, true)]} />
+    </DialogSection>
+    <DialogSection title="Activity and latency">
+      <DialogSectionRow>
+        <dl className="insights-values">
+          <PeriodValue label="Model calls" current={current.modelCalls} previous={previous.modelCalls} />
+          <PeriodValue label="Tool calls" current={current.toolCalls} previous={previous.toolCalls} />
+        </dl>
+      </DialogSectionRow>
       <InsightsChart title="Agent turn outcomes" labels={labels} kind="bar" stacked series={[
         curve('Answered', (s) => s.finishedTurns), curve('Clarification', (s) => s.clarificationTurns),
         curve('Blocked', (s) => s.blockedTurns ?? 0), curve('Failed', (s) => s.failedTurns),
@@ -128,40 +164,44 @@ export function InsightsOverview({ usage, interval, provider, model }: {
         curve('Previous model calls', (s) => metricRatio(s.modelCalls, s.turns), true),
         curve('Previous tool calls', (s) => metricRatio(s.toolCalls, s.turns), true)
       ]} />
-      <InsightsChart title="Prompt cache share" labels={labels} unit="%" percent
-        description={`Cached share of input on ${formatMetric(current.cacheComparableCalls)} calls that reported both counts.`}
-        series={[curve('Cached input', cacheShare), curve('Previous cached input', cacheShare, true)]} />
       <InsightsChart title="Output tokens per model second" labels={labels} unit=" t/s"
-        description="Reported output divided by summed model attempt time, including provider wait."
+        description="Includes provider wait time."
         series={[curve('Current', modelRate), curve('Previous', modelRate, true)]} />
       <InsightsChart title="Turn and execution time" labels={labels} unit=" s"
-        description="Model and tool durations sum their individual attempts. Attempts can overlap."
+        description="Attempts can overlap."
         series={[
           curve('Turns', (s) => metricSeconds(s.durationMs)), curve('Model attempts', (s) => metricSeconds(s.modelDurationMs)),
           curve('Tool executions', (s) => metricSeconds(s.toolDurationMs))
         ]} />
-      <InsightsChart title="Usage by provider" kind="pie" description="Share of recorded model calls by provider."
-        labels={providerUsage.map(([name]) => name)}
+    </DialogSection>
+    <DialogSection title="Providers and models">
+      {!provider && !model && favoriteProvider && favoriteModel && <DialogSectionRow>
+        <p className="insights-note">I called <strong>{getModelProviderLabel(favoriteProvider)}</strong> and used <strong>{favoriteModel}</strong> most often.</p>
+      </DialogSectionRow>}
+      <InsightsChart title="Usage by provider" kind="pie"
+        labels={providerUsage.map(([providerId]) => getModelProviderLabel(providerId))}
         series={[{ label: 'Model calls', values: providerUsage.map(([, calls]) => calls) }]} />
-      <InsightsChart title="Usage by model" kind="pie" description="Share of recorded calls by provider and model."
-        labels={filteredModels.map((row) => `${row.provider} / ${row.model}`)}
+      <InsightsChart title="Usage by model" kind="pie"
+        labels={filteredModels.map((row) => `${getModelProviderLabel(row.provider)} / ${row.model}`)}
         series={[{ label: 'Model calls', values: filteredModels.map((row) => row.modelCalls) }]} />
-    </div>
-    {filteredModels.length > 0 && <details>
-      <summary>Model usage details</summary>
-      <div className="insights-table-scroll">
-        <table>
-          <thead><tr><th scope="col">Model</th><th scope="col">Calls</th>
-            <th scope="col">Failed</th><th scope="col">Reported tokens</th>
-            <th scope="col">Cached input</th></tr></thead>
-          <tbody>{filteredModels.map((row) => <tr key={JSON.stringify([row.provider, row.model])}>
-            <th scope="row">{row.model}<small>{row.provider}</small></th>
-            <td>{formatMetric(row.modelCalls)}</td><td>{formatMetric(row.failedModelCalls)}</td>
-            <td>{formatMetric(row.tokenReportedCalls > 0 ? row.inputTokens + row.outputTokens : null)}</td>
-            <td>{formatMetric(row.cacheReportedCalls > 0 ? row.cachedInputTokens : null)}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>
-    </details>}
+      {filteredModels.length > 0 && <DialogSectionRow>
+        <details>
+          <summary>Model usage details</summary>
+          <div className="insights-table-scroll">
+            <table>
+              <thead><tr><th scope="col">Model</th><th scope="col">Calls</th>
+                <th scope="col">Failed</th><th scope="col">Tokens</th>
+                <th scope="col">Cached input</th></tr></thead>
+              <tbody>{filteredModels.map((row) => <tr key={JSON.stringify([row.provider, row.model])}>
+                <th scope="row">{row.model}<small>{getModelProviderLabel(row.provider)}</small></th>
+                <td>{formatMetric(row.modelCalls)}</td><td>{formatMetric(row.failedModelCalls)}</td>
+                <td>{formatMetric(row.tokenReportedCalls > 0 ? row.inputTokens + row.outputTokens : null)}</td>
+                <td>{formatMetric(row.cacheReportedCalls > 0 ? row.cachedInputTokens : null)}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+        </details>
+      </DialogSectionRow>}
+    </DialogSection>
   </div>
 }

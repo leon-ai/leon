@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
+import { DialogSectionRow } from '@/components/dialog/dialog-section'
+
+import { useNearViewport } from '../../../../../aurora/src/v2/hooks/use-near-viewport'
 import type { ChartInstance } from '../../../../../aurora/src/v2/widgets/chart'
+import type { UsageTotals } from '../../../../../server/src/core/insights/insights-contract'
 
 export const INSIGHTS_NUMBER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
 const AXIS_NUMBER = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
@@ -22,10 +26,22 @@ interface InsightsChartProps {
   kind?: 'line' | 'bar' | 'pie'
   stacked?: boolean
   percent?: boolean
+  horizontal?: boolean
+  dataTable?: boolean
+  activePoint?: number
+  selectPoint?: (index: number) => void
+  renderPeriod?: (label: string, index: number) => ReactNode
 }
 
 export function metricRatio(total: number, samples: number): number | null {
   return samples > 0 ? total / samples : null
+}
+
+/**
+ * Weighs cache share by input tokens on requests with compatible reported counts.
+ */
+export function cacheShare(totals: UsageTotals): number | null {
+  return metricRatio(totals.cacheComparableCachedTokens * 100, totals.cacheComparableInputTokens)
 }
 
 export function formatMetric(value: number | null | undefined, unit = ''): string {
@@ -40,8 +56,10 @@ export function metricSeconds(value: number | null | undefined): number | null {
  * Uses Aurora’s chart engine and exposes the same data to keyboard and screen-reader users.
  */
 export function InsightsChart({
-  title, description, labels, details, series, unit = '', kind = 'line', stacked = false, percent = false
+  title, description, labels, details, series, unit = '', kind = 'line', stacked = false, percent = false,
+  horizontal = false, dataTable = true, activePoint, selectPoint, renderPeriod
 }: InsightsChartProps) {
+  const { ref: figure, visible } = useNearViewport<HTMLElement>()
   const root = useRef<HTMLDivElement>(null)
   const chart = useRef<ChartInstance>(null)
   const [dataOpen, setDataOpen] = useState(false)
@@ -49,43 +67,62 @@ export function InsightsChart({
   const hasValues = series.some(({ values }) => values.some((value) => value !== null))
   const pieValues = kind === 'pie' ? series[0]?.values : undefined
   const pieTotal = pieValues?.reduce<number>((total, value) => total + (value ?? 0), 0) ?? 0
-  const option = useMemo(() => kind === 'pie' ? {
-    tooltip: { trigger: 'item', formatter: '{b}\n{c} calls ({d}%)' },
-    legend: { type: 'scroll', bottom: 0 },
-    series: [{
-      type: 'pie', radius: ['40%', '68%'], center: ['50%', '45%'], label: { show: false },
-      data: labels.map((name, index) => ({ name, value: pieValues?.[index] ?? 0 }))
-    }]
-  } : {
-    tooltip: {
-      trigger: 'axis', valueFormatter: (value: number | null) => formatMetric(value, unit),
-      ...(details ? { formatter: (points: { dataIndex: number, seriesName: string, value: number | null }[]) =>
-        [details[points[0]?.dataIndex ?? 0],
-          ...points.map(({ seriesName, value }) => `${seriesName}  ${formatMetric(value, unit)}`)].join('\n') } : {})
-    },
-    legend: { type: 'scroll', bottom: 0 },
-    grid: { left: 10, right: 18, top: 12, bottom: 36, containLabel: true },
-    xAxis: { type: 'category', data: labels, boundaryGap: kind === 'bar', axisLabel: { hideOverlap: true } },
-    yAxis: { type: 'value', min: 0, ...(percent ? { max: 100 } : {}),
-      axisLabel: { formatter: (value: number) => `${AXIS_NUMBER.format(value)}${unit}` } },
-    series: series.map((item) => ({
-      name: item.label, data: item.values, type: kind,
-      ...(stacked ? { stack: 'total' } : {}),
-      ...(kind === 'line' ? { symbol: 'circle', symbolSize: 7, showSymbol: true, showAllSymbol: true } : {}),
-      ...(kind === 'line' && !item.previous ? { areaStyle: {} } : {}),
-      ...(item.previous ? { lineStyle: { type: 'dashed' }, itemStyle: { opacity: 0.65 } } : {})
-    }))
-  }, [details, kind, labels, percent, pieValues, series, stacked, unit])
+  const option = useMemo(() => {
+    if (kind === 'pie') {
+      return {
+        tooltip: { trigger: 'item', formatter: '{b}\n{c} calls ({d}%)' },
+        legend: { type: 'scroll', bottom: 0 },
+        series: [{
+          type: 'pie', radius: ['40%', '68%'], center: ['50%', '45%'], label: { show: false },
+          data: labels.map((name, index) => ({ name, value: pieValues?.[index] ?? 0 }))
+        }]
+      }
+    }
+
+    const categoryAxis = { type: 'category', data: labels, boundaryGap: kind === 'bar',
+      ...(horizontal ? { inverse: true } : {}),
+      axisLabel: horizontal ? { width: 120, overflow: 'truncate', interval: 0 } : { hideOverlap: true } }
+    const valueAxis = { type: 'value', min: 0, ...(percent ? { max: 100 } : {}),
+      axisLabel: { formatter: (value: number) => `${AXIS_NUMBER.format(value)}${unit}` } }
+    const showLegend = dataTable || series.length > 1
+
+    return {
+      tooltip: {
+        trigger: 'axis', confine: true, valueFormatter: (value: number | null) => formatMetric(value, unit),
+        ...(details ? { formatter: (points: { dataIndex: number, seriesName: string, value: number | null }[]) =>
+          [details[points[0]?.dataIndex ?? 0],
+            ...points.map(({ seriesName, value }) => `${seriesName}  ${formatMetric(value, unit)}`)].join('\n') } : {})
+      },
+      legend: { show: showLegend, type: 'scroll', bottom: 0 },
+      grid: { left: 10, right: 18, top: 12, bottom: showLegend ? 36 : 12, containLabel: true },
+      xAxis: horizontal ? valueAxis : categoryAxis,
+      yAxis: horizontal ? categoryAxis : valueAxis,
+      series: series.map((item) => ({
+        name: item.label, data: activePoint === undefined ? item.values : item.values.map((value, index) =>
+          index === activePoint && value !== null ? { value, symbolSize: 13 } : value), type: kind,
+        ...(horizontal ? { barMaxWidth: 18 } : {}),
+        ...(stacked ? { stack: 'total' } : {}),
+        ...(kind === 'line' ? { symbol: 'circle', symbolSize: 7, showSymbol: true, showAllSymbol: true } : {}),
+        ...(kind === 'line' && !item.previous ? { areaStyle: {} } : {}),
+        ...(item.previous ? { lineStyle: { type: 'dashed' }, itemStyle: { opacity: 0.65 } } : {})
+      }))
+    }
+  }, [activePoint, dataTable, details, horizontal, kind, labels, percent, pieValues, series, stacked, unit])
 
   const optionRef = useRef(option)
+  const pointSelection = useRef(selectPoint)
+  const selectable = selectPoint !== undefined
   useEffect(() => {
     optionRef.current = option
     chart.current?.setOption(option)
   }, [option])
+  useEffect(() => {
+    pointSelection.current = selectPoint
+  }, [selectPoint])
 
   useEffect(() => {
     const element = root.current
-    if (!hasValues || !element) {
+    if (!visible || !hasValues || !element) {
       return
     }
 
@@ -104,6 +141,13 @@ export function InsightsChart({
 
         chart.current = instance
         instance.setOption(optionRef.current)
+        if (selectable) {
+          instance.on('click', (event) => {
+            if (event && typeof event === 'object' && 'dataIndex' in event && typeof event.dataIndex === 'number') {
+              pointSelection.current?.(event.dataIndex)
+            }
+          })
+        }
         setFailed(false)
         theme = new MutationObserver(() => instance.refresh())
         theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] })
@@ -120,26 +164,34 @@ export function InsightsChart({
       chart.current?.dispose()
       chart.current = null
     }
-  }, [hasValues])
+  }, [hasValues, selectable, visible])
 
-  return <figure className="insights-trend" aria-label={title}>
-    <figcaption><h3>{title}</h3>{description && <p>{description}</p>}</figcaption>
-    {hasValues
-      ? <div ref={root} className="insights-chart-canvas" role="img" aria-label={title} />
-      : <p className="insights-empty">No measurements in this period.</p>}
-    {hasValues && <details open={failed || dataOpen} onToggle={(event) => setDataOpen(event.currentTarget.open)}>
-      <summary>{failed ? 'Chart unavailable · view data' : 'View data'}</summary>
-      {(dataOpen || failed) && <div className="insights-table-scroll">
-        <table aria-label={`${title} data`}>
-          <thead><tr><th scope="col">{kind === 'pie' ? 'Category' : 'Period or sample'}</th>
-            {series.map(({ label }) => <th key={label} scope="col">{label}</th>)}
-            {pieValues && <th scope="col">Share</th>}</tr></thead>
-          <tbody>{labels.map((label, index) => <tr key={`${label}-${index}`}>
-            <th scope="row">{details?.[index] ?? label}</th>{series.map((item) => <td key={item.label}>{formatMetric(item.values[index], unit)}</td>)}
-            {pieValues && <td>{formatMetric(metricRatio((pieValues[index] ?? 0) * 100, pieTotal), '%')}</td>}
-          </tr>)}</tbody>
-        </table>
-      </div>}
-    </details>}
-  </figure>
+  return <DialogSectionRow>
+    <figure ref={figure} className="insights-trend" aria-label={title}>
+      <figcaption className="dialog-section-row-copy">
+        <h4 className="dialog-section-row-title">{title}</h4>
+        {description && <p>{description}</p>}
+      </figcaption>
+      {hasValues && (dataTable || !failed)
+        ? <div ref={root} className="insights-chart-canvas" role="img" aria-label={title}
+          style={horizontal ? { height: Math.max(108, labels.length * 26 + 50) } : undefined} />
+        : <p className="insights-empty">{dataTable ? 'No measurements in this period.' : failed
+          ? 'I couldn’t draw this chart.' : 'I have no measurements here.'}</p>}
+      {hasValues && dataTable && <details open={failed || dataOpen} onToggle={(event) => setDataOpen(event.currentTarget.open)}>
+        <summary>{failed ? 'Chart unavailable · view data' : 'View data'}</summary>
+        {(dataOpen || failed) && <div className="insights-table-scroll">
+          <table aria-label={`${title} data`}>
+            <thead><tr><th scope="col">{kind === 'pie' ? 'Category' : 'Period or sample'}</th>
+              {series.map(({ label }) => <th key={label} scope="col">{label}</th>)}
+              {pieValues && <th scope="col">Share</th>}</tr></thead>
+            <tbody>{labels.map((label, index) => <tr key={`${label}-${index}`}>
+              <th scope="row">{renderPeriod?.(label, index) ?? details?.[index] ?? label}</th>
+              {series.map((item) => <td key={item.label}>{formatMetric(item.values[index], unit)}</td>)}
+              {pieValues && <td>{formatMetric(metricRatio((pieValues[index] ?? 0) * 100, pieTotal), '%')}</td>}
+            </tr>)}</tbody>
+          </table>
+        </div>}
+      </details>}
+    </figure>
+  </DialogSectionRow>
 }

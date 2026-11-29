@@ -1,3 +1,18 @@
+.insights-layout
+  .insights-navigation
+    flex: 1 1 auto
+    min-height: 0
+
+  .insights-section-picker
+    display: none
+
+  @media (max-width: 680px)
+    .insights-navigation
+      display: none
+
+    .insights-section-picker
+      display: block
+
 .insights-usage
   display: grid
   gap: var(--space-lg)
@@ -11,30 +26,25 @@
     margin: 0
 
   .insights-values
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr))
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr))
+    gap: var(--space-md)
 
-  label
+  .insights-filter-actions
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: var(--space-sm)
+
+  label, .insights-field
     display: grid
     gap: var(--space-xs)
     min-width: 0
     color: var(--color-text-secondary)
     font-size: var(--font-size-sm)
 
-  select
+  .insights-trend
     min-width: 0
-    width: 100%
-    min-height: 44px
-    padding: var(--space-sm)
-    color: var(--color-text)
-    background: var(--color-surface-hover)
-    border: 1px solid var(--color-border-secondary)
-    border-radius: var(--border-radius-md)
-
-  .insights-value, .insights-trend
     margin: 0
-    padding: var(--space-md)
-    border: 1px solid var(--color-border-secondary)
-    border-radius: var(--border-radius-md)
 
   .insights-value
     display: grid
@@ -47,8 +57,9 @@
 
     dd
       margin: 0
+      color: var(--color-text)
       font-size: var(--font-size-xl)
-      font-weight: var(--font-weight-semibold)
+      font-weight: var(--font-weight-semi-bold)
       font-variant-numeric: tabular-nums
 
     .insights-previous
@@ -58,28 +69,149 @@
     color: var(--color-text-secondary)
     font-size: var(--font-size-sm)
 
-  .insights-panel, .insights-chart-grid
+  .insights-panel
     display: grid
-    gap: var(--space-md)
+    gap: var(--space-lg)
     min-width: 0
 
-  .insights-panel
-    padding-top: var(--space-md)
+  .insights-chart-stack, .insights-request-selection
+    display: grid
+    gap: var(--space-sm)
+    min-width: 0
 
-  .insights-chart-grid
-    grid-template-columns: repeat(2, minmax(0, 1fr))
+  .insights-request-selection
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)
+    align-items: end
+    overflow-wrap: anywhere
 
     @container (max-width: 560px)
       grid-template-columns: minmax(0, 1fr)
 
-  .insights-trend
-    background: var(--color-surface-elevated)
+  .insights-chart-window
+    justify-content: center
 
-  .aurora-tab-list
+  .insights-session-nav, .insights-breadcrumb
+    display: flex
     flex-wrap: wrap
+    align-items: center
+    gap: var(--space-xs)
+    min-width: 0
+    overflow-wrap: anywhere
+
+  .insights-session-nav
+    justify-content: space-between
+    gap: var(--space-xs) var(--space-lg)
+
+  .insights-breadcrumb .app-icon
+    color: var(--color-text-secondary)
+
+  .insights-session-heading
+    display: grid
+    gap: var(--space-xs)
+    overflow-wrap: anywhere
+
+    h2
+      color: var(--color-text)
+      font-size: var(--font-size-lg)
+      font-weight: var(--font-weight-semi-bold)
+
+  .insights-calendar
+    display: grid
+    gap: var(--space-sm)
+    min-width: 0
+
+  .insights-calendar-tooltip
+    display: block
+
+  .insights-calendar-scroll
+    overflow-x: auto
+    padding-block: var(--space-xs)
+
+  .insights-calendar-grid
+    display: grid
+    width: 100%
+    min-width: calc(var(--calendar-weeks) * 12px + 36px)
+    grid-template-columns: max-content repeat(var(--calendar-weeks), minmax(0, 1fr))
+    grid-template-rows: auto repeat(7, minmax(0, 1fr))
+    align-items: center
+    gap: 3px
+
+  .insights-calendar-axis, .insights-calendar-legend
+    color: var(--color-text-secondary)
+    font-size: var(--font-size-sm)
+    white-space: nowrap
+
+  .insights-calendar-axis
+    min-width: 0
+    font-size: var(--font-size-xs)
+    line-height: 1
+
+    &[data-last-week]
+      justify-self: end
+
+    &[data-weekday]
+      padding-inline-end: var(--space-xs)
+
+  .insights-calendar-link
+    display: grid
+    place-items: center
+    width: 100%
+    aspect-ratio: 1
+    border-radius: var(--border-radius-sm)
+
+    .insights-calendar-square
+      width: 100%
+      height: 100%
+
+    &:focus-visible
+      outline: 2px solid var(--color-accent)
+      outline-offset: -2px
+
+  a.insights-calendar-link:hover
+    outline: 1px solid var(--color-text)
+    outline-offset: -1px
+
+  .insights-calendar-square
+    width: 16px
+    height: 16px
+    box-sizing: border-box
+    border-radius: var(--border-radius-sm)
+    background: var(--color-surface-hover)
+
+    &[data-intensity='1'], &[data-intensity='2'], &[data-intensity='3'], &[data-intensity='4']
+      background: var(--color-accent)
+
+    &[data-intensity='1']
+      opacity: .28
+
+    &[data-intensity='2']
+      opacity: .5
+
+    &[data-intensity='3']
+      opacity: .75
+
+    &[data-unavailable]
+      border: 1px dashed var(--color-border-strong)
+      background: transparent
+
+  .insights-calendar-legend
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: var(--space-xs)
+
+  .insights-calendar-range
+    margin-inline-start: auto
+
+  .insights-turn-view .aurora-tabs
+    gap: 0
+
+  .insights-turn-view .aurora-tab-list
+    justify-self: start
+    margin: var(--space-md) var(--space-lg) 0
 
   .insights-chart-canvas
-    height: 205px
+    height: clamp(205px, 23vh, 260px)
     min-width: 0
     margin-top: var(--space-sm)
 
@@ -113,8 +245,16 @@
     vertical-align: top
     overflow-wrap: anywhere
 
-  td small
+  td small, .insights-sessions th small
     display: block
+
+  .insights-link
+    display: inline-flex
+    align-items: center
+    min-height: 24px
+    color: var(--color-text)
+    text-decoration: underline
+    text-underline-offset: 0.2em
 
   summary
     display: list-item

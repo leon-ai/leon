@@ -1,14 +1,22 @@
-import { lazy, Suspense, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react'
 
+import { getModelProviderLabel } from '@/data/model-catalog'
 import { Button } from '@/components/button'
+import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
+import { Icon, PULSE_ICON_NAME, resolveIconName } from '@/components/icon'
 import { Loader } from '@/components/loader'
+import { ScrollList } from '@/components/scroll-list'
 import { useInsightsUsage } from '@/data/insights'
-import { type InsightsTab } from '@/layout/app-layout/dialog-navigation'
-import { Tabs } from '../../../../../aurora/src/v2/components/tabs'
-import { INSIGHTS_RANGES, type InsightsInterval } from '../../../../../server/src/core/insights/insights-contract'
+import {
+  INSIGHTS_TABS, usageDrilldownTarget, type DialogView, type InsightsTab, type UsageDrilldownView
+} from '@/layout/app-layout/dialog-navigation'
+import { DEFAULT_INSIGHTS_DAYS, INSIGHTS_INTERVALS, type InsightsInterval } from '../../../../../server/src/core/insights/insights-contract'
 
+import { filterOptions, InsightsFilters, InsightsPeriod } from './insights-controls'
 import { InsightsOverview } from './insights-overview'
 import { InsightsPulse } from './insights-pulse'
+import { InsightsSessions } from './insights-sessions'
 import { InsightsContextWindow, InsightsRepeatedFirstTurns } from './insights-turns'
 
 import './insights-page.sass'
@@ -19,92 +27,125 @@ const INTERVAL_LABELS = {
   day: 'Daily', week: 'Weekly', month: 'Monthly'
 } as const
 
+const SECTIONS = {
+  overview: { label: 'Overview', icon: 'trend-chart-line' },
+  sessions: { label: 'Sessions', icon: 'chat-smile-2-line' },
+  'context-window': { label: 'Context window', icon: 'database-2-line' },
+  'repeated-queries': { label: 'Repeated first turns', icon: 'refresh-line' },
+  pulse: { label: 'Pulse', icon: PULSE_ICON_NAME },
+  evaluations: { label: 'Evaluations', icon: 'list-check-line' }
+} as const
+
 /**
- * Keeps the owner’s usage, context, Pulse activity and evaluations in dedicated views.
+ * Shares the routed dialog layout while loading activity only for the selected view.
  */
-export function Insights({ tab, selectTab }: { tab: InsightsTab, selectTab: (tab: InsightsTab) => void }) {
-  const [days, setDays] = useState(30)
+export function Insights({ view, open }: {
+  view: Extract<DialogView, { kind: 'insights' }>
+  open: (next: DialogView, push?: boolean) => void
+}) {
+  const { tab } = view
+  const [days, setDays] = useState(DEFAULT_INSIGHTS_DAYS)
   const [interval, setInterval] = useState<InsightsInterval>('day')
   const [provider, setProvider] = useState('')
   const [model, setModel] = useState('')
   const [contextPage, setContextPage] = useState(0)
-  const showUsage = tab !== 'evaluations' && tab !== 'pulse'
+  const content = useRef<HTMLElement>(null)
+  const session = view.tab === 'sessions' ? view.session : undefined
+  const turn = view.tab === 'sessions' ? view.turn : undefined
+  const showUsage = tab === 'overview' || tab === 'context-window' || tab === 'repeated-queries'
   const query = useInsightsUsage({
     days, provider, model, repeated: tab === 'repeated-queries', interval,
-    contextPage: tab === 'context-window' ? contextPage : undefined, enabled: showUsage
+    contextPage: tab === 'context-window' ? contextPage : undefined, calendar: tab === 'overview', enabled: showUsage
   })
   const usage = query.data
-  const models = (tab === 'context-window' ? usage?.contextModels : usage?.models) ?? []
-  const providerNames = [...new Set(models.map((row) => row.provider))]
-  const modelNames = [...new Set(models.filter((row) => !provider || provider === row.provider).map((row) => row.model))]
+  const models = (tab === 'context-window' ? usage?.contextModels : usage?.calendarModels ?? usage?.models) ?? []
+  const providerNames = [...new Set([...models.map((row) => row.provider), provider])].filter(Boolean)
+  const modelNames = [...new Set([...models.filter((row) => !provider || provider === row.provider)
+    .map((row) => row.model), model])].filter(Boolean)
+  const sessions: UsageDrilldownView = { kind: 'insights', tab: 'sessions', scope: {
+    days, interval, ...(provider ? { provider } : {}), ...(model ? { model } : {})
+  } }
 
-  return <div className="insights-usage">
-    {showUsage && <>
-      <div className="insights-filters">
-        <label>Period
-          <select value={days} onChange={(event) => {
-            setDays(Number(event.currentTarget.value))
-            setContextPage(0)
-          }}>
-            {INSIGHTS_RANGES.map((range) => <option key={range} value={range}>{range === 365 ? 'Last year' : `Last ${range} days`}</option>)}
-          </select>
-        </label>
-        <label>Chart interval
-          <select value={interval} onChange={(event) => setInterval(event.currentTarget.value as InsightsInterval)}>
-            {Object.entries(INTERVAL_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-        <label>Provider
-          <select value={provider} onChange={(event) => {
-            setProvider(event.currentTarget.value)
-            setModel('')
-            setContextPage(0)
-          }}>
-            <option value="">All providers</option>
-            {providerNames.map((name) => <option key={name}>{name}</option>)}
-          </select>
-        </label>
-        <label>Model
-          <select value={model} onChange={(event) => {
-            setModel(event.currentTarget.value)
-            setContextPage(0)
-          }}>
-            <option value="">All models</option>
-            {modelNames.map((name) => <option key={name}>{name}</option>)}
-          </select>
-        </label>
+  useLayoutEffect(() => {
+    content.current?.scrollTo({ top: 0 })
+  }, [tab, session, turn])
+
+  function selectSection(section: InsightsTab): void {
+    if (section === tab) {
+      return
+    }
+
+    if (section === 'sessions') {
+      open(sessions, true)
+    } else {
+      open({ kind: 'insights', tab: section })
+    }
+  }
+
+  return <div className="routed-dialog-layout insights-layout">
+    <div className="routed-dialog-sidebar">
+      <ScrollList className="insights-navigation" aria-label="Insights navigation">
+        <nav className="routed-dialog-nav" aria-label="Insights">{INSIGHTS_TABS.map((section) => {
+          const { label, icon } = SECTIONS[section]
+          const target = section === 'sessions' ? usageDrilldownTarget(sessions) : {
+            to: '/insights/$tab' as const, params: { tab: section }
+          }
+
+          return <Link key={section} {...target} className={`menu-item${section === tab ? ' menu-item-active' : ''}`}
+            aria-current={section === tab ? 'page' : undefined} onClick={(event) => {
+              if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+                event.preventDefault()
+                selectSection(section)
+              }
+            }}>
+            <Icon name={icon} className="menu-item-icon" /><span className="menu-item-label">{label}</span>
+          </Link>
+        })}</nav>
+      </ScrollList>
+      <div className="insights-section-picker">
+        <DropdownPicker label="Insights section" value={tab} stretch onChange={selectSection}
+          options={INSIGHTS_TABS.map((section) => ({ value: section, label: SECTIONS[section].label,
+            iconName: resolveIconName(SECTIONS[section].icon) }))} />
       </div>
-      {tab !== 'repeated-queries' && <p className="insights-note">
-        UTC periods. Previous values cover an equal length of time. {tab === 'context-window'
-          ? 'Provider and model filters use the model associated with the context snapshot.'
-          : 'Provider and model filters use the most-called model on a turn.'}
-      </p>}
-      {query.isPending && <Loader size="md" label="Reading activity…" />}
-      {query.isPlaceholderData && <p role="status" className="insights-note">Updating activity…</p>}
-      {query.isError && <Button size="sm" onClick={() => void query.refetch()}>Retry loading activity</Button>}
-      {Boolean(usage?.unreadableRecords) && <p role="status" className="insights-note">
-        Some saved activity could not be read. These totals use the remaining records.
-      </p>}
-    </>}
-    <Tabs label="Insights" value={tab} onValueChange={(value) => selectTab(value as InsightsTab)} items={[
-      {
-        value: 'overview', label: 'Overview',
-        content: usage && <InsightsOverview usage={usage} interval={interval} provider={provider} model={model} />
-      },
-      {
-        value: 'context-window', label: 'Context window',
-        content: usage && <InsightsContextWindow key={`${usage.contextPage}-${provider}-${model}`}
-          usage={usage} interval={interval} changePage={setContextPage} />
-      },
-      {
-        value: 'repeated-queries', label: 'Repeated first turns',
-        content: usage && !query.isPlaceholderData && <InsightsRepeatedFirstTurns usage={usage} />
-      },
-      { value: 'pulse', label: 'Pulse', content: <InsightsPulse /> },
-      {
-        value: 'evaluations', label: 'Evaluations',
-        content: <Suspense fallback={<Loader size="md" label="Opening evaluations…" />}><InsightsEvaluations /></Suspense>
-      }
-    ]} />
+    </div>
+    <section ref={content} className="routed-dialog-content" aria-label={SECTIONS[tab].label}>
+      <div className="insights-usage">
+        {showUsage && <>
+          <InsightsFilters key={tab}
+            period={<InsightsPeriod days={days} change={(nextDays) => {
+              setDays(nextDays)
+              setContextPage(0)
+            }} />}
+            groups={[
+              { label: 'Interval', value: interval, clearValue: 'day',
+                options: INSIGHTS_INTERVALS.map((value) => ({ value, label: INTERVAL_LABELS[value] })),
+                change: (value) => setInterval(INSIGHTS_INTERVALS.find((option) => option === value) ?? 'day') },
+              { label: 'Provider', value: provider, options: filterOptions('All providers', providerNames, getModelProviderLabel),
+                change: (value) => {
+                  setProvider(value)
+                  setModel('')
+                  setContextPage(0)
+                } },
+              { label: 'Model', value: model, options: filterOptions('All models', modelNames),
+                change: (value) => {
+                  setModel(value)
+                  setContextPage(0)
+                } }
+            ]} />
+          {query.isPending && <Loader size="md" label="Loading activity…" />}
+          {query.isPlaceholderData && <p role="status" className="insights-note">Updating…</p>}
+          {query.isError && <Button size="sm" onClick={() => void query.refetch()}>Retry loading activity</Button>}
+        </>}
+        {tab === 'overview' && usage && <InsightsOverview usage={usage} interval={interval} provider={provider} model={model}
+          {...(query.isPlaceholderData ? {} : { sessions })} open={open} />}
+        {tab === 'sessions' && <InsightsSessions view={view} open={open} />}
+        {tab === 'context-window' && usage && <InsightsContextWindow key={`${provider}-${model}`}
+          usage={usage} interval={interval} changePage={setContextPage} />}
+        {tab === 'repeated-queries' && usage && !query.isPlaceholderData && <InsightsRepeatedFirstTurns usage={usage} />}
+        {tab === 'pulse' && <InsightsPulse />}
+        {tab === 'evaluations' &&
+          <Suspense fallback={<Loader size="md" label="Loading evaluations…" />}><InsightsEvaluations /></Suspense>}
+      </div>
+    </section>
   </div>
 }
