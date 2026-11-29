@@ -39,6 +39,7 @@ import {
   COMPUTER_USE_COPY_ACTIONS,
   COMPUTER_USE_COPY_SETTLE_MS,
   COMPUTER_USE_DIALOG_POLL_INTERVAL_MS,
+  COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER,
   COMPUTER_USE_MODEL_OUTPUT_MAX_CHARS,
   COMPUTER_USE_SEQUENCE_ACTIONS,
   COMPUTER_USE_SELECT_ALL_KEYS,
@@ -47,8 +48,10 @@ import {
   COMPUTER_USE_WINDOW_MAX_ELEMENTS,
   COMPUTER_USE_WINDOW_MAX_DEPTH,
   CUA_FOREGROUND_DELIVERY_MODE,
+  CUA_POST_ACTION_WAIT_PARAMETER,
   CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE,
   CUA_SESSION_ENDED_ERROR_CODE,
+  CUA_SKIP_POST_ACTION_WAIT,
   CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE
 } from './constants'
 import { mapComputerUseCoordinateToSource } from './computer-use-coordinate-mapper'
@@ -70,6 +73,11 @@ type SequenceStep = Record<string, unknown> & {
   parameters: Record<string, unknown>
 }
 
+interface ActionObservationOptions {
+  followNewWindow?: boolean
+  verifyClickInSequence?: boolean
+}
+
 const DIALOG_OPENING_ACTIONS = new Set(['click', 'hotkey', 'press_key'])
 const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value'])
 const ACT_FOCUS_PARAMETERS = new Set(['x', 'y', 'expect', 'settle_ms'])
@@ -77,6 +85,22 @@ const ACT_FOCUS_PARAMETERS = new Set(['x', 'y', 'expect', 'settle_ms'])
 function isVisibleWindow(window: Record<string, unknown>): boolean {
   return window['is_on_screen'] === true && window['minimized'] !== true &&
     window['on_current_space'] !== false && (window['layer'] === undefined || window['layer'] === 0)
+}
+
+function isWindowId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/** Selects an exact visible window only when its front position is unambiguous. */
+function getFrontWindow(windows: Record<string, unknown>[]): Record<string, unknown> | undefined {
+  if (windows.length < 2) {
+    return windows[0]
+  }
+  if (windows.some((window) => !Number.isSafeInteger(window['z_index']))) {
+    return undefined
+  }
+  const [front, next] = windows.toSorted((left, right) => Number(right['z_index']) - Number(left['z_index']))
+  return front?.['z_index'] === next?.['z_index'] ? undefined : front
 }
 
 export { COMPUTER_USE_ACTION_NAMES } from './constants'
@@ -164,11 +188,12 @@ export class CuaRuntime {
   private async executeAction(
     input: ToolExecutionContext,
     action: string,
-    parameters: Record<string, unknown>
+    parameters: Record<string, unknown>,
+    observationOptions: ActionObservationOptions = {}
   ): Promise<ToolRuntimeResult> {
     if (input.signal?.aborted) return this.failure('Computer-use execution canceled before this action.')
     if (action === 'observe') {
-      return this.observeFrontmostWindow(input)
+      return this.observeWindow(input, parameters)
     }
     if (action === COMPUTER_USE_ACTION_SEQUENCE_NAME) {
       return this.executeActionSequence(input, parameters)
@@ -194,7 +219,7 @@ export class CuaRuntime {
       return this.executeActionSequence(input, {
         ...parameters,
         steps: expandComputerUseSequenceSteps(steps, focus)
-      })
+      }, true)
     }
     if (action === 'copy_text') return this.copyText(input, parameters)
 
@@ -340,6 +365,12 @@ export class CuaRuntime {
         action,
         coordinateSafeParameters
       )
+      if (observationOptions.verifyClickInSequence && runtime.supportsClickWithoutPostActionWait &&
+          actionParameters['delivery_mode'] !== CUA_FOREGROUND_DELIVERY_MODE) {
+        // The sequence checks a specific control in the same window. Skip
+        // Cua's generic menu wait and let that check establish readiness.
+        actionParameters[CUA_POST_ACTION_WAIT_PARAMETER] = CUA_SKIP_POST_ACTION_WAIT
+      }
       const previousVisualStateId = this.visualStateIds.get(
         this.getVisualTransformKey(input, actionParameters)
       )
@@ -347,6 +378,12 @@ export class CuaRuntime {
         action === 'launch_app'
           ? await this.applicationLauncher.captureWindowBaseline(runtime.driver)
           : null
+      const source = asRecord(actionParameters['target'])
+      const followWindowPid = captureAfter && observationOptions.followNewWindow && source?.['kind'] === 'window'
+        ? source['pid'] : undefined
+      const windowBaseline = isWindowId(followWindowPid)
+        ? await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => null)
+        : null
       const driverStartedAt = performance.now()
       if (action === 'click' && actionParameters['button'] === 'right' &&
           actionParameters['delivery_mode'] === CUA_FOREGROUND_DELIVERY_MODE) {
@@ -451,17 +488,35 @@ export class CuaRuntime {
       // A popup can extend beyond its parent window or own a separate surface.
       const menuAction = action === 'invoke_menu' || (action === 'click' &&
         (actionParameters['button'] === 'right' || actionParameters['action'] === 'show_menu'))
-      const capture = (targetParameters: Record<string, unknown>): Promise<CapturedComputerUseState | null> =>
+      const capture = (targetParameters: Record<string, unknown>, verifyWindow = false): Promise<CapturedComputerUseState | null> =>
         this.captureStateAfterAction(runtime, input,
-          menuAction ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action)
+          menuAction ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action, verifyWindow)
           .catch((error: unknown) => this.failedCapture(
             input, menuAction ? { scope: 'desktop' } : targetParameters,
             COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE,
             error instanceof Error ? error.message : String(error)
           ))
-      let capturedState = (captureAfter && !(captureActivatedWindow && actionFailed)) || recoverObservation
-        ? await capture(captureParameters)
-        : null
+      let capturedState: CapturedComputerUseState | null = null
+      if ((captureAfter && !(captureActivatedWindow && actionFailed)) || recoverObservation) {
+        if (windowBaseline && !actionFailed && !menuAction) {
+          // Some native routes omit opened-window metadata. Compare the
+          // process's window inventory on either side of the input instead.
+          const windows = await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => [])
+          const previousIds = new Set(windowBaseline.map((window) => window['window_id']))
+          const candidates = windows.filter((window) => window['pid'] === followWindowPid &&
+            isVisibleWindow(window) && isWindowId(window['window_id']) &&
+            window['window_id'] !== source?.['window_id'] && !previousIds.has(window['window_id']))
+          if (candidates.length === 1) {
+            capturedState = await capture({
+              pid: followWindowPid, window_id: candidates[0]!['window_id'], session: actionParameters['session']
+            }, true)
+          }
+        }
+        if (!capturedState || capturedState.result['success'] === false) {
+          capturedState = await capture(captureParameters,
+            observationOptions.followNewWindow && !actionFailed && !menuAction)
+        }
+      }
       const capturedWindowId = captureParameters['window_id'] ?? asRecord(captureParameters['target'])?.['window_id']
       if (capturedState?.result['success'] === false && typeof capturedWindowId === 'number' &&
         action !== 'invoke_menu' && !captureActivatedWindow) {
@@ -482,6 +537,7 @@ export class CuaRuntime {
       const visualStateUnchanged =
         previousVisualStateId !== undefined &&
         capturedState?.visualStateId === previousVisualStateId &&
+        (!observationOptions.followNewWindow || capturedState.result['window_id'] === capturedWindowId) &&
         isComputerUseEffectUncertain(primaryResult['effect'])
       timings['post_action_capture'] = Math.round(performance.now() - captureStartedAt)
       if (visualStateUnchanged) {
@@ -608,46 +664,81 @@ export class CuaRuntime {
   }
 
   /**
-   * Resolve and inspect the current window in one read-only tool operation.
+   * Resolve and inspect the requested window in one read-only operation.
    */
-  private async observeFrontmostWindow(input: ToolExecutionContext): Promise<ToolRuntimeResult> {
-    const runtime = await this.runtimeManager.get(input)
-    const result = await this.callAction(runtime.driver, input, 'list_windows', {
-      on_screen_only: true
-    })
-    const inventory = parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
-    if (hasCuaError(result) || !Array.isArray(inventory?.['windows'])) {
-      return this.failure(result.text || 'Window discovery failed. Use list_windows and inspect an explicit target.')
+  private async observeWindow(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>
+  ): Promise<ToolRuntimeResult> {
+    const { pid, window_id: windowId, app_name: appName, include_screenshot: screenshot } = parameters
+    const exact = pid !== undefined || windowId !== undefined
+    if ((exact && (!isWindowId(pid) || !isWindowId(windowId) || appName !== undefined)) ||
+        (appName !== undefined && !hasText(appName))) {
+      return this.failure('Choose an app_name or supply both observed pid and window_id.')
     }
-
-    const windows = inventory['windows'].map(asRecord).filter((window) =>
-      window && isVisibleWindow(window) &&
-      Number.isSafeInteger(window['pid']) && Number(window['pid']) > 0 &&
-      Number.isSafeInteger(window['window_id']) && Number(window['window_id']) > 0
-    ) as Record<string, unknown>[]
+    const options = {
+      ...(hasText(parameters['query']) ? { query: parameters['query'] } : {}),
+      ...(typeof screenshot === 'boolean' ? { include_screenshot: screenshot } : {})
+    }
+    if (exact) {
+      return this.observeExactWindow(input, { ...options, pid, window_id: windowId })
+    }
+    const name = hasText(appName) ? appName.trim().toLowerCase() : undefined
+    const runtime = await this.runtimeManager.get(input)
+    const windows = (await this.readWindowInventory(runtime, input, { on_screen_only: true })).filter((window) =>
+      isVisibleWindow(window) && isWindowId(window['pid']) && isWindowId(window['window_id']) &&
+      (name === undefined || (typeof window['app_name'] === 'string' && window['app_name'].toLowerCase() === name))
+    )
+    if (name && windows.length === 0) {
+      return this.failure(`No visible window matched ${JSON.stringify(appName)}. Use list_apps or list_windows to locate it.`)
+    }
     // Array position is not a stacking-order guarantee. Missing or tied z-order
     // requires explicit discovery; never guess a target or activate an app.
-    if (windows.length === 0 || windows.some((window) => !Number.isSafeInteger(window['z_index']))) {
+    if (windows.length === 0 || ((name === undefined || windows.length > 1) &&
+        windows.some((window) => !Number.isSafeInteger(window['z_index'])))) {
       return this.failure('A unique frontmost window could not be established. Use list_windows, then get_window_state with the intended pid/window_id.')
     }
-    windows.sort((left, right) => Number(right['z_index']) - Number(left['z_index']))
-    const window = windows[0]!
-    if (windows[1]?.['z_index'] === window['z_index']) {
+    const window = getFrontWindow(windows)
+    if (!window) {
       return this.failure('Frontmost window order is ambiguous. Use list_windows, then inspect the intended pid/window_id.')
     }
 
-    const parameters = {
+    return this.observeExactWindow(input, {
+      ...options,
       pid: window['pid'],
-      window_id: window['window_id'],
-      ...(hasText(input.parameters['query']) ? { query: input.parameters['query'] } : {})
+      window_id: window['window_id']
+    })
+  }
+
+  /** Reads native window identities before any model-facing result trimming. */
+  private async readWindowInventory(
+    runtime: ManagedComputerUseRuntime,
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>[]> {
+    const result = await this.callAction(runtime.driver, input, 'list_windows', { on_screen_only: false, ...parameters })
+    const state = parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
+    if (hasCuaError(result) || result.degraded || !Array.isArray(state?.['windows'])) {
+      throw new Error('Window identity could not be established. Use list_windows and inspect an explicit target.')
     }
+    return state['windows'].map(asRecord).filter((window): window is Record<string, unknown> => window !== null)
+  }
+
+  /** Binds the observation to the window resolved by this call. */
+  private async observeExactWindow(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>
+  ): Promise<ToolRuntimeResult> {
     const observation = await this.executeAction({ ...input, parameters }, 'get_window_state', parameters)
     const state = asRecord(observation.output['result'])
     const pid = state?.['pid']
     const windowId = state?.['window_id']
-    if (!observation.success || !Number.isSafeInteger(pid) || Number(pid) <= 0 ||
-        !Number.isSafeInteger(windowId) || Number(windowId) <= 0) {
+    if (!observation.success) {
       return observation
+    }
+    if (pid !== parameters['pid'] || windowId !== parameters['window_id']) {
+      this.forgetVisualState(input, parameters)
+      return this.failure('The observation did not identify the exact requested window. Refresh the window list.')
     }
 
     return {
@@ -787,7 +878,8 @@ export class CuaRuntime {
 
   private async executeActionSequence(
     input: ToolExecutionContext,
-    parameters: Record<string, unknown>
+    parameters: Record<string, unknown>,
+    focused = false
   ): Promise<ToolRuntimeResult> {
     const steps = parameters['steps']
     if (
@@ -909,7 +1001,14 @@ export class CuaRuntime {
     }
 
     const captureAfter = (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] ?? true) === true
-    if (normalizedSteps.some((step) => step['wait_for_window'] !== undefined)) {
+    const dialogEdit = normalizedSteps.some((step) => step['wait_for_window'] !== undefined)
+    const followNewWindow = focused && parameters[COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER] === true
+    const finalStep = normalizedSteps.at(-1)!
+    if (followNewWindow && (!captureAfter || batchTarget?.['kind'] !== 'window' || dialogEdit ||
+        hasText(finalStep['expect']) || !DIALOG_OPENING_ACTIONS.has(finalStep.action))) {
+      return this.failure('follow_new_window requires capture_after and a final click or key action on an exact window without an expect or wait_for_window check. No input was sent.')
+    }
+    if (dialogEdit) {
       return this.executeDialogContinuation(input, batchTarget, normalizedSteps, captureAfter)
     }
     const stepResults: Array<Record<string, unknown>> = []
@@ -976,7 +1075,16 @@ export class CuaRuntime {
       const result = await this.executeAction(
         input,
         stepAction,
-        boundedParameters
+        boundedParameters,
+        {
+          followNewWindow: isLastStep && followNewWindow,
+          verifyClickInSequence: focused && batchTarget?.['kind'] === 'window' &&
+            stepAction === 'click' && hasText(stepParameters['element_token']) &&
+            (stepParameters['button'] === undefined || stepParameters['button'] === 'left') &&
+            stepParameters['modifier'] === undefined &&
+            (stepParameters['action'] === undefined || stepParameters['action'] === 'press') &&
+            (hasText(expected) || hasText(normalizedSteps[index + 1]?.['wait_for']))
+        }
       )
       const resultArtifacts = result.output['artifacts']
       if (Array.isArray(resultArtifacts)) {
@@ -1094,16 +1202,8 @@ export class CuaRuntime {
       return this.failure('A dialog continuation requires two steps on one observed window: a single semantic left-click or key action, then set_value with the exact new window title, field name and role. No input was sent.')
     }
 
-    const list = async (): Promise<Record<string, unknown>[]> => {
-      const { driver } = await this.runtimeManager.get(input)
-      const result = await this.callAction(driver, input, 'list_windows', { on_screen_only: false })
-      const state = parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
-      if (hasCuaError(result) || result.degraded || !Array.isArray(state?.['windows'])) {
-        throw new Error('Window identity could not be established.')
-      }
-
-      return state['windows'].map(asRecord).filter((window): window is Record<string, unknown> => window !== null)
-    }
+    const runtime = await this.runtimeManager.get(input)
+    const list = (): Promise<Record<string, unknown>[]> => this.readWindowInventory(runtime, input)
     const front = (windows: Record<string, unknown>[]): Record<string, unknown> | undefined => {
       const visible = windows.filter(isVisibleWindow)
       if (visible.some((window) => !Number.isSafeInteger(window['z_index']))) {
@@ -1754,7 +1854,8 @@ export class CuaRuntime {
     runtime: ManagedComputerUseRuntime,
     input: ToolExecutionContext,
     actionParameters: Record<string, unknown>,
-    action: string
+    action: string,
+    verifyWindow = false
   ): Promise<CapturedComputerUseState | null> {
     const target = asRecord(actionParameters['target'])
     const isDesktop =
@@ -1807,10 +1908,10 @@ export class CuaRuntime {
           ? { screenshot_error: structuredResult['screenshot_error'] }
           : structuredResult || {})
     }
-    if (action === 'bring_to_front' &&
+    if ((verifyWindow || action === 'bring_to_front') &&
       (structuredResult?.['pid'] !== pid || structuredResult?.['window_id'] !== windowId)) {
       return this.failedCapture(input, captureParameters, COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE,
-        'The capture did not identify the activated window. Observe the intended window before using its pixels.')
+        'The capture did not identify the intended window. Observe it before using its pixels.')
     }
     // A closed dialog can return stale AX elements with a successful envelope.
     // Post-action evidence always needs a fresh frame; use the same recovery
@@ -1859,7 +1960,7 @@ export class CuaRuntime {
       // Label the new coordinate space so it cannot be used as window pixels.
       observation['capture_target'] = { kind: 'desktop' }
       observation['hint'] = 'Use target={kind:"desktop",display_id:"primary"} for these image pixels, not window coordinates. For a small menu row, use zoom(scope="desktop",purpose="act") first, then click its centre with copy_text if copying. A highlighted row alone does not prove execution.'
-    } else if (action === 'bring_to_front') {
+    } else if (verifyWindow || action === 'bring_to_front') {
       observation['capture_target'] = { kind: 'window', pid, window_id: windowId }
     }
     // Post-action captures are tutorial evidence too; bind annotation geometry

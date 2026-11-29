@@ -3,7 +3,7 @@
   "tool_id": "cua",
   "toolkit_id": "computer_use",
   "name": "Cua Driver",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
   "progressive_guidance": "Extract exact text in this order: accessibility text, the source app's Copy action with copy_text, then OCR only if neither works. After locating the source, inspect accessibility or its context menu before transcribing links. Empty accessibility is not a failed Copy attempt; zoom can help target Copy but is not the first text-extraction step.\nUse current observations: window images establish window pixels; desktop/menu images establish desktop pixels. Pass attached-image pixels directly, including zoom crops; Leon maps them. Use only element_token from the latest matching window snapshot; a newer read replaces its tokens. Application menu-bar entries may appear in a window tree but are outside that window; use invoke_menu with an exact observed menu path rather than clicking their window tokens.\nRespect the configured interaction mode. Visible mode forces foreground input; background support depends on the target. Remember background_unavailable and retry foreground only when permitted. Input returns a final observation by default: reuse it, and inspect uncertain delivery before retrying. Dispatch success is not proof of the intended effect. Resolve a modal using its own target before returning to the parent.\nResolve item identity before changing a collection; do not add/remove candidates merely to inspect them. Preserve verified outcomes and update the existing plan at verified milestones. Identify field meaning before editing and verify resulting values; ask about unresolved choices and preserve no-submit constraints. Playback controls must be verified against actual playback state, not a title or stationary progress position.\nUse act for predictable inputs on one observed target and verify its final state. Put the only pixel click in focus; steps use semantic controls or keys. Every input shares the explicit target: kind=window with pid/window_id or kind=desktop with display_id. A new pixel target needs a new call grounded in the returned observation.",
@@ -33,8 +33,8 @@
   },
   "functions": {
     "observe": {
-      "description": "Inspect the current frontmost normal window: fresh accessibility tree and image, without switching apps. Use for work in the already-open foreground window.",
-      "progressive_guidance": "Check app/title and copy capture_target into target on every input step. Use query for missing controls. If Leon is known to cover the intended window and foreground interaction is permitted, go directly to bring_to_front with the target pid and window_id to activate and capture it. Use list_windows when the target or stacking order is unknown. No implicit current-window target.",
+      "description": "Inspect a named app's visible window, an exact window, or the frontmost window without switching apps.",
+      "progressive_guidance": "Use app_name when the app is known and pid plus window_id when the window is known. Omit both for the frontmost window. Check app/title and copy capture_target into every input step. Use query for missing controls and include_screenshot=false for accessibility-only work. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -43,6 +43,25 @@
             "description": "Optional native accessibility filter for a missing control or exact text in the current window.",
             "type": "string",
             "minLength": 1
+          },
+          "app_name": {
+            "description": "Exact application name, case-insensitive. Selects its frontmost visible window. Omit when supplying IDs.",
+            "type": "string",
+            "minLength": 1
+          },
+          "pid": {
+            "description": "Observed process ID. Supply with window_id.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "window_id": {
+            "description": "Observed native window ID. Supply with pid.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "include_screenshot": {
+            "description": "Default true. Set false when only accessibility information is needed.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -185,7 +204,7 @@
     },
     "get_window_state": {
       "description": "Inspect one native window and return its interface tree plus a screenshot. Use this for visible appearance, colors, or controls after list_windows.",
-      "progressive_guidance": "Read AX text before Copy or OCR. Semantic click needs its listed action (default press); focus other text fields using image pixels or keyboard. Retry an outer-frame-only tree at most once for a missing control. Use the post-action frame directly when it shows the intended effect. For a known covered target, use bring_to_front with its pid and window_id when foreground interaction is allowed. Observe changed or loading destinations (settle_ms), including new windows/dialogs, before continuing.",
+      "progressive_guidance": "Read AX text before Copy or OCR. Semantic click needs its listed action (default press); focus other text fields using image pixels or keyboard. Retry an outer-frame-only tree at most once for a missing control. Reuse post-action evidence that shows the intended effect. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed. Observe changed or loading destinations (settle_ms), including new windows/dialogs, before continuing.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -2746,13 +2765,17 @@
     },
     "act": {
       "description": "One exact target, optional single pixel focus, then semantic/keyboard steps; one final observation. Use for both single inputs and predictable batches.",
-      "progressive_guidance": "Put pixels only in focus. Batch predictable inputs, stopping for decisions/review. When a click starts a known loading transition, use expect for known accessibility text or settle_ms for the first visual capture after a short wait. Put the check or wait on the input that starts the transition. Reuse the returned frame; observe again if still loading and never repeat input just to verify. Steps use the shared target with keys, text, current element_token or exact name. Select dropdowns with set_value and the full exact value; single-letter type-ahead can choose another option. Use type_text for free text. Exact names resolve fresh state and stop if missing/ambiguous; after a name/check use names or focused keys, never old tokens. Click requires its listed action (default press); otherwise focus fields with pixels or attach their token to keyboard input. wait_for/expect check literal text. To continue across a known same-process dialog, use exactly two steps on the parent: one semantic left-click or key action, then set_value with wait_for_window (exact new dialog title), exact field name/role and desired value. The dialog must become uniquely frontmost. The tool verifies the field and stops there.",
+      "progressive_guidance": "Put pixels only in focus. Batch predictable inputs, stopping at decisions. For a known same-window transition, put a wait_for on the next named control or an expect on the input that starts it. Use settle_ms when only visual readiness can be checked. For a click or key that should open a separate dialog, set follow_new_window and use the returned capture_target. Reuse the returned frame and never repeat input just to verify. Steps share a target and use keys, text, current element_token or exact name. Use set_value with the full exact dropdown option and type_text for free text. Exact names resolve fresh state and stop if missing/ambiguous; after a name/check use names or focused keys. Click requires its listed action (default press); focus other fields with pixels or attach their token to keyboard input. wait_for/expect check literal text. To edit a known new dialog, use exactly two steps on the parent: a semantic left-click or key, then set_value with wait_for_window (exact dialog title), field name, role and value. The dialog must become uniquely frontmost. The tool verifies the field and stops there.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
           "capture_after": {
             "description": "Return a fresh observation after input (default true). For a batch, capture only after its final action.",
+            "type": "boolean"
+          },
+          "follow_new_window": {
+            "description": "With capture_after, observe a single new visible window in the same process after the final click or key. With no unique new window, observe the original target. Omit for same-window controls or a step using expect or wait_for_window.",
             "type": "boolean"
           },
           "steps": {

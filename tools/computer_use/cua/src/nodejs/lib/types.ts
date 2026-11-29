@@ -71,6 +71,7 @@ export interface ManagedComputerUseRuntime {
   foregroundCapableActions: Set<string>
   zoomCapableActions: Set<string>
   supportsExplicitClickAction: boolean
+  supportsClickWithoutPostActionWait: boolean
   initializedSessions: Set<string>
   activityOverlaySessions: Set<string>
   /**

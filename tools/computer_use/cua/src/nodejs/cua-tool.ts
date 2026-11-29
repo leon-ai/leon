@@ -70,10 +70,16 @@ export default class CuaTool extends Tool {
   }
 
   /**
-   * Observe the current frontmost normal window without switching applications.
+   * Observe the current, named application or exact window without activating it.
    */
-  public async observe(query?: unknown): Promise<Record<string, unknown>> {
-    return this.invoke('observe', { query })
+  public async observe(
+    query?: unknown,
+    app_name?: unknown,
+    pid?: unknown,
+    window_id?: unknown,
+    include_screenshot?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.invoke('observe', { query, app_name, pid, window_id, include_screenshot })
   }
 
   /**
@@ -396,9 +402,10 @@ export default class CuaTool extends Tool {
     capture_after?: unknown,
     focus?: unknown,
     steps?: unknown,
-    target?: unknown
+    target?: unknown,
+    follow_new_window?: unknown
   ): Promise<Record<string, unknown>> {
-    return this.invoke('act', { capture_after, focus, steps, target })
+    return this.invoke('act', { capture_after, focus, steps, target, follow_new_window })
   }
 
   /**
