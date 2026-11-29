@@ -67,11 +67,11 @@ interface LeonServerConfig {
 
 interface ModelCatalogModule {
   getPublicModelCatalog: () => ModelProvider[]
+  getPublicModelProviderLabels: () => Record<string, string>
 }
 
-async function readModelProviders(): Promise<ModelProvider[]> {
-  // Resolve the server's aliases only in the build process, not through the web app's
-  // identically named alias. Serialize just the public selector metadata.
+async function readModelCatalog(): Promise<{ providers: ModelProvider[], providerLabels: Record<string, string> }> {
+  // Resolve the server's aliases in the build process and serialize public model metadata.
   const options = {
     parentURL: import.meta.url,
     tsconfig: fileURLToPath(new URL('../../tsconfig.json', import.meta.url))
@@ -81,7 +81,7 @@ async function readModelProviders(): Promise<ModelProvider[]> {
     options
   ) as ModelCatalogModule
 
-  return catalog.getPublicModelCatalog()
+  return { providers: catalog.getPublicModelCatalog(), providerLabels: catalog.getPublicModelProviderLabels() }
 }
 
 function readLeonServerConfig(): LeonServerConfig {
@@ -102,12 +102,14 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
   // Only the development proxy needs backend configuration. Static builds and
   // isolated previews remain independent of any owner profile or live server.
   const leonServer = command === 'serve' && !isPreview ? readLeonServerConfig() : undefined
+  const { providers, providerLabels } = await readModelCatalog()
 
   return {
     root: 'apps/web',
     base: leonServer ? '/' : '/web-app/',
     define: {
-      LEON_MODEL_PROVIDERS: JSON.stringify(await readModelProviders())
+      LEON_MODEL_PROVIDERS: JSON.stringify(providers),
+      LEON_MODEL_PROVIDER_LABELS: JSON.stringify(providerLabels)
     },
     resolve: {
       alias: [
