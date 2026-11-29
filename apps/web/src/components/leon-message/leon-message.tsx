@@ -1,4 +1,4 @@
-import { Icon } from '@/components/icon'
+import { Icon, PULSE_ICON_NAME } from '@/components/icon'
 import { MemoryDetails } from '@/components/activity-details/memory-details'
 import { clsx } from 'clsx'
 import { lazy, memo, Suspense, type ReactNode } from 'react'
@@ -349,7 +349,7 @@ export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps
       {entry.origin === 'pulse' ? (
         <div>
           <div className="leon-message-origin">
-            <Icon name="heart-pulse-line" />
+            <Icon name={PULSE_ICON_NAME} />
             Pulse
           </div>
           {entry.pulseReason ? <p className="leon-message-pulse-reason">{entry.pulseReason}</p> : null}
