@@ -111,9 +111,11 @@ export async function createFixture({ requireLogin = false, historyTurns = 0, st
         return
       }
       if (devices && url.pathname === '/fixture-device/ready' && request.method === 'POST') {
-        const grant = grants.get((await body(request)).credential)
+        const { credential, tools } = await body(request)
+        const grant = grants.get(credential)
         if (grant) {
           grant.online = true
+          grant.advertised = tools
         }
         response.writeHead(grant ? 204 : 403).end()
         return
@@ -158,7 +160,15 @@ export async function createFixture({ requireLogin = false, historyTurns = 0, st
         return
       }
       if (devices && resource === 'devices') {
-        if (request.method === 'POST') {
+        if (request.method === 'POST' && action === 'browser-access') {
+          const grant = grants.get(request.headers['x-leon-device-credential'])
+          if (!grant || grant.id !== provider) {
+            json(response, { message: 'Wrong device' }, 403)
+            return
+          }
+          grant.tools = [...new Set([...grant.tools, 'browser_use.browser-use'])]
+          json(response, { tools: grant.tools })
+        } else if (request.method === 'POST') {
           const { tools } = await body(request)
           const id = 'desktop-' + randomUUID()
           const credential = randomUUID()
@@ -278,6 +288,15 @@ export async function createFixture({ requireLogin = false, historyTurns = 0, st
           if (devices && !selected?.online && command.query === 'Use Computer Use to inspect this desktop.') {
             const widget = { widget: 'ComputerUsePermission', responseId, fallbackText: 'I need permission to use this computer.' }
             const widgetId = `computer-use-permission-${responseId}`
+            messages.get(id).push({ who: 'leon', messageId: widgetId, message: widget.fallbackText,
+              sentAt: Date.now(), isAddedToHistory: false, widget })
+            send(id, widgetId, 'widget', { widget })
+          }
+          if (devices && selected?.online && !selected.advertised.includes('browser_use.browser-use') &&
+            command.query === 'Use Browser Use to inspect the configured browser.') {
+            const widget = { widget: 'BrowserUsePermission', responseId, fallbackText: 'I need browser access.',
+              componentTree: { props: { deviceId: selected.id, deviceName: 'Studio Mac' } } }
+            const widgetId = `browser-use-permission-${responseId}`
             messages.get(id).push({ who: 'leon', messageId: widgetId, message: widget.fallbackText,
               sentAt: Date.now(), isAddedToHistory: false, widget })
             send(id, widgetId, 'widget', { widget })

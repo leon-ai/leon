@@ -9,9 +9,9 @@ const executablePath = process.platform === 'darwin'
   ? path.join(build.output, build.bundleName + '.app', 'Contents', 'MacOS', build.executableName)
   : path.join(build.output, build.executableName + (process.platform === 'win32' ? '.exe' : ''))
 const CONVERSATION = 'A space for your ideas'
-const WORKER = `process.once('message', async ({ credential }) => {
+const WORKER = `process.once('message', async ({ credential, tools }) => {
   const response = await fetch(new URL('/fixture-device/ready', process.env.LEON_SATELLITE_REMOTE_URL), {
-    method: 'POST', body: JSON.stringify({ credential })
+    method: 'POST', body: JSON.stringify({ credential, tools })
   })
   if (response.ok) {
     process.send('leon:desktop-satellite:ready')
@@ -211,5 +211,43 @@ test('asks for remote computer-use permission from chat only after the owner cli
     await composer.fill('Continue inspecting the same desktop.')
     await composer.press('Enter')
     await expect.poll(() => backend.deviceTurns).toEqual([null, grant.id])
+  })
+})
+
+test('allows browser access inline and continues the request on the same device', async () => {
+  await withDesktop(test.info(), { managed: true, fixture: { devices: true } }, async ({ application, page, backend }) => {
+    await application.evaluate(({ dialog }) => {
+      globalThis.devicePrompts = []
+      dialog.showMessageBox = async (_window, options) => {
+        globalThis.devicePrompts.push(options.message)
+        return { response: 1, checkboxChecked: false }
+      }
+    })
+    await signIn(page)
+    await expect.poll(() => [...backend.grants.values()].some((grant) => grant.online)).toBe(true)
+    await page.getByRole('link', { name: CONVERSATION, exact: true }).first().click()
+    await expect(page).toHaveURL(/\/session\/welcome$/)
+
+    const composer = page.getByRole('textbox', { name: 'Message Leon' })
+    const request = 'Use Browser Use to inspect the configured browser.'
+    await composer.fill(request)
+    await composer.press('Enter')
+    const card = page.getByRole('region', { name: 'Browser access' })
+    await expect(card.getByText(/configured browser on Studio Mac/)).toBeVisible()
+    const [grant] = backend.grants.values()
+    expect(grant.tools).toEqual(['computer_use.cua'])
+    await expect(page.getByText('Hello from the fixture.')).toBeVisible()
+    expect(backend.deviceTurns).toEqual([grant.id])
+
+    await card.getByRole('button', { name: 'Allow browser access' }).click()
+    await expect(card.getByRole('status')).toHaveText(/I’m continuing your request/)
+    expect(grant.advertised).toEqual(['computer_use.cua', 'browser_use.browser-use'])
+    expect(await application.evaluate(() => globalThis.devicePrompts)).toEqual([])
+    await expect(page.getByText('Browser access is enabled. Please continue my request using Browser Use.', { exact: true })).toBeVisible()
+    await expect.poll(() => backend.deviceTurns).toEqual([grant.id, grant.id])
+    await expect(page.getByText('Hello from the fixture.')).toHaveCount(2)
+    await expect(card).toHaveCount(1)
+    await expect(page).toHaveURL(/\/session\/welcome$/)
+    expect(backend.grants.size).toBe(1)
   })
 })
