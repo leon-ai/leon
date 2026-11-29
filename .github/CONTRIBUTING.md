@@ -124,6 +124,8 @@ The rules live in [`eslint.config.mjs`](../eslint.config.mjs). Run the existing 
 - Follow the existing architecture and coding style, preserve unrelated work, and keep profile data isolated.
 - Keep generated context documents maintained through their generators rather than editing the generated copies.
 
+Reviewed changes merge into `develop` as they’re ready. When the release batch, version bump, and notes are ready, the release maintainer cuts `release/<version>` from the reviewed `origin/develop` commit. Contributors continue targeting `develop` while the candidate goes through release checks.
+
 Small contributions are welcome too. If this is your first pull request, tell us where you need a hand. We'll figure it out together.
 
 ## Commits
