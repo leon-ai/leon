@@ -11,7 +11,7 @@ import {
   type ExperienceLoadResult
 } from '@/core/experience-manager/experience-manager'
 import { CATALOG_SEARCH_TOOL_NAME, createCatalogSearchTool } from '@/core/tool-manager/catalog/agent-catalog'
-import { COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
   CONNECTION_SETUP_TOOL_NAME,
   setupConnection,
@@ -2728,10 +2728,12 @@ async function executeAgentToolCall(
 
     const toolkit = params.catalog.availableToolkitsById.get(toolkitId)
     if (!toolkit) {
-      if (toolkitId === COMPUTER_USE_TOOLKIT_ID) {
-        const { showComputerUsePermission, COMPUTER_USE_PERMISSION_REQUIRED } = await import('@/core/satellite/computer-use-permission')
-        if (showComputerUsePermission()) {
-          return { content: COMPUTER_USE_PERMISSION_REQUIRED, rejected: true, trackedSteps }
+      if (toolkitId === COMPUTER_USE_TOOLKIT_ID || toolkitId === BROWSER_USE_TOOLKIT_ID) {
+        const permission = await import('@/core/satellite/computer-use-permission')
+        const needsBrowser = toolkitId === BROWSER_USE_TOOLKIT_ID
+        if (needsBrowser ? permission.showBrowserUsePermission() : permission.showComputerUsePermission()) {
+          const content = needsBrowser ? permission.BROWSER_USE_PERMISSION_REQUIRED : permission.COMPUTER_USE_PERMISSION_REQUIRED
+          return { content, rejected: true, trackedSteps }
         }
       }
       return {

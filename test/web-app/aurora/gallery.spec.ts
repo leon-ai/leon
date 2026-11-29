@@ -130,8 +130,11 @@ for (const [theme, reducedMotion] of [['light', 'reduce'], ['dark', 'no-preferen
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Narrow preview', exact: true }).click()
     await page.setViewportSize({ width: 390, height: 844 })
-    for (const id of ['tools', 'plan', 'completed-plan']) {
+    for (const id of ['tools', 'plan', 'browser-access', 'completed-plan']) {
       await chooser.selectOption(id)
+      if (id === 'browser-access') {
+        await expect(feed.getByRole('region', { name: 'Browser access' })).toContainText('Open this conversation in Leon Desktop')
+      }
       if (id === 'completed-plan') {
         await feed.getByRole('button', { name: 'Worked for 12s', exact: true }).click()
         await feed.getByRole('button', { name: 'Completed plan for 7s', exact: true }).click()

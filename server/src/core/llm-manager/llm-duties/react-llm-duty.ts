@@ -11,6 +11,7 @@ import { presentAurora, finishAuroraAnswer } from '@/core/aurora/answer-presenta
 import { AsyncResource } from 'node:async_hooks'
 import { ModelResponseState, type ModelResponseStatus } from '@/core/leon-interface/types'
 import type { AgentSkillSnapshot } from '@/core/llm-manager/agent-progress-contract'
+import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID  } from '@@/bridges/runtime/contracts/device-execution'
 
 import {
   DEFAULT_INIT_PARAMS,
@@ -149,7 +150,6 @@ import {
 import { getActiveInferencePurpose } from '../llm-usage/usage-context'
 import { isToolPreparationPhase } from '../../turn-lifecycle/observability/timing-contract'
 import { CATALOG_SEARCH_TOOL_NAME } from '@/core/tool-manager/catalog/agent-catalog'
-import { COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
   COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
   COMPUTER_USE_OPEN_APP_NAME
@@ -522,6 +522,13 @@ export class ReActLLMDuty extends LLMDuty {
         }
 
         return dutyResult
+      }
+
+      if (!this.backgroundTools && this.activeForcedToolName === BROWSER_USE_TOOL_ID) {
+        const { showBrowserUsePermission } = await import('@/core/satellite/computer-use-permission')
+        if (showBrowserUsePermission()) {
+          return finalize('I need permission to use the configured browser on this device.', 'error')
+        }
       }
 
       const progressiveToolkitLoading =

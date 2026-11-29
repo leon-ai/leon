@@ -5,8 +5,9 @@ import type { APIOptions } from '@/core/http-server/http-server'
 import { authenticateProfileCredential, readProfileCredentialFromHeaders } from '@/core/profile-runtime/profile-auth'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { TOOLKIT_REGISTRY } from '@/core'
-import { listPairedDevices, pairDevice, revokeDevice } from '@/core/satellite/device-pairing'
+import { grantDeviceBrowserAccess, listPairedDevices, pairDevice, revokeDevice } from '@/core/satellite/device-pairing'
 import { SATELLITE_REGISTRY } from '@/core/satellite/satellite-registry'
+import { BROWSER_USE_DEVICE_TOOL, DEVICE_BROWSER_ACCESS_SEGMENT, DEVICE_CREDENTIAL_HEADER } from '@@/bridges/runtime/contracts/device-execution'
 
 const pairingBody = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 120 }),
@@ -59,12 +60,28 @@ export const devicesPlugin: FastifyPluginAsync<APIOptions> = async (fastify, opt
     return reply.code(201).send(await pairDevice(request.body.name, request.body.tools))
   })
 
+  fastify.post<{ Params: Static<typeof deviceParams> }>(route + '/:id' + DEVICE_BROWSER_ACCESS_SEGMENT, {
+    schema: { params: deviceParams }
+  }, async (request, reply) => {
+    await TOOLKIT_REGISTRY.load()
+    if (TOOLKIT_REGISTRY.getPairedDeviceManifest([BROWSER_USE_DEVICE_TOOL]).length === 0) {
+      return reply.code(409).send({ message: 'I can’t enable Browser Use for this profile.' })
+    }
+
+    const tools = grantDeviceBrowserAccess(request.params.id, request.headers[DEVICE_CREDENTIAL_HEADER])
+    if (!tools) {
+      return reply.code(403).send({ message: 'I can’t verify this device for the signed-in profile.' })
+    }
+
+    return reply.header('Cache-Control', 'no-store').send({ tools })
+  })
+
   fastify.delete<{ Params: Static<typeof deviceParams> }>(route + '/:id', {
     schema: { params: deviceParams }
   }, async (request, reply) => {
     const { id } = request.params
 
-    await revokeDevice(id)
+    revokeDevice(id)
     SATELLITE_REGISTRY.unregister(getActiveProfileName(), id)
     TOOLKIT_REGISTRY.removeSatelliteTools(id)
 
