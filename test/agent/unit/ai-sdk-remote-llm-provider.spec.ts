@@ -24,6 +24,7 @@ import { ProviderPromptCache } from '@/core/llm-manager/llm-providers/prompt-cac
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { readCompletionAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
+import { runWithInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
 import { CONFIG_MANAGER } from '@/config'
 import {
   getActiveTurnInference,
@@ -1520,6 +1521,24 @@ describe('AISDKRemoteLLMProvider', () => {
     )).not.toBe(initial.observation!.key)
     expect(JSON.stringify(changed)).not.toContain('Private')
     expect(JSON.stringify(changed)).not.toContain('first-account')
+  })
+
+  it('preserves the owner prompt prefix across Pulse research in the same conversation', () => {
+    const cache = new ProviderPromptCache()
+    const prepare = (...messages: string[]): ReturnType<ProviderPromptCache['prepare']> => {
+      return cache.prepare({
+        model: 'test-model',
+        prompt_cache_key: AGENT_PROMPT_CACHE_KEY,
+        input: messages.map((content) => ({ role: 'user', content }))
+      }, 'account')
+    }
+
+    const owner = prepare('Owner request', 'Earlier evidence')
+    const pulse = runWithInferencePurpose(InferencePurpose.Pulse, () => prepare('Research lead'))
+    const followUp = prepare('Owner request', 'Earlier evidence', 'New evidence')
+
+    expect(pulse.observation).toMatchObject({ key: owner.observation!.key, previousInputItems: 0 })
+    expect(followUp.observation).toMatchObject({ previousInputItems: 2, matchingPrefixItems: 2, changedInputs: [] })
   })
 
   it('shares instruction prefixes across sessions while keeping profile, binding and observations isolated', () => {

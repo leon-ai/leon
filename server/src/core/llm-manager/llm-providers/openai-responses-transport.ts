@@ -8,9 +8,9 @@ import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { requestChatGPTAccount } from '../llm-accounts/chatgpt-account-request'
 import { ProviderPromptCache } from './prompt-cache'
-import { readProviderUsage } from '@/core/llm-manager/llm-usage/usage-context'
+import { getActiveInferencePurpose, readProviderUsage } from '@/core/llm-manager/llm-usage/usage-context'
 import type { CompletionParams, PromptCacheObservation } from '@/core/llm-manager/types'
-import { LLMProviders } from '@/core/llm-manager/types'
+import { InferencePurpose, LLMProviders } from '@/core/llm-manager/types'
 import { LogHelper } from '@/helpers/log-helper'
 
 const CHATGPT_UNSUPPORTED_FIELDS = [
@@ -210,7 +210,7 @@ export class OpenAIResponsesTransport {
   }
 
   /**
-   * Keeps sockets private to a profile, conversation and authenticated binding.
+   * Keeps sockets private to a profile, conversation, authenticated binding and Pulse.
    * Automatic HTTP fallback precedes dispatch. An explicit HTTP recovery is a
    * separate caller-authorized request whose replay safety the caller owns.
    */
@@ -227,7 +227,8 @@ export class OpenAIResponsesTransport {
       CONNECTION_IDENTITY_HEADERS.map((name) => headers[name])
     )).digest('hex')
     const scope = JSON.stringify([
-      getActiveProfileName(), getActiveConversationSessionId()
+      getActiveProfileName(), getActiveConversationSessionId(),
+      getActiveInferencePurpose() === InferencePurpose.Pulse
     ])
     let connection = this.connections.get(scope)
 

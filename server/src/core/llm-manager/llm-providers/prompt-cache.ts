@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
-import type { PromptCacheObservation } from '@/core/llm-manager/types'
+import { getActiveInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
+import { InferencePurpose, type PromptCacheObservation } from '@/core/llm-manager/types'
 
 const MAXIMUM_TRACKED_SCOPES = 32
 const CACHE_KEY_HASH_LENGTH = 48
@@ -84,8 +85,8 @@ export class ProviderPromptCache {
       items: input.map(fingerprint),
       tools
     }
-    // Shared provider accounting must not compare unrelated conversation histories.
-    const snapshotKey = fingerprint([key, sessionId])
+    // Pulse can share a session and provider cache key without sharing the owner transcript.
+    const snapshotKey = fingerprint([key, sessionId, getActiveInferencePurpose() === InferencePurpose.Pulse])
     const previous = this.snapshots.get(snapshotKey)
     let matchingPrefixItems = 0
 
