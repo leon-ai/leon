@@ -71,6 +71,24 @@
         "additionalProperties": true
       }
     },
+    "open_app": {
+      "description": "Open a registered desktop application using the configured interaction mode and return its first window snapshot.",
+      "progressive_guidance": "When asked to open, switch to, or start work in a named app, call this directly with its name. On macOS, visible mode activates the existing instance or opens it if closed. Reuse capture_target for input. Set capture_after=false when the request only asks to open the app.",
+      "deduplicate_calls": false,
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "app_name": { "type": "string", "description": "Exact installed app name. Supply this or bundle_id." },
+          "bundle_id": { "type": "string", "description": "Exact registered application ID when known." },
+          "capture_after": { "type": "boolean", "description": "Defaults to true. Set false to return the open receipt immediately." }
+        },
+        "type": "object"
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
     "list_apps": {
       "description": "List installed desktop applications and configured preferred_apps. Find a named app or select from installed candidates in one inventory read.",
       "progressive_guidance": "Combine plausible names into a single queries array and check the installed matches before choosing a fallback. preferred_apps includes saved choices even when query filters the app list. found_in_desktop_inventory=false means no desktop entry matched, not that the app is absent: for a terminal-hosted app, consult ACTIVITY.md process ancestry and inspect the host's correct idle session. The terminal is its host, not a replacement for the selected app. Running time is not proof of preference. Remote context must describe the target device, not the server. Save a new preference only with owner confirmation.",

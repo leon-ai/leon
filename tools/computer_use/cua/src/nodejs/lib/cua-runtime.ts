@@ -1,4 +1,4 @@
-import { ComputerUseTextInputMethod, ComputerUseTextInputMode, ComputerUseZoomPurpose } from './types'
+import { ComputerUseInteractionMode, ComputerUseTextInputMethod, ComputerUseTextInputMode, ComputerUseZoomPurpose } from './types'
 import type { CuaExecutionContext as ToolExecutionContext,
   CapturedComputerUseState,
   ComputerUseDriver,
@@ -20,6 +20,7 @@ import { LogHelper } from '@/helpers/log-helper'
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
 import {
   COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
+  COMPUTER_USE_OPEN_APP_NAME,
   expandComputerUseSequenceSteps,
   resolveComputerUseSequenceParameters
 } from './action-contract'
@@ -41,6 +42,8 @@ import {
   COMPUTER_USE_DIALOG_POLL_INTERVAL_MS,
   COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER,
   COMPUTER_USE_MODEL_OUTPUT_MAX_CHARS,
+  COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS,
+  COMPUTER_USE_OPEN_APP_WAIT_MS,
   COMPUTER_USE_SEQUENCE_ACTIONS,
   COMPUTER_USE_SELECT_ALL_KEYS,
   COMPUTER_USE_SCREEN_CAPTURE_ACTIONS,
@@ -129,7 +132,7 @@ export class CuaRuntime {
 
   public constructor(
     driverFactory: ComputerUseDriverFactory = createCuaDriverAdapter,
-    interactionModeResolver: ComputerUseInteractionModeResolver =
+    private readonly interactionModeResolver: ComputerUseInteractionModeResolver =
       resolveComputerUseInteractionMode,
     preferredApplicationsResolver: PreferredApplicationsResolver =
       resolvePreferredApplications,
@@ -194,6 +197,9 @@ export class CuaRuntime {
     if (input.signal?.aborted) return this.failure('Computer-use execution canceled before this action.')
     if (action === 'observe') {
       return this.observeWindow(input, parameters)
+    }
+    if (action === COMPUTER_USE_OPEN_APP_NAME) {
+      return this.openApplication(input, parameters)
     }
     if (action === COMPUTER_USE_ACTION_SEQUENCE_NAME) {
       return this.executeActionSequence(input, parameters)
@@ -661,6 +667,111 @@ export class CuaRuntime {
         ...timings, total: Math.round(performance.now() - startedAt)
       })}`)
     }
+  }
+
+  /**
+   * Opens a registered app once and resolves its live window independently of the launch PID.
+   */
+  private async openApplication(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>
+  ): Promise<ToolRuntimeResult> {
+    const appName = parameters['app_name']
+    const requestedBundle = parameters['bundle_id']
+    const selector = hasText(requestedBundle) ? 'bundle_id' : 'name'
+    const requested = hasText(requestedBundle) ? requestedBundle : appName
+    if (!hasText(requested) || (hasText(appName) && hasText(requestedBundle))) {
+      return this.failure('Supply one exact app_name or bundle_id to open.')
+    }
+
+    const runtime = await this.runtimeManager.get(input)
+    const applications = await this.readApplicationInventory(runtime, input)
+    const normalized = requested.trim().toLowerCase()
+    const matches = applications.filter((app) => String(app[selector] ?? '').toLowerCase() === normalized)
+    const application = matches.length === 1 ? matches[0] : undefined
+    const name = application?.['name']
+    if (!application || !hasText(name)) {
+      return this.failure(matches.length > 1
+        ? 'The app name matches more than one installed application. Use list_apps to find the exact bundle ID.'
+        : 'No registered application matched. Use list_apps to find the exact application name.')
+    }
+    const bundleId = application['bundle_id']
+    const launchIdentity = hasText(bundleId) ? { bundle_id: bundleId } : { name }
+    const visible = this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible
+    input.signal?.throwIfAborted()
+    if (visible && hasText(bundleId) && runtime.driver.openRegisteredApplication) {
+      await runtime.driver.openRegisteredApplication(bundleId, input.signal)
+    } else {
+      const action = 'launch_app'
+      const args = await this.runtimeManager.prepareParameters(runtime, input, action, launchIdentity)
+      const result = await this.callAction(runtime.driver, input, action, args)
+      if (hasCuaError(result)) {
+        return this.failure(result.text || 'The application open request failed.')
+      }
+    }
+
+    const receipt = { app_name: name, ...launchIdentity, open_requested: true }
+    if (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false) {
+      return { success: true, message: `Opened ${name}.`, output: { result: receipt } }
+    }
+
+    const identity = hasText(bundleId) ? 'bundle_id' : hasText(application['launch_path']) ? 'launch_path' : 'name'
+    const deadline = performance.now() + COMPUTER_USE_OPEN_APP_WAIT_MS
+    let running = application
+    do {
+      const pid = running['pid']
+      if (isWindowId(pid)) {
+        const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true, pid }).catch(() => null)
+        if (!windows) {
+          break
+        }
+        const window = getFrontWindow(windows.filter((item) => item['pid'] === pid &&
+          isVisibleWindow(item) && isWindowId(item['window_id'])))
+        if (window) {
+          const observation = await this.observeExactWindow(input, { pid, window_id: window['window_id'] })
+          if (observation.success && observation.modelFiles?.length) {
+            return {
+              ...observation,
+              message: `Opened ${name} and captured its window.`,
+              output: { ...observation.output, open_requested: true, window_ready: true }
+            }
+          }
+        }
+      }
+      await delay(COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+      // A launcher or updater can exit before the real app registers. Refresh
+      // its process by registered identity instead of reusing the launch PID.
+      const currentApplications = await this.readApplicationInventory(runtime, input).catch(() => null)
+      if (!currentApplications) {
+        break
+      }
+      const matches = currentApplications.filter((app) =>
+        app[identity] === application[identity] && isWindowId(app['pid']))
+      running = matches.length === 1 ? matches[0]! : {}
+    } while (performance.now() < deadline)
+
+    input.signal?.throwIfAborted()
+    return {
+      success: true,
+      message: `${name} accepted the open request. Its window is still unavailable.`,
+      output: {
+        result: { ...receipt, window_ready: false },
+        recovery: 'Observe the named app again if its window is needed. The open request was already sent.'
+      }
+    }
+  }
+
+  /** Reads registered applications with their current native process identities. */
+  private async readApplicationInventory(
+    runtime: ManagedComputerUseRuntime,
+    input: ToolExecutionContext
+  ): Promise<Record<string, unknown>[]> {
+    const result = await this.callAction(runtime.driver, input, 'list_apps', {})
+    const state = parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
+    if (hasCuaError(result) || !Array.isArray(state?.['apps'])) {
+      throw new Error(result.text || 'Application identity could not be established.')
+    }
+    return state['apps'].map(asRecord).filter((app): app is Record<string, unknown> => app !== null)
   }
 
   /**

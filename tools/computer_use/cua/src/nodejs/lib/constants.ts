@@ -1,4 +1,4 @@
-import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME } from './action-contract'
+import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME } from './action-contract'
 
 export const COMPUTER_USE_PROVIDER_ID = 'computer_use'
 export const COMPUTER_USE_ARTIFACT_DIRECTORY = 'computer-use'
@@ -27,6 +27,8 @@ export const COMPUTER_USE_ACTION_SEQUENCE_LIMIT = 8
 export const COMPUTER_USE_ACTION_SEQUENCE_PIXEL_CLICK_LIMIT = 1
 export const COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS = 2_000
 export const COMPUTER_USE_DIALOG_POLL_INTERVAL_MS = 50
+export const COMPUTER_USE_OPEN_APP_WAIT_MS = 8_000
+export const COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS = 250
 export const COMPUTER_USE_LAUNCH_WINDOW_RETRY_DELAYS_MS = [
   250,
   500,
@@ -59,6 +61,7 @@ export const COMPUTER_USE_SCREEN_CAPTURE_ACTIONS = new Set([
 
 export const COMPUTER_USE_ACTION_NAMES = [
   'observe',
+  COMPUTER_USE_OPEN_APP_NAME,
   'list_apps',
   'list_windows',
   'health_report',

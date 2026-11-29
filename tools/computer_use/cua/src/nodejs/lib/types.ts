@@ -20,6 +20,7 @@ export interface ComputerUseDriver extends Pick<
   'callTool' | 'isAvailable' | 'listToolsJson' | 'shutdown'
 > {
   supportsPostActionCapture?: boolean
+  openRegisteredApplication?(bundleId: string, signal?: AbortSignal): Promise<void>
   setAgentCursorEnabled?: CuaDriverLike['setAgentCursorEnabled']
   uniffiDestroy(): void
 }
