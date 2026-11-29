@@ -125,8 +125,8 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
     }
   }
 
-  return <div className="settings-layout">
-    <div className="settings-sidebar">
+  return <div className="routed-dialog-layout">
+    <div className="routed-dialog-sidebar">
       <div className="settings-search">
         <div className="settings-search-field">
           <Input autoFocus fieldRef={input} iconName="search" type="search" ariaLabel="Search settings"
@@ -154,7 +154,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
         {expanded && query.trim() && results.length === 0 && <div className="settings-search-empty" role="status">No matching settings.</div>}
       </div>
       <ScrollList className="settings-navigation" aria-label="Settings navigation">
-        <nav aria-label="Settings">{SETTINGS_SECTIONS.map((entry) => <Link key={entry.id}
+        <nav className="routed-dialog-nav" aria-label="Settings">{SETTINGS_SECTIONS.map((entry) => <Link key={entry.id}
           to="/settings/$section" params={{ section: entry.id }}
           className={`menu-item${section === entry.id ? ' menu-item-active' : ''}`}
           aria-current={section === entry.id ? 'page' : undefined}
@@ -168,7 +168,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
         </Link>)}</nav>
       </ScrollList>
     </div>
-    <section ref={content} className="settings-content" aria-label={category.label} data-target={target}>
+    <section ref={content} className="routed-dialog-content" aria-label={category.label} data-target={target}>
       {section === 'tools' ? <SettingSection title="Tool catalog" id="settings-tool-catalog"><Suspense fallback={<Loader size="md" label="Getting your tools ready…" />}><ToolsConnections key={profile} /></Suspense></SettingSection> :
         section === 'skills' ? <SettingSection title="Skill catalog" id="settings-skill-catalog"><Suspense fallback={<Loader size="md" label="Getting your skills ready…" />}><SkillsSettings key={profile} /></Suspense></SettingSection> :
         section === 'privacy' ? <div id="settings-usage-sharing"><Suspense fallback={<Loader size="md" label="Opening privacy settings…" />}><PrivacySettings key={profile} /></Suspense></div> :

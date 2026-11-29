@@ -67,6 +67,18 @@
     font-weight: var(--font-weight-regular)
     line-height: 1
 
+  &.button-disclosure
+    .button-icon
+      transform: rotate(90deg)
+      transition: transform var(--transition-duration-main) var(--transition-timing-main)
+
+    &[aria-expanded='true'] .button-icon
+      transform: rotate(-90deg)
+
+    @media (prefers-reduced-motion: reduce)
+      .button-icon
+        transition: none
+
   .button-label
     min-width: 0
     overflow: hidden

@@ -1,6 +1,6 @@
-import { test, expect, SESSION_URL } from './fixtures'
+import { test, expect, SESSION_ID, SESSION_URL } from './fixtures'
 import type { ToolCatalogEntry } from '../../../server/src/core/tool-manager/tool-source'
-import { PulseTickOutcome, type EvaluationRun, type EvaluationQuery, type PulseInsights, type PulseTick }
+import { PulseTickOutcome, type EvaluationRun, type EvaluationQuery, type InsightsLifetime, type PulseInsights, type PulseTick }
   from '../../../server/src/core/insights/insights-contract'
 import { projectEvaluationHistory } from '../../../server/src/core/insights/evaluation-view'
 import { SETTINGS_SECTIONS } from '../../../apps/web/src/data/settings-sections'
@@ -112,8 +112,17 @@ test('keeps catalog navigation virtualized and applies only accepted management 
   await expect(page.getByRole('listitem', { name: 'Workspace tool 179', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'General', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Sounds', exact: true })).toBeVisible()
+  const sounds = page.getByRole('switch', { name: 'App sounds', exact: true })
+  const previewSound = page.getByRole('button', { name: 'Preview completion sound' })
+  await expect(sounds).toBeChecked()
+  await expect(previewSound).toHaveCSS('font-size', '16px')
+  await sounds.press('Space')
+  await expect(sounds).not.toBeChecked()
+  await expect(previewSound).toBeDisabled()
+  await sounds.press('Space')
+  await expect(previewSound).toBeEnabled()
   await page.getByRole('link', { name: 'Appearance', exact: true }).click()
-  await page.getByRole('button', { name: 'Light', exact: true }).click()
+  await page.getByRole('radio', { name: 'Light', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 })
 
@@ -274,7 +283,7 @@ for (const theme of ['light', 'dark']) {
 }
 
 test('compares measured turns and controlled evaluations while sharing is off', async ({ page, ui }) => {
-  const day = Date.UTC(2030, 1, 1)
+  const day = Date.UTC(2026, 10, 30)
   const summary = {
     turns: 2, finishedTurns: 1, tokenMeasuredTurns: 1, measuredTurnTokens: 15_000,
     fullyMeasuredTurns: 2, fullyMeasuredTokens: 35_000, medianTurnTokens: 17_500, p95TurnTokens: 20_000,
@@ -285,6 +294,10 @@ test('compares measured turns and controlled evaluations while sharing is off', 
     medianAnswerMs: 1_500, p95AnswerMs: 1_500, toolDurationMs: 500, modelDurationMs: 1_500,
     firstOutputMs: 1_000, firstOutputCount: 1, contextPercent: 4, contextCount: 1,
     medianContextPercent: 4, p95ContextPercent: 4
+  }
+  const previous = {
+    ...summary, turns: 3, fullyMeasuredTurns: 1, medianTurnTokens: 15_000, medianContextPercent: 20,
+    contextCount: 2, cacheComparableCalls: 2, cacheComparableInputTokens: 24_000, cacheComparableCachedTokens: 6_000
   }
   const model = { provider: 'openai', model: 'example-model' }
   const turn = {
@@ -299,19 +312,74 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const repeated = { message: ownerQuery, occurrences: 2, turns: [
     { ...turn, startedAt: day + 3_600_000, inputTokens: 19_000 }, turn
   ] }
+  const lifetime: InsightsLifetime = {
+    through: day + 3_600_000, firstOwnerMessageAt: Date.UTC(2023, 4, 15),
+    turns: 52, durationMs: 7_200_000, inputTokens: 150_000, activeDays: 24,
+    favoriteModel: { provider: 'anthropic', model: 'my-longest-serving-model-with-a-long-name' }
+  }
+  let lifetimeReads = 0
+  await page.route('**/api/v1/insights/lifetime', async (route) => {
+    expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
+    lifetimeReads++
+    await route.fulfill({ json: lifetime })
+  })
   let sharing = false
   await page.route('**/api/v1/insights?**', async (route) => {
     expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
     const url = new URL(route.request().url())
+    const dailyCount = url.searchParams.get('calendar') === 'true' ? 366 : 30
     await route.fulfill({ json: {
-      firstOwnerMessageAt: day, unreadableRecords: 1,
-      current: summary, previous: summary, series: [
-        { day: day - 86_400_000, ...summary, previous: summary },
-        { day, ...summary, previous: summary, fullyMeasuredTokens: 29_000 }
-      ], recentTurns: [turn],
-      models: [{ ...summary, ...model }], contextModels: [model], contextPage: 0, contextPages: 1,
+      through: day + 3_600_000, firstOwnerMessageAt: day, unreadableRecords: 1,
+      current: summary, previous, series: [
+        { day: day - 86_400_000, ...summary, previous },
+        { day, ...summary, previous, fullyMeasuredTokens: 29_000 }
+      ], dailyActivity: Array.from({ length: dailyCount }, (_, index) => {
+        const offset = dailyCount - 1 - index
+        return { day: day - offset * 86_400_000, turns: offset === 0 ? 2 : Number(offset === 1),
+          reportedTokens: offset === 0 ? 35_000 : null }
+      }), recentTurns: [turn],
+      models: [{ ...summary, ...model }], calendarModels: [model, { provider: 'llamacpp', model: 'historical-local-model.gguf' }], contextModels: [model], contextPage: 0, contextPages: 1,
       repeatedQueries: url.searchParams.has('repeated') ? [repeated] : []
     } })
+  })
+  const session = { ...summary, key: SESSION_ID, sessionId: SESSION_ID, title: 'Weekly planning', conversationAvailable: true }
+  await page.route('**/api/v1/insights/breakdown?**', async (route) => {
+    const request = route.request()
+    const { searchParams } = new URL(request.url())
+    expect(request.headers()['x-leon-insights-profile']).toBe(ui.profile)
+    expect(searchParams.get('bucket')).toBe(String(day))
+    expect(searchParams.get('calendar')).toBe('true')
+    const base = { through: day + 3_600_000, from: day, until: day + 3_600_000, unreadableRecords: 0, page: 0, pages: 1 }
+    const selectedTurn = { ...turn, id: 'owner-turn', prompt: ownerQuery, toolCalls: 2, modelCalls: 2 }
+    if (searchParams.has('turn')) {
+      expect(searchParams.get('session')).toBe(SESSION_ID)
+      expect(searchParams.get('turn')).toBe('owner-turn')
+      const requests = [
+        { ...model, kind: 'model', id: 'setup', phase: 'tool-schema-loading', purpose: 'agent', startedAt: day,
+          durationMs: 100, outcome: 'completed', inputTokens: 6_000, cachedInputTokens: 5_900, outputTokens: 20,
+          requestChanges: null },
+        { ...model, kind: 'model', id: 'request', phase: 'tool-request', purpose: 'agent', startedAt: day + 100,
+          durationMs: 500, outcome: 'completed', inputTokens: 8_000, cachedInputTokens: 3_100, outputTokens: 980,
+          requestChanges: { changedInputs: ['tools'], toolChanges: { added: 1, removed: 0, modified: 0, reordered: false } } }
+      ]
+      const tool = { id: 'weather', name: 'weather.forecast', startedAt: day + 600, durationMs: 200,
+        outcome: 'success', savedOutputBytes: 1_024 }
+      await route.fulfill({ json: {
+        ...base, level: 'turn', session, turn: selectedTurn, savedToolCalls: 1, savedToolOutputBytes: 1_024,
+        activity: [...requests, { ...tool, kind: 'tool' }],
+        chartRequests: { page: 0, pages: 1, offset: 0, total: requests.length, items: requests },
+        chartToolDuration: [tool], chartToolOutput: [tool]
+      } })
+    } else if (searchParams.has('session')) {
+      expect(searchParams.get('session')).toBe(SESSION_ID)
+      await route.fulfill({ json: { ...base, level: 'session', session, turns: [selectedTurn],
+        chartTurns: { page: 0, pages: 1, offset: 0, total: 1, items: [selectedTurn] } } })
+    } else {
+      const page = Number(searchParams.get('page') ?? 0)
+      await route.fulfill({ json: { ...base, page, pages: 8, level: 'sessions', totals: summary,
+        sessions: [page === 0 ? session : { ...session, title: 'Later session' }], models: [model],
+        chartSessions: [session], sessionCount: 8 } })
+    }
   })
   await page.route('**/api/v1/insights/telemetry', async (route) => {
     if (route.request().method() === 'PUT') {
@@ -336,7 +404,7 @@ test('compares measured turns and controlled evaluations while sharing is off', 
     ]
   }
   const archived: EvaluationRun = { ...evaluation, id: 'archived-eval', sha: '1234abcdef56', source: 'development',
-    committedAt: Date.UTC(2030, 0, 29, 12) }
+    committedAt: Date.UTC(2030, 0, 29, 12), runId: '1234', runUrl: 'https://github.com/leon-ai/leon/actions/runs/1234' }
   const releaseRun: EvaluationRun = { ...evaluation, id: 'release-eval', sha: 'fedcba654321', source: 'release',
     committedAt: Date.UTC(2030, 0, 30, 12), suiteRevision: 'b'.repeat(64) }
   await page.route('**/api/v1/insights/evaluations**', async (route) => {
@@ -352,7 +420,9 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   })
 
   await page.addInitScript(() => {
-    localStorage.setItem('leon.web-app.theme', 'dark')
+    if (!localStorage.getItem('leon.web-app.theme')) {
+      localStorage.setItem('leon.web-app.theme', 'dark')
+    }
     const gradient = CanvasRenderingContext2D.prototype.createLinearGradient
     CanvasRenderingContext2D.prototype.createLinearGradient = function (...points): CanvasGradient {
       if (this.canvas.closest('.insights-chart-canvas')) {
@@ -366,98 +436,452 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const insights = page.getByRole('dialog', { name: 'Insights', exact: true })
   await expect(insights).toBeVisible()
   expect((await insights.boundingBox())!.width).toBeGreaterThan(772)
+  const navigation = insights.getByRole('navigation', { name: 'Insights', exact: true })
+  const section = (name: string): ReturnType<typeof navigation.getByRole> => navigation.getByRole('link', { name, exact: true })
+  const filters = insights.getByRole('button', { name: 'Filters', exact: true })
+  const picker = insights.getByRole('button', { name: /^Insights section ·/ })
+  await expect(section('Overview')).toHaveAttribute('aria-current', 'page')
+  await expect(picker).toBeHidden()
   expect(requestedEvaluations).toHaveLength(0)
-  await expect(page.getByText('I first met you on', { exact: false })).toBeVisible()
-  await expect(page.getByText('Some saved activity could not be read.', { exact: false })).toBeVisible()
+  await expect(page.getByText('I couldn’t read some saved activity.', { exact: false })).toHaveCount(0)
   const tokensPerTurn = page.getByRole('figure', { name: 'Tokens per turn', exact: true })
-  const reportedTokens = page.getByRole('figure', { name: 'Reported tokens', exact: true })
+  const reportedTokens = page.getByRole('figure', { name: 'Tokens', exact: true })
   const turnOutcomes = page.getByRole('figure', { name: 'Agent turn outcomes', exact: true })
-  await expect(tokensPerTurn.locator('canvas')).toHaveAttribute('data-area-gradient', 'true')
-  await expect(reportedTokens.locator('canvas')).toBeVisible()
-  await expect(turnOutcomes.locator('canvas')).toBeVisible()
-  const [firstChart, secondChart, thirdChart] = await Promise.all([
-    tokensPerTurn.boundingBox(), reportedTokens.boundingBox(), turnOutcomes.boundingBox()
+  const rhythm = insights.getByRole('region', { name: 'Our rhythm', exact: true })
+  const story = insights.getByRole('region', { name: 'Lifetime activity', exact: true })
+  const calendar = rhythm.getByRole('figure', { name: 'Daily activity calendar' })
+  const calendarDay = calendar.getByRole('link', { name: /November 30, 2026 · 2 turns/ })
+  const calendarWeeks = calendar.getByRole('region', { name: 'Calendar weeks' })
+  await expect(calendarDay).toBeVisible()
+  await expect(calendar.getByRole('img', { name: /November 30, 2025 · 0 turns/ })).toBeVisible()
+  await expect(calendarWeeks.locator('.insights-calendar-day')).toHaveCount(366)
+  expect(await calendarWeeks.evaluate((element) => element.scrollWidth)).toBe(await calendarWeeks.evaluate((element) => element.clientWidth))
+  await expect(rhythm.getByRole('heading')).toHaveCSS('font-weight', '600')
+  await expect(tokensPerTurn.getByRole('heading', { name: 'Tokens per turn' })).toHaveCSS('font-weight', '400')
+  await expect(calendarWeeks.getByText('Nov', { exact: true })).toHaveCount(1)
+  await expect(calendarWeeks.getByText('Dec', { exact: true })).toBeVisible()
+  await expect(insights.getByRole('link', { name: 'Browse sessions' })).toHaveCount(0)
+  await expect(rhythm.locator('dt')).toHaveText(['Turns', 'Tokens', 'Time spent'])
+  await expect(rhythm.locator('dd > span:first-child')).toHaveText(['2', '35,000', '3s'])
+  await expect(rhythm.locator('dd').first()).toHaveCSS('text-align', 'end')
+  await expect(rhythm.locator('dd > span').first()).toHaveCSS('font-size', '16px')
+  const cacheRow = insights.locator('.insights-metric-row').filter({ hasText: 'Cached input tokens' })
+  await expect(cacheRow.locator('dd > *')).toHaveText(['15,000', 'Previous 15,000'])
+  await expect(cacheRow.locator('dt')).toHaveCSS('color', await cacheRow.locator('dd').evaluate((value) => getComputedStyle(value).color))
+  await expect(cacheRow.locator('dd > :last-child')).toHaveCSS('font-size', '14px')
+
+  function copySpacing(copy: ReturnType<typeof page.locator>): Promise<{ gap: string, lineHeights: string[] }> {
+    return copy.evaluate((element) => ({
+      gap: getComputedStyle(element).rowGap,
+      lineHeights: [...element.children].map((child) => getComputedStyle(child).lineHeight)
+    }))
+  }
+
+  const metricSpacing = await Promise.all([...await rhythm.locator('dd').all(), cacheRow.locator('dd')].map(copySpacing))
+  const storyCards = story.getByRole('listitem')
+  const storyCopy = [
+    'We first met 3 years ago, on May 15, 2023.',
+    'I spent 2h working on your queries.',
+    'I’ve been fed with 150,000 input tokens.',
+    'You sent me 52 queries.',
+    'I used my-longest-serving-model-with-a-long-name from Anthropic most often.',
+    'We worked together on 24 different days.'
+  ]
+  await expect(storyCards).toHaveText(storyCopy)
+  await expect(story.getByRole('heading')).toHaveCount(0)
+  await expect(story.locator('.insights-story-icon')).toHaveCount(storyCopy.length)
+  await expect(storyCards.filter({ hasText: 'We first met' }).locator('.app-icon')).toHaveCSS('mask-image', /icons\/cake-2\.svg/)
+  await expect(storyCards.filter({ hasText: 'I’ve been fed with' }).locator('.app-icon')).toHaveAttribute('data-icon', 'copper-coin')
+  await expect(storyCards.filter({ hasText: 'We worked together' }).locator('.app-icon')).toHaveCSS('mask-image', /icons\/user-community\.svg/)
+  await expect(story.locator('.llm-provider-icon')).toHaveCount(1)
+  await expect(story.locator('.insights-story-icon .llm-provider-icon')).toHaveCSS('mask-image', /providers\/anthropic\.svg/)
+  await calendarDay.hover()
+  await expect(page.getByRole('tooltip')).toContainText('November 30, 2026 · 2 turns')
+  await expect(calendarDay).not.toHaveAttribute('title', /./)
+  await expect(insights.getByRole('region', { name: 'Token trend' })).toBeVisible()
+
+  const overview = insights.getByRole('region', { name: 'Overview', exact: true })
+  const period = overview.getByRole('button', { name: /^Period ·/ })
+  const [storyBounds, periodBounds, rhythmBounds] = await Promise.all([
+    story.boundingBox(), period.boundingBox(), rhythm.boundingBox()
   ])
-  expect(secondChart!.x).toBeGreaterThan(firstChart!.x)
-  expect(secondChart!.y).toBeCloseTo(firstChart!.y)
-  expect(thirdChart!.x).toBeCloseTo(firstChart!.x)
-  expect(thirdChart!.y).toBeGreaterThan(firstChart!.y)
-  await expect(page.getByRole('figure', { name: 'Answer latency', exact: true }).locator('canvas')).toBeVisible()
-  await expect(page.getByRole('figure', { name: 'Prompt cache share', exact: true }).locator('canvas')).toBeVisible()
+  expect(storyBounds!.y + storyBounds!.height).toBeLessThan(periodBounds!.y)
+  expect(periodBounds!.y).toBeLessThan(rhythmBounds!.y)
+  const periodChoices = page.getByRole('menu', { name: 'Period', exact: true })
+  await expect(period).toHaveText('Last 30 days')
+  await expect(overview.getByText('Period', { exact: true })).toHaveCount(0)
+  await period.press('Enter')
+  const currentPeriod = periodChoices.getByRole('menuitemradio', { name: 'Last 30 days' })
+  await expect(currentPeriod).toHaveAttribute('aria-checked', 'true')
+  await expect(currentPeriod).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  const nextPeriod = periodChoices.getByRole('menuitemradio', { name: 'Last 90 days' })
+  await expect(nextPeriod).toBeFocused()
+  const periodRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith('/insights') && url.searchParams.get('days') === '90'
+  })
+  await page.keyboard.press('Enter')
+  await periodRequest
+  await expect(periodChoices).toBeHidden()
+  await expect(period).toHaveText('Last 90 days')
+  await expect(period).toBeFocused()
+  const filterMenu = page.getByRole('menu', { name: 'Filters', exact: true })
+  const filterItem = (group: string): ReturnType<typeof filterMenu.getByRole> => filterMenu.getByRole('menuitem', { name: group, exact: true })
+  const option = (group: string, label: string): ReturnType<typeof filterMenu.getByRole> =>
+    page.getByRole('menu', { name: group, exact: true }).getByRole('menuitemradio', { name: label, exact: true })
+
+  async function chooseFilter(group: string, label: string): Promise<void> {
+    if (await filters.getAttribute('aria-expanded') !== 'true') {
+      await filters.click()
+    }
+
+    await filterItem(group).hover()
+    await option(group, label).click()
+    await expect(option(group, label)).toHaveAttribute('aria-checked', 'true')
+    await expect(filters).toHaveAttribute('aria-expanded', 'true')
+  }
+
+  await chooseFilter('Interval', 'Monthly')
+  await expect(overview.getByRole('button', { name: 'Remove interval filter: Monthly' })).toBeVisible()
+  const [dailyOption, weeklyOption] = await Promise.all([
+    option('Interval', 'Daily').boundingBox(), option('Interval', 'Weekly').boundingBox()
+  ])
+  expect(weeklyOption!.y - (dailyOption!.y + dailyOption!.height)).toBeCloseTo(1)
+  await page.keyboard.press('Escape')
+  await expect(filterMenu).toBeHidden()
+  await filters.press('Enter')
+  await expect(filterMenu).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(option('Interval', 'Monthly')).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu', { name: 'Interval', exact: true })).toBeHidden()
+  await expect(filterMenu).toBeHidden()
+  await expect(insights).toBeVisible()
+  const providerRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith('/insights') && url.searchParams.get('provider') === model.provider
+  })
+  await chooseFilter('Provider', 'OpenAI')
+  await providerRequest
+  await expect(option('Provider', 'llama.cpp')).toBeVisible()
+  await chooseFilter('Model', 'example-model')
+  const providerChip = overview.getByRole('button', { name: 'Remove provider filter: OpenAI' })
+  const modelChip = overview.getByRole('button', { name: 'Remove model filter: example-model' })
+  await expect(providerChip).toBeVisible()
+  await expect(modelChip).toBeVisible()
+  await page.keyboard.press('Escape')
+  await modelChip.press('Enter')
+  await expect(modelChip).toHaveCount(0)
+  await expect(providerChip).toBeVisible()
+  await expect(filters).toBeFocused()
+  await providerChip.click()
+  await expect(providerChip).toHaveCount(0)
+  await expect(storyCards).toHaveText(storyCopy)
+  expect(lifetimeReads).toBe(1)
+
+  const turnsRadio = rhythm.getByRole('radio', { name: 'Turns' })
+  const tokensRadio = rhythm.getByRole('radio', { name: 'Tokens' })
+  const [turnsBox, tokensBox, filterBox, periodBox] = await Promise.all([
+    turnsRadio.boundingBox(), tokensRadio.boundingBox(), filters.boundingBox(), period.boundingBox()
+  ])
+  expect(turnsBox!.width).toBeCloseTo(tokensBox!.width)
+  expect(turnsBox!.height).toEqual(filterBox!.height)
+  expect(periodBox!.height).toEqual(filterBox!.height)
+  await tokensRadio.check()
+  await expect(calendar.getByRole('link', { name: /November 30, 2026 · 35,000 tokens/ }))
+    .toHaveAttribute('href', /interval=day/)
+  await expect(calendar.getByRole('link', { name: /November 30, 2026 · 35,000 tokens/ }))
+    .toHaveAttribute('href', /calendar=true/)
+  await expect(calendar.getByRole('link', { name: /Tokens unavailable/ })).toBeVisible()
+  await tokensRadio.press('ArrowLeft')
+  await expect(turnsRadio).toBeChecked()
+  await expect(rhythm.getByRole('button', { name: 'Browse activity by date' })).toHaveCount(0)
+
+  async function expectChart(figure: ReturnType<typeof page.getByRole>): Promise<void> {
+    await figure.scrollIntoViewIfNeeded()
+    await expect(figure.locator('canvas')).toBeVisible()
+  }
+
+  await expectChart(reportedTokens)
+  await expectChart(tokensPerTurn)
+  await expect(tokensPerTurn.locator('canvas')).toHaveAttribute('data-area-gradient', 'true')
+  await expectChart(turnOutcomes)
+  const promptCacheShare = page.getByRole('figure', { name: 'Prompt cache share', exact: true })
+  await expectChart(promptCacheShare)
+  const [mainChart, usageChart, cacheChart, activityChart] = await Promise.all([
+    reportedTokens.boundingBox(), tokensPerTurn.boundingBox(), promptCacheShare.boundingBox(), turnOutcomes.boundingBox()
+  ])
+  expect(usageChart!.width).toBeCloseTo(mainChart!.width)
+  expect(cacheChart!.width).toBeCloseTo(usageChart!.width)
+  expect(cacheChart!.x).toBeCloseTo(usageChart!.x)
+  expect(cacheChart!.y).toBeGreaterThanOrEqual(usageChart!.y + usageChart!.height)
+  expect(activityChart!.y).toBeGreaterThan(cacheChart!.y)
+  await expectChart(page.getByRole('figure', { name: 'Answer latency', exact: true }))
   const providerChart = page.getByRole('figure', { name: 'Usage by provider', exact: true })
-  await expect(providerChart.locator('canvas')).toBeVisible()
-  await providerChart.getByText('View data').click()
-  await expect(providerChart.getByRole('row', { name: 'openai 3 100%' })).toBeVisible()
-  await expect(page.getByRole('figure', { name: 'Usage by model', exact: true }).locator('canvas')).toBeVisible()
-  await page.getByLabel('Chart interval').selectOption('month')
+  await expectChart(providerChart)
+  const providerData = providerChart.getByRole('button', { name: 'View data' })
+  await expect(providerData).toHaveAttribute('aria-expanded', 'false')
+  await providerData.press('Enter')
+  await expect(providerData).toHaveAttribute('aria-expanded', 'true')
+  await expect(providerChart.getByRole('row', { name: 'OpenAI 3 100%' })).toBeVisible()
+
+  async function expectTableFlush(viewport: ReturnType<typeof page.getByRole>): Promise<void> {
+    const edges = await viewport.evaluate((element) => {
+      const surface = element.closest<HTMLElement>('.dialog-section-surface')!
+      const table = element.getBoundingClientRect()
+      const { left } = surface.getBoundingClientRect()
+      const surfaceStart = left + surface.clientLeft
+      return [table.left - surfaceStart, surfaceStart + surface.clientWidth - table.right]
+    })
+    expect(edges[0]).toBeCloseTo(0)
+    expect(edges[1]).toBeCloseTo(0)
+  }
+
+  await expectTableFlush(providerChart.getByRole('region', { name: 'Usage by provider data scroll area' }))
+  await expect(providerChart.getByRole('columnheader', { name: 'Category' })).toHaveCSS('font-weight', '600')
+  await expect(providerChart.getByRole('rowheader', { name: 'OpenAI' })).toHaveCSS('font-weight', '400')
+  await expectChart(page.getByRole('figure', { name: 'Usage by model', exact: true }))
+  await insights.getByRole('button', { name: 'Model usage details' }).click()
+  await expect(insights.getByRole('table', { name: 'Model usage details' }).getByRole('rowheader')).toHaveCSS('font-weight', '400')
   expect(sharing).toBe(false)
 
-  await page.getByRole('tab', { name: 'Context window' }).click()
-  await expect(page.getByRole('figure', { name: 'Prepared prompt composition', exact: true }).locator('canvas')).toBeVisible()
-  await expect(page.getByRole('figure', { name: 'Context window used and available', exact: true }).locator('canvas')).toBeVisible()
+  await section('Context window').press('Enter')
+  await expect(insights.getByRole('heading', { name: 'Context is everything' })).toBeVisible()
+  const turnInspector = insights.getByRole('region', { name: 'Inspect a turn' })
+  await expect(turnInspector.getByRole('button', { name: /^Turn ·/ })).toBeVisible()
+  await expect(turnInspector.getByText('Turn', { exact: true })).toHaveCount(0)
+  const periods = insights.getByRole('table', { name: 'Context period comparison' })
+  const occupancy = periods.getByRole('row', { name: /Median window used/ }).getByRole('cell')
+  const tokensPerPeriod = periods.getByRole('row', { name: /Median tokens per turn/ }).getByRole('cell')
+  await expect(occupancy.first()).toContainText('4%')
+  await expect(occupancy.last()).toContainText('20%')
+  await expect(occupancy.last()).toContainText('2 of 3 turns measured')
+  await expect(tokensPerPeriod.first()).toContainText('17,500')
+  await expect(tokensPerPeriod.last()).toContainText('15,000')
+  const cache = periods.getByRole('row', { name: /Prompt cache share/ }).getByRole('cell').last()
+  await expect(cache).toContainText('25%')
+  await expect(cache).toContainText('2 of 3 requests measured')
+  await expectChart(page.getByRole('figure', { name: 'Measured context occupancy over time' }))
+  await expectChart(page.getByRole('figure', { name: 'Prepared prompt composition', exact: true }))
+  await expectChart(page.getByRole('figure', { name: 'Context window used and available', exact: true }))
   await expect(page.getByRole('table', { name: 'Context component breakdown' }).getByRole('row', {
     name: 'Tool definitions 3,000 21.4% 8.6%'
   })).toBeVisible()
 
-  await page.getByRole('tab', { name: 'Repeated first turns' }).click()
+  await section('Repeated first turns').click()
   await page.getByLabel('Find a first-turn query').fill('  SHENZHEN  ')
-  await expect(page.getByLabel('Repeated wording')).toContainText(ownerQuery)
-  await expect(page.getByRole('figure', { name: 'Output rate for the same query', exact: true }).locator('canvas')).toBeVisible()
+  await expect(insights.getByRole('button', { name: /^Repeated wording ·/ })).toContainText(ownerQuery)
+  await expectChart(page.getByRole('figure', { name: 'Tokens for the same query', exact: true }))
+  await expectChart(page.getByRole('figure', { name: 'Output rate for the same query', exact: true }))
   await expect(page.getByText(/baseline 15,000 tokens · \+33\.3%/u)).toBeVisible()
-  await page.getByLabel('Baseline occurrence').selectOption('1')
+  await insights.getByRole('button', { name: /^Baseline occurrence ·/ }).click()
+  const baselineOptions = page.getByRole('menu', { name: 'Baseline occurrence', exact: true })
+  await baselineOptions.getByRole('menuitemradio', { checked: false }).click()
+  await expect(baselineOptions).toBeHidden()
   await expect(page.getByText(/baseline 20,000 tokens · 0%/u)).toBeVisible()
 
-  await page.getByRole('tab', { name: 'Evaluations' }).click()
+  await section('Evaluations').click()
   await expect(page).toHaveURL(/\/insights\/evaluations$/)
+  const commitDate = insights.getByRole('button', { name: /^Commit date ·/ })
+  await expect(commitDate).toHaveText('All time')
+  await commitDate.press('Enter')
+  const commitDates = page.getByRole('menu', { name: 'Commit date', exact: true })
+  await expect(commitDates.getByRole('menuitemradio', { name: 'All time' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(commitDates).toBeHidden()
+  await expect(insights).toBeVisible()
   const tokens = page.getByRole('figure', { name: 'Evaluation token usage', exact: true })
   const evaluations = page.getByRole('table', { name: 'Evaluation runs' })
-  const scenario = page.getByRole('combobox', { name: 'Scenario', exact: true })
-  await expect(tokens.locator('canvas')).toBeVisible()
-  await expect(scenario).toHaveValue('')
+  await expectChart(tokens)
   await expect(evaluations).toContainText('abcdef123456')
   await expect(evaluations).toContainText('fedcba654321')
-  await expect(page.getByRole('combobox', { name: 'Suite revision' })).toHaveValue('')
+  await expectTableFlush(insights.getByRole('region', { name: 'Evaluation runs scroll area' }))
   const archivedRow = evaluations.getByRole('row').filter({ hasText: '1234abcdef56' })
   await expect(archivedRow).toContainText('Jan 29, 2030')
   await expect(archivedRow).toContainText('1 passed · 5 warning')
+  const evaluationHeading = insights.getByRole('heading', { name: 'Evaluation runs' })
+  const primaryTextColor = await evaluationHeading.evaluate((element) => getComputedStyle(element).color)
+  await expect(evaluations.getByRole('columnheader', { name: 'Commit date' })).toHaveCSS('font-weight', '600')
+  await expect(evaluations.getByRole('columnheader', { name: 'Commit date' })).toHaveCSS('text-align', 'start')
+  await expect(archivedRow.getByRole('rowheader')).toHaveCSS('font-weight', '400')
+  await expect(archivedRow.getByRole('rowheader')).toHaveCSS('text-align', 'start')
+  await expect(archivedRow.getByRole('cell', { name: '1234abcdef56' })).toHaveCSS('color', primaryTextColor)
+  await expect(archivedRow.getByRole('cell', { name: '1234abcdef56' })).toHaveCSS('text-align', 'start')
+  const runLink = archivedRow.getByRole('link', { name: 'CI run 1234' })
+  await expect(runLink).toHaveAttribute('href', archived.runUrl!)
+  await expect(runLink).toHaveCSS('text-decoration-line', 'none')
   await tokens.getByText('View data').click()
   await expect(tokens.getByRole('row').filter({ hasText: 'fedcba654321' }).getByRole('cell', { name: '12,000' })).toHaveCount(2)
   await expect(tokens.getByRole('row').filter({ hasText: '1234abcdef56' }).getByRole('cell', { name: '12,000' })).toHaveCount(2)
-  await scenario.selectOption('selected-lookup')
+  await chooseFilter('Scenario', 'selected-lookup')
   await expect(tokens.getByRole('row').filter({ hasText: '1234abcdef56' }).getByRole('cell', { name: '2,000' })).toHaveCount(2)
-  await scenario.selectOption('')
-  await page.getByRole('combobox', { name: 'Source', exact: true }).selectOption('development')
+  await chooseFilter('Scenario', 'All scenarios')
+  await chooseFilter('Source', 'Development')
+  await page.keyboard.press('Escape')
+  await expect(filterMenu).toBeHidden()
   await expect(page.getByRole('table', { name: 'Evaluation runs' }).getByRole('row')).toHaveCount(2)
-  await page.getByRole('tab', { name: 'Overview' }).click()
-  await page.getByRole('tab', { name: 'Evaluations' }).click()
+  await section('Overview').click()
+  await section('Evaluations').click()
   await expect(page.getByRole('table', { name: 'Evaluation runs' })).toContainText('1234abcdef56')
   expect(requestedEvaluations).toEqual([{}, { scenario: 'selected-lookup' }, { source: 'development' }])
 
   await page.keyboard.press('Escape')
   await expect(insights).toHaveCount(0)
   await page.goForward()
-  await expect(insights.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+  await expect(section('Overview')).toHaveAttribute('aria-current', 'page')
+  await reportedTokens.getByText('View data').click()
+  await expect(reportedTokens.getByRole('link').last()).toHaveAttribute('href', /bucket=/)
+  await reportedTokens.getByText('View data').click()
+  await calendarDay.press('Enter')
+  await expect(page).toHaveURL(/\/insights\/sessions\?.*bucket=/u)
+  const usage = page.getByRole('region', { name: 'Session usage' })
+  await expect(usage.getByText('Foreground agent usage', { exact: false })).toHaveCount(0)
+  await expect(usage.getByRole('button', { name: 'Show whole period' })).toBeVisible()
+  const sessionsChart = usage.getByRole('figure', { name: 'Input tokens by session' })
+  const turnsChart = usage.getByRole('figure', { name: 'Input tokens by turn' })
+  const requestsChart = usage.getByRole('figure', { name: 'Input and cache use by request' })
+  const durationChart = usage.getByRole('figure', { name: 'Time spent in tools' })
+  const sessionsCanvas = sessionsChart.locator('canvas')
+  await expect(sessionsCanvas).toBeVisible()
+  const sessionTableViewport = usage.getByRole('region', { name: 'Usage by session scroll area' })
+  await expect(sessionTableViewport.getByRole('columnheader', { name: 'Session', exact: true })).toHaveCSS('vertical-align', 'middle')
+  expect(await sessionTableViewport.evaluate((element) => {
+    const surface = element.closest<HTMLElement>('.dialog-section-surface')!
+    return element.getBoundingClientRect().top - surface.getBoundingClientRect().top - surface.clientTop
+  })).toBeCloseTo(0)
+  const sessionPages = usage.getByRole('navigation', { name: 'Usage details pages' })
+  const previousPage = sessionPages.getByRole('button', { name: 'Previous page' })
+  const nextPage = sessionPages.getByRole('button', { name: 'Next page' })
+  await expect(sessionPages.getByRole('status')).toHaveText('1/8')
+  await expect(previousPage).toBeDisabled()
+  await expect(previousPage).toHaveText('')
+  await expect(nextPage).toHaveText('')
+  await nextPage.press('Enter')
+  await expect(sessionPages.getByRole('status')).toHaveText('2/8')
+  await expect(usage.getByRole('link', { name: 'Later session' })).toBeVisible()
+  await previousPage.click()
+  await expect(sessionPages.getByRole('status')).toHaveText('1/8')
+  const sessionsBounds = (await sessionsCanvas.boundingBox())!
+  await sessionsCanvas.click({ position: { x: sessionsBounds.width * 0.6, y: sessionsBounds.height / 2 - 9 } })
+  await expectChart(turnsChart)
+  const usageByTurn = usage.getByRole('table', { name: 'Usage by turn' })
+  await expect(usageByTurn).toBeVisible()
+  const sessionTotal = usageByTurn.getByRole('row', { name: /^Session total/ })
+  await expect(sessionTotal).toHaveCSS('border-top-width', '1px')
+  await expect(sessionTotal.getByRole('rowheader')).toHaveCSS('border-bottom-width', '0px')
+  const turnLink = usage.getByRole('link', { name: ownerQuery })
+  await expect(turnLink).toHaveCSS('text-decoration-line', 'none')
+  await expect(turnLink).toHaveCSS('font-weight', '400')
+  await turnLink.press('Enter')
+  await expect(page).toHaveURL(/\/insights\/sessions\/[^/]+\/turns\/owner-turn\?/u)
+  const turnUrl = page.url()
+  const turnActivity = page.getByRole('table', { name: 'Turn activity' })
+  const toolsTab = usage.getByRole('tab', { name: 'Tools', exact: true })
+  const requestsTab = usage.getByRole('tab', { name: 'Model requests', exact: true })
+  const modelRequest = usage.getByRole('button', { name: /^Model request ·/ })
+  await expectChart(requestsChart)
+  await expect(durationChart).toHaveCount(0)
+  await expect(turnActivity).toBeVisible()
+  await modelRequest.click()
+  const modelRequests = page.getByRole('menu', { name: 'Model request', exact: true })
+  await modelRequests.getByRole('menuitemradio', { name: 'Request 2 · tool request' }).click()
+  await expect(modelRequests).toBeHidden()
+  await expect(usage.getByText('OpenAI / example-model · completed')).toBeVisible()
+  await expect(usage.getByText('I recorded changes to tool schemas (1 added).')).toBeVisible()
+  await toolsTab.press('Enter')
+  await expectChart(durationChart)
+  await expect(requestsChart).toHaveCount(0)
+  await usage.getByRole('radio', { name: 'Saved output' }).check()
+  await expectChart(usage.getByRole('figure', { name: 'Saved tool output' }))
+  await requestsTab.click()
+  await expect(modelRequest).toHaveText('Request 2 · tool request')
+  await expect(turnActivity.getByRole('row', { name: /tool request/ })).toContainText('3,100')
+  await expect(turnActivity.getByRole('row', { name: /tool request/ })).toContainText('Tool schemas (1 added)')
+  await expect(turnActivity.getByRole('row', { name: /weather.forecast/ })).toContainText('1,024 B')
+  await expect(page.getByText('I saved details for 1 of 2 tool calls.')).toBeVisible()
+  await page.goBack()
+  await expect(turnsChart).toBeVisible()
+  await page.goBack()
+  await expect(sessionsChart).toBeVisible()
+  await page.goForward()
+  await page.goForward()
+  await expect(requestsChart).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(insights).toHaveCount(0)
+  await page.goto(turnUrl)
+  await expectChart(requestsChart)
+  await page.reload()
+  await expectChart(requestsChart)
   await page.keyboard.press('Escape')
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.getByRole('link', { name: 'Privacy and security', exact: true }).click()
+  const settingCopy = page.getByRole('group', { name: 'Share usage metrics' }).locator('.dialog-section-row-copy')
+  const settingSpacing = await copySpacing(settingCopy)
+  expect(metricSpacing).toEqual(metricSpacing.map(() => settingSpacing))
   await page.getByRole('button', { name: 'Share usage', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Stop sharing usage' })).toBeVisible()
   await page.getByRole('button', { name: 'Stop sharing usage' }).click()
   await expect(page.getByRole('button', { name: 'Share usage', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Appearance', exact: true }).click()
-  await page.getByRole('button', { name: 'Light', exact: true }).click()
+  await page.getByRole('radio', { name: 'Light', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('insights/overview')
   await expect(page.locator('.new-session-page')).toBeVisible()
-  await expect(tokensPerTurn.locator('canvas')).toBeVisible()
-  await expect(reportedTokens.locator('canvas')).toBeVisible()
+  await expect(navigation).toBeHidden()
+  await expect(picker).toHaveText('Overview')
+  await expect(storyCards).toHaveText(storyCopy)
+  expect(await story.evaluate((element) => element.scrollWidth)).toBe(await story.evaluate((element) => element.clientWidth))
+  const sectionChoices = page.getByRole('menu', { name: 'Insights section', exact: true })
+  await expect(calendarDay).toBeVisible()
+  expect(await calendarWeeks.evaluate((element) => element.scrollWidth)).toBeGreaterThan(await calendarWeeks.evaluate((element) => element.clientWidth))
+  await chooseFilter('Interval', 'Weekly')
+  await expect(overview.getByRole('button', { name: 'Remove interval filter: Weekly' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expectChart(reportedTokens)
+  await expectChart(tokensPerTurn)
   const [chartBounds, nextChartBounds] = await Promise.all([
-    tokensPerTurn.boundingBox(), reportedTokens.boundingBox()
+    reportedTokens.boundingBox(), tokensPerTurn.boundingBox()
   ])
   expect(chartBounds!.x + chartBounds!.width).toBeLessThanOrEqual(390)
-  expect(nextChartBounds!.x).toBeCloseTo(chartBounds!.x)
+  expect(nextChartBounds!.x + nextChartBounds!.width).toBeLessThanOrEqual(390)
   expect(nextChartBounds!.y).toBeGreaterThan(chartBounds!.y)
+  await page.setViewportSize({ width: 390, height: 300 })
+  await picker.press('Enter')
+  await expect(sectionChoices.getByRole('menuitemradio', { name: 'Overview' })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('End')
+  const evaluationsChoice = sectionChoices.getByRole('menuitemradio', { name: 'Evaluations' })
+  await expect(evaluationsChoice).toBeFocused()
+  await expect(evaluationsChoice).toBeInViewport()
+  await sectionChoices.getByRole('menuitemradio', { name: 'Context window' }).click()
+  await expect(sectionChoices).toBeHidden()
+  await expect(picker).toHaveText('Context window')
+  await expect(page).toHaveURL(/\/insights\/context-window$/u)
+  await picker.click()
+  await expect(sectionChoices).toBeVisible()
+  await page.setViewportSize({ width: 1_280, height: 844 })
+  await expect(sectionChoices).toBeHidden()
+  await expect(navigation).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+
+  await page.goto(turnUrl)
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await expect(picker).toHaveText('Sessions')
+  await expectChart(requestsChart)
+  const requestBounds = (await requestsChart.boundingBox())!
+  await toolsTab.click()
+  await expectChart(durationChart)
+  const durationBounds = (await durationChart.boundingBox())!
+  expect(requestBounds.x + requestBounds.width).toBeLessThanOrEqual(390)
+  expect(durationBounds.x).toBeCloseTo(requestBounds.x)
+  expect(durationBounds.width).toBeCloseTo(requestBounds.width)
+  await expect(turnActivity).toBeVisible()
+  const activityViewport = usage.getByRole('region', { name: 'Turn activity scroll area' })
+  await expectTableFlush(activityViewport)
+  expect(await activityViewport.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+  await activityViewport.press('ArrowRight')
+  await expect.poll(() => activityViewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0)
 
   expect(sharing).toBe(false)
 })
@@ -503,7 +927,9 @@ test('inspects current and earlier Pulse activity across history pages', async (
   })
   await page.goto('insights/pulse')
   const dialog = page.getByRole('dialog', { name: 'Insights', exact: true })
-  await expect(dialog.getByRole('tab', { name: 'Pulse', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const pulse = dialog.getByRole('link', { name: 'Pulse', exact: true })
+  await expect(pulse).toHaveAttribute('aria-current', 'page')
+  await expect(pulse.locator('[data-icon="heart-pulse"][data-icon-variant="line"]:not([data-icon-fallback])')).toBeVisible()
   await expect(dialog.getByText('Pulses', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'Pulse history' })).toBeVisible()
   await expect(dialog.getByText('1 saved · 1 shared')).toBeVisible()
@@ -610,7 +1036,13 @@ test('opens searchable Settings by keyboard and preserves the conversation draft
   await expect(page.locator('.new-session-page')).toBeVisible()
   await expect(search).toBeFocused()
   await page.emulateMedia({ colorScheme: 'light' })
-  await settings.getByRole('button', { name: 'System', exact: true }).click()
+  const light = settings.getByRole('radio', { name: 'Light', exact: true })
+  const system = settings.getByRole('radio', { name: 'System', exact: true })
+  await light.click()
+  await expect(light).toBeChecked()
+  await light.press('ArrowLeft')
+  await expect(system).toBeChecked()
+  await expect(system).toBeFocused()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')

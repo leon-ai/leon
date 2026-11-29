@@ -1,9 +1,9 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 
 import { CONFIG_MANAGER } from '@/config'
-import { getInsightsUsage } from '@/core/insights/usage'
+import { getInsightsLifetime, getInsightsUsage, getInsightsUsageBreakdown } from '@/core/insights/usage'
 import { INSIGHTS_INTERVALS, INSIGHTS_RANGES, EVALUATION_SOURCES,
-  type InsightsInterval, type EvaluationQuery } from '@/core/insights/insights-contract'
+  type InsightsInterval, type EvaluationQuery, type UsageBreakdownQuery } from '@/core/insights/insights-contract'
 import { getTelemetrySetting, setTelemetrySetting } from '@/core/telemetry/profile-telemetry'
 import { authenticateProfileCredential, readProfileCredentialFromHeaders } from '@/core/profile-runtime/profile-auth'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
@@ -13,6 +13,15 @@ import { getPulseResultRepository } from '@/core/pulse-manager/pulse-result-repo
 import type { APIOptions } from '@/core/http-server/http-server'
 
 const LOCAL_ADDRESSES = new Set(['::1', '127.0.0.1', '::ffff:127.0.0.1'])
+const USAGE_SCOPE_PROPERTIES = {
+  days: { type: 'integer', enum: INSIGHTS_RANGES },
+  provider: { type: 'string', maxLength: 256 },
+  model: { type: 'string', maxLength: 512 },
+  interval: { type: 'string', enum: INSIGHTS_INTERVALS },
+  calendar: { type: 'boolean' }
+}
+const TIMESTAMP_PROPERTY = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+const USAGE_PAGE_PROPERTY = { type: 'integer', minimum: 0, maximum: 100_000 }
 
 interface InsightsQuery {
   days?: number
@@ -21,6 +30,7 @@ interface InsightsQuery {
   repeated?: boolean
   interval?: InsightsInterval
   contextPage?: number
+  calendar?: boolean
 }
 
 function canChangeTelemetrySettings(request: FastifyRequest): boolean {
@@ -51,11 +61,8 @@ export const insightsPlugin: FastifyPluginAsync<APIOptions> = async (fastify, op
       querystring: {
         type: 'object', additionalProperties: false,
         properties: {
-          days: { type: 'integer', enum: INSIGHTS_RANGES },
-          provider: { type: 'string', maxLength: 256 },
-          model: { type: 'string', maxLength: 512 },
+          ...USAGE_SCOPE_PROPERTIES,
           repeated: { type: 'boolean' },
-          interval: { type: 'string', enum: INSIGHTS_INTERVALS },
           contextPage: { type: 'integer', minimum: 0, maximum: 100_000 }
         }
       }
@@ -63,6 +70,30 @@ export const insightsPlugin: FastifyPluginAsync<APIOptions> = async (fastify, op
   }, async (request, reply) => {
     reply.header('cache-control', 'no-store')
     return getInsightsUsage(request.query)
+  })
+
+  fastify.get(`${root}/lifetime`, async (_request, reply) => {
+    reply.header('cache-control', 'private, no-store')
+    return getInsightsLifetime()
+  })
+
+  fastify.get<{ Querystring: UsageBreakdownQuery }>(`${root}/breakdown`, {
+    schema: {
+      querystring: {
+        type: 'object', additionalProperties: false,
+        dependencies: { turn: ['session'] },
+        properties: {
+          ...USAGE_SCOPE_PROPERTIES,
+          through: TIMESTAMP_PROPERTY, bucket: TIMESTAMP_PROPERTY,
+          session: { type: 'string', minLength: 1, maxLength: 512 },
+          turn: { type: 'string', minLength: 1, maxLength: 512 },
+          page: USAGE_PAGE_PROPERTY, chartPage: USAGE_PAGE_PROPERTY
+        }
+      }
+    }
+  }, async (request, reply) => {
+    reply.header('cache-control', 'private, no-store')
+    return getInsightsUsageBreakdown(request.query)
   })
 
   fastify.get(`${root}/telemetry`, async (_request, reply) => {

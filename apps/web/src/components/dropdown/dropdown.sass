@@ -9,7 +9,6 @@
 
 .dropdown-content
   position: fixed
-  z-index: 110
   display: flex
   flex-direction: column
   box-sizing: border-box
@@ -21,9 +20,19 @@
   pointer-events: none
   transition: opacity var(--transition-duration-main) var(--transition-timing-main), transform var(--transition-duration-main) var(--transition-timing-main)
 
-.dropdown-content-open
+.dropdown-content, .dropdown-group-positioner
+  z-index: 110
+
+.dropdown-content-open, .dropdown-content-grouped[data-state='open']
   opacity: 1
   pointer-events: auto
+
+.dropdown-content-grouped
+  position: relative
+  min-width: min(160px, 42vw)
+  max-width: min(280px, 48vw)
+  max-height: var(--available-height)
+  overflow: auto
 
 .dropdown-content-bottom
   transform: translate3d(0, -4px, 0)
@@ -38,7 +47,7 @@
     transform: translate3d(0, 0, 0)
 
 @starting-style
-  .dropdown-content-open
+  .dropdown-content-open, .dropdown-content-grouped[data-state='open']
     opacity: 0
 
   .dropdown-content-bottom.dropdown-content-open
@@ -91,3 +100,22 @@
 .dropdown-trigger-field
   display: flex
   width: 100%
+
+.dropdown-content.list-items
+  overflow-y: auto
+
+.dropdown-picker
+  display: inline-grid
+  min-width: 0
+  max-width: 100%
+
+  .dropdown-trigger
+    min-width: 0
+
+  .button.dropdown-picker-trigger
+    justify-content: space-between
+    width: 100%
+    min-height: var(--button-md-icon-only-size)
+
+.dropdown-picker-stretch
+  display: grid

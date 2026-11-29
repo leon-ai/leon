@@ -1,3 +1,3 @@
 export { Icon } from './icon'
-export { resolveIconName } from './icon-name'
+export { PULSE_ICON_NAME, resolveIconName } from './icon-name'
 export { FileIcon } from './file-icon'
