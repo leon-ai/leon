@@ -149,6 +149,11 @@ import {
 import { getActiveInferencePurpose } from '../llm-usage/usage-context'
 import { isToolPreparationPhase } from '../../turn-lifecycle/observability/timing-contract'
 import { CATALOG_SEARCH_TOOL_NAME } from '@/core/tool-manager/catalog/agent-catalog'
+import { COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID } from '@@/bridges/runtime/contracts/device-execution'
+import {
+  COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
+  COMPUTER_USE_OPEN_APP_NAME
+} from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 import { AURORA_LOADER_NAME, AURORA_PREVIEW_NAME, AURORA_PRESENT_NAME } from '@/core/aurora/agent-ui-contract'
 import {
   type AccumulatedLLMMetricsState,
@@ -552,10 +557,14 @@ export class ReActLLMDuty extends LLMDuty {
         const { toolkitId: matchedToolkitId, toolIds } = matchedSelection
         // A tool label selects that tool's contract, never its toolkit siblings.
         // Oversized selections fall back to ordinary progressive discovery.
-        const selectedFunctions = toolIds?.flatMap((toolId) =>
-          Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId) || {})
-            .map((name) => `${matchedToolkitId}.${toolId}.${name}`)
-        )
+        const selectedFunctions = matchedToolkitId === COMPUTER_USE_TOOLKIT_ID
+          // Cua's observation and action entry points cover routine work. The
+          // complete native contract is too large to load on the first request.
+          ? ['observe', COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME].map((name) =>
+              `${COMPUTER_USE_TOOLKIT_ID}.${COMPUTER_USE_TOOL_ID}.${name}`)
+          : toolIds?.flatMap((toolId) =>
+              Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId) || {})
+                .map((name) => `${matchedToolkitId}.${toolId}.${name}`))
         const candidateCatalog = buildAgentToolCatalog(
           this.activeForcedToolName,
           [matchedToolkitId],
