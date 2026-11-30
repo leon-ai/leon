@@ -1,43 +1,55 @@
 {
   "schemaVersion": 1,
-  "version": "2.0.0-alpha.0.31",
+  "version": "2.0.0-alpha.0.32",
   "desktop": {
     "minimumServerVersion": "2.0.0-alpha.0.17"
   },
-  "title": "Fewer search dead ends and easier local AI setup on Linux",
-  "summary": "I can keep looking for sources when your model’s search comes up short. On supported Linux systems, I can set up local AI without compiling llama.cpp.",
+  "title": "Local AI that can see and a clearer look at how you use Leon",
+  "summary": "I can read images with supported local models, show your activity at a glance in Insights, and open pages on a paired device after you grant browser access in Leon Desktop.",
   "highlights": [
     {
-      "title": "Find sources when your model comes up short",
-      "body": "I search public sources with Keenable when your model’s search is unavailable or comes up short."
+      "title": "Work with images locally",
+      "body": "With the managed llama.cpp runtime, I can use Ornith 1.5 9B or Ternary Bonsai 2.5 27B to read attached images and supported tool screenshots on your machine. Setup downloads the matching vision component and accounts for its memory when checking what fits."
     },
     {
-      "title": "Get local AI running without compiling",
-      "body": "On supported Linux systems with NVIDIA graphics, I install prebuilt llama.cpp `b12823` and the matching CUDA runtime (`cudart`). Setup skips the local build and tries Vulkan if CUDA fails.\n\n| Linux architecture | CUDA build and matching `cudart` |\n| --- | --- |\n| x64 | CUDA 12.8 |\n| ARM64 | CUDA 13.5 |"
+      "title": "See your activity from the big picture to a single turn",
+      "body": "Insights opens with a lifetime snapshot of your retained activity. Browse daily usage, sessions, and evaluations, then open individual turns to see how their token use and timing break down."
+    },
+    {
+      "title": "Grant browser access from the conversation",
+      "body": "In Leon Desktop, you can approve browser access for an already paired device and continue the request after it reconnects. I can open a known URL, inspect the current tab, and find an available tab if the original closes."
+    },
+    {
+      "title": "Prebuilt Leon server archives",
+      "body": "This preview targets the platforms below. Each archive includes Node.js `26.13.1`, pnpm `12.23.0`, Python `3.11.18+20261110`, uv `0.13.3`, and jq `1.8.2`.\n\n| Platform | Architecture |\n| --- | --- |\n| macOS | ARM64 |\n| Linux | x64 and ARM64 |\n| Windows | x64 |"
     }
   ],
   "changes": {
     "new": [
-      "**Added date filters and indexed page reads.** With Keenable, I can find sources from a specific period or read an indexed copy of a public page."
+      "**Added local image understanding.** With supported managed models, I can read PNG, JPEG, WebP and GIF inputs through llama.cpp `b12823`.",
+      "**Added lifetime activity to Insights.** See a summary of retained activity across your profile and browse usage, sessions, and evaluations with paginated tables and turn details.",
+      "**Added inline browser permission in Leon Desktop.** Grant browser access from the conversation while keeping your device pairing."
     ],
     "improvements": [
-      "**Improved local model selection.** I use free GPU memory from llama.cpp when available to choose a model that fits. `llmfit` 1.1.21 skips the Microsoft Basic Render Driver when detecting Vulkan GPUs.",
-      "**Replaced Qwen3.8 27B with Inkling 2 Mini for new local setups.** Its mixture-of-experts design aims for faster replies by activating only part of the model per token. I check whether Unsloth’s GGUF weights fit before downloading them.",
-      "**Made the activity feed easier to follow.** Connecting lines appear before labels so you can see which actions belong together. The animation respects your reduced-motion setting.",
-      "**Made Grok optional.** You can add it for web and social search. Profiles with a Grok API key keep access.",
-      "**Shared more about Leon’s long-term vision.** My FYI notes and READMEs explain why I have my own agent loop. A weekly GitHub star chart shows how the project has grown.",
-      "**Documented settings and tool results.** Editors can show what configuration and manifest fields control. The computer-use tool documents the fields it returns."
+      "**Added Ternary Bonsai 2.5 27B to managed local setup.** I choose between Bonsai and Ornith and size the context window for your available hardware.",
+      "**Streamlined desktop actions.** I prepare computer-use tools in advance, can open an app and inspect its window in one call, and can make the next desktop decision with a smaller model request after a screenshot or accessibility tree. Cua Driver `0.68.0` also updates Linux keyboard and capture handling.",
+      "**Went straight to public sources.** When you need links or exact passages, I start with Keenable when available and read the relevant sections. I turn to provider search when it can add evidence or synthesize findings across sources.",
+      "**Improved web page extraction.** Crawlberg `1.13.6` preserves paragraph breaks in extracted documentation and updates its HTML parser. Its native binding requires macOS 15 or later.",
+      "**Streamlined document image rendering.** I can bundle file checks, rendering, and output validation when turning an existing Markdown or HTML document into an image.",
+      "**Kept long conversations easier to resume.** I bring back smaller excerpts from archived tool results and fetch more evidence when the task needs it.",
+      "**Simplified appearance and sound settings.** Choose a theme with icon buttons and control app sounds with a switch.",
+      "**Made source builds easier to identify.** The sidebar shows the target version for release branches and the commit for working-branch builds."
     ],
     "fixes": [
-      "**Improved large-image copying.** Copy tall screenshots at full resolution, or download the original when an image exceeds the clipboard limit.",
-      "**Fixed file reads for line ranges.** I skip extra page requests once I’ve returned the lines you asked for.",
-      "**Fixed a CUDA error on long inputs.** llama.cpp `b12823` fixes a GPU launch failure that affected certain operations on inputs over 65,535 tokens.",
-      "**Fixed OpenAI replies that contain several large images.** `@ai-sdk/openai` 4.0.125 raises the Responses HTTP limit from 64 MiB to 512 MiB per event so those replies can finish.",
-      "**Separated image previews from final results.** AI SDK `ai` 7.0.183 keeps previews out of completed tool results. The provider interface moves to `@ai-sdk/provider` 4.0.39.",
-      "**Fixed WebSocket memory exhaustion.** `ws` 8.23.0 closes a vulnerability in OpenAI and Socket.IO connections that could bring down the Leon server."
+      "**Kept Pulse work separate from active conversations.** Pulse skips leads it cannot investigate with available tools. Delivered findings are written in my voice and marked unread until you open the conversation.",
+      "**Recovered from closed browser tabs.** I can inspect a live tab on a paired device when the original closes. Actions targeting the closed tab stop before sending input.",
+      "**Kept tool groups steady between calls.** A brief working pause preserves your choice to expand or collapse a group.",
+      "**Kept answer review drafts private.** I send the answer once review finishes and can still deliver it if review reaches its deadline.",
+      "**Recovered saved files by exact name.** If the expected path is missing, I check the profile and workspace locations where the file could have been saved.",
+      "**Fixed codebase search with an omitted folder list.** A search can set a result limit and still default to Leon’s codebase."
     ],
     "removed": [
-      "**Removed local llama.cpp builds.** Managed setup skips CMake and Ninja installs. New managed local AI setups on Linux ARM64 require a supported GPU."
+      "**Retired Inkling 2 Mini from new managed setups.** New setups use Ternary Bonsai 2.5 27B or Ornith 1.5 9B according to available hardware."
     ]
   }
 }
