@@ -7,6 +7,7 @@ import type { LLMModelReasoning } from '@/core/llm-manager/llm-model-catalog'
 
 import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { findCompletedToolExchanges } from './agent-context-budget'
+import { asRecord } from './agent-utils'
 import type { AgentLoopParams } from './agent-loop'
 
 const DESKTOP_TOOLKIT_ID = 'computer_use'
@@ -52,7 +53,30 @@ export function isDesktopAgentToolCall(call: OpenAIToolCall): boolean {
 }
 
 /**
- * Prepares a per-request view after a successful visual desktop exchange.
+ * Checks the current observation for controls or text the model can use.
+ */
+function hasUsableAccessibilityTree(result: Record<string, unknown>): boolean {
+  const data = asRecord(result['data'])
+  const output = asRecord(data?.['output'])
+  // After input, use only the resulting window state for accessibility evidence.
+  const state = asRecord(output?.['post_action_state'] ?? output?.['result'])
+  if (!state || state['success'] === false) {
+    return false
+  }
+
+  const elements = state['elements']
+  const tree = state['tree_markdown']
+  const elementCount = state['returned_element_count'] ?? state['element_count']
+
+  return (Array.isArray(elements) && elements.some((element) =>
+    typeof asRecord(element)?.['role'] === 'string'
+  )) ||
+    (typeof tree === 'string' && tree.trim().length > 0 &&
+      typeof elementCount === 'number' && elementCount > 0)
+}
+
+/**
+ * Prepares a per-request view after a successful desktop observation.
  * Keep owner messages and current work available alongside the desktop evidence.
  */
 export function projectDesktopAgentContext(
@@ -79,13 +103,18 @@ export function projectDesktopAgentContext(
   }
 
   const observation = latest.toolMessages.at(-1)
-  if (!observation?.files?.some((file) => file.mediaType.startsWith('image/') && !file.inspectionPending)) {
-    return null
-  }
-
   for (const message of latest.toolMessages) {
     try {
-      if (JSON.parse(message.content)?.['status'] !== 'success') {
+      const result = asRecord(JSON.parse(message.content))
+      if (result?.['status'] !== 'success') {
+        return null
+      }
+
+      if (
+        message === observation &&
+        !message.files?.some((file) => file.mediaType.startsWith('image/') && !file.inspectionPending) &&
+        !hasUsableAccessibilityTree(result)
+      ) {
         return null
       }
     } catch {

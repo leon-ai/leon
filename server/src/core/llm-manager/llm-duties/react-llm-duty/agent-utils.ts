@@ -1,6 +1,9 @@
 import type { FinalResponseSignal } from './agent-types'
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+/**
+ * Reads fields from structured agent data when the value is a JSON object.
+ */
+export function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null
   }
