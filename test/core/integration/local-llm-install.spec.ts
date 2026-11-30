@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import setupLocalLLM, { downloadLocalLLM } from '@@/scripts/setup/setup-local-llm'
+import { getInstalledLocalLLMProjector, listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
 
 const fixture = await vi.hoisted(async () => {
   const fs = await import('node:fs/promises')
@@ -15,7 +16,7 @@ const fixture = await vi.hoisted(async () => {
   return {
     root: await fs.mkdtemp(path.join(os.tmpdir(), 'leon-model-install-')),
     config: { default: 'llamacpp', workflow: '', agent: '' },
-    setValue: vi.fn(), select: vi.fn()
+    setValue: vi.fn(), select: vi.fn(), findProjector: vi.fn()
   }
 })
 vi.mock('@/constants', () => ({
@@ -29,7 +30,8 @@ vi.mock('@/config', () => ({ CONFIG_MANAGER: {
   getConfig: (): object => ({ llm: fixture.config }), setValue: fixture.setValue
 } }))
 vi.mock('@@/scripts/setup/local-llm-selection', async (load) => ({
-  ...await load<typeof import('@@/scripts/setup/local-llm-selection')>(), selectLocalLLM: fixture.select
+  ...await load<typeof import('@@/scripts/setup/local-llm-selection')>(),
+  selectLocalLLM: fixture.select, findLocalLLMProjector: fixture.findProjector
 }))
 vi.mock('@/helpers/log-helper', () => ({
   LogHelper: { title: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn(), success: vi.fn() }
@@ -80,6 +82,32 @@ function selected(fileName: string): Record<string, unknown> {
 }
 
 describe('managed model downloads', () => {
+  it('adds vision to a pinned model without changing its weights or exposing the projector as a model', async () => {
+    const model = 'Ornith-1.5-9B-Q6_K.gguf'
+    const repository = 'ornith-ai/Ornith-1.5-9B-GGUF'
+    const modelPath = path.join(fixture.root, model)
+    const projector = selected('mmproj-Ornith-1.5-9B-BF16.gguf')
+    corrupt = false
+    fixture.config = { default: `llamacpp/${model}`, agent: '', workflow: '' }
+    fixture.select.mockClear()
+    fixture.setValue.mockClear()
+    fixture.findProjector.mockResolvedValueOnce(projector)
+    await fs.writeFile(modelPath, 'already installed weights')
+    await fs.writeFile(`${modelPath}.manifest.json`, JSON.stringify({
+      defaultInstalledLLMPath: modelPath, repository, revision: 'weight-revision'
+    }))
+
+    await setupLocalLLM({ canInstallLocalAI: true, hasGPU: true }, { isInstalled: true })
+
+    const installed = getInstalledLocalLLMProjector(modelPath)
+    expect(installed).toBeDefined()
+    expect(await fs.readFile(installed!.path)).toEqual(weights)
+    expect(await fs.readFile(modelPath, 'utf8')).toBe('already installed weights')
+    expect(await listInstalledLLMModels(fixture.root)).toEqual([model])
+    expect(fixture.select).not.toHaveBeenCalled()
+    expect(fixture.setValue).not.toHaveBeenCalled()
+  })
+
   it('publishes verified weights without changing another profile’s shared default', async () => {
     const previousPath = path.join(fixture.root, 'previous.gguf')
     const manifestPath = path.join(fixture.root, 'manifest.json')

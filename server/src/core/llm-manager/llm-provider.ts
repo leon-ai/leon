@@ -100,12 +100,14 @@ export default class LLMProvider {
   public async getAgentNativeModelCapabilities(): Promise<{
     contextWindowTokens: number | undefined
     reasoningEffortLevels: readonly string[] | undefined
+    inputMediaTypes: readonly string[] | undefined
   }> {
     const provider = await this.resolveProviderForDuty(LLMDuties.ReAct)
 
     return {
       contextWindowTokens: provider?.nativeContextWindowTokens,
-      reasoningEffortLevels: provider?.nativeReasoningEffortLevels
+      reasoningEffortLevels: provider?.nativeReasoningEffortLevels,
+      inputMediaTypes: provider?.inputMediaTypes
     }
   }
 

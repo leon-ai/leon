@@ -1,5 +1,7 @@
 import type { LLMReasoningEffort } from './types'
 
+export const LLAMACPP_IMAGE_INPUTS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
+
 // Quality deductions follow the pinned llmfit quantization policy. BF16 remains
 // a candidate even though llmfit's automatic quantization ladder starts at Q8.
 const ORNITH_PRECISIONS = [
@@ -22,6 +24,7 @@ interface LocalLLMModel {
   id: string
   name: string
   repository: string
+  projectorFileName: string
   precisions: readonly (typeof LOCAL_LLM_PRECISIONS)[number][]
   referenceQuality?: number
   reasoningEffortLevels?: readonly LLMReasoningEffort[]
@@ -33,12 +36,14 @@ export const LOCAL_LLM_MODELS: readonly LocalLLMModel[] = [
     id: 'ornith-ai/Ornith-1.5-9B',
     name: 'Ornith-1.5-9B',
     repository: 'ornith-ai/Ornith-1.5-9B-GGUF',
+    projectorFileName: 'mmproj-Ornith-1.5-9B-BF16.gguf',
     precisions: ORNITH_PRECISIONS
   },
   {
     id: 'prism-ml/Ternary-Bonsai-2.5-27B',
     name: 'Ternary-Bonsai-2.5-27B',
     repository: 'prism-ml/Ternary-Bonsai-2.5-27B-GGUF',
+    projectorFileName: 'Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf',
     precisions: BONSAI_PRECISIONS,
     referenceQuality: 94,
     // The template renders low distinctly, but the model treats it like xhigh.

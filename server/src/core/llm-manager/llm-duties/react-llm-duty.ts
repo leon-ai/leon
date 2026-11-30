@@ -1437,7 +1437,7 @@ export class ReActLLMDuty extends LLMDuty {
       (options.isContextRecoveryAttempt || options.isStallRecoveryAttempt)) {
       this.automaticCompactionFailed = true
     }
-    const { contextWindowTokens: nativeContextWindowTokens, reasoningEffortLevels } =
+    const { contextWindowTokens: nativeContextWindowTokens, reasoningEffortLevels, inputMediaTypes } =
       providerName === LLMProviders.LlamaCPP
         ? await LLM_PROVIDER.getAgentNativeModelCapabilities()
         : {}
@@ -1596,10 +1596,14 @@ export class ReActLLMDuty extends LLMDuty {
       !(providerName === LLMProviders.LlamaCPP && modelSettings.reasoning === 'none')
       ? getLowestSupportedReasoningEffort(reasoningEffortLevels ?? modelCapabilities?.reasoning)
       : undefined
-    const inspectionReasoning = options.isImageInspection &&
-      modelCapabilities?.reasoning.includes(IMAGE_INSPECTION_REASONING_EFFORT)
-      ? IMAGE_INSPECTION_REASONING_EFFORT
-      : undefined
+    let inspectionReasoning: LLMReasoningEffort | undefined
+    if (options.isImageInspection) {
+      if (providerName === LLMProviders.LlamaCPP && modelSettings.reasoning !== 'none') {
+        inspectionReasoning = getLowestSupportedReasoningEffort(reasoningEffortLevels)
+      } else if (modelCapabilities?.reasoning.includes(IMAGE_INSPECTION_REASONING_EFFORT)) {
+        inspectionReasoning = IMAGE_INSPECTION_REASONING_EFFORT
+      }
+    }
     const desktopReasoning = options.isDesktopDecision
       ? getLowestSupportedReasoningEffort(modelCapabilities?.reasoning)
       : undefined
@@ -1618,7 +1622,8 @@ export class ReActLLMDuty extends LLMDuty {
     // Claude's response schema changes its cached system prefix. Keep the
     // first review cacheable, using constrained JSON only to recover a retry.
     // llama.cpp declares schema support independently of cataloged models.
-    const responseSchema = options.isImageInspection && modelCapabilities?.supportsStructuredOutput
+    const responseSchema = options.isImageInspection &&
+      (modelCapabilities?.supportsStructuredOutput || inputMediaTypes?.length)
       ? AGENT_IMAGE_INSPECTION_SCHEMA
       : options.isCompletionReview &&
       (modelCapabilities?.supportsStructuredOutput || providerName === LLMProviders.LlamaCPP) &&

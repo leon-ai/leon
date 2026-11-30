@@ -24,7 +24,10 @@ import {
   LlamaCPPCapacityError
 } from '@/core/llm-manager/llm-providers/llamacpp-context'
 
-import { LOCAL_LLM_MODELS, LOCAL_LLM_PRECISIONS } from '@/core/llm-manager/local-model-catalog'
+import {
+  getLocalLLMModelForFile, LOCAL_LLM_MODELS, LOCAL_LLM_PRECISIONS
+} from '@/core/llm-manager/local-model-catalog'
+import { getLocalLLMProjectorPath, readLLMManifest } from '@/core/llm-manager/llm-routing'
 
 const MIB_PER_GIB = 1_024
 const BYTES_PER_MIB = 1_024 * 1_024
@@ -130,9 +133,10 @@ export function rankLocalLLMPlans(candidates) {
     first.sizeBytes - second.sizeBytes)
 }
 
-async function readRepository(repository) {
+async function readRepository(repository, revision) {
+  const reference = revision ? `/revision/${encodeURIComponent(revision)}` : ''
   const url = await NetworkHelper.setHuggingFaceURL(
-    `${MODEL_URL}/api/models/${repository}?blobs=true`
+    `${MODEL_URL}/api/models/${repository}${reference}?blobs=true`
   )
   const { data } = await axios.get(url, { timeout: METADATA_TIMEOUT_MS })
 
@@ -141,6 +145,50 @@ async function readRepository(repository) {
   }
 
   return data
+}
+
+function readProjector(metadata, model) {
+  const fileName = model.projectorFileName
+  const file = metadata.siblings.find((entry) => entry.rfilename === fileName)
+  if (!file) {
+    return undefined
+  }
+  if (!Number.isSafeInteger(file.size) || file.size <= 0 ||
+      typeof file.lfs?.sha256 !== 'string' || file.lfs.sha256.length !== 64) {
+    throw new Error(`Missing verified file metadata for ${fileName}.`)
+  }
+
+  return {
+    fileName, sizeBytes: file.size, checksum: file.lfs.sha256, revision: metadata.sha,
+    downloadURL: `${MODEL_URL}/${model.repository}/resolve/${metadata.sha}/${fileName}`
+  }
+}
+
+/**
+ * Finds a companion for pinned managed weights without replacing the model.
+ */
+export async function findLocalLLMProjector(modelPath) {
+  const model = getLocalLLMModelForFile(path.basename(modelPath))
+  const installed = readLLMManifest(`${modelPath}.manifest.json`)
+  if (!model || installed?.repository !== model.repository || !installed.revision) {
+    return undefined
+  }
+
+  const pinned = await readRepository(model.repository, installed.revision)
+  const projector = readProjector(pinned, model)
+  if (projector) {
+    return projector
+  }
+
+  // A publisher can add a companion after releasing the unchanged weights.
+  const current = await readRepository(model.repository)
+  if (installed.sha256 && current.siblings.some((file) =>
+    file.lfs?.sha256 === installed.sha256 && model.precisions.some(({ name }) =>
+      file.rfilename === `${model.name}-${name}.gguf`))) {
+    return readProjector(current, model)
+  }
+
+  return undefined
 }
 
 async function inspectCandidate(candidate, directory, binary, settings, readGgufFileInfo, hardware) {
@@ -187,7 +235,11 @@ async function inspectCandidate(candidate, directory, binary, settings, readGguf
   const contextPlan = await resolveLlamaCPPContextPlan(binary,
     getLlamaCPPModelArguments(modelPath, kvCacheType),
     settings?.memory_reserve_mib, settings?.context_size,
-    { requireGPU: hardware.hasGPU, preserveContext: settings?.context_size !== undefined })
+    {
+      requireGPU: hardware.hasGPU,
+      preserveContext: settings?.context_size !== undefined,
+      projectorSizeBytes: candidate.projector?.sizeBytes
+    })
   // Match the native placement rather than attaching hypothetical GPU speed to
   // a CPU allocation. Native memory estimates remain authoritative for fit.
   const estimate = await runLLMFit([
@@ -274,6 +326,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
     }
 
     const metadata = await readRepository(model.repository)
+    const projector = readProjector(metadata, model)
     const referenceQuality = model.referenceQuality ??
       recommendation.score_components.quality + (baselinePenalty ?? 0)
 
@@ -301,7 +354,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
         revision: metadata.sha, precision: precision.name,
         llmfitQuantization: precision.llmfitQuantization ?? precision.name,
         quality: Math.min(100, referenceQuality - precision.qualityPenalty),
-        fileName, sizeBytes, checksum,
+        fileName, sizeBytes, checksum, projector,
         downloadURL: `${MODEL_URL}/${model.repository}/resolve/${metadata.sha}/${fileName}`
       })
     }
@@ -345,10 +398,20 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
 
   await fs.promises.mkdir(LLM_DIR_PATH, { recursive: true })
   const disk = await fs.promises.statfs(LLM_DIR_PATH)
+  const freeBytes = disk.bavail * disk.bsize
   const available = []
   for (const candidate of rankLocalLLMPlans(plans)) {
-    if (disk.bavail * disk.bsize >= candidate.sizeBytes ||
-        (await resolveLocalLLMInstallation(candidate)).verified) {
+    const { projector } = candidate
+    let requiredBytes = candidate.sizeBytes + (projector?.sizeBytes ?? 0)
+    if (requiredBytes > freeBytes && (await resolveLocalLLMInstallation(candidate)).verified) {
+      requiredBytes -= candidate.sizeBytes
+    }
+    if (requiredBytes > freeBytes && projector && await isLocalLLMFileVerified(
+      getLocalLLMProjectorPath(LLM_DIR_PATH, projector), projector
+    )) {
+      requiredBytes -= projector.sizeBytes
+    }
+    if (requiredBytes <= freeBytes) {
       available.push(candidate)
     }
   }

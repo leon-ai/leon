@@ -4,8 +4,11 @@ import { OWNER_ATTACHMENT_MAX_BYTES } from '@/constants'
 import { readArtifact } from '@/core/artifacts/artifact-store'
 import type { Artifact } from '@/core/artifacts/artifact-types'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
+import { LLM_PROVIDER } from '@/core'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
-import type { AgentModelFile } from '@/core/llm-manager/types'
+import { getInstalledLocalLLMProjector } from '@/core/llm-manager/llm-routing'
+import { LLAMACPP_IMAGE_INPUTS } from '@/core/llm-manager/local-model-catalog'
+import { LLMProviders, type AgentModelFile } from '@/core/llm-manager/types'
 import { withOwnerAttachmentReferences } from './owner-attachments'
 import {
   OWNER_ATTACHMENT_SOURCE, OWNER_ATTACHMENT_MAX_COUNT,
@@ -50,7 +53,16 @@ export async function prepareStoredOwnerAttachments(query: string, sessionId: st
   }
   const attachments = await resolveOwnerAttachments(sessionId, ids)
   const target = CONFIG_STATE.getModelState().getAgentTarget()
-  const supported = target.provider ? getLLMModelCatalogEntry(target.provider, target.model)?.inputMediaTypes : null
+  let supported = target.provider === LLMProviders.LlamaCPP &&
+    attachments.some(({ mime_type }) => mime_type.startsWith('image/'))
+    ? (await LLM_PROVIDER.getAgentNativeModelCapabilities()).inputMediaTypes
+    : target.provider && getLLMModelCatalogEntry(target.provider, target.model)?.inputMediaTypes
+  if (!supported && target.provider === LLMProviders.LlamaCPP &&
+      getInstalledLocalLLMProjector(target.model)) {
+    // A different profile can hold the shared local server until this turn
+    // acquires its slot. The provider checks vision once the target is loaded.
+    supported = LLAMACPP_IMAGE_INPUTS
+  }
   const files: AgentModelFile[] = []
   const references = []
   let nativeBytes = 0

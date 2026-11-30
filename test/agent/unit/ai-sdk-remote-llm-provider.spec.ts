@@ -264,6 +264,50 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
+  it.each([false, true])('sends uploaded images and tool previews only when llama.cpp reports vision (%s)', async (vision) => {
+    const model = path.resolve('local-model')
+    const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
+      writeServerLogLine(line: string): void
+    }, 'writeServerLogLine').mockImplementation(() => undefined)
+    const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/props')
+        ? { model_path: model, modalities: { vision }, default_generation_settings: { n_ctx: 16_384 } }
+        : { data: [{ id: model }] }
+    }))
+    const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { input_tokens: 100 } })
+    const fetch = vi.fn().mockResolvedValue(Response.json(CHAT_RESPONSE))
+    vi.stubGlobal('fetch', fetch)
+    const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model })
+
+    try {
+      await provider.runChatCompletion([
+        { role: 'user', content: 'Compare the attached and observed images.',
+          files: [{ dataBase64: 'dXBsb2Fk', mediaType: 'image/png' }] },
+        { role: 'assistant', content: '', toolCalls: [
+          { id: 'preview', type: 'function', function: { name: 'observe', arguments: '{}' } }
+        ] },
+        { role: 'tool', content: 'Observed screen.', toolCallId: 'preview', toolName: 'observe',
+          files: [{ dataBase64: 'c2NyZWVu', mediaType: 'image/png' }] }
+      ], { ...createCompletionParams(null), shouldStream: false })
+
+      const body = JSON.parse(fetch.mock.calls[0]![1].body)
+      const parts = body.messages.flatMap((message: { content?: unknown[] }) =>
+        Array.isArray(message.content) ? message.content : [])
+      const images = parts.filter((part: { type: string }) => part.type === 'image_url')
+
+      expect(images).toEqual(vision ? [
+        { type: 'image_url', image_url: expect.objectContaining({ url: 'data:image/png;base64,dXBsb2Fk' }) },
+        { type: 'image_url', image_url: expect.objectContaining({ url: 'data:image/png;base64,c2NyZWVu' }) }
+      ] : [])
+      expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ messages: body.messages })
+      expect(JSON.stringify(body.messages)).toContain('Observed screen.')
+    } finally {
+      provider.dispose()
+      get.mockRestore()
+      log.mockRestore()
+    }
+  })
+
   it('reports reasoning levels the managed model can use effectively', async () => {
     const model = path.resolve(`Ternary-Bonsai-2.5-27B-Q2_0-${'a'.repeat(64)}.gguf`)
     const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
@@ -2809,6 +2853,26 @@ describe('managed llama.cpp memory budgets', () => {
     expect(run.mock.calls[1]![1]).toContain('1639')
     expect(run.mock.calls[1]![1]).not.toContain('--ctx-size')
     expect(run.mock.calls[2]![1]).toContain('blk.*.ffn_up_exps.weight=CPU')
+  })
+
+  it('moves the projector to RAM when that keeps language decoding fully on the GPU', async () => {
+    const run = vi.spyOn(RuntimeHelper, 'runBinary')
+      .mockResolvedValueOnce(estimate([device, host]))
+      .mockResolvedValueOnce('-c 131072 -ngl 30')
+      .mockResolvedValueOnce(estimate([{ ...device, model: 3_000 }, host]))
+      .mockResolvedValueOnce(estimate([device, host]))
+      .mockResolvedValueOnce('-c 262144 -ngl -1')
+      .mockResolvedValueOnce(estimate([device, host]))
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, undefined, {
+      requireGPU: true, projectorSizeBytes: 600 * 1_024 ** 2
+    })
+
+    expect(plan).toMatchObject({
+      contextTokens: 262_144, executionMode: LlamaCPPExecutionMode.GPU,
+      projectorOnGPU: false, hostBudgetMiB: 14_043
+    })
+    expect(run.mock.calls[1]?.[1]).toContain('2751')
+    expect(run.mock.calls[4]?.[1]).toContain('1639')
   })
 
   it('accounts for occupied RAM when the native CPU fitter uses total host memory', async () => {

@@ -59,12 +59,14 @@ beforeEach(() => {
   fixture.get.mockReset().mockImplementation(async (url: string, options?: { responseType?: string }) =>
     options?.responseType === 'arraybuffer' ? { data: Buffer.from('GGUF') } : { data: {
     sha: 'pinned-revision',
-    siblings: LOCAL_LLM_MODELS.filter((model) => url.includes(model.repository)).flatMap((model) =>
-      model.precisions.map((precision) => ({
+    siblings: LOCAL_LLM_MODELS.filter((model) => url.includes(model.repository)).flatMap((model) => [
+      ...model.precisions.map((precision) => ({
         rfilename: `${model.name}-${precision.name}.gguf`,
         size: 1_024,
         lfs: { sha256: 'a'.repeat(64) }
-      })))
+      })),
+      { rfilename: model.projectorFileName, size: 2_048, lfs: { sha256: 'b'.repeat(64) } }
+    ])
     } })
   fixture.run.mockReset().mockImplementation(async (_binary: string, args: string[]) => JSON.stringify(
     args.includes('diff') ? { models: LOCAL_LLM_MODELS.map((model) => ({
@@ -204,8 +206,14 @@ describe('local model selection', () => {
       precision: 'Q2_0',
       fileName: 'Ternary-Bonsai-2.5-27B-Q2_0.gguf',
       downloadURL: expect.stringMatching(/\/Ternary-Bonsai-2\.5-27B-Q2_0\.gguf$/),
+      projector: {
+        fileName: 'Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf',
+        revision: 'pinned-revision',
+        sizeBytes: 2_048
+      },
       contextPlan: { contextTokens: 262_144 }
     })
+    expect(fixture.fit.mock.calls.at(-1)?.[4]).toMatchObject({ projectorSizeBytes: 2_048 })
     expect(fixture.run.mock.calls.some(([, args]) =>
       args.includes('plan') && args.includes('262144') && args.includes('Q2_K'))).toBe(true)
   })

@@ -47,6 +47,7 @@ interface FixtureAnswer {
 const fixture = vi.hoisted(() => ({
   root: '',
   logger: null as ConversationLogger | null,
+  getNativeCapabilities: vi.fn(),
   executions: [] as { profile: string, session: string, query: string, target: string, files: ReactLLMDutyParams['files'], release: (answer?: FixtureAnswer) => void }[]
 }))
 
@@ -55,7 +56,10 @@ vi.mock('@/core', () => ({
     getToolIconLogo: (): undefined => undefined,
     resolveToolById: (): null => null
   },
-  LLM_PROVIDER: { runForegroundTurn: <T>(execute: () => Promise<T>): Promise<T> => execute() },
+  LLM_PROVIDER: {
+    runForegroundTurn: <T>(execute: () => Promise<T>): Promise<T> => execute(),
+    getAgentNativeModelCapabilities: fixture.getNativeCapabilities
+  },
   CONVERSATION_LOGGER: {
     upsert: (...args: Parameters<ConversationLogger['upsert']>): Promise<void> => fixture.logger!.upsert(...args)
   },
@@ -507,6 +511,28 @@ describe('web conversation runtime', () => {
     expect(prepared.query).toContain('"nativeInput":false')
     expect(prepared.query).toContain('Limit.png')
     expect(await fs.readdir(path.join(fixture.root, profile, 'sessions', sessionId, 'attachments'))).toEqual([])
+  })
+
+  it.each([false, true])('loads uploaded images only when the local session model accepts them (%s)', async (vision) => {
+    const sessionId = await create()
+    const png = Buffer.from('89504e470d0a1a0a', 'hex')
+    const response = await upload(sessionId, 'View.png', 'image/png', png)
+    expect(response.statusCode).toBe(201)
+    const attachment = response.json().attachment as Artifact
+    fixture.getNativeCapabilities.mockResolvedValueOnce({ inputMediaTypes: vision ? ['image/png'] : [] })
+    const modelPath = path.join(fixture.root, 'local.gguf')
+    await fs.writeFile(modelPath, 'local model fixture')
+
+    const prepared = await runWithProfileContext({ profileName: profile }, async () => {
+      await CONVERSATION_SESSION_MANAGER.setSessionModelFromProvider(sessionId, 'llamacpp', modelPath)
+
+      return CONVERSATION_SESSION_MANAGER.runWithSession(sessionId, () =>
+        prepareStoredOwnerAttachments('Inspect this.', sessionId, [attachment.id]))
+    })
+    expect(prepared.files).toEqual(vision ? [{
+      filename: 'View.png', mediaType: 'image/png', dataBase64: png.toString('base64')
+    }] : [])
+    expect(prepared.query).toContain(`"nativeInput":${vision}`)
   })
 
   it('accepts twenty distinct attachments without message text and rejects duplicate references', async () => {

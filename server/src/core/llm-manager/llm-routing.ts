@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { LLMProviders } from '@/core/llm-manager/types'
+import { getLocalLLMModelForFile } from '@/core/llm-manager/local-model-catalog'
 
 export interface ResolvedLLMTarget {
   accountCredentials?: Record<string, unknown> | undefined
@@ -21,6 +22,17 @@ export interface RoutingModeLLMDisplay {
 
 interface LLMManifest {
   defaultInstalledLLMPath?: string
+  repository?: string
+  revision?: string
+  sha256?: string
+  projector?: LocalLLMProjector
+}
+
+export interface LocalLLMProjector {
+  fileName: string
+  sizeBytes: number
+  checksum: string
+  revision: string
 }
 
 const LOCAL_PROVIDERS = new Set<LLMProviders>([
@@ -28,6 +40,8 @@ const LOCAL_PROVIDERS = new Set<LLMProviders>([
   LLMProviders.SGLang
 ])
 const GGUF_EXTENSION = '.gguf'
+const PROJECTOR_DIRECTORY = 'projectors'
+const SHA256_PATTERN = /^[a-f\d]{64}$/i
 
 /**
  * Lists managed local model files without loading weights or probing inference.
@@ -59,6 +73,46 @@ export function readLLMManifest(llmManifestPath: string): LLMManifest | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Keeps shared projector builds outside the language model picker.
+ */
+export function getLocalLLMProjectorPath(
+  modelDirectory: string,
+  projector: LocalLLMProjector
+): string {
+  return path.join(modelDirectory, PROJECTOR_DIRECTORY, projector.checksum, projector.fileName)
+}
+
+/**
+ * Resolves the verified companion recorded for this managed weight file.
+ */
+export function getInstalledLocalLLMProjector(
+  modelPath: string
+): { path: string, sizeBytes: number } | undefined {
+  const model = getLocalLLMModelForFile(path.basename(modelPath))
+  const manifest = readLLMManifest(`${modelPath}.manifest.json`)
+  const projector = manifest?.projector
+  if (!model || manifest?.repository !== model.repository || !projector ||
+      projector.fileName !== model.projectorFileName || typeof projector.checksum !== 'string' ||
+      !SHA256_PATTERN.test(projector.checksum) ||
+      !Number.isSafeInteger(projector.sizeBytes) || projector.sizeBytes <= 0) {
+    return undefined
+  }
+
+  const projectorPath = getLocalLLMProjectorPath(path.dirname(modelPath), projector)
+
+  try {
+    const stat = fs.statSync(projectorPath)
+    if (stat.isFile() && stat.size === projector.sizeBytes) {
+      return { path: projectorPath, sizeBytes: stat.size }
+    }
+  } catch {
+    // Unavailable companions leave the language model usable.
+  }
+
+  return undefined
 }
 
 function normalizeProvider(rawProvider: string): LLMProviders {

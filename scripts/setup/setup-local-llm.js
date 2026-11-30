@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 
 import {
   LLM_DIR_PATH,
@@ -8,15 +9,79 @@ import {
 } from '@/constants'
 import { CONFIG_MANAGER } from '@/config'
 import { FileHelper } from '@/helpers/file-helper'
-import { readLLMManifest, resolveConfiguredLLMTarget } from '@/core/llm-manager/llm-routing'
+import { LogHelper } from '@/helpers/log-helper'
+import {
+  getInstalledLocalLLMProjector, getLocalLLMProjectorPath, readLLMManifest,
+  resolveConfiguredLLMTarget
+} from '@/core/llm-manager/llm-routing'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { describeLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp-context'
 
 import inspectLocalAICapability from './local-ai-capability'
-import { selectLocalLLM, isLocalLLMFileVerified, resolveLocalLLMInstallation } from './local-llm-selection'
+import {
+  findLocalLLMProjector, isLocalLLMFileVerified, resolveLocalLLMInstallation, selectLocalLLM
+} from './local-llm-selection'
 import { createSetupStatus } from './setup-status'
 
 const LLM_TARGET_KEYS = ['default', 'workflow', 'agent']
+
+async function installProjector(modelPath, { downloadURL, fileName, sizeBytes, checksum, revision }) {
+  const projector = { fileName, sizeBytes, checksum, revision }
+  const projectorPath = getLocalLLMProjectorPath(path.dirname(modelPath), projector)
+  if (!await isLocalLLMFileVerified(projectorPath, projector)) {
+    await fs.promises.mkdir(path.dirname(projectorPath), { recursive: true })
+    await FileHelper.downloadFile(downloadURL, projectorPath, {
+      skipExisting: false,
+      sha256: projector.checksum
+    })
+  }
+
+  return projector
+}
+
+async function writeModelManifest(manifestPath, write) {
+  const temporary = `${manifestPath}.${randomUUID()}.tmp`
+
+  try {
+    await write(temporary)
+    await fs.promises.rename(temporary, manifestPath)
+  } finally {
+    await fs.promises.rm(temporary, { force: true })
+  }
+}
+
+async function backfillProjector(modelPath) {
+  if (getInstalledLocalLLMProjector(modelPath)) {
+    return
+  }
+
+  const source = await findLocalLLMProjector(modelPath)
+  if (!source) {
+    return
+  }
+
+  // Publish the companion only after verification so an interrupted install
+  // leaves the profile's existing language model usable.
+  const projector = await installProjector(modelPath, source)
+  const manifestPath = `${modelPath}.manifest.json`
+  const manifest = readLLMManifest(manifestPath)
+  if (manifest) {
+    await writeModelManifest(manifestPath, (temporary) =>
+      fs.promises.writeFile(temporary, JSON.stringify({ ...manifest, projector }, null, 2)))
+  }
+}
+
+async function restoreExistingModelVision(modelPath) {
+  try {
+    await backfillProjector(modelPath)
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw error
+    }
+
+    LogHelper.warning(`I could not set up vision for ${path.basename(modelPath)}. Text inference is still available. ${error.message}`)
+  }
+}
 
 /**
  * Publish verified weights only after their replacement download completes.
@@ -42,12 +107,16 @@ export async function downloadLocalLLM(selected) {
     }
   }
 
+  const projector = selected.projector
+    ? await installProjector(targetPath, selected.projector)
+    : undefined
   const metadata = {
     llamaCPPVersion: LLAMACPP_RELEASE_VERSION,
     defaultInstalledLLMPath: targetPath,
     repository: selected.repository,
     revision: selected.revision,
     sha256: selected.checksum,
+    ...(projector ? { projector } : {}),
     kvCacheType: selected.kvCacheType,
     ...(selected.contextPlan ? {
       contextWindowTokens: selected.contextPlan.contextTokens,
@@ -64,18 +133,16 @@ export async function downloadLocalLLM(selected) {
     plannerScore: selected.score
   }
   const manifestPath = `${targetPath}.manifest.json`
-  await FileHelper.createManifestFile(`${manifestPath}.tmp`,
-    selected.name, selected.precision, metadata)
-  await fs.promises.rename(`${manifestPath}.tmp`, manifestPath)
+  await writeModelManifest(manifestPath, (temporary) =>
+    FileHelper.createManifestFile(temporary, selected.name, selected.precision, metadata))
 
   // Keep the legacy shared default stable for profiles still using a bare
   // provider name. Newly configured profiles pin their own selected filename.
   const previous = readLLMManifest(LLM_MANIFEST_PATH)
   if (selected.contextPlan &&
       (!previous?.defaultInstalledLLMPath || !fs.existsSync(previous.defaultInstalledLLMPath))) {
-    await FileHelper.createManifestFile(`${LLM_MANIFEST_PATH}.tmp`,
-      selected.name, selected.precision, metadata)
-    await fs.promises.rename(`${LLM_MANIFEST_PATH}.tmp`, LLM_MANIFEST_PATH)
+    await writeModelManifest(LLM_MANIFEST_PATH, (temporary) =>
+      FileHelper.createManifestFile(temporary, selected.name, selected.precision, metadata))
   }
 
   return targetPath
@@ -98,14 +165,19 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
     const config = CONFIG_MANAGER.getConfig().llm
     const previous = readLLMManifest(LLM_MANIFEST_PATH)
     const targets = [config.workflow, config.agent, config.default].filter(Boolean)
-    const explicitLocal = targets.some((value) => {
+    const explicitLocal = targets.flatMap((value) => {
       const target = resolveConfiguredLLMTarget(value, {
         llmDirPath: LLM_DIR_PATH,
         defaultInstalledLLMPath: previous?.defaultInstalledLLMPath || ''
       })
-      return target.isLocal && value !== target.provider
+      return target.isLocal && value !== target.provider ? [target] : []
     })
-    if (explicitLocal) {
+    if (explicitLocal.length) {
+      status.pause()
+      const llamaModels = explicitLocal.filter(({ provider }) => provider === LLMProviders.LlamaCPP)
+      for (const modelPath of new Set(llamaModels.map(({ model }) => model))) {
+        await restoreExistingModelVision(modelPath)
+      }
       status.succeed('I will keep your configured local model.')
       return
     }
@@ -114,6 +186,8 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
     if (setupState.isInstalled && previous?.defaultInstalledLLMPath &&
         fs.existsSync(previous.defaultInstalledLLMPath)) {
       targetPath = previous.defaultInstalledLLMPath
+      status.pause()
+      await restoreExistingModelVision(targetPath)
     } else {
       const selected = await selectLocalLLM((message) => {
         status.text = message

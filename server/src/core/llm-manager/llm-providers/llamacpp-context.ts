@@ -36,6 +36,9 @@ const MIB_PER_GIB = 1_024
 const MEMORY_RESERVE_RATIO = 0.1
 const MINIMUM_HOST_RESERVE_MIB = 2 * MIB_PER_GIB
 const MINIMUM_DEVICE_RESERVE_MIB = MIB_PER_GIB
+// llama-fit-params only counts language allocations. Leave room for the image
+// encoder's working buffers in addition to its projector weights.
+const PROJECTOR_WORKSPACE_MIB = 512
 const MAXIMUM_PROMPT_CACHE_MIB = 8 * MIB_PER_GIB
 const CONTEXT_ALIGNMENT = 256
 const ESTIMATION_TIMEOUT_MS = 30_000
@@ -207,6 +210,7 @@ export interface LlamaCPPContextPlan {
   devices: LlamaCPPDeviceAllocation[]
   executionMode: LlamaCPPExecutionMode
   gpuLayers: number
+  projectorOnGPU?: boolean
   cpuOffloadedModelRatio: number
   headroomRatio: number
   unifiedMemory: boolean
@@ -223,8 +227,10 @@ export function describeLlamaCPPContextPlan(plan: LlamaCPPContextPlan): string {
       `${device.name} ${gib(device.estimatedMiB)}/${gib(device.budgetMiB)} GiB`
     )
   ]
+  const projector = plan.projectorOnGPU === undefined ? '' :
+    ` · vision projector on ${plan.projectorOnGPU ? 'GPU' : 'CPU'}`
 
-  return `${EXECUTION_LABELS[plan.executionMode]} execution; ${allocations.join('; ')}`
+  return `${EXECUTION_LABELS[plan.executionMode]} execution${projector}; ${allocations.join('; ')}`
 }
 
 async function estimateMemory(binary: string, args: string[]): Promise<MemoryRow[]> {
@@ -312,12 +318,72 @@ export async function resolveLlamaCPPContextPlan(
   modelArguments: string[],
   reserveMiB?: number,
   maximumContextTokens?: number,
-  options: { requireGPU?: boolean, preserveContext?: boolean } = {}
+  options: { requireGPU?: boolean, preserveContext?: boolean, projectorSizeBytes?: number } = {}
+): Promise<LlamaCPPContextPlan> {
+  const projectorMiB = options.projectorSizeBytes
+    ? Math.ceil(options.projectorSizeBytes / BYTES_PER_MIB) + PROJECTOR_WORKSPACE_MIB
+    : 0
+  const fit = (projectorOnGPU?: boolean): Promise<LlamaCPPContextPlan> =>
+    fitLlamaCPPContext(serverBinary, modelArguments, reserveMiB, maximumContextTokens, {
+      ...options,
+      ...(projectorOnGPU === undefined ? {} : { projectorMiB, projectorOnGPU })
+    })
+
+  if (projectorMiB) {
+    let gpuPlan: LlamaCPPContextPlan | undefined
+
+    if (options.requireGPU) {
+      gpuPlan = await fit(true).catch(allowCapacityFallback)
+      if (gpuPlan?.executionMode === LlamaCPPExecutionMode.GPU) {
+        return gpuPlan
+      }
+    }
+
+    // Moving only the projector to CPU can keep language decoding on the GPU.
+    const cpuPlan = await fit(false).catch(allowCapacityFallback)
+    if (cpuPlan && (!gpuPlan || cpuPlan.cpuOffloadedModelRatio < gpuPlan.cpuOffloadedModelRatio)) {
+      return cpuPlan
+    }
+    if (gpuPlan) {
+      return gpuPlan
+    }
+  }
+
+  return fit()
+}
+
+function allowCapacityFallback(error: unknown): undefined {
+  if (!(error instanceof LlamaCPPCapacityError)) {
+    throw error
+  }
+
+  return undefined
+}
+
+async function fitLlamaCPPContext(
+  serverBinary: string,
+  modelArguments: string[],
+  reserveMiB: number | undefined,
+  maximumContextTokens: number | undefined,
+  options: {
+    requireGPU?: boolean
+    preserveContext?: boolean
+    projectorMiB?: number
+    projectorOnGPU?: boolean
+  }
 ): Promise<LlamaCPPContextPlan> {
   const binary = path.join(path.dirname(serverBinary),
     SystemHelper.isWindows() ? 'llama-fit-params.exe' : 'llama-fit-params')
   const totalMiB = Math.floor(SystemHelper.getTotalRAM() * MIB_PER_GIB)
-  const { hostBudgetMiB, cacheMiB, unifiedMemory } = getLlamaCPPHostMemoryBudget(reserveMiB)
+  const hostBudget = getLlamaCPPHostMemoryBudget(reserveMiB)
+  const { cacheMiB, unifiedMemory } = hostBudget
+  const projectorMiB = options.projectorMiB ?? 0
+  const hostBudgetMiB = hostBudget.hostBudgetMiB -
+    (unifiedMemory || !options.projectorOnGPU ? projectorMiB : 0)
+
+  if (hostBudgetMiB <= 0) {
+    throw new LlamaCPPCapacityError('Not enough available RAM to load the vision projector.')
+  }
 
   const initial = await estimateMemory(binary, modelArguments)
   const devices = initial.filter((row) => row.kind === MemoryKind.Device)
@@ -325,8 +391,9 @@ export async function resolveLlamaCPPContextPlan(
     throw new LlamaCPPBackendError('I cannot use the detected GPU with my managed llama.cpp runtime. Check its backend, runtime libraries and graphics driver before selecting a local model.')
   }
 
-  const deviceReserve = (row: MemoryRow): number => reserveMiB ??
-    Math.max(MINIMUM_DEVICE_RESERVE_MIB, Math.ceil(row.total! * MEMORY_RESERVE_RATIO))
+  const deviceReserve = (row: MemoryRow): number => (reserveMiB ??
+    Math.max(MINIMUM_DEVICE_RESERVE_MIB, Math.ceil(row.total! * MEMORY_RESERVE_RATIO))) +
+    (options.projectorOnGPU && row.name === devices[0]?.name ? projectorMiB : 0)
   const hostAllocation = initial.find((row) => row.kind === MemoryKind.Host)!.self
   const margins = devices.length > 0
     ? devices.map((row) => Math.max(deviceReserve(row), unifiedMemory
@@ -398,6 +465,7 @@ export async function resolveLlamaCPPContextPlan(
         devices: deviceAllocations,
         executionMode,
         gpuLayers,
+        ...(options.projectorOnGPU === undefined ? {} : { projectorOnGPU: options.projectorOnGPU }),
         // Compare weights with the initial all-GPU allocation so host-mapped
         // embeddings are not mistaken for layers executing on the CPU.
         cpuOffloadedModelRatio: fullGPUModelMiB > 0
