@@ -816,12 +816,14 @@ export class ReActLLMDuty extends LLMDuty {
             await this.emitProgress(activity.content, null, activity)
           }
           if (lookupToolName && (
-            this.hasOwnerMessages || options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
+            temporaryContext.hasMore || this.hasOwnerMessages ||
+            options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
             options.isOutputRecoveryAttempt || options.isFinalizationAttempt || state.trackedSteps.length ||
             state.executionHistory.some((execution) => execution.status !== 'success') ||
             messages.some((message) => message.role === 'tool' && message.toolName !== lookupToolName)
           )) {
-            // Once the lookup needs broader work, keep the ordinary agent context.
+            // The full agent can recover facts omitted from the bounded snapshot.
+            // Keep it available when the lookup may need broader work.
             lookupToolName = undefined
           }
           if (lookupToolName) {
