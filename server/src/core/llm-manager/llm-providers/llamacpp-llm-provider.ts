@@ -8,6 +8,7 @@ import axios, { type AxiosResponse } from 'axios'
 import kill from 'tree-kill'
 
 import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
+import { getLocalLLMModelForFile } from '@/core/llm-manager/local-model-catalog'
 import type { ResolvedLLMTarget } from '@/core/llm-manager/llm-routing'
 import { CONFIG_MANAGER } from '@/config'
 import type {
@@ -1067,9 +1068,13 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         }
 
         const reasoningEffortLevels: unknown = props.chat_template_caps?.reasoning_effort_levels
-        this.reasoningEffortLevels = Array.isArray(reasoningEffortLevels)
+        const nativeLevels = Array.isArray(reasoningEffortLevels)
           ? reasoningEffortLevels.filter((effort): effort is string => typeof effort === 'string')
           : []
+        const modelLevels = getLocalLLMModelForFile(path.basename(modelPath))?.reasoningEffortLevels
+        this.reasoningEffortLevels = modelLevels
+          ? modelLevels.filter((effort) => nativeLevels.includes(effort))
+          : nativeLevels
 
         const capacity: unknown = props.default_generation_settings?.n_ctx
         this.contextWindowTokens = undefined

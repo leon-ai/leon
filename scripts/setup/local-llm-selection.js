@@ -32,8 +32,6 @@ const INSPECTION_TIMEOUT_MS = 60_000
 const METADATA_TIMEOUT_MS = 30_000
 const GGUF_HEADER_PREFIX_BYTES = 16 * BYTES_PER_MIB
 const MODEL_URL = 'https://huggingface.co'
-// Count every Inkling layer execution and weight read in llmfit's decode
-// estimate. llama.cpp fits memory from the actual shared weights and KV layout.
 const LLMFIT_MODELS_PATH = fileURLToPath(new URL('./llmfit/local-llmfit-models.json', import.meta.url))
 const ROI_WEIGHTS = { quality: 0.7, speed: 0.1, context: 0.15, headroom: 0.05 }
 // Decode estimates are a usability filter, not a benchmark: once replies are
@@ -271,20 +269,18 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
       throw new Error(`llmfit did not assess ${model.id}.`)
     }
     const baselinePenalty = CATALOG_QUANT_PENALTIES.get(recommendation.best_quant)
-    if (baselinePenalty === undefined) {
+    if (model.referenceQuality === undefined && baselinePenalty === undefined) {
       throw new Error(`Unsupported llmfit precision: ${recommendation.best_quant}.`)
     }
 
     const metadata = await readRepository(model.repository)
     const referenceQuality = model.referenceQuality ??
-      recommendation.score_components.quality + baselinePenalty
+      recommendation.score_components.quality + (baselinePenalty ?? 0)
 
     for (const precision of model.precisions) {
       const stem = `${model.name}-${precision.name}`
       const fileName = `${stem}.gguf`
-      const remotePath = path.posix.join(model.remoteDirectory ?? '',
-        `${stem}${model.remoteExtension ?? '.gguf'}`)
-      const file = metadata.siblings.find((entry) => entry.rfilename === remotePath)
+      const file = metadata.siblings.find((entry) => entry.rfilename === fileName)
       if (!file) {
         continue
       }
@@ -306,7 +302,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
         llmfitQuantization: precision.llmfitQuantization ?? precision.name,
         quality: Math.min(100, referenceQuality - precision.qualityPenalty),
         fileName, sizeBytes, checksum,
-        downloadURL: `${MODEL_URL}/${model.repository}/resolve/${metadata.sha}/${remotePath}`
+        downloadURL: `${MODEL_URL}/${model.repository}/resolve/${metadata.sha}/${fileName}`
       })
     }
   }

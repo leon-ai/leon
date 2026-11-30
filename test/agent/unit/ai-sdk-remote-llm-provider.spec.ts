@@ -264,6 +264,31 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
+  it('reports reasoning levels the managed model can use effectively', async () => {
+    const model = path.resolve(`Ternary-Bonsai-2.5-27B-Q2_0-${'a'.repeat(64)}.gguf`)
+    const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
+      writeServerLogLine(line: string): void
+    }, 'writeServerLogLine').mockImplementation(() => undefined)
+    const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/props')
+        ? { model_path: model, chat_template_caps: { reasoning_effort_levels: ['low', 'medium', 'xhigh'] } }
+        : { data: [{ id: model }] }
+    }))
+    const provider = new LlamaCPPLLMProvider({
+      ...TARGET, provider: LLMProviders.LlamaCPP, model
+    })
+
+    try {
+      await provider.boot()
+
+      expect(provider.nativeReasoningEffortLevels).toEqual(['medium', 'xhigh'])
+    } finally {
+      provider.dispose()
+      get.mockRestore()
+      log.mockRestore()
+    }
+  })
+
   it.each([InferencePurpose.PulsePlanning, InferencePurpose.PulseReaction])('keeps %s behind the whole owner turn while allowing active inference to finish', async (usagePurpose) => {
     const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model: 'local-model' })
     let releaseActive: (() => void) | undefined
