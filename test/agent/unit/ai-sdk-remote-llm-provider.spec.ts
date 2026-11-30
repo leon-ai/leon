@@ -302,14 +302,25 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
-  it.each([false, true])('preserves llama.cpp schemas, explicit thinking controls and native output capacity (stream=%s)', async (shouldStream) => {
+  it.each([
+    { shouldStream: false, disableThinking: true, levels: ['low', 'high'] },
+    { shouldStream: true, disableThinking: true, levels: ['low', 'high'] },
+    { shouldStream: true, disableThinking: true, levels: ['none', 'low', 'high'] },
+    { shouldStream: true, disableThinking: false, levels: ['low', 'high'] },
+    { shouldStream: true, disableThinking: false, levels: undefined }
+  ])('preserves llama.cpp output constraints and supported thinking controls (%j)', async ({
+    shouldStream, disableThinking, levels
+  }) => {
     const model = path.resolve('local-model')
     const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
       writeServerLogLine(line: string): void
     }, 'writeServerLogLine').mockImplementation(() => undefined)
     const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
       data: String(url).endsWith('/props')
-        ? { model_path: model, default_generation_settings: { n_ctx: 1_024 } }
+        ? {
+            model_path: model, default_generation_settings: { n_ctx: 1_024 },
+            chat_template_caps: { reasoning_effort_levels: levels }
+          }
         : { data: [{ id: model }] }
     }))
     const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { input_tokens: 100 } })
@@ -334,14 +345,20 @@ describe('AISDKRemoteLLMProvider', () => {
           type: 'object', properties: { safe: { type: 'boolean' } },
           required: ['safe'], additionalProperties: false
         }),
-        shouldStream, disableThinking: true, maxTokens: 2_048
+        shouldStream, disableThinking, reasoningEffort: 'low', maxTokens: 2_048
       })
 
       const body = JSON.parse(fetch.mock.calls[0]![1].body)
       expect(body.response_format).toMatchObject({
         type: 'json_schema', json_schema: { schema: { required: ['safe'], additionalProperties: false } }
       })
-      expect(body.chat_template_kwargs.enable_thinking).toBe(false)
+      expect(body.chat_template_kwargs.enable_thinking).toBe(!disableThinking)
+      const expectedEffort = disableThinking ? 'none' : 'low'
+      if (levels?.includes(expectedEffort)) {
+        expect(body.reasoning_effort).toBe(expectedEffort)
+      } else {
+        expect(body).not.toHaveProperty('reasoning_effort')
+      }
       expect(body).not.toHaveProperty('reasoning_format')
       expect(body.max_tokens).toBe(860)
       expect(post.mock.calls.at(-1)?.[1]).toEqual({ ...body, stream: false, max_tokens: 2_048 })

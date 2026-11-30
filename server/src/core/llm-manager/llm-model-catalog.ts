@@ -15,9 +15,7 @@ const SETUP_PROVIDER_ORDER = [
   LLMProviders.Cerebras
 ]
 
-export const LLM_MODEL_REASONING_VALUES = [
-  'auto',
-  'on',
+const REASONING_EFFORTS = [
   'none',
   'minimal',
   'low',
@@ -25,7 +23,9 @@ export const LLM_MODEL_REASONING_VALUES = [
   'high',
   'xhigh',
   'max'
-] as const
+] as const satisfies readonly LLMReasoningEffort[]
+
+export const LLM_MODEL_REASONING_VALUES = ['auto', 'on', ...REASONING_EFFORTS] as const
 export const LLM_MODEL_SPEED_VALUES = ['auto', 'normal', 'fast'] as const
 
 export type LLMModelReasoning = typeof LLM_MODEL_REASONING_VALUES[number]
@@ -1567,6 +1567,16 @@ export function canDisableLLMModelReasoning(
   const entry = getLLMModelCatalogEntry(provider, model)
 
   return !entry || entry.reasoning.includes('none')
+}
+
+/**
+ * Chooses the lightest supported explicit setting for a bounded model call.
+ * Automatic and on-only modes leave the effort to the provider.
+ */
+export function getLowestSupportedReasoningEffort(
+  supportedEfforts: readonly string[] | undefined
+): LLMReasoningEffort | undefined {
+  return REASONING_EFFORTS.find((effort) => supportedEfforts?.includes(effort))
 }
 
 /**

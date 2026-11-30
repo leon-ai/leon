@@ -452,6 +452,7 @@ export interface AgentModelCallOptions {
 interface AgentCompletionReview {
   status: AgentCompletionStatus | null
   reason: string
+  timedOut?: true
 }
 
 type AgentFunctionExecutionResult = ToolExecutionResult
@@ -2036,7 +2037,7 @@ async function reviewAgentCompletion(
 
         if (controller.signal.aborted) {
           LogHelper.warning('Agent completion review timed out; sending the drafted answer')
-          return { status: null, reason: '' }
+          return { status: null, reason: '', timedOut: true }
         }
 
         if (error instanceof AgentModelResponseTimeoutError) {
@@ -2085,7 +2086,9 @@ async function finalizeUnverifiedAgentAnswer(
     ...draft,
     content: review.reason ? `${draft.content}\n\n${review.reason}` : draft.content
   }
-  let intent: FinalPhaseIntent = review.status === null ? 'error' : 'blocked'
+  let intent: FinalPhaseIntent = review.timedOut
+    ? 'answer'
+    : review.status === null ? 'error' : 'blocked'
 
   if (review.status === AgentCompletionStatus.Continue || review.status === AgentCompletionStatus.Revise) {
     const messages = [...transcript, draft]

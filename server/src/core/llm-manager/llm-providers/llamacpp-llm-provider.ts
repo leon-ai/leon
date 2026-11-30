@@ -12,6 +12,7 @@ import type { ResolvedLLMTarget } from '@/core/llm-manager/llm-routing'
 import { CONFIG_MANAGER } from '@/config'
 import type {
   CompletionParams,
+  LLMReasoningEffort,
   PromptOrChatHistory
 } from '@/core/llm-manager/types'
 import { InferencePurpose } from '@/core/llm-manager/types'
@@ -172,6 +173,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
   private static serverReadyPromise: Promise<void> | null = null
   private static instanceCount = 0
   private static contextWindowTokens: number | undefined
+  private static reasoningEffortLevels: string[] = []
   private static readonly inferenceScheduler = new LocalInferenceScheduler()
 
   private readonly modelPath: string
@@ -196,11 +198,10 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         transformRequestBody: configureStructuredRequestThinking,
         prepareRequestBody: LlamaCPPLLMProvider.prepareRequestBody,
         buildProviderOptions: ({ completionParams, reasoningMode }) => ({
-          llamacpp: {
-            ...(completionParams.disableThinking || reasoningMode === 'off'
-              ? { chat_template_kwargs: LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS }
-              : {})
-          }
+          llamacpp: LlamaCPPLLMProvider.getThinkingOptions(
+            completionParams.disableThinking === true || reasoningMode === 'off',
+            completionParams.reasoningEffort
+          )
         })
       }
     )
@@ -227,10 +228,37 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
    * Exposes only capacity verified together with native request token counting.
    */
   public get nativeContextWindowTokens(): number | undefined {
-    return LlamaCPPLLMProvider.activeModelPath === this.modelPath &&
-      LlamaCPPLLMProvider.configuredBaseURL === this.configuredBaseURL
+    return this.hasActiveModel
       ? LlamaCPPLLMProvider.contextWindowTokens
       : undefined
+  }
+
+  /**
+   * Exposes the reasoning effort levels rendered by the loaded chat template.
+   */
+  public get nativeReasoningEffortLevels(): readonly string[] | undefined {
+    return this.hasActiveModel ? LlamaCPPLLMProvider.reasoningEffortLevels : undefined
+  }
+
+  private get hasActiveModel(): boolean {
+    return LlamaCPPLLMProvider.activeModelPath === this.modelPath &&
+      LlamaCPPLLMProvider.configuredBaseURL === this.configuredBaseURL
+  }
+
+  /**
+   * Applies per-request controls the native chat template can render.
+   */
+  private static getThinkingOptions(
+    disableThinking: boolean,
+    reasoningEffort: LLMReasoningEffort | undefined
+  ): Record<string, unknown> {
+    const effort = disableThinking ? 'none' : reasoningEffort
+
+    // Unsupported efforts can be rejected by the template or ignored silently.
+    return {
+      ...(disableThinking ? { chat_template_kwargs: LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS } : {}),
+      ...(effort && this.reasoningEffortLevels.includes(effort) ? { reasoning_effort: effort } : {})
+    }
   }
 
   /**
@@ -386,7 +414,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     completionParams: CompletionParams,
     shouldStream: boolean
   ): Record<string, unknown> {
-    const payload: Record<string, unknown> = {
+    return {
       model: this.modelPath,
       messages: this.toDirectChatMessages(prompt, completionParams),
       stream: shouldStream,
@@ -397,16 +425,12 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       max_tokens:
         typeof completionParams.maxTokens === 'number'
           ? completionParams.maxTokens
-          : 256
+          : 256,
+      ...LlamaCPPLLMProvider.getThinkingOptions(
+        completionParams.disableThinking === true,
+        completionParams.reasoningEffort
+      )
     }
-
-    if (completionParams.disableThinking === true) {
-      payload['chat_template_kwargs'] = {
-        ...LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS
-      }
-    }
-
-    return payload
   }
 
   /**
@@ -840,6 +864,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     kvCacheType: LlamaCPPKVCacheType | undefined
   ): Promise<void> {
     this.contextWindowTokens = undefined
+    this.reasoningEffortLevels = []
     this.configuredBaseURL = baseURL
     const existingServerProbe = await this.probeServerReady(
       baseURL,
@@ -1041,6 +1066,11 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
           return { ready: false, errorMessage: 'The running llama.cpp server has a different model.' }
         }
 
+        const reasoningEffortLevels: unknown = props.chat_template_caps?.reasoning_effort_levels
+        this.reasoningEffortLevels = Array.isArray(reasoningEffortLevels)
+          ? reasoningEffortLevels.filter((effort): effort is string => typeof effort === 'string')
+          : []
+
         const capacity: unknown = props.default_generation_settings?.n_ctx
         this.contextWindowTokens = undefined
         if (typeof capacity === 'number' && Number.isSafeInteger(capacity) && capacity > 0) {
@@ -1083,6 +1113,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     this.isUsingExternalServer = false
     this.serverReadyPromise = null
     this.contextWindowTokens = undefined
+    this.reasoningEffortLevels = []
 
     if (!serverProcess?.pid) {
       this.closeServerLogStream()

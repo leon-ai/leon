@@ -1,9 +1,7 @@
 import type {
   AgentToolTranscriptMessage,
-  LLMReasoningEffort,
   OpenAIToolCall
 } from '@/core/llm-manager/types'
-import type { LLMModelReasoning } from '@/core/llm-manager/llm-model-catalog'
 
 import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { findCompletedToolExchanges } from './agent-context-budget'
@@ -11,9 +9,6 @@ import type { AgentLoopParams } from './agent-loop'
 
 const DESKTOP_TOOLKIT_ID = 'computer_use'
 const CUA_TOOL_PREFIX = `${DESKTOP_TOOLKIT_ID}__cua__`
-const DESKTOP_REASONING_EFFORTS: readonly LLMReasoningEffort[] = [
-  'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'
-]
 const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use the current desktop evidence. For work that needs another tool or earlier evidence, select the relevant tool or look it up to return to the full conversation.</desktop_context>'
 const FULL_CONTEXT_RECONSIDERATION = 'Reconsidering this proposal with the full conversation.'
 
@@ -23,15 +18,6 @@ type FocusedModelCall = (
   transcript: AgentToolTranscriptMessage[],
   options: ModelOptions & { isDesktopDecision?: boolean }
 ) => ReturnType<ModelCall>
-
-/**
- * Chooses the lightest explicit reasoning effort the active model supports.
- */
-export function resolveDesktopFocusReasoningEffort(
-  supportedEfforts: readonly LLMModelReasoning[] | undefined
-): LLMReasoningEffort | undefined {
-  return DESKTOP_REASONING_EFFORTS.find((effort) => supportedEfforts?.includes(effort))
-}
 
 /**
  * Identifies proposals that can use the current desktop evidence directly.

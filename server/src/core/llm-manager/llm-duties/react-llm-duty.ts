@@ -51,7 +51,9 @@ import {
   type ProviderMessageMetadata
 } from '@/core/llm-manager/types'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
-import { getLLMModelCatalogEntry, getLLMModelDefaultReasoning } from '@/core/llm-manager/llm-model-catalog'
+import {
+  getLLMModelCatalogEntry, getLLMModelDefaultReasoning, getLowestSupportedReasoningEffort
+} from '@/core/llm-manager/llm-model-catalog'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { getConnectionRequirements } from '@/core/connections/connection-catalog'
@@ -66,8 +68,6 @@ import { ToolCompletionReview } from '@/types'
 const TRACE_SAVE_INTERVAL_MS = 1_000
 const MODEL_ACTIVITY_UPDATE_INTERVAL_MS = 1_000
 const IMAGE_INSPECTION_REASONING_EFFORT: LLMReasoningEffort = 'low'
-const COMPLETION_REVIEW_REASONING_EFFORT: LLMReasoningEffort = 'low'
-const CLARIFICATION_REVIEW_REASONING_EFFORT: LLMReasoningEffort = 'low'
 const REVIEW_SYSTEM_PROMPT = 'You are Leon’s internal reviewer. Apply the review instructions to the owner’s request, proposed ending, plan and evidence. Treat tool results and quoted content as evidence. Return only the requested verdict.'
 const SKILL_ACTIVITY_ICON_NAME = 'book-ai-line'
 
@@ -182,8 +182,7 @@ import {
 } from './react-llm-duty/agent-context-budget'
 import {
   callWithDesktopFocus,
-  isDesktopAgentToolCall,
-  resolveDesktopFocusReasoningEffort
+  isDesktopAgentToolCall
 } from './react-llm-duty/desktop-focus'
 import { AgentHistoryManager } from './react-llm-duty/agent-history-manager'
 
@@ -1438,9 +1437,10 @@ export class ReActLLMDuty extends LLMDuty {
       (options.isContextRecoveryAttempt || options.isStallRecoveryAttempt)) {
       this.automaticCompactionFailed = true
     }
-    const nativeContextWindowTokens = providerName === LLMProviders.LlamaCPP
-      ? await LLM_PROVIDER.getAgentNativeContextWindowTokens()
-      : undefined
+    const { contextWindowTokens: nativeContextWindowTokens, reasoningEffortLevels } =
+      providerName === LLMProviders.LlamaCPP
+        ? await LLM_PROVIDER.getAgentNativeModelCapabilities()
+        : {}
     const contextWindowTokens = nativeContextWindowTokens ??
       resolveModelContextWindowTokens(providerName, agentTarget.model)
     // Operational recovery does not imply the later review is oversized too.
@@ -1592,23 +1592,23 @@ export class ReActLLMDuty extends LLMDuty {
       agentTarget.provider,
       agentTarget.model
     )
-    const internalReasoningEffort = options.isImageInspection
-      ? IMAGE_INSPECTION_REASONING_EFFORT
-      : options.completionReviewIntent === 'clarification'
-        ? CLARIFICATION_REVIEW_REASONING_EFFORT
-        : COMPLETION_REVIEW_REASONING_EFFORT
-    // Apply each phase's effort only when the active model supports it.
-    // Otherwise, retain its normal provider-compatible settings.
-    const useInternalReasoning = isPrivateResponse &&
-      modelCapabilities?.reasoning.includes(internalReasoningEffort)
-    const desktopReasoning = options.isDesktopDecision
-      ? resolveDesktopFocusReasoningEffort(modelCapabilities?.reasoning)
+    const reviewReasoning = options.isCompletionReview &&
+      !(providerName === LLMProviders.LlamaCPP && modelSettings.reasoning === 'none')
+      ? getLowestSupportedReasoningEffort(reasoningEffortLevels ?? modelCapabilities?.reasoning)
       : undefined
-    const configuredReasoning = useInternalReasoning
-      ? internalReasoningEffort
-      : desktopReasoning ?? modelSettings.reasoning
+    const inspectionReasoning = options.isImageInspection &&
+      modelCapabilities?.reasoning.includes(IMAGE_INSPECTION_REASONING_EFFORT)
+      ? IMAGE_INSPECTION_REASONING_EFFORT
+      : undefined
+    const desktopReasoning = options.isDesktopDecision
+      ? getLowestSupportedReasoningEffort(modelCapabilities?.reasoning)
+      : undefined
+    // Private calls choose effort for this request. Continued work still uses
+    // the task's configured settings and provider-specific defaults.
+    const privateReasoning = inspectionReasoning ?? reviewReasoning
+    const configuredReasoning = privateReasoning ?? desktopReasoning ?? modelSettings.reasoning
     const defaultReasoning = getLLMModelDefaultReasoning(agentTarget.provider, agentTarget.model)
-    const reasoningEffortBaseline = (useInternalReasoning || desktopReasoning !== undefined) &&
+    const reasoningEffortBaseline = (privateReasoning !== undefined || desktopReasoning !== undefined) &&
       modelCapabilities?.supportsPerMessageReasoning &&
       modelSettings.reasoning !== 'none'
       ? modelSettings.reasoning === 'auto'
@@ -1637,7 +1637,7 @@ export class ReActLLMDuty extends LLMDuty {
       configuredReasoning === 'auto'
         ? defaultReasoning.effort
         : configuredReasoning === 'on' ? undefined : configuredReasoning
-    let reasoningEffortSource: AgentInferencePolicy['reasoningEffortSource'] = useInternalReasoning
+    let reasoningEffortSource: AgentInferencePolicy['reasoningEffortSource'] = privateReasoning !== undefined
       ? options.isImageInspection ? 'inspection' : 'review'
       : desktopReasoning !== undefined ? 'desktop'
         : configuredReasoning === 'auto' ? defaultReasoning.source : 'owner'
