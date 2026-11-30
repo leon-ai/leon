@@ -40,5 +40,14 @@ export interface ModelSettings {
 // Vite projects the curated catalog at build time; no server runtime or profile
 // credentials are loaded by the browser.
 declare const LEON_MODEL_PROVIDERS: readonly ModelProvider[]
+declare const LEON_MODEL_PROVIDER_LABELS: Readonly<Record<string, string>>
 
 export const modelProviders = LEON_MODEL_PROVIDERS
+
+/**
+ * Displays catalog names and keeps historical or custom provider IDs readable.
+ */
+export function getModelProviderLabel(provider: string): string {
+  const label = LEON_MODEL_PROVIDER_LABELS[provider]
+  return typeof label === 'string' ? label : provider
+}

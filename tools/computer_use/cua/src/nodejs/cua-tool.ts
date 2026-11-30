@@ -3,6 +3,7 @@ import { ToolkitConfig } from '@sdk/toolkit-config'
 import { ToolRuntimeLifetime } from '@bridge/tool-runtime-types'
 import { LEON_PROFILE_NAME } from '@/leon-roots'
 import { CuaRuntime } from './lib/cua-runtime'
+import { COMPUTER_USE_OPEN_APP_NAME } from './lib/action-contract'
 import { CuaDesktopSetup } from './lib/cua/cua-desktop-setup'
 import { createCuaDriverAdapter } from './lib/cua/cua-driver-adapter'
 
@@ -70,10 +71,16 @@ export default class CuaTool extends Tool {
   }
 
   /**
-   * Observe the current frontmost normal window without switching applications.
+   * Observe the current, named application or exact window without activating it.
    */
-  public async observe(query?: unknown): Promise<Record<string, unknown>> {
-    return this.invoke('observe', { query })
+  public async observe(
+    query?: unknown,
+    app_name?: unknown,
+    pid?: unknown,
+    window_id?: unknown,
+    include_screenshot?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.invoke('observe', { query, app_name, pid, window_id, include_screenshot })
   }
 
   /**
@@ -150,6 +157,11 @@ export default class CuaTool extends Tool {
    */
   public async launch_app(additional_arguments?: unknown, bundle_id?: unknown, launch_path?: unknown, name?: unknown, urls?: unknown): Promise<Record<string, unknown>> {
     return this.invoke('launch_app', { additional_arguments, bundle_id, launch_path, name, urls })
+  }
+
+  /** Opens a registered application and optionally returns its first usable window. */
+  public async open_app(app_name?: unknown, bundle_id?: unknown, capture_after?: unknown): Promise<Record<string, unknown>> {
+    return this.invoke(COMPUTER_USE_OPEN_APP_NAME, { app_name, bundle_id, capture_after })
   }
 
   /**
@@ -396,9 +408,10 @@ export default class CuaTool extends Tool {
     capture_after?: unknown,
     focus?: unknown,
     steps?: unknown,
-    target?: unknown
+    target?: unknown,
+    follow_new_window?: unknown
   ): Promise<Record<string, unknown>> {
-    return this.invoke('act', { capture_after, focus, steps, target })
+    return this.invoke('act', { capture_after, focus, steps, target, follow_new_window })
   }
 
   /**

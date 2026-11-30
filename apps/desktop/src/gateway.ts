@@ -11,7 +11,7 @@ import { requestBackend, readBackendJSON } from './backend.js'
 import { createFileStore } from './files.js'
 import { assertCoreUpdateCompatibility } from './compatibility.js'
 import contract from '../runtime/desktop-contract.mjs'
-import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
+import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
 import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER, TurnClientOS, TurnClientType } from '../../../bridges/runtime/contracts/turn-client'
 import { DEVICE_CREDENTIAL_HEADER } from '../../../bridges/runtime/contracts/device-execution'
 import { DESKTOP_LOOPBACK_HOST, DESKTOP_OAUTH_META_NAME, DESKTOP_OAUTH_PATH, isDesktopOAuthReturn } from '../../../bridges/runtime/contracts/oauth-popup'
@@ -34,7 +34,11 @@ interface GatewayOptions {
   notifications?: HostAPI
   openOAuthURL?: (url: string) => Promise<void>
   deviceCredential?: () => Promise<string | undefined>
-  computerUse?: { setup: () => DesktopComputerUseSetup | null, enable: (confirm: boolean) => Promise<boolean> }
+  computerUse?: {
+    setup: () => DesktopComputerUseSetup | null
+    enable: (confirm: boolean) => Promise<boolean>
+    enableBrowserAccess: (deviceId: string) => Promise<void>
+  }
 }
 export interface Gateway {
   origin: string
@@ -354,6 +358,20 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
     }
     if (bootstrap && url.pathname.startsWith(DESKTOP_BOOTSTRAP_PATH)) {
       await bootstrap(request, response, url, readBody)
+      return
+    }
+    if (computerUse && url.pathname === DESKTOP_BROWSER_USE_PATH) {
+      if (request.method !== 'POST' || request.headers.origin !== origin) {
+        response.writeHead(403).end()
+        return
+      }
+      const { deviceId } = JSON.parse((await readBody(request, 256)).toString())
+      if (typeof deviceId !== 'string' || !deviceId) {
+        response.writeHead(400).end()
+        return
+      }
+      await computerUse.enableBrowserAccess(deviceId)
+      response.writeHead(204, { 'cache-control': 'no-store' }).end()
       return
     }
     if (computerUse && url.pathname === DESKTOP_COMPUTER_USE_PATH) {

@@ -10,6 +10,11 @@ import type { LLMReasoningEffort } from './types'
 import { getLLMProviderAccountConfig } from './llm-provider-account-configs'
 import { LLMProviders } from './types'
 
+const LOCAL_MODEL_PROVIDER_LABELS: Partial<Record<LLMProviders, string>> = {
+  [LLMProviders.LlamaCPP]: 'llama.cpp',
+  [LLMProviders.SGLang]: 'SGLang'
+}
+
 interface PublicModelProvider {
   id: string
   label: string
@@ -24,13 +29,24 @@ interface PublicModelProvider {
   }[]
 }
 
+function modelProviderLabel(provider: LLMProviders): string {
+  return getLLMProviderAccountConfig(provider)?.label ?? LOCAL_MODEL_PROVIDER_LABELS[provider] ?? provider
+}
+
+/**
+ * Exposes display names even when a provider has no selectable models on this machine.
+ */
+export function getPublicModelProviderLabels(): Record<string, string> {
+  return Object.fromEntries(Object.values(LLMProviders).map((provider) => [provider, modelProviderLabel(provider)]))
+}
+
 /**
  * Projects selector capabilities without exposing account configuration or secrets.
  */
 export function getPublicModelCatalog(localModels: readonly string[] = []): PublicModelProvider[] {
   const providers: PublicModelProvider[] = getLLMModelCatalogProviders().map((provider) => ({
     id: provider,
-    label: getLLMProviderAccountConfig(provider)?.label ?? provider,
+    label: modelProviderLabel(provider),
     models: getLLMModelCatalogEntries(provider).map((entry) => {
       const defaults = getLLMModelDefaultReasoning(provider, entry.model)
 
@@ -49,7 +65,7 @@ export function getPublicModelCatalog(localModels: readonly string[] = []): Publ
   if (localModels.length > 0) {
     providers.push({
       id: LLMProviders.LlamaCPP,
-      label: 'llama.cpp',
+      label: modelProviderLabel(LLMProviders.LlamaCPP),
       models: localModels.map((model) => ({
         model,
         label: path.parse(model).name,

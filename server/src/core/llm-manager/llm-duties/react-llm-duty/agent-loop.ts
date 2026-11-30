@@ -11,7 +11,7 @@ import {
   type ExperienceLoadResult
 } from '@/core/experience-manager/experience-manager'
 import { CATALOG_SEARCH_TOOL_NAME, createCatalogSearchTool } from '@/core/tool-manager/catalog/agent-catalog'
-import { COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
   CONNECTION_SETUP_TOOL_NAME,
   setupConnection,
@@ -430,11 +430,12 @@ function appendAgentTranscriptMessage(
   transcript.push(message)
 }
 
-interface AgentModelCallOptions {
+export interface AgentModelCallOptions {
   signal?: AbortSignal
   isRecoveryAttempt: boolean
   isOutputRecoveryAttempt?: boolean
   isFinalizationAttempt?: boolean
+  deferAnswerStream?: boolean
   isCompletionReview?: boolean
   isCompletionReviewRetry?: boolean
   completionReviewIntent?: 'answer' | 'clarification'
@@ -694,8 +695,7 @@ function getToolkitRoutingLabels(toolkit: AgentToolkitSummary): string[][] {
 
 /**
  * Selects one toolkit only when its exact registry label is unambiguous.
- * Descriptive, multi-toolkit, and cross-language requests retain model-led
- * discovery instead of trusting local semantic guesses.
+ * An explicit computer-use toolkit can also name an app that has its own tool.
  */
 export function findHighConfidenceAgentToolSelection(input: string): {
   toolkitId: string
@@ -738,6 +738,16 @@ export function findHighConfidenceAgentToolSelection(input: string): {
   }
 
   if (exactMatches.size !== 1) {
+    if (exactMatches.has(COMPUTER_USE_TOOLKIT_ID)) {
+      const explicitlyNamedToolkits = toolkits.filter(({ id, name }) =>
+        [id, name].some((label) => containsTokenSequence(inputTokens, tokenizeAgentToolkitRoutingText(label)))
+      )
+      // The other tool name can identify the native app, as in a request to
+      // use computer use for Spotify. Two toolkit names still need discovery.
+      if (explicitlyNamedToolkits.length === 1 && explicitlyNamedToolkits[0]?.id === COMPUTER_USE_TOOLKIT_ID) {
+        return { toolkitId: COMPUTER_USE_TOOLKIT_ID }
+      }
+    }
     return null
   }
 
@@ -1125,6 +1135,8 @@ export async function runAgentLoop(
     let modelResult: AgentModelResult | null
     let imageBatch: AgentImageBatch | null = null
     let isImageInspection = false
+    let routineLookup = false
+    let shouldReviewAnswer = false
     let isOutputRecoveryAttempt = false
     let isStallRecoveryAttempt = retryStalledRequest && !params.runBudget?.isFinishing
     let isRecoveryAttempt = isStallRecoveryAttempt
@@ -1157,6 +1169,13 @@ export async function runAgentLoop(
         }
         imageBatch = prepareAgentImageBatch(transcript)
         isImageInspection = imageBatch !== null && !pendingOwnerReassessment
+        routineLookup = !hasOwnerUpdates &&
+          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
+          params.initialExecutionHistory === undefined &&
+          params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
+          isCompleteOptionalLookup(params.catalog, executionHistory)
+        shouldReviewAnswer = (executionHistory.length > 0 || trackedSteps.length > 0) &&
+          !(iteration === 1 && routineLookup)
         modelResult = await params.callModel(
           imageBatch
             ? projectAgentImageBatch(transcript, imageBatch, pendingOwnerReassessment)
@@ -1166,6 +1185,7 @@ export async function runAgentLoop(
             isRecoveryAttempt,
             elapsedMs: Date.now() - startedAt,
             remainingIterations,
+            ...(shouldReviewAnswer ? { deferAnswerStream: true } : {}),
             ...(imageBatch ? { isImageInspection, hasPendingImages: true } : {}),
             ...(remindPlan ? { requiresPlanReconciliation: true } : {}),
             ...(isOutputRecoveryAttempt ? { isOutputRecoveryAttempt: true } : {}),
@@ -1373,13 +1393,7 @@ export async function runAgentLoop(
           continue
         }
 
-        const routineLookup = !hasOwnerUpdates &&
-          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
-          params.initialExecutionHistory === undefined &&
-          params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
-          isCompleteOptionalLookup(params.catalog, executionHistory)
-        const canSkipReview = iteration === 1 && routineLookup
-        if ((executionHistory.length > 0 || trackedSteps.length > 0) && !canSkipReview) {
+        if (shouldReviewAnswer) {
           const state = { executionHistory, trackedSteps }
           // Review only a proposed ending, not every action. Reuse the same
           // provider, budget and evidence; the check cannot execute tools.
@@ -1403,9 +1417,6 @@ export async function runAgentLoop(
           params.onCompletionReview?.({ intent: 'answer', verdict: review.status, revisionRequested })
 
           if (revisionRequested && requestReviewRevision(review.reason, 'answer') && remainingIterations > 1) {
-            // Review keeps the task running, so settle the completed message as
-            // progress before the next model call discards its active draft.
-            await params.onProgressMessage?.(textContent)
             continue
           }
 
@@ -2719,10 +2730,12 @@ async function executeAgentToolCall(
 
     const toolkit = params.catalog.availableToolkitsById.get(toolkitId)
     if (!toolkit) {
-      if (toolkitId === COMPUTER_USE_TOOLKIT_ID) {
-        const { showComputerUsePermission, COMPUTER_USE_PERMISSION_REQUIRED } = await import('@/core/satellite/computer-use-permission')
-        if (showComputerUsePermission()) {
-          return { content: COMPUTER_USE_PERMISSION_REQUIRED, rejected: true, trackedSteps }
+      if (toolkitId === COMPUTER_USE_TOOLKIT_ID || toolkitId === BROWSER_USE_TOOLKIT_ID) {
+        const permission = await import('@/core/satellite/computer-use-permission')
+        const needsBrowser = toolkitId === BROWSER_USE_TOOLKIT_ID
+        if (needsBrowser ? permission.showBrowserUsePermission() : permission.showComputerUsePermission()) {
+          const content = needsBrowser ? permission.BROWSER_USE_PERMISSION_REQUIRED : permission.COMPUTER_USE_PERMISSION_REQUIRED
+          return { content, rejected: true, trackedSteps }
         }
       }
       return {
