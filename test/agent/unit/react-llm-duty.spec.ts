@@ -2481,19 +2481,18 @@ describe('continuous agent loop', () => {
       observation: 'Verified invoice-0003.pdf. Other requested invoices remain.',
       requestedToolInput: JSON.stringify({ query: 'invoice-0003' })
     }]
-    const progressMessage =
+    const draft =
       'I downloaded one invoice. The remaining invoices are not downloaded yet.'
+    const progressMessage = 'I verified the first invoice and will download the remaining ones.'
     const onProgressMessage = vi.fn()
     const callModel = vi.fn()
-      .mockResolvedValueOnce({ textContent: progressMessage })
+      .mockResolvedValueOnce({ textContent: draft })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'continue', reason: 'Invoice 0003 is verified. Download the remaining August and September invoices.' }) })
       .mockImplementationOnce(async () => {
-        // Settle the displayed message before the next call resets its draft.
-        expect(onProgressMessage).toHaveBeenCalledExactlyOnceWith(
-          progressMessage
-        )
+        expect(onProgressMessage).not.toHaveBeenCalled()
 
         return {
+          textContent: progressMessage,
           toolCalls: [
             toolCall('remaining', CALLABLE_TOOL_NAME, {
               query: 'remaining-invoices'
@@ -2703,7 +2702,7 @@ describe('continuous agent loop', () => {
     }))
     expect(result.executionHistory).toHaveLength(1)
     expect(executeFunction).toHaveBeenCalledOnce()
-    expect(onProgressMessage).toHaveBeenCalledExactlyOnceWith(firstDraft)
+    expect(onProgressMessage).not.toHaveBeenCalled()
     expect(callModel).toHaveBeenCalledTimes(6)
     expect(callModel.mock.calls[5]?.[0].at(-2)).toMatchObject({
       role: 'assistant', content: revisedDraft
@@ -3475,7 +3474,8 @@ describe('continuous agent loop', () => {
     })
     expect(callModel.mock.calls[1]?.[2]).toEqual({
       elapsedMs: expect.any(Number), remainingIterations: 8,
-      isRecoveryAttempt: false
+      isRecoveryAttempt: false,
+      deferAnswerStream: true
     })
   })
 
@@ -3519,7 +3519,8 @@ describe('continuous agent loop', () => {
     expect(callModel.mock.calls[2]?.[2]).toEqual({
       elapsedMs: expect.any(Number), remainingIterations: expect.any(Number),
       isRecoveryAttempt: false,
-      isContextRecoveryAttempt: true
+      isContextRecoveryAttempt: true,
+      deferAnswerStream: true
     })
     expect(result.answer).toBe('Recovered from compact context.')
     expect(onProgressMessage).toHaveBeenCalledWith(
@@ -6255,6 +6256,50 @@ describe('model response status', () => {
     .filter(([event]) => event === 'model-response-status')
     .map(([, status]) => status)
 
+  it('keeps answer drafts private while review and tool work continue', async () => {
+    const progress = 'I verified the first archive and will check the second.'
+    const answer = 'Both archive checksums match.'
+    const replies = [
+      { output: '', toolCalls: [toolCall('first', CALLABLE_TOOL_NAME, { query: 'first' })] },
+      { output: 'The first archive checksum matches.' },
+      { output: JSON.stringify({ status: 'continue', reason: 'Verify the second archive too.' }) },
+      { output: progress, toolCalls: [toolCall('second', CALLABLE_TOOL_NAME, { query: 'second' })] },
+      { output: answer },
+      { output: JSON.stringify({ status: 'complete', reason: 'Both checksums were verified.' }) }
+    ]
+    for (const reply of replies) {
+      coreMocks.prompt.mockImplementationOnce(async (_messages, params) => {
+        params.onToken?.(reply.output)
+        return reply
+      })
+    }
+
+    const onTextStream = vi.fn()
+    const onProgressMessage = vi.fn()
+    const duty = new ReActLLMDuty({ input: 'Verify both archives.', onTextStream })
+    Object.assign(duty, { writeAgentPromptLog: vi.fn() })
+    const result = await runAgentLoopWithCompletionReview({
+      transcript: [{ role: 'user', content: 'Verify both archives.' }],
+      catalog: createCatalog(),
+      callModel: (messages, tools, options) => duty['callAgentModel'](
+        messages, 'Follow the request.', tools, options
+      ),
+      executeFunction: async () => ({
+        execution: {
+          function: callable.qualifiedName, status: 'success', observation: 'Checksum matches.'
+        }
+      }),
+      loadAgentSkill: async () => null,
+      onProgressMessage
+    })
+
+    expect(result).toMatchObject({ intent: 'answer', answer })
+    expect(statuses().some(({ state }) => state === ModelResponseState.Reviewing)).toBe(true)
+    expect(onProgressMessage).toHaveBeenCalledExactlyOnceWith(progress)
+    expect(onTextStream).not.toHaveBeenCalled()
+    expect(coreMocks.emitToChatClients.mock.calls.some(([event]) => event === 'llm-token')).toBe(false)
+  })
+
   it.each([
     { names: [AGENT_TOOLKIT_LOADER_NAME], goal: TurnPhase.ToolSchemas },
     { names: [AGENT_SKILL_TOOL_NAME], goal: TurnPhase.Skill },
@@ -7332,17 +7377,7 @@ describe('model response status', () => {
     )
     expect(followupAttempts.some(({ prompt }) => prompt.length > attempts[0]!.prompt.length)).toBe(true)
     expect(attempts.slice(0, stalledAttempts).every(({ params }) => params.signal?.aborted)).toBe(true)
-    const emitted = coreMocks.emitToChatClients.mock.calls
-      .filter(([event]) => event === 'llm-token')
-      .map(([, payload]) => payload)
-    if (output === 'text') {
-      const draft = emitted.find((payload) => payload.token === 'Unfinished receipt draft.')
-
-      expect(draft).toBeDefined()
-      expect(emitted).toContainEqual(expect.objectContaining({
-        token: '', generationId: draft.generationId, reset: true
-      }))
-    }
+    expect(coreMocks.emitToChatClients.mock.calls.some(([event]) => event === 'llm-token')).toBe(false)
     const count = coreMocks.emitToChatClients.mock.calls.length
     attempts[0]!.params.onToken?.('Late discarded output.')
     expect(coreMocks.emitToChatClients).toHaveBeenCalledTimes(count)

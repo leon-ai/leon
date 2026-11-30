@@ -140,7 +140,7 @@ import {
   restoreAgentToolOrder,
   runAgentLoop
 } from './react-llm-duty/agent-loop'
-import type { AgentCallableFunction, AgentLoopResult } from './react-llm-duty/agent-loop'
+import type { AgentCallableFunction, AgentLoopResult, AgentModelCallOptions } from './react-llm-duty/agent-loop'
 import { appendAgentRuntimeContext, buildToolkitContextSection } from './react-llm-duty/agent-helpers'
 import { AgentRunBudget } from './react-llm-duty/agent-run-budget'
 import {
@@ -1360,20 +1360,7 @@ export class ReActLLMDuty extends LLMDuty {
     transcript: AgentToolTranscriptMessage[],
     systemPrompt: string,
     tools: OpenAITool[],
-    options: {
-      signal?: AbortSignal
-      isRecoveryAttempt: boolean
-      isOutputRecoveryAttempt?: boolean
-      isFinalizationAttempt?: boolean
-      isCompletionReview?: boolean
-      isCompletionReviewRetry?: boolean
-      completionReviewIntent?: 'answer' | 'clarification'
-      isContextRecoveryAttempt?: boolean
-      isStallRecoveryAttempt?: boolean
-      isImageInspection?: boolean
-      hasPendingImages?: boolean
-      isDesktopDecision?: boolean
-    },
+    options: AgentModelCallOptions & { isDesktopDecision?: boolean },
     checkpointInput?: AgentContinuityCheckpointInput,
     functionsByToolName?: ReadonlyMap<string, AgentCallableFunction>
   ): Promise<{
@@ -1431,6 +1418,10 @@ export class ReActLLMDuty extends LLMDuty {
       ? 'final_answer'
       : 'agent'
     const isPrivateResponse = options.isCompletionReview || options.isImageInspection
+    // The final reply event delivers reviewed text once the loop resolves it.
+    // Tool calls and their progress still use the regular activity stream.
+    const shouldStreamAnswer = !isPrivateResponse &&
+      !options.deferAnswerStream && !options.isFinalizationAttempt
     const activeSystemPrompt = [
       systemPrompt,
       ...(options.isFinalizationAttempt
@@ -1857,8 +1848,7 @@ export class ReActLLMDuty extends LLMDuty {
         )
 
     try {
-      // Reviews must neither expose their text nor replace the proposed answer.
-      // A subsequent operational call removes any ending rejected by review.
+      // A new public request replaces any unfinished text from its predecessor.
       if (!isPrivateResponse) {
         this.answerStream.discard()
       } else if (options.isCompletionReviewRetry) {
@@ -2008,7 +1998,7 @@ export class ReActLLMDuty extends LLMDuty {
             renewModelResponseDeadline()
           }
 
-          if (!isPrivateResponse) {
+          if (shouldStreamAnswer) {
             if (token.trim()) {
               clearModelStatus()
             }

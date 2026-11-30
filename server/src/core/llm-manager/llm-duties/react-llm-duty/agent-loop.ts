@@ -430,11 +430,12 @@ function appendAgentTranscriptMessage(
   transcript.push(message)
 }
 
-interface AgentModelCallOptions {
+export interface AgentModelCallOptions {
   signal?: AbortSignal
   isRecoveryAttempt: boolean
   isOutputRecoveryAttempt?: boolean
   isFinalizationAttempt?: boolean
+  deferAnswerStream?: boolean
   isCompletionReview?: boolean
   isCompletionReviewRetry?: boolean
   completionReviewIntent?: 'answer' | 'clarification'
@@ -1134,6 +1135,8 @@ export async function runAgentLoop(
     let modelResult: AgentModelResult | null
     let imageBatch: AgentImageBatch | null = null
     let isImageInspection = false
+    let routineLookup = false
+    let shouldReviewAnswer = false
     let isOutputRecoveryAttempt = false
     let isStallRecoveryAttempt = retryStalledRequest && !params.runBudget?.isFinishing
     let isRecoveryAttempt = isStallRecoveryAttempt
@@ -1166,6 +1169,13 @@ export async function runAgentLoop(
         }
         imageBatch = prepareAgentImageBatch(transcript)
         isImageInspection = imageBatch !== null && !pendingOwnerReassessment
+        routineLookup = !hasOwnerUpdates &&
+          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
+          params.initialExecutionHistory === undefined &&
+          params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
+          isCompleteOptionalLookup(params.catalog, executionHistory)
+        shouldReviewAnswer = (executionHistory.length > 0 || trackedSteps.length > 0) &&
+          !(iteration === 1 && routineLookup)
         modelResult = await params.callModel(
           imageBatch
             ? projectAgentImageBatch(transcript, imageBatch, pendingOwnerReassessment)
@@ -1175,6 +1185,7 @@ export async function runAgentLoop(
             isRecoveryAttempt,
             elapsedMs: Date.now() - startedAt,
             remainingIterations,
+            ...(shouldReviewAnswer ? { deferAnswerStream: true } : {}),
             ...(imageBatch ? { isImageInspection, hasPendingImages: true } : {}),
             ...(remindPlan ? { requiresPlanReconciliation: true } : {}),
             ...(isOutputRecoveryAttempt ? { isOutputRecoveryAttempt: true } : {}),
@@ -1382,13 +1393,7 @@ export async function runAgentLoop(
           continue
         }
 
-        const routineLookup = !hasOwnerUpdates &&
-          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
-          params.initialExecutionHistory === undefined &&
-          params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
-          isCompleteOptionalLookup(params.catalog, executionHistory)
-        const canSkipReview = iteration === 1 && routineLookup
-        if ((executionHistory.length > 0 || trackedSteps.length > 0) && !canSkipReview) {
+        if (shouldReviewAnswer) {
           const state = { executionHistory, trackedSteps }
           // Review only a proposed ending, not every action. Reuse the same
           // provider, budget and evidence; the check cannot execute tools.
@@ -1412,9 +1417,6 @@ export async function runAgentLoop(
           params.onCompletionReview?.({ intent: 'answer', verdict: review.status, revisionRequested })
 
           if (revisionRequested && requestReviewRevision(review.reason, 'answer') && remainingIterations > 1) {
-            // Review keeps the task running, so settle the completed message as
-            // progress before the next model call discards its active draft.
-            await params.onProgressMessage?.(textContent)
             continue
           }
 
