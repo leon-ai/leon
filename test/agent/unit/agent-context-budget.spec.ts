@@ -164,6 +164,36 @@ describe('agent context budget', () => {
     expect(projectSettledAgentEvidence(projected, true)).toBe(projected)
   })
 
+  it('bounds accumulated older results while keeping exact sources and current evidence', () => {
+    const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Inspect the records.' }]
+    const savedResult = JSON.stringify({
+      status: 'success',
+      execution: { id: 'archived-execution' },
+      data: { content: 'Retained evidence. '.repeat(180) }
+    })
+
+    for (let index = 0; index < 24; index += 1) {
+      appendToolExchange(transcript, `archived-${index}`, savedResult)
+    }
+
+    const correction = { role: 'user' as const, content: 'Use the corrected source.' }
+    transcript.push(correction)
+    appendToolExchange(transcript, 'current', savedResult)
+
+    const projected = projectSettledAgentEvidence(transcript, true)
+
+    expect(JSON.parse(projected[2]!.content)).toEqual({
+      status: 'success',
+      execution: { id: 'archived-execution' },
+      result_note: expect.stringContaining('execution.id'),
+      observation_compacted: true
+    })
+    expect(projected[2]!.content.length).toBeLessThan(savedResult.length)
+    expect(projected.slice(-3)).toEqual(transcript.slice(-3))
+    expect(transcript[2]!.content).toBe(savedResult)
+    expect(projectSettledAgentEvidence(projected, true)).toBe(projected)
+  })
+
   it('pages oversized inspections by bytes and saves every source before releasing previews', () => {
     const files = [7, 7, 1].map((size, index) => ({
       dataBase64: 'x'.repeat(size * 1_024 * 1_024),
