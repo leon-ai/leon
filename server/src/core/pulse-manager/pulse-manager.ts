@@ -1435,6 +1435,19 @@ export default class PulseManager {
       return PulseTickOutcome.Skipped
     }
 
+    // Planning can select a different source session or race an owner turn.
+    if (WEB_SESSION_RUNTIME.isRunning(sessionId)) {
+      if (scheduled) {
+        this.followUpRetryAt = Date.now() + PULSE_FOLLOW_UP_RETRY_MS
+      }
+      measurePulse({ counter: 'active_conversation', count: 1 })
+      const detail = 'Skipped pulse during active owner conversation.'
+      log?.({ phase: 'research', code: 'active_conversation', detail })
+      this.pushTickRecord(state, 'skipped', detail, matter.id)
+      this.persist()
+      return PulseTickOutcome.Skipped
+    }
+
     matter.sessionId = sessionId
     matter.status = 'running'
     matter.updatedAt = new Date().toISOString()
@@ -1462,9 +1475,14 @@ export default class PulseManager {
       log?.({ phase: 'research', code: 'investigation_started', detail: matter.turnPrompt })
       const research = await runWithConversationSession(
         { sessionId },
-        () => runWithTurnTiming(matter.id, sessionId, () => this.researchMatter(matter, scheduled, log), {
-          stage: TurnStage.AgentLoop
-        })
+        () => runWithTurnTiming(
+          matter.id,
+          sessionId,
+          () => runWithInferencePurpose(InferencePurpose.Pulse, () =>
+            this.researchMatter(matter, scheduled, log)
+          ),
+          { stage: TurnStage.AgentLoop }
+        )
       )
       const { findingKey, output, answerMetadata, followUp } = research
       decision = research.decision
@@ -1613,11 +1631,11 @@ export default class PulseManager {
         backgroundTools: PULSE_RESEARCH_TOOLS
       })
       const { value: result, artifacts } = await collectArtifacts(() =>
-        withPulseStage(PulseStage.Research, () => runWithInferencePurpose(InferencePurpose.Pulse, async () => {
+        withPulseStage(PulseStage.Research, async () => {
           await duty.init()
 
           return duty.execute()
-        }), observeModel)
+        }, observeModel)
       )
 
       const output = typeof result?.output === 'string' ? result.output.trim() : ''
