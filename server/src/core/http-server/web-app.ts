@@ -40,6 +40,9 @@ export const webAppPlugin: FastifyPluginAsync<{ root: string }> = async (app, { 
   // The parent owns /web-app -> /web-app/; do not register its no-slash alias.
   app.get('/', { prefixTrailingSlash: 'slash' }, sendDocument)
   app.get('/index.html', sendDocument)
+  // Conversation and turn identifiers can contain periods, just like asset names.
+  app.get('/insights/sessions/:session', sendDocument)
+  app.get('/insights/sessions/:session/turns/:turn', sendDocument)
   app.setNotFoundHandler((request, reply) => {
     const requestPath = request.url.split('?')[0] || ''
     if (request.method === 'GET' && path.extname(requestPath) === '') {

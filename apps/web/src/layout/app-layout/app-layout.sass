@@ -60,8 +60,40 @@
   .dialog-body
     flex: 1 1 auto
 
-.routed-dialog-insights
-  width: min(1320px, 100%)
+.routed-dialog:has(.routed-dialog-layout) > .dialog-body
+  overflow: hidden
+  padding: var(--space-lg) 0 0
+
+.routed-dialog-layout
+  display: grid
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr)
+  height: 100%
+  min-width: 0
+  border-block-start: 1px solid var(--color-border-secondary)
+
+.routed-dialog-sidebar
+  display: flex
+  flex-direction: column
+  gap: var(--space-sm)
+  min-height: 0
+  padding: var(--space-lg) var(--space-md)
+  border-inline-end: 1px solid var(--color-border-secondary)
+  background-color: var(--color-surface)
+
+.routed-dialog-nav
+  display: grid
+  gap: var(--space-xs)
+
+  .menu-item.menu-item-active
+    background-color: var(--color-sidebar-background-active)
+
+.routed-dialog-content
+  min-width: 0
+  min-height: 0
+  overflow-y: auto
+  overscroll-behavior: contain
+  padding: var(--space-xl)
+  background-color: var(--color-surface-elevated)
 
 @media (max-width: 680px)
   .routed-dialog
@@ -70,3 +102,15 @@
     .dialog-header,
     .dialog-body
       padding-inline: var(--space-md)
+
+  .routed-dialog-layout
+    grid-template-columns: minmax(0, 1fr)
+    grid-template-rows: auto minmax(0, 1fr)
+
+  .routed-dialog-sidebar
+    padding: var(--space-sm) var(--space-md)
+    border-inline-end: 0
+    border-block-end: 1px solid var(--color-border-secondary)
+
+  .routed-dialog-content
+    padding: var(--space-md)

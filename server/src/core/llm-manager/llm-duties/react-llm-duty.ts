@@ -11,6 +11,7 @@ import { presentAurora, finishAuroraAnswer } from '@/core/aurora/answer-presenta
 import { AsyncResource } from 'node:async_hooks'
 import { ModelResponseState, type ModelResponseStatus } from '@/core/leon-interface/types'
 import type { AgentSkillSnapshot } from '@/core/llm-manager/agent-progress-contract'
+import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID  } from '@@/bridges/runtime/contracts/device-execution'
 
 import {
   DEFAULT_INIT_PARAMS,
@@ -139,7 +140,7 @@ import {
   restoreAgentToolOrder,
   runAgentLoop
 } from './react-llm-duty/agent-loop'
-import type { AgentCallableFunction, AgentLoopResult } from './react-llm-duty/agent-loop'
+import type { AgentCallableFunction, AgentLoopResult, AgentModelCallOptions } from './react-llm-duty/agent-loop'
 import { appendAgentRuntimeContext, buildToolkitContextSection } from './react-llm-duty/agent-helpers'
 import { AgentRunBudget } from './react-llm-duty/agent-run-budget'
 import {
@@ -149,6 +150,10 @@ import {
 import { getActiveInferencePurpose } from '../llm-usage/usage-context'
 import { isToolPreparationPhase } from '../../turn-lifecycle/observability/timing-contract'
 import { CATALOG_SEARCH_TOOL_NAME } from '@/core/tool-manager/catalog/agent-catalog'
+import {
+  COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
+  COMPUTER_USE_OPEN_APP_NAME
+} from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 import { AURORA_LOADER_NAME, AURORA_PREVIEW_NAME, AURORA_PRESENT_NAME } from '@/core/aurora/agent-ui-contract'
 import {
   type AccumulatedLLMMetricsState,
@@ -519,6 +524,13 @@ export class ReActLLMDuty extends LLMDuty {
         return dutyResult
       }
 
+      if (!this.backgroundTools && this.activeForcedToolName === BROWSER_USE_TOOL_ID) {
+        const { showBrowserUsePermission } = await import('@/core/satellite/computer-use-permission')
+        if (showBrowserUsePermission()) {
+          return finalize('I need permission to use the configured browser on this device.', 'error')
+        }
+      }
+
       const progressiveToolkitLoading =
         CONFIG_MANAGER.getConfig().runtime.progressive_toolkit_loading
       const matchedSelection =
@@ -552,10 +564,14 @@ export class ReActLLMDuty extends LLMDuty {
         const { toolkitId: matchedToolkitId, toolIds } = matchedSelection
         // A tool label selects that tool's contract, never its toolkit siblings.
         // Oversized selections fall back to ordinary progressive discovery.
-        const selectedFunctions = toolIds?.flatMap((toolId) =>
-          Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId) || {})
-            .map((name) => `${matchedToolkitId}.${toolId}.${name}`)
-        )
+        const selectedFunctions = matchedToolkitId === COMPUTER_USE_TOOLKIT_ID
+          // Cua's observation and action entry points cover routine work. The
+          // complete native contract is too large to load on the first request.
+          ? ['observe', COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME].map((name) =>
+              `${COMPUTER_USE_TOOLKIT_ID}.${COMPUTER_USE_TOOL_ID}.${name}`)
+          : toolIds?.flatMap((toolId) =>
+              Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId) || {})
+                .map((name) => `${matchedToolkitId}.${toolId}.${name}`))
         const candidateCatalog = buildAgentToolCatalog(
           this.activeForcedToolName,
           [matchedToolkitId],
@@ -1344,20 +1360,7 @@ export class ReActLLMDuty extends LLMDuty {
     transcript: AgentToolTranscriptMessage[],
     systemPrompt: string,
     tools: OpenAITool[],
-    options: {
-      signal?: AbortSignal
-      isRecoveryAttempt: boolean
-      isOutputRecoveryAttempt?: boolean
-      isFinalizationAttempt?: boolean
-      isCompletionReview?: boolean
-      isCompletionReviewRetry?: boolean
-      completionReviewIntent?: 'answer' | 'clarification'
-      isContextRecoveryAttempt?: boolean
-      isStallRecoveryAttempt?: boolean
-      isImageInspection?: boolean
-      hasPendingImages?: boolean
-      isDesktopDecision?: boolean
-    },
+    options: AgentModelCallOptions & { isDesktopDecision?: boolean },
     checkpointInput?: AgentContinuityCheckpointInput,
     functionsByToolName?: ReadonlyMap<string, AgentCallableFunction>
   ): Promise<{
@@ -1415,6 +1418,10 @@ export class ReActLLMDuty extends LLMDuty {
       ? 'final_answer'
       : 'agent'
     const isPrivateResponse = options.isCompletionReview || options.isImageInspection
+    // The final reply event delivers reviewed text once the loop resolves it.
+    // Tool calls and their progress still use the regular activity stream.
+    const shouldStreamAnswer = !isPrivateResponse &&
+      !options.deferAnswerStream && !options.isFinalizationAttempt
     const activeSystemPrompt = [
       systemPrompt,
       ...(options.isFinalizationAttempt
@@ -1841,8 +1848,7 @@ export class ReActLLMDuty extends LLMDuty {
         )
 
     try {
-      // Reviews must neither expose their text nor replace the proposed answer.
-      // A subsequent operational call removes any ending rejected by review.
+      // A new public request replaces any unfinished text from its predecessor.
       if (!isPrivateResponse) {
         this.answerStream.discard()
       } else if (options.isCompletionReviewRetry) {
@@ -1992,7 +1998,7 @@ export class ReActLLMDuty extends LLMDuty {
             renewModelResponseDeadline()
           }
 
-          if (!isPrivateResponse) {
+          if (shouldStreamAnswer) {
             if (token.trim()) {
               clearModelStatus()
             }

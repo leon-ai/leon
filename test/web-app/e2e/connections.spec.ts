@@ -3,6 +3,19 @@ import { CONNECTION_PREVIEWS, connectionPreviewView } from '../../fixtures/conne
 import { ConnectionSetupActionId as Action, ConnectionSetupStep as Step } from '../../../aurora/src/contracts/connection-setup'
 import { renderOAuthCompletion } from '../../../server/src/core/connections/oauth-completion'
 import type { SessionStatus } from '../../../apps/web/src/data/sessions'
+import { BROWSER_USE_PERMISSION_WIDGET } from '../../../bridges/runtime/contracts/desktop-client'
+
+test('shows browser permission instructions in the chat feed on the web', async ({ page, ui }) => {
+  ui.history.get(SESSION_ID)!.push({ who: 'leon', messageId: 'browser-access', message: 'I need browser access.',
+    sentAt: Date.now(), isAddedToHistory: false, widget: { widget: BROWSER_USE_PERMISSION_WIDGET,
+      componentTree: { props: { deviceId: 'studio-mac', deviceName: 'Studio Mac' } } } })
+
+  await page.goto(SESSION_URL)
+  const card = page.getByRole('region', { name: 'Browser access' })
+  await expect(card.getByText(/configured browser on Studio Mac/)).toBeVisible()
+  await expect(card.getByText('Open this conversation in Leon Desktop on that device to allow browser access.')).toBeVisible()
+  await expect(card.getByRole('button')).toHaveCount(0)
+})
 
 test('adds a catalog tool only after an owner click and keeps activation separate from account access', async ({ page, context, ui }) => {
   const preview = CONNECTION_PREVIEWS['connection-ticktick']!

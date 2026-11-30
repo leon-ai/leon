@@ -29,7 +29,7 @@ import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
 import { SATELLITE_REGISTRY } from '@/core/satellite/satellite-registry'
 import { bindConversationDevice, isSatelliteWorker } from '@/core/satellite/device-context'
-import { COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
 import { TOOL_EXECUTION_MANAGER } from './tool-execution-manager'
 import type { LongLanguageCode, ToolExecutionOrigin } from '@/types'
 import type {
@@ -537,14 +537,20 @@ export default class ToolExecutor {
       resolvedTool.toolId
     )
     if (!availability.available) {
+      let permissionRequired: string | undefined
       if (resolvedTool.toolkitId === COMPUTER_USE_TOOLKIT_ID && resolvedTool.toolId === COMPUTER_USE_TOOL_ID) {
         const { showComputerUsePermission } = await import('@/core/satellite/computer-use-permission')
         showComputerUsePermission()
+      } else if (resolvedTool.toolkitId === BROWSER_USE_TOOLKIT_ID && resolvedTool.toolId === BROWSER_USE_TOOL_ID) {
+        const { showBrowserUsePermission, BROWSER_USE_PERMISSION_REQUIRED } = await import('@/core/satellite/computer-use-permission')
+        if (showBrowserUsePermission()) {
+          permissionRequired = BROWSER_USE_PERMISSION_REQUIRED
+        }
       }
 
       const missingSettings = availability.missingSettings
       const reason =
-        availability.reason ||
+        permissionRequired || availability.reason ||
         (missingSettings.length > 0
           ? `Missing settings: ${missingSettings.join(', ')}`
           : 'Tool is not available in the current runtime.')

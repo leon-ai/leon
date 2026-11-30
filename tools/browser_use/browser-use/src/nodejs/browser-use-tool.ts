@@ -29,6 +29,7 @@ const MAX_OUTPUT_PREVIEW_CHARACTERS = 16_000
 const SOURCE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = path.join(SOURCE_DIRECTORY, '.venv', isWindows() ? 'Scripts' : 'bin', isWindows() ? 'browser-use.exe' : 'browser-use')
 const SCREENSHOT_MAX_DIMENSION = 1_800
+const BROWSER_TAB_UNAVAILABLE = 'browser_tab_unavailable'
 const CLI_ENVIRONMENT = {
   BU_NAME: BROWSER_USE_DAEMON_NAME, BU_BROWSER_ID: '', BU_AUTOSPAWN: '',
   BH_RECORD: '0', BH_TAB_MARKER: '0', BH_DOMAIN_SKILLS: '0',
@@ -120,10 +121,22 @@ export class BrowserUseTool extends Tool {
   }
 
   /**
-   * Inspect visible controls in an observed tab.
+   * Inspect visible controls in the current or an observed tab.
    */
-  public inspect(tab_id: string, selector?: string, offset?: number, limit?: number): Promise<Record<string, unknown>> {
+  public inspect(tab_id?: string, selector?: string, offset?: number, limit?: number): Promise<Record<string, unknown>> {
     return this.invoke('inspect', { tab_id, selector, offset, limit })
+  }
+
+  /**
+   * Navigate once to a web URL and return an observation of the destination.
+   */
+  public navigate(url: string, tab_id?: string): Promise<Record<string, unknown>> {
+    const endpoint = URL.parse(url)
+    if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
+      return Promise.resolve({ success: false, error: 'Use an HTTP or HTTPS URL without credentials.', effect: 'not_sent' })
+    }
+
+    return this.invoke('navigate', { url: endpoint.href, tab_id })
   }
 
   /**
@@ -298,16 +311,18 @@ export class BrowserUseTool extends Tool {
     const videoPath = recording ? path.join(directory, `${randomUUID()}.webm`) : undefined
     // JSON string literals are also valid Python strings for these generated paths.
     let code = functionName === 'screenshot'
-      ? `print(capture_screenshot(path=${JSON.stringify(screenshot)}, max_dim=${SCREENSHOT_MAX_DIMENSION}))`
+      ? `_leon_select_tab(recover=True)\nprint(capture_screenshot(path=${JSON.stringify(screenshot)}, max_dim=${SCREENSHOT_MAX_DIMENSION}))`
       : parameters['code'] as string
-    if (functionName === 'inspect' || functionName === 'act') {
+    if (functionName === 'inspect' || functionName === 'act' || functionName === 'navigate') {
       // JSON decoding preserves optional booleans/nulls without generating Python literals.
       const argument = JSON.stringify(JSON.stringify(parameters))
-      code = `p=json.loads(${argument})\nswitch_tab(p['tab_id'])\n`
+      code = `p=json.loads(${argument})\n`
       if (functionName === 'inspect') {
-        code += 'print(json.dumps(leon_observe(**{k:v for k,v in p.items() if k!=\'tab_id\'})))'
+        code += '_leon_select_tab(p.pop(\'tab_id\', None), recover=True)\nprint(json.dumps(leon_observe(**p)))'
+      } else if (functionName === 'navigate') {
+        code += 'print(json.dumps(leon_navigate(**p)))'
       } else {
-        code += 'operation={\'click\':leon_click,\'fill\':leon_fill,\'select\':leon_select,\'download\':leon_download}[p.pop(\'action\')]\np.pop(\'tab_id\')\nprint(json.dumps(operation(**p)))'
+        code += 'switch_tab(p.pop(\'tab_id\'))\noperation={\'click\':leon_click,\'fill\':leon_fill,\'select\':leon_select,\'download\':leon_download}[p.pop(\'action\')]\nprint(json.dumps(operation(**p)))'
       }
     }
     // This support script runs inside the CLI, where upstream browser helpers are available.
@@ -368,9 +383,19 @@ export class BrowserUseTool extends Tool {
       (!videoPath || existsSync(videoPath))
     let observation: Record<string, unknown> | undefined
     let actionResult: Record<string, unknown> | undefined
-    if (functionName === 'inspect' && success) observation = JSON.parse(result.stdout) as Record<string, unknown>
-    if (functionName === 'act') {
-      try { actionResult = JSON.parse(result.stdout) as Record<string, unknown> } catch {
+    let tabError: string | undefined
+    const returnsObservation = functionName === 'inspect' || functionName === 'navigate'
+    if (returnsObservation && success) observation = JSON.parse(result.stdout) as Record<string, unknown>
+    if (functionName === 'act' || (!success && !recording && functionName !== 'run')) {
+      try {
+        const response = JSON.parse(result.stdout) as Record<string, unknown>
+        if (!success && response['error_code'] === BROWSER_TAB_UNAVAILABLE && typeof response['message'] === 'string') {
+          tabError = response['message']
+          observation = response['observation'] as Record<string, unknown> | undefined
+        } else if (functionName === 'act') {
+          actionResult = response
+        }
+      } catch {
         // Preserve raw diagnostic output if the CLI exits before returning JSON.
       }
     }
@@ -389,8 +414,9 @@ export class BrowserUseTool extends Tool {
     if (success && functionName === 'screenshot') await this.attachModelFile(screenshot, 'image/png')
     return {
       success,
-      ...(!success ? { error: 'Browser Use CLI script failed; inspect before retrying because earlier actions may have completed.' } : {}),
-      ...((functionName === 'inspect' && observation) || actionResult
+      ...(tabError ? { error: tabError, error_code: BROWSER_TAB_UNAVAILABLE }
+        : !success ? { error: 'Browser Use CLI script failed; inspect before retrying because earlier actions may have completed.' } : {}),
+      ...((returnsObservation && observation) || actionResult
         ? (actionResult ? { result: actionResult } : {})
         : { stdout: result.stdout.slice(0, MAX_OUTPUT_PREVIEW_CHARACTERS) }),
       stderr: result.stderr.slice(0, MAX_OUTPUT_PREVIEW_CHARACTERS), exit_code: result.exitCode,
@@ -402,7 +428,7 @@ export class BrowserUseTool extends Tool {
       ...(actions.length ? { browser_actions: actions } : {}),
       ...(pointerEvents.length ? { pointer_events: pointerEvents, pointer_events_path: pointerPath } : {}),
       ...(existsSync(inputActivityPath) ? { input_activity_path: inputActivityPath } : {}),
-      ...(!success ? { effect: actions.findLast((action) => action['success'] !== true)?.['effect'] ?? 'unverifiable' } : {})
+      ...(!success ? { effect: tabError ? 'not_sent' : actions.findLast((action) => action['success'] !== true)?.['effect'] ?? 'unverifiable' } : {})
     }
   }
 

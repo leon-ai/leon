@@ -107,7 +107,10 @@ afterEach(async () => {
   await fs.rm(fixture.root, { recursive: true, force: true })
 })
 
-it.each(['/web-app/', '/web-app/index.html', '/web-app/session/example'])(
+it.each([
+  '/web-app/', '/web-app/index.html', '/web-app/session/example',
+  '/web-app/insights/sessions/example/turns/external.request'
+])(
   'bootstraps %s from its validated cookie without initializing models', async (url) => {
     const response = await app.inject({ url, headers: { cookie: cookie('alice') } })
     expect(response.statusCode).toBe(200)

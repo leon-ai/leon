@@ -13,7 +13,8 @@ import './dropdown.sass'
 
 type DropdownPlacement = 'top' | 'bottom'
 interface DropdownItemDefinition {
-  iconName: string
+  key?: string | number
+  iconName?: string
   label: string
   variant?: DropdownItemVariant
   selected?: boolean
@@ -27,6 +28,7 @@ interface DropdownProps {
   contentLabel?: string
   className?: string
   matchTriggerWidth?: boolean
+  singleChoice?: boolean
   openOnFocus?: boolean
   width?: number
   height?: number
@@ -36,6 +38,7 @@ interface DropdownProps {
   onOpenChange?: (open: boolean) => void
 }
 
+const MENU_ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]'
 const DROPDOWN_OFFSET = 6
 const DROPDOWN_WIDTH = 180
 const DROPDOWN_ESTIMATED_ITEM_HEIGHT = 40
@@ -101,6 +104,7 @@ export function Dropdown({
   className,
   width = DROPDOWN_WIDTH,
   matchTriggerWidth = false,
+  singleChoice = false,
   openOnFocus = false,
   height,
   preferredPlacement,
@@ -112,12 +116,13 @@ export function Dropdown({
   const triggerRef = useRef<HTMLSpanElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const openedWithPointerRef = useRef(false)
-  const pendingMenuFocusRef = useRef<'first' | 'last' | null>(null)
+  const pendingMenuFocusRef = useRef<'first' | 'last' | 'selected' | null>(null)
   const [mounted, setMounted] = useState(false)
   const [isPointerFocusRestored, setIsPointerFocusRestored] = useState(false)
   const [internalOpen, setInternalOpen] = useState(false)
   const open = controlledOpen ?? internalOpen
   const controlled = controlledOpen !== undefined
+  const isMenu = content === undefined
   const [placement, setPlacement] = useState<DropdownPlacement>('bottom')
   const [dropdownStyle, setDropdownStyle] = useState<CSSProperties>()
 
@@ -136,10 +141,20 @@ export function Dropdown({
       return
     }
 
+    const rect = triggerRef.current.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) {
+      setOpen(false)
+      return
+    }
+
+    const popup = isMenu ? dropdownRef.current : null
+    const estimatedHeight = popup?.scrollHeight
+      ? popup.scrollHeight + (popup.offsetHeight - popup.clientHeight)
+      : getDropdownHeight(items.length)
     const nextPosition = getDropdownPosition(
-      triggerRef.current.getBoundingClientRect(),
-      matchTriggerWidth ? triggerRef.current.getBoundingClientRect().width : width,
-      height ?? getDropdownHeight(items.length),
+      rect,
+      matchTriggerWidth ? rect.width : width,
+      height ?? estimatedHeight,
       preferredPlacement
     )
 
@@ -149,7 +164,7 @@ export function Dropdown({
 
     setPlacement(nextPosition.placement)
     setDropdownStyle(nextPosition.style)
-  }, [height, items.length, preferredPlacement, width, matchTriggerWidth])
+  }, [isMenu, height, items.length, preferredPlacement, width, matchTriggerWidth, setOpen])
 
   const closeDropdown = useCallback((restoreFocus = false): void => {
     if (!open) {
@@ -171,29 +186,33 @@ export function Dropdown({
   useLayoutEffect(() => {
     if (open) {
       updateDropdownPosition()
-      setMounted(true)
+      if (!mounted) {
+        setMounted(true)
+      }
     }
-  }, [open, updateDropdownPosition])
+  }, [mounted, open, updateDropdownPosition])
 
   useLayoutEffect(() => {
-    if (!open || !mounted || content !== undefined || !pendingMenuFocusRef.current) {
+    if (!open || !mounted || !isMenu || !pendingMenuFocusRef.current) {
       return
     }
-    const options = dropdownRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
-    const index = pendingMenuFocusRef.current === 'last' ? (options?.length ?? 0) - 1 : 0
+    const options = dropdownRef.current?.querySelectorAll<HTMLButtonElement>(MENU_ITEM_SELECTOR)
+    const index = pendingMenuFocusRef.current === 'last' ? (options?.length ?? 0) - 1
+      : pendingMenuFocusRef.current === 'selected' ? Math.max(0, items.findIndex((item) => item.selected)) : 0
     options?.[index]?.focus({ preventScroll: true })
+    options?.[index]?.scrollIntoView({ block: 'nearest' })
     pendingMenuFocusRef.current = null
-  }, [content, mounted, open])
+  }, [isMenu, items, mounted, open])
 
   function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
-    if (content !== undefined) {
+    if (!isMenu) {
       return
     }
     if (event.key === 'Tab') {
       closeDropdown()
       return
     }
-    const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(MENU_ITEM_SELECTOR))
     const next = getListNavigationIndex(event, {
       count: options.length, currentIndex: options.indexOf(document.activeElement as HTMLButtonElement), loop: true
     })
@@ -306,15 +325,17 @@ export function Dropdown({
           if (event.key !== 'Escape') {
             setIsPointerFocusRestored(false)
           }
-          if (content === undefined && !disabled &&
+          if (isMenu && !disabled &&
             (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
             getListNavigationIndex(event, { count: items.length, currentIndex: -1 }) !== undefined) {
             event.preventDefault()
             openedWithPointerRef.current = false
             pendingMenuFocusRef.current = event.key === 'ArrowUp' ? 'last' : 'first'
             if (open) {
-              const options = dropdownRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
-              options?.[event.key === 'ArrowUp' ? options.length - 1 : 0]?.focus({ preventScroll: true })
+              const options = dropdownRef.current?.querySelectorAll<HTMLButtonElement>(MENU_ITEM_SELECTOR)
+              const item = options?.[event.key === 'ArrowUp' ? options.length - 1 : 0]
+              item?.focus({ preventScroll: true })
+              item?.scrollIntoView({ block: 'nearest' })
               pendingMenuFocusRef.current = null
             } else {
               setOpen(true)
@@ -324,7 +345,7 @@ export function Dropdown({
         onClick={(event) => {
           event.stopPropagation()
           openedWithPointerRef.current = event.detail > 0
-          pendingMenuFocusRef.current = event.detail === 0 && content === undefined ? 'first' : null
+          pendingMenuFocusRef.current = event.detail === 0 && isMenu ? (singleChoice ? 'selected' : 'first') : null
           setIsPointerFocusRestored(false)
           if (openOnFocus) {
             setOpen(!disabled)
@@ -341,12 +362,12 @@ export function Dropdown({
           id={contentId}
           className={clsx(
             'dropdown-content',
-            { 'list-items': content === undefined },
+            { 'list-items': isMenu },
             className,
             `dropdown-content-${placement}`,
             { 'dropdown-content-open': open }
           )}
-          role={content === undefined ? 'menu' : 'dialog'}
+          role={isMenu ? 'menu' : 'dialog'}
           aria-label={contentLabel}
           aria-hidden={!open}
           inert={!open}
@@ -355,10 +376,11 @@ export function Dropdown({
         >
           {content === undefined ? items.map((item) => (
             <DropdownItem
-              key={item.label}
+              key={item.key ?? item.label}
+              role={singleChoice ? 'menuitemradio' : 'menuitem'}
               variant={item.variant ?? 'default'}
               {...(item.selected === undefined ? {} : { selected: item.selected })}
-              icon={<Icon name={`${item.iconName}-line`} className="dropdown-item-icon" />}
+              icon={item.iconName && <Icon name={`${item.iconName}-line`} className="dropdown-item-icon" />}
               tabIndex={-1}
               onClick={() => {
                 item.onSelect?.()

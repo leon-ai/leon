@@ -1,4 +1,4 @@
-import { Icon } from '@/components/icon'
+import { Icon, PULSE_ICON_NAME } from '@/components/icon'
 import { MemoryDetails } from '@/components/activity-details/memory-details'
 import { clsx } from 'clsx'
 import { lazy, memo, Suspense, type ReactNode } from 'react'
@@ -31,6 +31,7 @@ import { useActivityNodeEntrance } from '@/hooks/use-activity-node-entrance'
 import './leon-message.sass'
 
 const ConnectionSetupCard = lazy(() => import('@/components/connection-setup/connection-setup'))
+const BrowserUsePermission = lazy(() => import('@/components/desktop-setup/browser-use-permission'))
 
 interface LeonMessageProps {
   entry: LeonFeedEntry
@@ -332,6 +333,13 @@ function renderActivity(activity: LeonFeedActivity) {
 }
 
 export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps) {
+  if (entry.browserUsePermission) {
+    return <div className="leon-message">
+      <Suspense fallback={<Loader size="sm" label="Getting browser access ready…" />}>
+        <BrowserUsePermission {...entry.browserUsePermission} />
+      </Suspense>
+    </div>
+  }
   if (entry.computerUsePermission) {
     return isDesktopClient() ? <ComputerUsePermission /> : <p>Open Leon Desktop to enable computer use.</p>
   }
@@ -349,7 +357,7 @@ export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps
       {entry.origin === 'pulse' ? (
         <div>
           <div className="leon-message-origin">
-            <Icon name="heart-pulse-line" />
+            <Icon name={PULSE_ICON_NAME} />
             Pulse
           </div>
           {entry.pulseReason ? <p className="leon-message-pulse-reason">{entry.pulseReason}</p> : null}

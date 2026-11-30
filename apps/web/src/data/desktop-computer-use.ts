@@ -1,4 +1,5 @@
 import {
+  DESKTOP_BROWSER_USE_PATH,
   DESKTOP_COMPUTER_USE_PATH,
   type DesktopComputerUseApproval,
   type DesktopComputerUseSetup
@@ -11,6 +12,17 @@ export async function getDesktopComputerUseSetup(signal: AbortSignal): Promise<D
   const response = await fetch(DESKTOP_COMPUTER_USE_PATH, { signal })
 
   return response.ok ? await response.json() as DesktopComputerUseSetup | null : null
+}
+
+/** Grants Browser Use to the exact desktop named on the permission card. */
+export async function enableDesktopBrowserUse(deviceId: string): Promise<void> {
+  const response = await fetch(DESKTOP_BROWSER_USE_PATH, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceId })
+  })
+  if (!response.ok) {
+    const result = await response.json().catch(() => null) as { message?: string } | null
+    throw new Error(result?.message || 'I could not allow browser access on this computer.')
+  }
 }
 
 /**
