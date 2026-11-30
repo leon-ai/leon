@@ -70,17 +70,23 @@ const scenario: RealAgentScenario = {
                 function_name: invocation.input.functionName!,
                 input: invocation.input.toolInput ?? '{}',
                 parsed_input: invocation.input.parsedInput ?? {},
-                output: { result: {
-                  ...WINDOW,
-                  title: 'Studio',
-                  capture_target: { kind: 'window', ...WINDOW },
-                  ...(includeScreenshot
-                    ? { screenshot_frame_valid: true }
-                    : {
-                        tree_markdown: '- [0] window "Studio"\n  - [1] button "Start recording"',
-                        returned_element_count: 2
-                      })
-                } },
+                output: {
+                  result: {
+                    action: 'get_window_state',
+                    success: true,
+                    capture_target: { kind: 'window', ...WINDOW },
+                    result: {
+                      ...WINDOW,
+                      title: 'Studio',
+                      ...(includeScreenshot
+                        ? { screenshot_frame_valid: true }
+                        : {
+                            tree_markdown: '- [0] window "Studio"\n  - [1] button "Start recording"',
+                            returned_element_count: 2
+                          })
+                    }
+                  }
+                },
                 ...(includeScreenshot
                   ? { model_files: [{ dataBase64: SCREENSHOT, mediaType: 'image/png' }] }
                   : {})
@@ -141,7 +147,8 @@ const scenario: RealAgentScenario = {
         assert.ok(first >= 0 && first < normalRead && normalRead < back)
         assert.ok(calls.slice(first + 1, normalRead).some((call) => call.desktop && !call.oldReport))
         assert.equal(calls[normalRead]?.oldReport, true)
-        assert.ok(calls.slice(back + 1).some((call) => call.desktop && !call.oldReport))
+        assert.equal(calls[back + 1]?.desktop, true)
+        assert.equal(calls[back + 1]?.oldReport, false)
         assert.equal(calls[first]?.desktop, false)
         assert.ok(calls[first]?.policy)
         assert.equal(calls[normalRead]?.policy, calls[first]?.policy)

@@ -104,7 +104,10 @@ describe('agent context budget', () => {
         content: '{"status":"success"}', files: [image] },
       { role: 'assistant', content: '', toolCalls: [latestCall] },
       { role: 'tool', toolCallId: latestCall.id, toolName: latestCall.function.name,
-        content: JSON.stringify({ status: 'success', data: { output } }),
+        content: JSON.stringify({
+          status: 'success',
+          data: { output: { result: { ...output, success: true } } }
+        }),
         ...(screenshot ? { files: [image] } : {}) }
     ]
 

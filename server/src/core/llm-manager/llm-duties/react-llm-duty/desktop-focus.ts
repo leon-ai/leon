@@ -44,8 +44,13 @@ export function isDesktopAgentToolCall(call: OpenAIToolCall): boolean {
 function hasUsableAccessibilityTree(result: Record<string, unknown>): boolean {
   const data = asRecord(result['data'])
   const output = asRecord(data?.['output'])
-  // After input, use only the resulting window state for accessibility evidence.
-  const state = asRecord(output?.['post_action_state'] ?? output?.['result'])
+  const runtimeOutput = asRecord(output?.['result'])
+  // SDK results wrap the runtime output. Use post-action state ahead of any
+  // intermediate evidence, including for results already stored in a session.
+  const state = asRecord(
+    runtimeOutput?.['post_action_state'] ?? output?.['post_action_state'] ??
+    runtimeOutput?.['result'] ?? runtimeOutput
+  )
   if (!state || state['success'] === false) {
     return false
   }
