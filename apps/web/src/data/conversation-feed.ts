@@ -8,7 +8,7 @@ import { getActivityLabel, getProcessingLabel } from './activity-labels'
 import { getConnectionSetupDescriptor } from './connection-setup-contract'
 import { readMaskedPackageLogo } from '../../../../aurora/src/contracts/package-logo'
 import { PreparationStatus } from '../../../../aurora/src/v2/contracts/preparation'
-import { COMPUTER_USE_PERMISSION_WIDGET } from '../../../../bridges/runtime/contracts/desktop-client'
+import { BROWSER_USE_PERMISSION_WIDGET, COMPUTER_USE_PERMISSION_WIDGET } from '../../../../bridges/runtime/contracts/desktop-client'
 
 const entryCache = new WeakMap<ConversationRecord, { active: boolean, entry: FeedEntry }>()
 const MINIMUM_PROCESSING_DURATION_MS = 1_000
@@ -501,9 +501,17 @@ export function toFeedEntry(record: ConversationRecord, running: boolean): FeedE
   }
   const connection = getConnectionSetupDescriptor(record.widget)
   const computerUsePermission = record.widget?.widget === COMPUTER_USE_PERMISSION_WIDGET
-  if (connection || computerUsePermission) {
+  const browser = record.widget?.widget === BROWSER_USE_PERMISSION_WIDGET ? record.widget.componentTree?.['props'] : undefined
+  const browserUsePermission = browser && typeof browser === 'object' &&
+    'deviceId' in browser && typeof browser.deviceId === 'string' &&
+    'deviceName' in browser && typeof browser.deviceName === 'string'
+    ? { deviceId: browser.deviceId, deviceName: browser.deviceName } : undefined
+  if (connection || computerUsePermission || browserUsePermission) {
     const entry: LeonFeedEntry = {
-      id: record.messageId, role: 'leon', ...(connection ? { connection } : { computerUsePermission: true }), isMaintenance: true,
+      id: record.messageId, role: 'leon', isMaintenance: true,
+      ...(connection ? { connection } : {}),
+      ...(computerUsePermission ? { computerUsePermission } : {}),
+      ...(browserUsePermission ? { browserUsePermission, ...(record.widget?.responseId ? { responseId: record.widget.responseId } : {}) } : {}),
       status: FeedTurnStatus.Completed, durationMs: 0, activities: [], finalAnswer: ''
     }
     entryCache.set(record, { active, entry })

@@ -7,7 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import type { Session } from 'electron'
 import {
-  COMPUTER_USE_DEVICE_TOOL, DESKTOP_SATELLITE_ENV, DESKTOP_SATELLITE_READY, DESKTOP_SATELLITE_REJECTED, type DeviceGrant
+  BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL, DESKTOP_SATELLITE_ENV, DESKTOP_SATELLITE_READY,
+  DESKTOP_SATELLITE_REJECTED, DEVICE_BROWSER_ACCESS_SEGMENT, DEVICE_CREDENTIAL_HEADER, type DeviceGrant
 } from '../../../bridges/runtime/contracts/device-execution'
 import type { DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
 import { readBackendJSON, requestBackend } from './backend.js'
@@ -20,12 +21,12 @@ const STARTUP_TIMEOUT_MS = 20_000
 const STOP_TIMEOUT_MS = 5_000
 const TURN_READINESS_WAIT_MS = 2_000
 const DEVICE_ROUTE = '/api/v1/devices'
-export const BROWSER_USE_DEVICE_TOOL = 'browser_use.browser-use'
 
 interface DesktopDevice {
   connect: (tools?: string[]) => Promise<void>
   setup: () => DesktopComputerUseSetup | null
   enable: (confirm: boolean) => Promise<boolean>
+  enableBrowserAccess: (deviceId: string) => Promise<void>
   credential: () => Promise<string | undefined>
   disable: () => Promise<void>
   close: () => Promise<void>
@@ -142,15 +143,15 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
     }
   }
 
-  async function connectDevice(signal: AbortSignal, requested?: string[]): Promise<void> {
+  async function connectDevice(signal: AbortSignal, requested?: string[], browserDeviceId?: string): Promise<void> {
     let paired: DeviceGrant | undefined
 
     try {
       const name = await profile()
       signal.throwIfAborted()
       if (!name) {
-        if (requested) {
-          throw new Error('Sign in to Leon before enabling this computer.')
+        if (requested || browserDeviceId) {
+          throw new Error('Sign in to Leon before enabling access on this computer.')
         }
         return
       }
@@ -160,11 +161,14 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
       }
       const saved = grant ?? await state.loadDeviceGrant(name)
       const permission = await state.readDevicePermission(name)
+      if (browserDeviceId && (saved?.id !== browserDeviceId || permission === false)) {
+        throw Object.assign(new Error('Open this conversation in Leon Desktop on the requested device to allow browser access.'), { status: 409 })
+      }
       if (!requested && permission === false) {
         return
       }
-      if (ready && saved && (!requested || requested.length === saved.tools.length &&
-        requested.every((tool) => saved.tools.includes(tool)))) {
+      if (ready && saved && (browserDeviceId ? saved.tools.includes(BROWSER_USE_DEVICE_TOOL) :
+        !requested || requested.length === saved.tools.length && requested.every((tool) => saved.tools.includes(tool)))) {
         return
       }
       if (!requested && !saved && !managed() && permission !== true) {
@@ -194,11 +198,35 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
         paired = { id: data['id'], credential: data['credential'], profile: name, tools }
       }
 
-      const selected = paired ?? saved!
+      let selected = paired ?? saved!
+      if (browserDeviceId) {
+        const { response } = requestBackend({
+          session, method: 'POST',
+          url: new URL(DEVICE_ROUTE + '/' + selected.id + DEVICE_BROWSER_ACCESS_SEGMENT, backend),
+          headers: { ...await ownerHeaders(), [DEVICE_CREDENTIAL_HEADER]: selected.credential }, signal
+        })
+        const reply = await response
+        const data = await readBackendJSON(reply)
+        const granted = data['tools']
+        if (reply.statusCode !== 200 || !Array.isArray(granted) ||
+          !granted.every((tool): tool is string => typeof tool === 'string') || !granted.includes(BROWSER_USE_DEVICE_TOOL)) {
+          throw new Error(typeof data['message'] === 'string' ? data['message'] : 'I could not allow browser access on this computer.')
+        }
+
+        // Save the amended grant before restarting so startup failures are retryable.
+        selected = { ...selected, tools: granted }
+        await state.saveDeviceGrant(name, selected).catch(console.error)
+      }
+      signal.throwIfAborted()
       await stop()
+      if (browserDeviceId) {
+        grant = selected
+      }
       await start(selected, install, signal)
       grant = selected
-      await state.saveDeviceGrant(name, grant).catch(console.error)
+      if (!browserDeviceId) {
+        await state.saveDeviceGrant(name, grant).catch(console.error)
+      }
       if (paired && saved) {
         await revoke(saved).catch(console.error)
       }
@@ -209,7 +237,7 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
       if (paired) {
         await revoke(paired).catch(console.error)
       }
-      if (!signal.aborted) {
+      if (!signal.aborted || browserDeviceId) {
         throw error
       }
     } finally {
@@ -217,15 +245,15 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
     }
   }
 
-  function connect(tools?: string[]): Promise<void> {
+  function connect(tools?: string[], browserDeviceId?: string): Promise<void> {
     if (pending) {
-      return tools || starting?.signal.aborted
-        ? pending.catch(() => undefined).then(() => connect(tools))
+      return tools || browserDeviceId || starting?.signal.aborted
+        ? pending.catch(() => undefined).then(() => connect(tools, browserDeviceId))
         : pending
     }
     const controller = new AbortController()
     starting = controller
-    pending = connectDevice(controller.signal, tools).finally(() => {
+    pending = connectDevice(controller.signal, tools, browserDeviceId).finally(() => {
       starting = undefined
       pending = undefined
     })
@@ -248,6 +276,7 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
 
   return {
     connect,
+    enableBrowserAccess: (deviceId) => connect(undefined, deviceId),
     setup: () => managed() ? null : { server: new URL(backend).origin },
     async enable(confirm): Promise<boolean> {
       const name = await profile()

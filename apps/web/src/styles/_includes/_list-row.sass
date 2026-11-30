@@ -8,7 +8,7 @@
     &[aria-selected='true'],
     &[aria-checked='true'],
     &[aria-current='page'],
-    &[data-highlighted='true']
+    &[data-highlighted]:not([data-highlighted='false'])
       background-color: var(--list-row-hover-background, var(--color-surface-hover))
 
     &:active

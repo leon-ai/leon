@@ -172,6 +172,14 @@ export function createFeedPreviewExamples(now: number): FeedPreviewExample[] {
       ])]
     },
     {
+      id: 'browser-access', title: 'Browser Use permission', kind: 'activity',
+      description: 'The permission card shown when the selected device needs browser access.',
+      entries: [response('browser-access-example', [], {
+        status: FeedTurnStatus.Completed, isMaintenance: true,
+        browserUsePermission: { deviceId: 'studio-mac', deviceName: 'Studio Mac in the upstairs workspace' }
+      })]
+    },
+    {
       id: 'code', title: 'Code blocks', kind: 'activity',
       description: 'TypeScript and Python code headers with shared language artwork, syntax coloring and copy actions.',
       entries: [response('code-example', [], {

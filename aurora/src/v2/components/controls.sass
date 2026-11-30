@@ -11,7 +11,6 @@
   padding: 0
   border: 0
 
-.aurora-segments,
 .aurora-tab-list
   display: flex
   flex-wrap: wrap
@@ -20,42 +19,97 @@
   border-radius: var(--border-radius-md)
   background: var(--color-surface-hover)
 
-.aurora-segments label
+.aurora-segments
   position: relative
-  flex: 1 1 auto
-  min-width: 0
+  display: grid
+  grid-auto-flow: column
+  grid-auto-columns: minmax(0, 1fr)
+  gap: 0
+  padding: 0
+  overflow: hidden
+  border-radius: var(--border-radius-md)
+  background: var(--color-surface)
 
-  input
+  // Keep the shared border visible over the selected fill.
+  &::after
     position: absolute
     inset: 0
-    appearance: none
-    width: 100%
-    height: 100%
-    margin: 0
-    border-radius: var(--border-radius-sm)
-    cursor: pointer
-
-    &:focus-visible
-      outline: 2px solid var(--color-accent)
-      outline-offset: 2px
-
-  span
-    display: flex
-    align-items: center
-    justify-content: center
-    min-height: 40px
-    padding: var(--space-sm) var(--space-md)
-    border-radius: var(--border-radius-sm)
-    color: var(--color-text-secondary)
+    padding: 1px
+    border-radius: inherit
+    background: var(--gradient-border)
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)
+    mask-composite: exclude
     pointer-events: none
-    overflow-wrap: anywhere
+    content: ''
 
-  input:checked + span
-    background: var(--color-accent)
-    color: var(--color-accent-contrast)
+  label
+    position: relative
+    min-width: 0
 
-  &:has(input:disabled)
-    opacity: .5
+    input
+      position: absolute
+      inset: 0
+      appearance: none
+      width: 100%
+      height: 100%
+      margin: 0
+      border-radius: var(--border-radius-sm)
+      cursor: pointer
+
+      &:disabled
+        cursor: default
+
+    &:has(input:disabled)
+      opacity: .5
+
+    > span
+      display: flex
+      align-items: center
+      justify-content: center
+      box-sizing: border-box
+      height: 100%
+      min-height: var(--button-md-icon-only-size)
+      padding: 0 var(--space-md)
+      color: var(--color-text-secondary)
+      pointer-events: none
+      overflow-wrap: anywhere
+      font-size: var(--font-size-sm)
+      line-height: var(--line-height-sm)
+      text-align: center
+      transition: background-color var(--transition-duration-main) var(--transition-timing-main), color var(--transition-duration-main) var(--transition-timing-main), box-shadow var(--transition-duration-main) var(--transition-timing-main)
+
+    &[data-icon-only] > span
+      font-size: var(--font-size-md)
+
+    input:not(:disabled):not(:checked):hover + span
+      background: var(--color-surface-hover)
+      color: var(--color-text)
+
+    input:checked + span
+      background: var(--color-primary-button)
+      color: var(--color-primary-button-text)
+
+    input:not(:disabled):checked:hover + span
+      background: var(--color-primary-button-hover)
+
+    input:not(:disabled):active + span
+      background: var(--color-surface-active)
+      box-shadow: var(--shadow-control-pressed)
+
+    input:not(:disabled):checked:active + span
+      background: var(--color-primary-button-active)
+
+    input:focus-visible
+      outline: 2px solid var(--color-accent)
+      outline-offset: -3px
+      z-index: 1
+
+      &:checked
+        outline-color: var(--color-primary-button-text)
+
+  @media (prefers-reduced-motion: reduce)
+    label span
+      transition: none
 
 .aurora-tabs
   display: grid

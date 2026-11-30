@@ -1,9 +1,13 @@
 import type { CSSProperties } from 'react'
 import { clsx } from 'clsx'
 
+import { Icon } from '@/components/icon'
 import { getPublicAssetPath } from '@/config'
 
 import './llm-provider-icon.sass'
+
+declare const LEON_PROVIDER_ICON_FILES: readonly string[]
+const PROVIDER_ICON_FILES = new Set(LEON_PROVIDER_ICON_FILES)
 
 export interface LLMProviderIconProps {
   provider: string
@@ -13,7 +17,7 @@ export interface LLMProviderIconProps {
 }
 
 /**
- * Displays a provider's local brand mark in the surrounding text color.
+ * Displays a provider's local brand mark, with a chip icon for providers without bundled artwork.
  * Defaults to the surrounding font size unless an explicit size is supplied.
  * Icons beside a visible label stay decorative; standalone icons can supply a label.
  */
@@ -23,16 +27,22 @@ export function LLMProviderIcon({
   className,
   ariaLabel
 }: LLMProviderIconProps) {
+  const asset = `${provider}.svg`
+  const hasBrandMark = PROVIDER_ICON_FILES.has(asset)
+
   return (
     <span
       className={clsx('llm-provider-icon', className)}
       role={ariaLabel === undefined ? undefined : 'img'}
       aria-label={ariaLabel}
       aria-hidden={ariaLabel === undefined ? true : undefined}
+      data-brand-mark={hasBrandMark || undefined}
       style={{
-        '--llm-provider-icon-image': `url("${getPublicAssetPath(`img/providers/${provider}.svg`)}")`,
+        ...(hasBrandMark ? { '--llm-provider-icon-image': `url(${JSON.stringify(getPublicAssetPath(`img/providers/${asset}`))})` } : {}),
         ...(size === undefined ? {} : { '--llm-provider-icon-size': `${size}px` })
       } as CSSProperties}
-    />
+    >
+      {!hasBrandMark && <Icon name="cpu-line" />}
+    </span>
   )
 }

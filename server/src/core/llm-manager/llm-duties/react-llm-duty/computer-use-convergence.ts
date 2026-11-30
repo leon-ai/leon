@@ -98,8 +98,9 @@ function parseComputerUseExecutions(
         })
       })
     }
-    if (execution.function.endsWith('.inspect')) {
-      return parseComputerUseExecutions({ ...execution, function: `${BROWSER_USE_FUNCTION_PREFIX}inspect` })
+    const functionName = execution.function.slice(BROWSER_CLI_FUNCTION_PREFIX.length)
+    if (functionName === 'inspect' || functionName === 'navigate') {
+      return parseComputerUseExecutions({ ...execution, function: BROWSER_USE_FUNCTION_PREFIX + functionName })
     }
     return []
   }
@@ -241,6 +242,8 @@ function parseComputerUseExecution(
     const failureCode = execution.status !== 'success'
       ? findNestedString(observation, 'error_code') || findNestedString(observation, 'code')
       : undefined
+    const observedTab = browserUse && execution.status === 'success' ? findNestedString(observation, 'tab_id') : undefined
+    const tabId = observedTab ?? input['tab_id'] ?? ''
 
     return {
       action: `${browserUse ? 'browser_' : ''}${execution.function.split('.').at(-1) || ''}`,
@@ -261,7 +264,7 @@ function parseComputerUseExecution(
           elements.length === 1 &&
           elements[0]?.['role'] === 'frame'
       }),
-      targetKey: browserUse ? `browser:${String(input['tab_id'] ?? '')}` : `${String(pid)}:${String(windowId)}:${String(displayId)}`,
+      targetKey: browserUse ? `browser:${String(tabId)}` : `${String(pid)}:${String(windowId)}:${String(displayId)}`,
       inputKey: JSON.stringify(Object.entries(input)
         .filter(([key]) => !TARGET_AND_CAPTURE_FIELDS.has(key))
         .sort(([left], [right]) => left.localeCompare(right))),
