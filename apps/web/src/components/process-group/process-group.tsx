@@ -29,6 +29,7 @@ interface ProcessGroupProps {
   defaultExpanded?: boolean
   indicator?: ReactNode
   onExpandedChange?: (expanded: boolean) => void
+  retainExpansion?: boolean
   startedAt?: number | undefined
 }
 
@@ -56,17 +57,20 @@ export function ProcessGroup({
   defaultExpanded = active,
   indicator,
   onExpandedChange,
+  retainExpansion = false,
   startedAt
 }: ProcessGroupProps) {
   const contentId = useId()
   const shouldAnimate = useActivityNodeEntrance(animationId)
-  const previousDefaultExpanded = useRef(defaultExpanded)
-  const [isExpanded, setIsExpanded] = useState(defaultExpanded)
+  const initiallyExpanded = defaultExpanded || retainExpansion
+  const previousDefaultExpanded = useRef(initiallyExpanded)
+  const [isExpanded, setIsExpanded] = useState(initiallyExpanded)
   const [revealOnOpen, setRevealOnOpen] = useState(false)
-  const [expandNestedByDefault, setExpandNestedByDefault] = useState(defaultExpanded)
+  const [expandNestedByDefault, setExpandNestedByDefault] = useState(initiallyExpanded)
 
   useEffect(() => {
-    if (previousDefaultExpanded.current === defaultExpanded) {
+    // Keep the last automatic default during a pause so manual toggles survive it.
+    if ((!defaultExpanded && retainExpansion) || previousDefaultExpanded.current === defaultExpanded) {
       return
     }
 
@@ -75,7 +79,7 @@ export function ProcessGroup({
     setRevealOnOpen(false)
     setExpandNestedByDefault(defaultExpanded)
     previousDefaultExpanded.current = defaultExpanded
-  }, [defaultExpanded])
+  }, [defaultExpanded, retainExpansion])
 
   function handleToggle(): void {
     if (isExpanded) {

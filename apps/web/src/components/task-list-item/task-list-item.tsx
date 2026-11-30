@@ -2,7 +2,7 @@ import { Icon } from '@/components/icon'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 
-import type { FeedPlanStep, LeonFeedActivity } from '@/data/feed'
+import type { FeedPlanStep } from '@/data/feed'
 import { hasActiveStepPreparation, isToolCallVisible } from '@/data/feed'
 import { Collapse } from '@/components/collapse'
 import { Loader } from '@/components/loader'
@@ -15,10 +15,10 @@ import './task-list-item.sass'
 interface TaskListItemProps {
   animationId: string
   step: FeedPlanStep
-  renderActivity?: ((activity: LeonFeedActivity) => ReactNode) | undefined
+  renderStepActivities?: ((step: FeedPlanStep) => ReactNode) | undefined
 }
 
-export function TaskListItem({ animationId, step, renderActivity }: TaskListItemProps) {
+export function TaskListItem({ animationId, step, renderStepActivities }: TaskListItemProps) {
   const shouldAnimate = useActivityNodeEntrance(animationId)
   const hasToolCalls = step.toolCalls.some(isToolCallVisible) || Boolean(step.activities?.length)
   const expandByDefault = useProcessGroupNestedDisclosureDefault()
@@ -82,7 +82,7 @@ export function TaskListItem({ animationId, step, renderActivity }: TaskListItem
           <button
             type="button"
             className={clsx('task-list-item-trigger', {
-              'task-list-item-direct-tools': !(step.activities && renderActivity)
+              'task-list-item-direct-tools': !(step.activities && renderStepActivities)
             })}
             aria-controls={toolCallsId}
             aria-expanded={isExpanded}
@@ -104,9 +104,9 @@ export function TaskListItem({ animationId, step, renderActivity }: TaskListItem
             })}
             isOpen={isExpanded}
           >
-            {step.activities && renderActivity ? (
+            {step.activities && renderStepActivities ? (
               <div className="leon-message-activities activity-timeline">
-                {step.activities.map(renderActivity)}
+                {renderStepActivities(step)}
               </div>
             ) : <ToolCallList toolCalls={step.toolCalls} nested />}
           </Collapse>

@@ -1926,8 +1926,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
 
     await emit('tool_call', { tool_call: { ...tool, status: 'success', duration_ms: 618 } })
     const completedGroup = group.locator(':scope > .process-group-heading > button')
-    await expect(completedGroup).toHaveAttribute('aria-expanded', 'false')
-    await completedGroup.click()
+    await expect(completedGroup).toHaveAttribute('aria-expanded', 'true')
     await expect(row.locator('.tool-call-duration')).toHaveText('618ms')
     await expect(row.locator('.activity-wave-active, .tool-call-error-indicator')).toHaveCount(0)
 
@@ -2243,6 +2242,79 @@ test('reveals visible arrivals without focus and settles hidden or reduced-motio
   await expect.poll(() => characters.allTextContents()).toEqual(Array.from(visibleToken))
 })
 
+for (const { withPlan, reducedMotion } of [
+  { withPlan: false, reducedMotion: 'no-preference' },
+  { withPlan: true, reducedMotion: 'reduce' }
+] as const) {
+  test(`keeps consecutive tool calls in an open disclosure through working statuses (${reducedMotion}, plan: ${withPlan})`, async ({ page, ui }) => {
+    await page.emulateMedia({ reducedMotion })
+    await page.goto(SESSION_URL)
+    let sequence = 0
+    const startedAt = Date.now()
+    const step = { id: 'sources', label: 'Read the sources', status: 'in_progress' }
+    const emit = (type: string, data: Record<string, unknown>): Promise<void> => ui.emit([{
+      type, data, sequence: ++sequence, session_id: SESSION_ID,
+      turn_id: 'read-sources', response_id: 'read-sources:leon', created_at: startedAt + sequence
+    }])
+    const emitTool = (source: string, status: 'running' | 'success'): Promise<void> => emit('tool_call', {
+      tool_call: { id: source, name: 'test.lookup.run', tool_call_title: `Read ${source}`, status,
+        ...(withPlan ? { plan_step_id: step.id } : {}), ...(status === 'success' ? { duration_ms: 50 } : {}) }
+    })
+
+    await emit('turn_status', { status: 'accepted' })
+    if (withPlan) {
+      await emit('plan_step', { step })
+    }
+
+    const group = page.getByRole('region', { name: 'Leon’s tool usage', exact: true })
+    const disclosure = group.getByRole('button', { name: /^(Using tools|Used \d+ tools?)/ })
+    const waiting = page.getByRole('region', { name: 'Leon’s work', exact: true })
+    const firstTool = group.getByText('Read the first source', { exact: true })
+
+    await emitTool('the first source', 'running')
+    await expect(firstTool).toBeVisible()
+    await emitTool('the first source', 'success')
+    await expect(waiting).toBeVisible()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+    await expect(firstTool).toBeVisible()
+
+    if (!withPlan) {
+      const request = { id: 'next-request', kind: 'inference', goal: TurnPhase.Request,
+        startedAt: startedAt + sequence + 1, durationMs: 0, outcome: 'started' }
+      await emit('inference_activity', { activity: request })
+      await expect(waiting.locator('time')).toHaveAttribute('datetime', new Date(request.startedAt).toISOString())
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+      await emit('inference_activity', { activity: { ...request, outcome: 'completed', durationMs: 50 } })
+    }
+
+    await emitTool('the second source', 'running')
+    await expect(group.getByText('Read the second source', { exact: true })).toBeVisible()
+    await expect(firstTool).toBeVisible()
+    await emitTool('the second source', 'success')
+    await expect(waiting).toBeVisible()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+
+    await disclosure.click()
+    await emitTool('the third source', 'running')
+    await expect(disclosure).toHaveAccessibleName('Using tools...')
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    await disclosure.click()
+    await emitTool('the third source', 'success')
+    await expect(waiting).toBeVisible()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+
+    const review = { id: 'source-review', kind: 'inference', goal: TurnPhase.Review,
+      startedAt: startedAt + sequence + 1, durationMs: 0, outcome: 'started',
+      ...(withPlan ? { planStepId: step.id } : {}) }
+    await emit('inference_activity', { activity: review })
+    await expect(page.getByRole('region', { name: 'Leon’s inference', exact: true })).toContainText('Reviewing...')
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    await emit('inference_activity', { activity: { ...review, outcome: 'completed', durationMs: 50 } })
+    await expect(waiting).toBeVisible()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+  })
+}
+
 for (const recordedTimestamps of [true, false]) {
   test(`preserves tool and thinking chronology while streaming and after reload (recorded timestamps: ${recordedTimestamps})`, async ({ page, ui }) => {
     await page.goto(SESSION_URL)
@@ -2333,6 +2405,8 @@ for (const recordedTimestamps of [true, false]) {
     const work = message.getByRole('region', { name: 'Leon’s completed work', exact: true })
     await work.getByRole('button', { name: 'Worked for 2s', exact: true }).click()
     await assertOrder(work.locator('.leon-message-activities').first())
+    await expect(work.getByRole('button', { name: 'Used 2 tools for 100ms', exact: true }))
+      .toHaveAttribute('aria-expanded', 'false')
     await emit('session_changed', { is_running: false }, 2_001)
     await page.reload()
     await work.getByRole('button', { name: 'Worked for 2s', exact: true }).click()

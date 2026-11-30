@@ -193,6 +193,14 @@ export function createFeedPreviewExamples(now: number): FeedPreviewExample[] {
       entries: [owner, response('running-no-plan', [thoughts[0]!, { id: 'live-tools', type: 'tools', toolCalls: [running] }])]
     },
     {
+      id: 'waiting-between-tools', title: 'Working between tool calls', kind: 'turn',
+      description: 'The open tool group stays visible while Leon works on the next step.',
+      entries: [owner, response('waiting-between-tools', [
+        { id: 'recent-tools', type: 'tools', toolCalls: [succeeded] },
+        { id: 'waiting', type: 'working' }
+      ])]
+    },
+    {
       id: 'completed-no-plan', title: 'Completed without a plan', kind: 'turn',
       description: 'Completed work above the final answer, with an FYI, timestamps and recorded token information.',
       entries: [owner, response('completed-no-plan', completedWork, completed)]
