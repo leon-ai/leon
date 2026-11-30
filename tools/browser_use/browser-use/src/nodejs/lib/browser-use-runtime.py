@@ -22,11 +22,17 @@ _LEON_TEXT_LIMIT = 3_000
 _LEON_ITEM_TEXT_LIMIT = 300
 _LEON_LABEL_LIMIT = 200
 _LEON_HREF_LIMIT = 1_000
+_LEON_TAB_RECOVERY_LIMIT = 10
 _LEON_ACTIONS = []
 _LEON_POINTERS = []
 _LEON_PAGE_POINTERS = []
 _LEON_INPUT_ACTIVITY = []
 _LEON_DIALOG_PENDING = 'browser_dialog_pending'
+_LEON_TAB_UNAVAILABLE = 'browser_tab_unavailable'
+# The harness collapses missing current targets and transport failures into
+# the same error. A browser-wide tab query distinguishes them.
+_LEON_CURRENT_TAB_ERRORS = ('cdp_disconnected', 'not_attached')
+_LEON_MISSING_TARGET = 'No target with given id found'
 _LEON_DIALOG_RECOVERY = (
     'Inspect the dialog message and confirm its tab before responding through '
     'Browser Use run with Page.handleJavaScriptDialog. Accept or dismiss only '
@@ -53,6 +59,17 @@ _LEON_SESSION_ID = None
 _LEON_RECORDING_TAB_ID = None
 
 
+def _leon_tab_unavailable(tabs):
+    """Report live candidates without directing task input to a different tab."""
+    message = ('The selected tab is no longer available. Inspect a listed tab before continuing.'
+               if tabs else 'No web tab is available. Open a web tab in the configured browser and retry.')
+    observation = {'ready': False, 'error_code': _LEON_TAB_UNAVAILABLE, 'effect': 'not_sent',
+                   'tabs': [{'tab_id': tab['targetId'], 'title': tab['title'][:_LEON_LABEL_LIMIT]}
+                            for tab in tabs[:_LEON_TAB_RECOVERY_LIMIT]],
+                   'total_tabs': len(tabs)}
+    return BrowserWorkflowError(_LEON_TAB_UNAVAILABLE, message, observation)
+
+
 def switch_tab(target, activate=False):
     """Bind page commands to this exact target without querying the old renderer."""
     global _LEON_TARGET_ID, _LEON_SESSION_ID
@@ -68,14 +85,37 @@ def switch_tab(target, activate=False):
     _LEON_TARGET_ID, _LEON_SESSION_ID = target_id if isinstance(target_id, str) else '', None
     if not _LEON_TARGET_ID:
         raise BrowserWorkflowError('invalid_tab', 'Use an observed, nonempty tab ID. No page command sent.')
-    response = _leon_native_send({'method': 'Target.attachToTarget',
-                                 'params': {'targetId': target_id, 'flatten': True}})
+    try:
+        response = _leon_native_send({'method': 'Target.attachToTarget',
+                                     'params': {'targetId': target_id, 'flatten': True}})
+    except RuntimeError as error:
+        if _LEON_MISSING_TARGET not in str(error):
+            raise
+        raise _leon_tab_unavailable(list_tabs(include_chrome=False)) from error
     session_id = response['result']['sessionId']
     _leon_native_send({'meta': 'set_session', 'session_id': session_id, 'target_id': target_id})
     _LEON_SESSION_ID = session_id
     if activate:
         activate_tab(target_id)
     return session_id
+
+
+def _leon_select_tab(tab_id=None, recover=False):
+    """Resolve the current tab before binding commands to a concrete target ID."""
+    if tab_id not in (None, 'current'):
+        switch_tab(tab_id)
+        return
+    try:
+        target = current_tab()
+    except RuntimeError as error:
+        if str(error) not in _LEON_CURRENT_TAB_ERRORS:
+            raise
+        tabs = list_tabs(include_chrome=False)
+        if not recover or len(tabs) != 1:
+            raise _leon_tab_unavailable(tabs) from error
+        # Recover only for a read with an unambiguous replacement.
+        target = tabs[0]
+    switch_tab(target)
 
 
 def _leon_send(request, **kwargs):
@@ -366,6 +406,23 @@ def leon_observe(selector='a,button,input,textarea,select,[role="button"],[role=
         except TimeoutError:
             result['ready'] = False
     return result
+
+
+def leon_navigate(url, tab_id=None):
+    """Send one navigation and inspect its destination after the frame commits."""
+    _leon_select_tab(tab_id)
+    if dialog := _leon_dialog_observation():
+        return dialog
+    navigation = goto_url(url)
+    if navigation.get('errorText') or navigation.get('isDownload'):
+        raise BrowserWorkflowError('navigation_failed', navigation.get('errorText') or 'The URL started a download.')
+    if loader_id := navigation.get('loaderId'):
+        # A previous document can still answer JavaScript while the new one loads.
+        leon_wait(lambda: cdp('Page.getFrameTree')['frameTree']['frame']['loaderId'] == loader_id)
+    else:
+        # Same-document navigation, such as a fragment link, keeps its loader.
+        leon_wait('location.href === ' + json.dumps(url))
+    return {**leon_observe(), 'requested_url': url}
 
 
 def leon_wait(condition, timeout=_LEON_WAIT_SECONDS):

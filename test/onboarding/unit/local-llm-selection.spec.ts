@@ -59,17 +59,14 @@ beforeEach(() => {
   fixture.get.mockReset().mockImplementation(async (url: string, options?: { responseType?: string }) =>
     options?.responseType === 'arraybuffer' ? { data: Buffer.from('GGUF') } : { data: {
     sha: 'pinned-revision',
-    siblings: LOCAL_LLM_MODELS.filter((model) => url.includes(model.repository)).flatMap((model) =>
-      model.precisions.map((precision) => ({
-        rfilename: path.posix.join(model.remoteDirectory ?? '',
-          `${model.name}-${precision.name}${model.remoteExtension ?? '.gguf'}`),
+    siblings: LOCAL_LLM_MODELS.filter((model) => url.includes(model.repository)).flatMap((model) => [
+      ...model.precisions.map((precision) => ({
+        rfilename: `${model.name}-${precision.name}.gguf`,
         size: 1_024,
         lfs: { sha256: 'a'.repeat(64) }
-      }))).concat({
-      rfilename: 'Inkling-2-Mini-UD-Q4_K_XL.gguf',
-      size: 1_024,
-      lfs: { sha256: 'a'.repeat(64) }
-    })
+      })),
+      { rfilename: model.projectorFileName, size: 2_048, lfs: { sha256: 'b'.repeat(64) } }
+    ])
     } })
   fixture.run.mockReset().mockImplementation(async (_binary: string, args: string[]) => JSON.stringify(
     args.includes('diff') ? { models: LOCAL_LLM_MODELS.map((model) => ({
@@ -117,7 +114,7 @@ describe('local model selection', () => {
 
   it('uses another fitting model when native allocation rejects a candidate', async () => {
     fixture.fit.mockImplementation(async (_binary: string, args: string[]) => {
-      if (args.some((arg) => arg.includes('Inkling-2-Mini'))) {
+      if (args.some((arg) => arg.includes('Ternary-Bonsai'))) {
         throw new LlamaCPPCapacityError('No available device memory')
       }
       return {
@@ -132,7 +129,7 @@ describe('local model selection', () => {
   it('skips models with insufficient native context without treating their metadata as broken', async () => {
     fixture.read.mockImplementation(async (file: string) => ({
       metadata: { general: { architecture: 'fixture' }, fixture: {
-        context_length: file.includes('Inkling-2-Mini') ? 65_536 : 262_144
+        context_length: file.includes('Ternary-Bonsai') ? 65_536 : 262_144
       } },
       infoEndOffset: 4
     }))
@@ -190,42 +187,43 @@ describe('local model selection', () => {
     expect(ranked[0].precision).toBe('Q6_K')
   })
 
-  it('balances the installed Inkling quant against its fitted context using mainline weights', async () => {
-    const fit = fixture.fit.getMockImplementation()!
-    fixture.read.mockResolvedValue({
-      metadata: { general: { architecture: 'fixture' }, fixture: { context_length: 1_048_576 } },
-      infoEndOffset: 4
-    })
-    fixture.fit.mockImplementation(async (binary: string, args: string[]) => {
-      const result = { ...await fit(binary, args) }
-      const file = args[args.indexOf('--model') + 1]!
-      if (file.endsWith('UD-Q8_K_XL.gguf')) {
-        result.contextTokens = 131_072
+  it('fits the exact ternary GGUF and estimates throughput with a compatible quant', async () => {
+    const run = fixture.run.getMockImplementation()!
+    fixture.run.mockImplementation(async (binary: string, args: string[]) => {
+      const result = JSON.parse(await run(binary, args))
+      if (args.includes('diff')) {
+        const bonsai = result.models.find((model: { model: { name: string } }) =>
+          model.model.name.startsWith('prism-ml/'))
+        bonsai.best_quant = 'I2_S'
       }
-      if (file.endsWith('UD-Q4_K_XL.gguf')) {
-        result.contextTokens = 524_288
-      }
-      return result
+
+      return JSON.stringify(result)
     })
 
     const selected = await selectLocalLLM()
 
     expect(selected).toMatchObject({
-      precision: 'UD-Q4_K_XL',
-      fileName: 'Inkling-2-Mini-UD-Q4_K_XL.gguf',
-      downloadURL: expect.stringMatching(/\/Mainline_Support\/Inkling-2-Mini-UD-Q4_K_XL\.gguf_file$/),
-      contextPlan: { contextTokens: 524_288 }
+      precision: 'Q2_0',
+      fileName: 'Ternary-Bonsai-2.5-27B-Q2_0.gguf',
+      downloadURL: expect.stringMatching(/\/Ternary-Bonsai-2\.5-27B-Q2_0\.gguf$/),
+      projector: {
+        fileName: 'Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf',
+        revision: 'pinned-revision',
+        sizeBytes: 2_048
+      },
+      contextPlan: { contextTokens: 262_144 }
     })
+    expect(fixture.fit.mock.calls.at(-1)?.[4]).toMatchObject({ projectorSizeBytes: 2_048 })
     expect(fixture.run.mock.calls.some(([, args]) =>
-      args.includes('plan') && args.includes('524288') && args.includes('Q4_K_M'))).toBe(true)
+      args.includes('plan') && args.includes('262144') && args.includes('Q2_K'))).toBe(true)
   })
 
-  it('skips published weights below Q4 even when llmfit recommends a lower baseline', async () => {
-    const lowerQuant = 'Mainline_Support/Inkling-2-Mini-UD-Q3_K_XL.gguf_file'
+  it('skips conventional weights below Q4 even when llmfit recommends a lower baseline', async () => {
+    const lowerQuant = 'Ornith-1.5-9B-Q3_K_M.gguf'
     const get = fixture.get.getMockImplementation()!
     fixture.get.mockImplementation(async (url: string, options?: { responseType?: string }) => {
       const result = await get(url, options)
-      if (options?.responseType !== 'arraybuffer' && url.includes('/unsloth/')) {
+      if (options?.responseType !== 'arraybuffer' && url.includes('/ornith-ai/')) {
         result.data.siblings.push({
           rfilename: lowerQuant, size: 512, lfs: { sha256: 'b'.repeat(64) }
         })

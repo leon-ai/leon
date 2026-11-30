@@ -11,7 +11,7 @@ import {
   type ExperienceLoadResult
 } from '@/core/experience-manager/experience-manager'
 import { CATALOG_SEARCH_TOOL_NAME, createCatalogSearchTool } from '@/core/tool-manager/catalog/agent-catalog'
-import { COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
   CONNECTION_SETUP_TOOL_NAME,
   setupConnection,
@@ -197,6 +197,7 @@ export const AGENT_SYSTEM_PROMPT = `You are an autonomous agent with tools.
 - Prefer dedicated/API tools, then direct browser inspection and browser actions for web interfaces, then semantic OS tools. Use screenshots for visual questions, unsupported controls or a concrete inspection limitation. Use bounded shell commands for non-visual work without a dedicated tool, and computer use for graphical interaction. Observe before acting. Accept low-risk tool success unless the effect is unverified, failure is reported, or consequences require verification; follow the toolkit's verification rules.
 - For local file discovery and text-content searches, prefer the file_system.ripgrep tool over shell commands.
 - Read known local paths and attachment references directly. Discover files when their locations are unknown or unavailable, or more sources are needed. Prefer direct sources over secondary search.
+- When the task calls for finding links or passages, use an available source search such as Keenable and fetch only the relevant sections. Use hosted synthesis when it adds evidence or direct source discovery falls short.
 - Read only needed text: search for specific questions, use non-overlapping pages for full-source coverage, and aggregate structured data in tools instead of sending every row to the model. Calculate reusable values once; derive output and checks from that result. Return concise verification evidence and reuse it while inputs are unchanged.
 - Use the exact observed values from earlier tool results when chaining calls.
 - Batch independent tool calls in one turn, including reads of known files, edits to different files and plan updates supported by existing evidence. Combine independent checks in one execution when their individual results and exit statuses remain visible. Wait for results before dependent calls; never mark pending work verified. Ordinary tools run concurrently by default; shared-session tools and bookkeeping remain ordered.
@@ -430,11 +431,12 @@ function appendAgentTranscriptMessage(
   transcript.push(message)
 }
 
-interface AgentModelCallOptions {
+export interface AgentModelCallOptions {
   signal?: AbortSignal
   isRecoveryAttempt: boolean
   isOutputRecoveryAttempt?: boolean
   isFinalizationAttempt?: boolean
+  deferAnswerStream?: boolean
   isCompletionReview?: boolean
   isCompletionReviewRetry?: boolean
   completionReviewIntent?: 'answer' | 'clarification'
@@ -450,6 +452,7 @@ interface AgentModelCallOptions {
 interface AgentCompletionReview {
   status: AgentCompletionStatus | null
   reason: string
+  timedOut?: true
 }
 
 type AgentFunctionExecutionResult = ToolExecutionResult
@@ -694,8 +697,7 @@ function getToolkitRoutingLabels(toolkit: AgentToolkitSummary): string[][] {
 
 /**
  * Selects one toolkit only when its exact registry label is unambiguous.
- * Descriptive, multi-toolkit, and cross-language requests retain model-led
- * discovery instead of trusting local semantic guesses.
+ * An explicit computer-use toolkit can also name an app that has its own tool.
  */
 export function findHighConfidenceAgentToolSelection(input: string): {
   toolkitId: string
@@ -738,6 +740,16 @@ export function findHighConfidenceAgentToolSelection(input: string): {
   }
 
   if (exactMatches.size !== 1) {
+    if (exactMatches.has(COMPUTER_USE_TOOLKIT_ID)) {
+      const explicitlyNamedToolkits = toolkits.filter(({ id, name }) =>
+        [id, name].some((label) => containsTokenSequence(inputTokens, tokenizeAgentToolkitRoutingText(label)))
+      )
+      // The other tool name can identify the native app, as in a request to
+      // use computer use for Spotify. Two toolkit names still need discovery.
+      if (explicitlyNamedToolkits.length === 1 && explicitlyNamedToolkits[0]?.id === COMPUTER_USE_TOOLKIT_ID) {
+        return { toolkitId: COMPUTER_USE_TOOLKIT_ID }
+      }
+    }
     return null
   }
 
@@ -1125,6 +1137,8 @@ export async function runAgentLoop(
     let modelResult: AgentModelResult | null
     let imageBatch: AgentImageBatch | null = null
     let isImageInspection = false
+    let routineLookup = false
+    let shouldReviewAnswer = false
     let isOutputRecoveryAttempt = false
     let isStallRecoveryAttempt = retryStalledRequest && !params.runBudget?.isFinishing
     let isRecoveryAttempt = isStallRecoveryAttempt
@@ -1157,6 +1171,13 @@ export async function runAgentLoop(
         }
         imageBatch = prepareAgentImageBatch(transcript)
         isImageInspection = imageBatch !== null && !pendingOwnerReassessment
+        routineLookup = !hasOwnerUpdates &&
+          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
+          params.initialExecutionHistory === undefined &&
+          params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
+          isCompleteOptionalLookup(params.catalog, executionHistory)
+        shouldReviewAnswer = (executionHistory.length > 0 || trackedSteps.length > 0) &&
+          !(iteration === 1 && routineLookup)
         modelResult = await params.callModel(
           imageBatch
             ? projectAgentImageBatch(transcript, imageBatch, pendingOwnerReassessment)
@@ -1166,6 +1187,7 @@ export async function runAgentLoop(
             isRecoveryAttempt,
             elapsedMs: Date.now() - startedAt,
             remainingIterations,
+            ...(shouldReviewAnswer ? { deferAnswerStream: true } : {}),
             ...(imageBatch ? { isImageInspection, hasPendingImages: true } : {}),
             ...(remindPlan ? { requiresPlanReconciliation: true } : {}),
             ...(isOutputRecoveryAttempt ? { isOutputRecoveryAttempt: true } : {}),
@@ -1373,13 +1395,7 @@ export async function runAgentLoop(
           continue
         }
 
-        const routineLookup = !hasOwnerUpdates &&
-          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
-          params.initialExecutionHistory === undefined &&
-          params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
-          isCompleteOptionalLookup(params.catalog, executionHistory)
-        const canSkipReview = iteration === 1 && routineLookup
-        if ((executionHistory.length > 0 || trackedSteps.length > 0) && !canSkipReview) {
+        if (shouldReviewAnswer) {
           const state = { executionHistory, trackedSteps }
           // Review only a proposed ending, not every action. Reuse the same
           // provider, budget and evidence; the check cannot execute tools.
@@ -1403,9 +1419,6 @@ export async function runAgentLoop(
           params.onCompletionReview?.({ intent: 'answer', verdict: review.status, revisionRequested })
 
           if (revisionRequested && requestReviewRevision(review.reason, 'answer') && remainingIterations > 1) {
-            // Review keeps the task running, so settle the completed message as
-            // progress before the next model call discards its active draft.
-            await params.onProgressMessage?.(textContent)
             continue
           }
 
@@ -2024,7 +2037,7 @@ async function reviewAgentCompletion(
 
         if (controller.signal.aborted) {
           LogHelper.warning('Agent completion review timed out; sending the drafted answer')
-          return { status: null, reason: '' }
+          return { status: null, reason: '', timedOut: true }
         }
 
         if (error instanceof AgentModelResponseTimeoutError) {
@@ -2073,7 +2086,9 @@ async function finalizeUnverifiedAgentAnswer(
     ...draft,
     content: review.reason ? `${draft.content}\n\n${review.reason}` : draft.content
   }
-  let intent: FinalPhaseIntent = review.status === null ? 'error' : 'blocked'
+  let intent: FinalPhaseIntent = review.timedOut
+    ? 'answer'
+    : review.status === null ? 'error' : 'blocked'
 
   if (review.status === AgentCompletionStatus.Continue || review.status === AgentCompletionStatus.Revise) {
     const messages = [...transcript, draft]
@@ -2719,10 +2734,12 @@ async function executeAgentToolCall(
 
     const toolkit = params.catalog.availableToolkitsById.get(toolkitId)
     if (!toolkit) {
-      if (toolkitId === COMPUTER_USE_TOOLKIT_ID) {
-        const { showComputerUsePermission, COMPUTER_USE_PERMISSION_REQUIRED } = await import('@/core/satellite/computer-use-permission')
-        if (showComputerUsePermission()) {
-          return { content: COMPUTER_USE_PERMISSION_REQUIRED, rejected: true, trackedSteps }
+      if (toolkitId === COMPUTER_USE_TOOLKIT_ID || toolkitId === BROWSER_USE_TOOLKIT_ID) {
+        const permission = await import('@/core/satellite/computer-use-permission')
+        const needsBrowser = toolkitId === BROWSER_USE_TOOLKIT_ID
+        if (needsBrowser ? permission.showBrowserUsePermission() : permission.showComputerUsePermission()) {
+          const content = needsBrowser ? permission.BROWSER_USE_PERMISSION_REQUIRED : permission.COMPUTER_USE_PERMISSION_REQUIRED
+          return { content, rejected: true, trackedSteps }
         }
       }
       return {

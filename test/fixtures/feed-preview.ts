@@ -172,6 +172,14 @@ export function createFeedPreviewExamples(now: number): FeedPreviewExample[] {
       ])]
     },
     {
+      id: 'browser-access', title: 'Browser Use permission', kind: 'activity',
+      description: 'The permission card shown when the selected device needs browser access.',
+      entries: [response('browser-access-example', [], {
+        status: FeedTurnStatus.Completed, isMaintenance: true,
+        browserUsePermission: { deviceId: 'studio-mac', deviceName: 'Studio Mac in the upstairs workspace' }
+      })]
+    },
+    {
       id: 'code', title: 'Code blocks', kind: 'activity',
       description: 'TypeScript and Python code headers with shared language artwork, syntax coloring and copy actions.',
       entries: [response('code-example', [], {
@@ -183,6 +191,14 @@ export function createFeedPreviewExamples(now: number): FeedPreviewExample[] {
       id: 'running-no-plan', title: 'In progress without a plan', kind: 'turn',
       description: 'A live turn with an owner message, completed reasoning and a running tool call.',
       entries: [owner, response('running-no-plan', [thoughts[0]!, { id: 'live-tools', type: 'tools', toolCalls: [running] }])]
+    },
+    {
+      id: 'waiting-between-tools', title: 'Working between tool calls', kind: 'turn',
+      description: 'The open tool group stays visible while Leon works on the next step.',
+      entries: [owner, response('waiting-between-tools', [
+        { id: 'recent-tools', type: 'tools', toolCalls: [succeeded] },
+        { id: 'waiting', type: 'working' }
+      ])]
     },
     {
       id: 'completed-no-plan', title: 'Completed without a plan', kind: 'turn',

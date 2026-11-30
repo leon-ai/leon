@@ -1,19 +1,15 @@
 import type {
   AgentToolTranscriptMessage,
-  LLMReasoningEffort,
   OpenAIToolCall
 } from '@/core/llm-manager/types'
-import type { LLMModelReasoning } from '@/core/llm-manager/llm-model-catalog'
 
 import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { findCompletedToolExchanges } from './agent-context-budget'
+import { asRecord } from './agent-utils'
 import type { AgentLoopParams } from './agent-loop'
 
 const DESKTOP_TOOLKIT_ID = 'computer_use'
 const CUA_TOOL_PREFIX = `${DESKTOP_TOOLKIT_ID}__cua__`
-const DESKTOP_REASONING_EFFORTS: readonly LLMReasoningEffort[] = [
-  'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'
-]
 const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use the current desktop evidence. For work that needs another tool or earlier evidence, select the relevant tool or look it up to return to the full conversation.</desktop_context>'
 const FULL_CONTEXT_RECONSIDERATION = 'Reconsidering this proposal with the full conversation.'
 
@@ -23,15 +19,6 @@ type FocusedModelCall = (
   transcript: AgentToolTranscriptMessage[],
   options: ModelOptions & { isDesktopDecision?: boolean }
 ) => ReturnType<ModelCall>
-
-/**
- * Chooses the lightest explicit reasoning effort the active model supports.
- */
-export function resolveDesktopFocusReasoningEffort(
-  supportedEfforts: readonly LLMModelReasoning[] | undefined
-): LLMReasoningEffort | undefined {
-  return DESKTOP_REASONING_EFFORTS.find((effort) => supportedEfforts?.includes(effort))
-}
 
 /**
  * Identifies proposals that can use the current desktop evidence directly.
@@ -52,7 +39,35 @@ export function isDesktopAgentToolCall(call: OpenAIToolCall): boolean {
 }
 
 /**
- * Prepares a per-request view after a successful visual desktop exchange.
+ * Checks the current observation for controls or text the model can use.
+ */
+function hasUsableAccessibilityTree(result: Record<string, unknown>): boolean {
+  const data = asRecord(result['data'])
+  const output = asRecord(data?.['output'])
+  const runtimeOutput = asRecord(output?.['result'])
+  // SDK results wrap the runtime output. Use post-action state ahead of any
+  // intermediate evidence, including for results already stored in a session.
+  const state = asRecord(
+    runtimeOutput?.['post_action_state'] ?? output?.['post_action_state'] ??
+    runtimeOutput?.['result'] ?? runtimeOutput
+  )
+  if (!state || state['success'] === false) {
+    return false
+  }
+
+  const elements = state['elements']
+  const tree = state['tree_markdown']
+  const elementCount = state['returned_element_count'] ?? state['element_count']
+
+  return (Array.isArray(elements) && elements.some((element) =>
+    typeof asRecord(element)?.['role'] === 'string'
+  )) ||
+    (typeof tree === 'string' && tree.trim().length > 0 &&
+      typeof elementCount === 'number' && elementCount > 0)
+}
+
+/**
+ * Prepares a per-request view after a successful desktop observation.
  * Keep owner messages and current work available alongside the desktop evidence.
  */
 export function projectDesktopAgentContext(
@@ -79,13 +94,18 @@ export function projectDesktopAgentContext(
   }
 
   const observation = latest.toolMessages.at(-1)
-  if (!observation?.files?.some((file) => file.mediaType.startsWith('image/') && !file.inspectionPending)) {
-    return null
-  }
-
   for (const message of latest.toolMessages) {
     try {
-      if (JSON.parse(message.content)?.['status'] !== 'success') {
+      const result = asRecord(JSON.parse(message.content))
+      if (result?.['status'] !== 'success') {
+        return null
+      }
+
+      if (
+        message === observation &&
+        !message.files?.some((file) => file.mediaType.startsWith('image/') && !file.inspectionPending) &&
+        !hasUsableAccessibilityTree(result)
+      ) {
         return null
       }
     } catch {

@@ -20,8 +20,9 @@ import { LogHelper } from '@/helpers/log-helper'
 const runtime = vi.hoisted(() => ({ directory: '' }))
 
 vi.mock('@/core/profile-runtime/profile-paths', () => ({
-  getProfilePaths: (profileName = getActiveProfileName()): { logs: string } => ({
-    logs: path.join(runtime.directory, profileName, 'logs')
+  getProfilePaths: (profileName = getActiveProfileName()): { logs: string, sessions: string } => ({
+    logs: path.join(runtime.directory, profileName, 'logs'),
+    sessions: path.join(runtime.directory, profileName, 'sessions')
   })
 }))
 vi.mock('@/core/session-manager', () => ({
@@ -224,6 +225,63 @@ describe('inference usage', () => {
         turns: 2, modelCalls: 2, tokenMeasuredTurns: 2, measuredTurnTokens: 240
       })
       await expect(readUsageTurns(from, until, { explicitOwnerOnly: true })).rejects.toThrow(SyntaxError)
+    })
+  })
+
+  it('summarizes the active profile across its retained history', async () => {
+    const { getInsightsLifetime } = await import('@/core/insights/usage')
+    const { CONVERSATION_REPOSITORY } = await import('@/core/session-manager/conversation-repository')
+    const profileName = 'lifetime-owner'
+    const sessionId = 'first-conversation'
+    const firstMessage = Date.parse('2022-01-02T08:00:00Z')
+    const through = Date.parse('2026-10-10T12:00:00Z')
+    vi.setSystemTime(through)
+
+    await runWithProfileContext({ profileName }, async () => {
+      CONVERSATION_REPOSITORY.saveSession({ id: sessionId, title: 'First conversation',
+        isTitleGenerated: false, isPinned: false, createdAt: firstMessage, updatedAt: firstMessage,
+        lastMessageAt: null, messageCount: 0, modelTarget: null })
+      CONVERSATION_REPOSITORY.upsertMessage(sessionId, {
+        who: 'owner', message: 'Hello', messageId: 'first-message', isAddedToHistory: true
+      }, { sentAt: firstMessage })
+      CONVERSATION_REPOSITORY.upsertMessage(sessionId, {
+        who: 'owner', message: 'Can you help with this?', messageId: 'first-measured-message', isAddedToHistory: true
+      }, { sentAt: Date.parse('2023-01-03T11:59:59Z') })
+
+      const logs = path.join(runtime.directory, profileName, 'logs')
+      const journal = path.join(logs, 'turns')
+      await fs.mkdir(journal, { recursive: true })
+      await fs.mkdir(path.join(logs, 'usage'), { recursive: true })
+      await fs.writeFile(path.join(logs, 'usage', HISTORICAL_USAGE_FILENAME), `${JSON.stringify(recordAt('2022-01-02T08:01:00Z', {
+        historical: {}, usage: { inputTokens: 50 }
+      }))}\n`)
+
+      for (const [date, durationMs, attempts, target] of [
+        ['2023-01-03', 1_000, 2, TARGET],
+        ['2026-10-09', 2_000, 1, { ...TARGET, provider: 'openai', model: 'newer-model' }]
+      ] as const) {
+        const turnId = `turn-${date}`
+        const timestamp = `${date}T12:00:00Z`
+        await fs.writeFile(path.join(journal, `${date}.jsonl`), `${JSON.stringify({
+          turnId, startedAt: Date.parse(timestamp), durationMs, goal: TurnPhase.Turn, ownerTurn: { outcome: 'answered' }
+        })}\n`)
+        for (let attempt = 0; attempt < attempts; attempt++) {
+          await appendInferenceUsage(profileName, recordAt(timestamp, {
+            ...target, id: `${turnId}-${attempt}`, turnId, stage: TurnStage.AgentLoop
+          }))
+        }
+      }
+
+      expect(await getInsightsLifetime()).toEqual({
+        through, firstOwnerMessageAt: firstMessage, turns: 3, durationMs: 3_000, inputTokens: 350, activeDays: 3,
+        favoriteModel: { provider: TARGET.provider, model: TARGET.model }
+      })
+    })
+
+    await runWithProfileContext({ profileName: 'empty-lifetime-owner' }, async () => {
+      expect(await getInsightsLifetime()).toEqual({
+        through, firstOwnerMessageAt: null, turns: 0, durationMs: 0, inputTokens: null, activeDays: 0, favoriteModel: null
+      })
     })
   })
 

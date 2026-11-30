@@ -1,7 +1,15 @@
+const SECOND_MS = 1_000
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 const YEAR_MS = 365.25 * DAY_MS
+const ELAPSED_DATE_UNITS = [
+  { duration: YEAR_MS, unit: 'year' },
+  { duration: DAY_MS, unit: 'day' },
+  { duration: HOUR_MS, unit: 'hour' },
+  { duration: MINUTE_MS, unit: 'minute' }
+] as const
+const ELAPSED_DATE_FORMATTER = new Intl.RelativeTimeFormat('en')
 const COMPACT_DATE_UNITS = [
   { duration: YEAR_MS, suffix: 'y' },
   { duration: YEAR_MS / 12, suffix: 'mo' },
@@ -21,6 +29,16 @@ const DATE_WITH_YEAR_FORMATTER = new Intl.DateTimeFormat('en-US', {
 
 function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+}
+
+/**
+ * Describes elapsed time using the largest unit so it can sit beside an exact date.
+ */
+export function formatTimeAgo(timestamp: number, now: number): string {
+  const elapsedMs = Math.max(0, now - timestamp)
+  const unit = ELAPSED_DATE_UNITS.find(({ duration }) => elapsedMs >= duration)
+
+  return ELAPSED_DATE_FORMATTER.format(-Math.floor(elapsedMs / (unit?.duration ?? SECOND_MS)), unit?.unit ?? 'second')
 }
 
 /**

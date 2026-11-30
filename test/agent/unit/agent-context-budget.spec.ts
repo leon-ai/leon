@@ -38,12 +38,15 @@ function createToolCall(id: string): OpenAIToolCall {
   }
 }
 
-function createComputerUseToolCall(id: string): OpenAIToolCall {
+function createComputerUseToolCall(
+  id: string,
+  action = 'get_window_state'
+): OpenAIToolCall {
   return {
     id,
     type: 'function',
     function: {
-      name: 'computer_use__cua__get_window_state',
+      name: `computer_use__cua__${action}`,
       arguments: JSON.stringify({ pid: 42, window_id: 7 })
     }
   }
@@ -70,6 +73,47 @@ function appendToolExchange(
 }
 
 describe('agent context budget', () => {
+  it.each([
+    { evidence: 'a screenshot', output: {}, screenshot: true, focused: true },
+    { evidence: 'a Markdown tree', output: { result: {
+      tree_markdown: '- [0] button "Save"', returned_element_count: 1
+    } }, focused: true },
+    { evidence: 'a screenshot and structured tree', output: { result: {
+      elements: [{ role: 'button', label: 'Save' }]
+    } }, screenshot: true, focused: true },
+    { evidence: 'a post-action tree', action: 'act', output: { post_action_state: {
+      elements: [{ role: 'label', label: 'Saved' }]
+    } }, focused: true },
+    { evidence: 'an empty tree', output: { result: {
+      tree_markdown: 'No elements matched.', element_count: 1, returned_element_count: 0
+    } }, focused: false },
+    { evidence: 'an input receipt', action: 'click', output: { result: { effect: 'delivered' } }, focused: false },
+    { evidence: 'a failed post-action observation', action: 'click', output: {
+      result: { elements: [{ role: 'button', label: 'Save' }] },
+      post_action_state: { success: false }
+    }, focused: false }
+  ])('selects desktop focus from the latest result with $evidence', ({
+    output, screenshot, focused, action
+  }) => {
+    const image = { dataBase64: 'ZnJhbWU=', mediaType: 'image/png' }
+    const latestCall = createComputerUseToolCall('latest', action)
+    const transcript: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Check the current document state.' },
+      { role: 'assistant', content: '', toolCalls: [createComputerUseToolCall('initial')] },
+      { role: 'tool', toolCallId: 'initial', toolName: 'computer_use__cua__get_window_state',
+        content: '{"status":"success"}', files: [image] },
+      { role: 'assistant', content: '', toolCalls: [latestCall] },
+      { role: 'tool', toolCallId: latestCall.id, toolName: latestCall.function.name,
+        content: JSON.stringify({
+          status: 'success',
+          data: { output: { result: { ...output, success: true } } }
+        }),
+        ...(screenshot ? { files: [image] } : {}) }
+    ]
+
+    expect(projectDesktopAgentContext(transcript)).toEqual(focused ? transcript : null)
+  })
+
   it('ends desktop focus when the owner changes the task between tool calls', () => {
     const transcript: AgentToolTranscriptMessage[] = [
       { role: 'user', content: 'Keep the document open.' }
@@ -161,6 +205,36 @@ describe('agent context budget', () => {
     })
     expect(projected[2]!.content.length).toBeLessThan(fullResult.length)
     expect(projected[4]).toEqual(transcript[4])
+    expect(projectSettledAgentEvidence(projected, true)).toBe(projected)
+  })
+
+  it('bounds accumulated older results while keeping exact sources and current evidence', () => {
+    const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Inspect the records.' }]
+    const savedResult = JSON.stringify({
+      status: 'success',
+      execution: { id: 'archived-execution' },
+      data: { content: 'Retained evidence. '.repeat(180) }
+    })
+
+    for (let index = 0; index < 24; index += 1) {
+      appendToolExchange(transcript, `archived-${index}`, savedResult)
+    }
+
+    const correction = { role: 'user' as const, content: 'Use the corrected source.' }
+    transcript.push(correction)
+    appendToolExchange(transcript, 'current', savedResult)
+
+    const projected = projectSettledAgentEvidence(transcript, true)
+
+    expect(JSON.parse(projected[2]!.content)).toEqual({
+      status: 'success',
+      execution: { id: 'archived-execution' },
+      result_note: expect.stringContaining('execution.id'),
+      observation_compacted: true
+    })
+    expect(projected[2]!.content.length).toBeLessThan(savedResult.length)
+    expect(projected.slice(-3)).toEqual(transcript.slice(-3))
+    expect(transcript[2]!.content).toBe(savedResult)
     expect(projectSettledAgentEvidence(projected, true)).toBe(projected)
   })
 

@@ -107,7 +107,10 @@ const coreMocks = vi.hoisted(() => ({
   loadConversationLogs: vi.fn(),
   consumeLastProviderErrorMessage: vi.fn(),
   prepareAgentTranscript: vi.fn(async (transcript: AgentToolTranscriptMessage[]) => transcript),
-  getAgentNativeContextWindowTokens: vi.fn<() => Promise<number | undefined>>().mockResolvedValue(undefined)
+  getAgentNativeModelCapabilities: vi.fn<() => Promise<{
+    contextWindowTokens?: number | undefined
+    reasoningEffortLevels?: readonly string[]
+  }>>().mockResolvedValue({})
 }))
 
 vi.mock('@/core/connections/connection-service', () => ({
@@ -132,7 +135,7 @@ vi.mock('@/core', () => ({
     prompt: coreMocks.prompt,
     consumeLastProviderErrorMessage: coreMocks.consumeLastProviderErrorMessage,
     prepareAgentTranscript: coreMocks.prepareAgentTranscript,
-    getAgentNativeContextWindowTokens: coreMocks.getAgentNativeContextWindowTokens
+    getAgentNativeModelCapabilities: coreMocks.getAgentNativeModelCapabilities
   },
   BRAIN: {
     wernicke: (
@@ -2481,19 +2484,18 @@ describe('continuous agent loop', () => {
       observation: 'Verified invoice-0003.pdf. Other requested invoices remain.',
       requestedToolInput: JSON.stringify({ query: 'invoice-0003' })
     }]
-    const progressMessage =
+    const draft =
       'I downloaded one invoice. The remaining invoices are not downloaded yet.'
+    const progressMessage = 'I verified the first invoice and will download the remaining ones.'
     const onProgressMessage = vi.fn()
     const callModel = vi.fn()
-      .mockResolvedValueOnce({ textContent: progressMessage })
+      .mockResolvedValueOnce({ textContent: draft })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'continue', reason: 'Invoice 0003 is verified. Download the remaining August and September invoices.' }) })
       .mockImplementationOnce(async () => {
-        // Settle the displayed message before the next call resets its draft.
-        expect(onProgressMessage).toHaveBeenCalledExactlyOnceWith(
-          progressMessage
-        )
+        expect(onProgressMessage).not.toHaveBeenCalled()
 
         return {
+          textContent: progressMessage,
           toolCalls: [
             toolCall('remaining', CALLABLE_TOOL_NAME, {
               query: 'remaining-invoices'
@@ -2703,7 +2705,7 @@ describe('continuous agent loop', () => {
     }))
     expect(result.executionHistory).toHaveLength(1)
     expect(executeFunction).toHaveBeenCalledOnce()
-    expect(onProgressMessage).toHaveBeenCalledExactlyOnceWith(firstDraft)
+    expect(onProgressMessage).not.toHaveBeenCalled()
     expect(callModel).toHaveBeenCalledTimes(6)
     expect(callModel.mock.calls[5]?.[0].at(-2)).toMatchObject({
       role: 'assistant', content: revisedDraft
@@ -3475,7 +3477,8 @@ describe('continuous agent loop', () => {
     })
     expect(callModel.mock.calls[1]?.[2]).toEqual({
       elapsedMs: expect.any(Number), remainingIterations: 8,
-      isRecoveryAttempt: false
+      isRecoveryAttempt: false,
+      deferAnswerStream: true
     })
   })
 
@@ -3519,7 +3522,8 @@ describe('continuous agent loop', () => {
     expect(callModel.mock.calls[2]?.[2]).toEqual({
       elapsedMs: expect.any(Number), remainingIterations: expect.any(Number),
       isRecoveryAttempt: false,
-      isContextRecoveryAttempt: true
+      isContextRecoveryAttempt: true,
+      deferAnswerStream: true
     })
     expect(result.answer).toBe('Recovered from compact context.')
     expect(onProgressMessage).toHaveBeenCalledWith(
@@ -4943,6 +4947,25 @@ describe('continuous agent loop', () => {
       .toEqual({ toolkitId: 'weather', toolIds: ['openmeteo'] })
   })
 
+  it('distinguishes an app named in a computer-use request from a second toolkit', () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      {
+        toolkitId: 'computer_use', toolkitName: 'Computer Use',
+        toolkitDescription: 'Work with native applications.',
+        toolId: 'cua', toolName: 'Cua Driver', toolDescription: 'Operate windows.'
+      },
+      {
+        toolkitId: 'music_audio', toolkitName: 'Music & Audio',
+        toolkitDescription: 'Work with music services.',
+        toolId: 'spotify', toolName: 'Spotify', toolDescription: 'Playback controls.'
+      }
+    ])
+
+    expect(findHighConfidenceAgentToolSelection('Using Spotify computer use, continue playing.'))
+      .toEqual({ toolkitId: 'computer_use' })
+    expect(findHighConfidenceAgentToolSelection('Use Music & Audio and Computer Use.')).toBeNull()
+  })
+
   it('keeps model-led discovery when registry metadata is ambiguous', () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       {
@@ -5721,7 +5744,7 @@ describe('agent automatic compaction', () => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
       provider: LLMProviders.LlamaCPP, model: 'local.gguf'
     })
-    coreMocks.getAgentNativeContextWindowTokens.mockResolvedValueOnce(16_384)
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValueOnce({ contextWindowTokens: 16_384 })
     const answer = 'The verified receipt is release-42.'
     const review = JSON.stringify({ completion_review: true, review_instructions: 'Verify the exact receipt against the tool evidence.' })
     const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Report the verified receipt.' }]
@@ -6109,7 +6132,7 @@ describe('completion review deadline', () => {
     { clarification: false, atLimit: true },
     { clarification: true, atLimit: false },
     { clarification: true, atLimit: true }
-  ])('releases the draft when review stalls: %j', async ({ clarification, atLimit }) => {
+  ])('finishes the turn with its draft when review stalls: %j', async ({ clarification, atLimit }) => {
     const answer = clarification ? 'Which recipient should I use?' : 'The verified receipt is release-42.'
     let reviewSignal: AbortSignal | undefined
     let finishLateReview!: (value: { textContent: string }) => void
@@ -6141,7 +6164,7 @@ describe('completion review deadline', () => {
     await vi.advanceTimersByTimeAsync(1)
     const result = await pending
 
-    expect(result).toMatchObject({ answer, intent: clarification ? 'clarification' : 'error' })
+    expect(result).toMatchObject({ answer, intent: clarification ? 'clarification' : 'answer' })
     expect(reviewSignal?.aborted).toBe(true)
     expect(callModel).toHaveBeenCalledTimes(2)
     expect(LogHelper.warning).toHaveBeenCalledWith('Agent completion review timed out; sending the drafted answer')
@@ -6202,7 +6225,7 @@ describe('completion review deadline', () => {
     })
 
     await vi.advanceTimersByTimeAsync(AGENT_COMPLETION_REVIEW_TIMEOUT_MS)
-    expect(await pending).toMatchObject({ answer: 'Verified release-42.', intent: 'error' })
+    expect(await pending).toMatchObject({ answer: 'Verified release-42.', intent: 'answer' })
     expect(signals).toHaveLength(2)
     expect(signals[0]).toBe(signals[1])
     expect(signals[1]?.aborted).toBe(true)
@@ -6235,6 +6258,50 @@ describe('model response status', () => {
   const statuses = (): ModelResponseStatus[] => coreMocks.emitToChatClients.mock.calls
     .filter(([event]) => event === 'model-response-status')
     .map(([, status]) => status)
+
+  it('keeps answer drafts private while review and tool work continue', async () => {
+    const progress = 'I verified the first archive and will check the second.'
+    const answer = 'Both archive checksums match.'
+    const replies = [
+      { output: '', toolCalls: [toolCall('first', CALLABLE_TOOL_NAME, { query: 'first' })] },
+      { output: 'The first archive checksum matches.' },
+      { output: JSON.stringify({ status: 'continue', reason: 'Verify the second archive too.' }) },
+      { output: progress, toolCalls: [toolCall('second', CALLABLE_TOOL_NAME, { query: 'second' })] },
+      { output: answer },
+      { output: JSON.stringify({ status: 'complete', reason: 'Both checksums were verified.' }) }
+    ]
+    for (const reply of replies) {
+      coreMocks.prompt.mockImplementationOnce(async (_messages, params) => {
+        params.onToken?.(reply.output)
+        return reply
+      })
+    }
+
+    const onTextStream = vi.fn()
+    const onProgressMessage = vi.fn()
+    const duty = new ReActLLMDuty({ input: 'Verify both archives.', onTextStream })
+    Object.assign(duty, { writeAgentPromptLog: vi.fn() })
+    const result = await runAgentLoopWithCompletionReview({
+      transcript: [{ role: 'user', content: 'Verify both archives.' }],
+      catalog: createCatalog(),
+      callModel: (messages, tools, options) => duty['callAgentModel'](
+        messages, 'Follow the request.', tools, options
+      ),
+      executeFunction: async () => ({
+        execution: {
+          function: callable.qualifiedName, status: 'success', observation: 'Checksum matches.'
+        }
+      }),
+      loadAgentSkill: async () => null,
+      onProgressMessage
+    })
+
+    expect(result).toMatchObject({ intent: 'answer', answer })
+    expect(statuses().some(({ state }) => state === ModelResponseState.Reviewing)).toBe(true)
+    expect(onProgressMessage).toHaveBeenCalledExactlyOnceWith(progress)
+    expect(onTextStream).not.toHaveBeenCalled()
+    expect(coreMocks.emitToChatClients.mock.calls.some(([event]) => event === 'llm-token')).toBe(false)
+  })
 
   it.each([
     { names: [AGENT_TOOLKIT_LOADER_NAME], goal: TurnPhase.ToolSchemas },
@@ -6326,7 +6393,7 @@ describe('model response status', () => {
         expect(result.intent).toBe('blocked')
         expect(result.answer).toBe('Verified release-42.')
       } else {
-        expect(result).toMatchObject({ intent: 'error', answer: 'Verified release-42.' })
+        expect(result).toMatchObject({ intent: 'answer', answer: 'Verified release-42.' })
         expect(duty['continuationSummaryFailed']).toBe(false)
       }
     } finally {
@@ -6499,7 +6566,7 @@ describe('model response status', () => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
       provider: LLMProviders.LlamaCPP, model: 'local.gguf'
     })
-    coreMocks.getAgentNativeContextWindowTokens.mockResolvedValueOnce(32_768)
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValueOnce({ contextWindowTokens: 32_768 })
     coreMocks.prompt.mockResolvedValueOnce({ output: 'Done.', usedInputTokens: 100 })
     const duty = new ReActLLMDuty({ input: 'Inspect the files.' })
     const summarize = vi.spyOn(duty as unknown as {
@@ -6517,7 +6584,7 @@ describe('model response status', () => {
     expect(coreMocks.prompt.mock.calls[0]?.[1].maxTokens).toBe(32_768)
     expect(statuses().at(-1)?.contextUsage?.contextWindowTokens).toBe(32_768)
 
-    coreMocks.getAgentNativeContextWindowTokens.mockResolvedValueOnce(32_768)
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValueOnce({ contextWindowTokens: 32_768 })
     coreMocks.prompt.mockResolvedValueOnce({ output: 'Recovered.', usedInputTokens: 50 })
     await duty['callAgentModel'](transcript, 'Follow the request.', [], {
       isRecoveryAttempt: true, isContextRecoveryAttempt: true
@@ -6529,7 +6596,7 @@ describe('model response status', () => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
       provider: LLMProviders.LlamaCPP, model: 'local.gguf'
     })
-    coreMocks.getAgentNativeContextWindowTokens.mockResolvedValueOnce(capacity)
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValueOnce({ contextWindowTokens: capacity })
     coreMocks.prompt.mockResolvedValueOnce({ output: 'Verified release-42.', usedInputTokens: 6_000 })
     const duty = new ReActLLMDuty({ input: 'Report the receipt.' })
     Object.assign(duty, { continuationSummaryFailed: true, writeAgentPromptLog: vi.fn() })
@@ -6551,7 +6618,10 @@ describe('model response status', () => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
       provider: LLMProviders.LlamaCPP, model: 'local.gguf'
     })
-    coreMocks.getAgentNativeContextWindowTokens.mockResolvedValueOnce(16_384)
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValueOnce({
+      contextWindowTokens: 16_384,
+      reasoningEffortLevels: ['medium', 'xhigh']
+    })
     coreMocks.prompt.mockResolvedValueOnce({
       output: JSON.stringify({ reason: 'The receipt matches.', status: 'complete', out_of_scope_steps: [] }),
       usedInputTokens: 6_000
@@ -6570,6 +6640,7 @@ describe('model response status', () => {
     expect(summarize).not.toHaveBeenCalled()
     expect(coreMocks.prompt).toHaveBeenCalledOnce()
     expect(coreMocks.prompt.mock.calls[0]![0]).toEqual(transcript)
+    expect(coreMocks.prompt.mock.calls[0]![1]).toMatchObject({ reasoningEffort: 'medium' })
   })
 
   it('retains the prepared prompt estimate when an adapter reports no input usage', async () => {
@@ -6686,13 +6757,22 @@ describe('model response status', () => {
       provider: LLMProviders.DeepSeek,
       model: 'deepseek-flash',
       taskReasoning: 'high',
-      reviewEffort: 'low'
+      reviewEffort: 'none',
+      inspectionEffort: 'low'
+    },
+    {
+      provider: LLMProviders.OpenRouter,
+      model: 'meta/muse-ember',
+      taskReasoning: 'high',
+      reviewEffort: 'minimal',
+      inspectionEffort: 'low'
     },
     {
       provider: LLMProviders.OpenRouter,
       model: 'z-ai/glm-5-turbo',
       taskReasoning: 'on',
-      reviewEffort: undefined
+      reviewEffort: 'none',
+      inspectionEffort: undefined
     },
     {
       provider: LLMProviders.OpenAI,
@@ -6701,7 +6781,12 @@ describe('model response status', () => {
       reviewEffort: 'high'
     }
   ] as const)(
-    'defaults review to supported low effort with $taskReasoning task reasoning for $provider/$model', async ({ provider, model, taskReasoning, reviewEffort }) => {
+    'uses the lightest supported review effort with $taskReasoning task reasoning for $provider/$model', async (testCase) => {
+      const { provider, model, taskReasoning, reviewEffort } = testCase
+      const inspectionEffort = 'inspectionEffort' in testCase
+        ? testCase.inspectionEffort
+        : reviewEffort
+
       vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
         provider, model
       })
@@ -6734,14 +6819,14 @@ describe('model response status', () => {
         taskReasoning === 'on' ? undefined : taskReasoning === 'auto' ? 'medium' : 'high'
       )
       expect(reviewParams.reasoningEffort).toBe(reviewEffort)
-      expect(coreMocks.prompt.mock.calls[2]![1].reasoningEffort).toBe(reviewEffort)
+      expect(coreMocks.prompt.mock.calls[2]![1].reasoningEffort).toBe(inspectionEffort)
       expect(reviewParams.reasoningUseDefaultEffort).toBe(
         reviewEffort === undefined ? true : undefined
       )
       expect(taskParams.serviceTier).toBe('priority')
       expect(reviewParams.serviceTier).toBe('priority')
       expect(reviewParams.toolChoice).toBe('none')
-      expect(reviewParams.disableThinking).not.toBe(true)
+      expect(Boolean(reviewParams.disableThinking)).toBe(reviewEffort === 'none')
       expect(Boolean(reviewParams.data)).toBe(
         provider === LLMProviders.OpenAI && model !== 'uncatalogued-model'
       )
@@ -6752,6 +6837,48 @@ describe('model response status', () => {
       }
     }
   )
+
+  it.each([
+    { provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol', levels: undefined, reviewEffort: 'low' },
+    { provider: LLMProviders.LlamaCPP, model: 'local.gguf', levels: ['medium', 'xhigh'], reviewEffort: 'medium' }
+  ])('resumes task reasoning when $provider review requests more work', async ({ provider, model, levels, reviewEffort }) => {
+    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({ provider, model })
+    vi.spyOn(CONFIG_STATE.getModelSettingsState(), 'getSettings').mockReturnValue({
+      reasoning: 'xhigh', speed: 'auto'
+    })
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValue({
+      contextWindowTokens: 32_768,
+      ...(levels ? { reasoningEffortLevels: levels } : {})
+    })
+    coreMocks.prompt
+      .mockResolvedValueOnce({ output: 'I have the receipt.' })
+      .mockResolvedValueOnce({ output: '{"status":"continue","reason":"Check the order number."}' })
+      .mockResolvedValueOnce({ output: 'Receipt release-42 matches order 17.' })
+      .mockResolvedValueOnce({ output: '{"status":"complete","reason":"The order matches."}' })
+    const duty = new ReActLLMDuty({ input: 'Check the receipt for order 17.' })
+    Object.assign(duty, { writeAgentPromptLog: vi.fn() })
+
+    try {
+      const result = await runAgentLoopWithCompletionReview({
+        transcript: [{ role: 'user', content: 'Check the receipt for order 17.' }],
+        catalog: createCatalog(),
+        initialExecutionHistory: [{
+          function: callable.qualifiedName, status: 'success', observation: 'Receipt release-42, order 17.'
+        }],
+        callModel: (messages, tools, options) =>
+          duty['callAgentModel'](messages, AGENT_SYSTEM_PROMPT, tools, options),
+        executeFunction: vi.fn(),
+        loadAgentSkill: async () => null
+      })
+
+      expect(result).toMatchObject({ answer: 'Receipt release-42 matches order 17.', intent: 'answer' })
+      expect(coreMocks.prompt.mock.calls.map(([, params]) => params.reasoningEffort)).toEqual([
+        'xhigh', reviewEffort, 'xhigh', reviewEffort
+      ])
+    } finally {
+      coreMocks.getAgentNativeModelCapabilities.mockResolvedValue({})
+    }
+  })
 
   it.each([0, 1])('uses low reasoning and disables tools for clarification review with %i operational turns', async (maxIterations) => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
@@ -7313,17 +7440,7 @@ describe('model response status', () => {
     )
     expect(followupAttempts.some(({ prompt }) => prompt.length > attempts[0]!.prompt.length)).toBe(true)
     expect(attempts.slice(0, stalledAttempts).every(({ params }) => params.signal?.aborted)).toBe(true)
-    const emitted = coreMocks.emitToChatClients.mock.calls
-      .filter(([event]) => event === 'llm-token')
-      .map(([, payload]) => payload)
-    if (output === 'text') {
-      const draft = emitted.find((payload) => payload.token === 'Unfinished receipt draft.')
-
-      expect(draft).toBeDefined()
-      expect(emitted).toContainEqual(expect.objectContaining({
-        token: '', generationId: draft.generationId, reset: true
-      }))
-    }
+    expect(coreMocks.emitToChatClients.mock.calls.some(([event]) => event === 'llm-token')).toBe(false)
     const count = coreMocks.emitToChatClients.mock.calls.length
     attempts[0]!.params.onToken?.('Late discarded output.')
     expect(coreMocks.emitToChatClients).toHaveBeenCalledTimes(count)

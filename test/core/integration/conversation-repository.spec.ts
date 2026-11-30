@@ -9,10 +9,12 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CONVERSATION_REPOSITORY, ConversationRepository } from '@/core/session-manager/conversation-repository'
-import { getInsightsUsage, UTC_DAY_MS } from '@/core/insights/usage'
+import { getInsightsUsage, getInsightsUsageBreakdown, UTC_DAY_MS } from '@/core/insights/usage'
+import { appendInferenceUsage } from '@/core/llm-manager/llm-usage/usage-ledger'
+import { LLMDuties, LLMProviders } from '@/core/llm-manager/types'
 import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import * as profilePaths from '@/core/profile-runtime/profile-paths'
-import { recordOwnerTurn, runTurnPhase, runWithTurnTiming, TurnPhase } from '@/core/turn-lifecycle/observability/timing'
+import { recordOwnerTurn, runTurnPhase, runWithTurnTiming, TurnPhase, TurnStage } from '@/core/turn-lifecycle/observability/timing'
 import type { ConversationSession } from '@/core/session-manager'
 import type { MessageLog } from '@/types'
 import { MAXIMUM_ARCHIVE_PAGE_CHARACTERS, type ArchiveMessagePage } from '@@/bridges/runtime/contracts/conversation-archive'
@@ -113,6 +115,217 @@ describe('profile conversation archive', () => {
         expect(usage.repeatedQueries[0]?.turns.map((turn) => turn.startedAt)).toEqual([day + 1_000, day])
         expect(usage.recentTurns[0]?.context).toMatchObject({ contextTokenBreakdown: breakdown, contextUsagePercent: 40 })
         expect(usage.recentTurns[1]?.context).toEqual({ ...historical, contextUsagePercent: 40 })
+      })
+    } finally {
+      await runWithProfileContext({ profileName }, () => CONVERSATION_REPOSITORY.close())
+      vi.useRealTimers()
+    }
+  })
+
+  it('reconciles chart buckets with saved session, turn and attempt usage', async () => {
+    const profileName = 'usage-owner'
+    const paths = profilePaths.getProfilePaths(profileName)
+    vi.spyOn(profilePaths, 'getProfilePaths').mockReturnValue({
+      ...paths, logs: path.join(directory, 'logs'), sessions: path.join(directory, 'sessions')
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const bucket = Date.UTC(2030, 0, 2)
+    const savedOutput = '天气 ☀️'
+    const target = { provider: 'openai', model: 'example-model', purpose: 'agent' }
+    const alternate = { provider: 'anthropic', model: 'secondary-model', purpose: 'agent' }
+
+    try {
+      await runWithProfileContext({ profileName }, async () => {
+        CONVERSATION_REPOSITORY.saveSession(session('Calendar'))
+        for (const [id, sessionId, startedAt, inputTokens] of [
+          ['prior', 'Calendar', bucket - 7 * UTC_DAY_MS, 160],
+          ['earlier', 'Calendar', bucket - 1_000, 600],
+          ['recorded', 'Calendar', bucket + UTC_DAY_MS - 1_000, 300],
+          ['unavailable', 'missing-session', bucket + UTC_DAY_MS - 500, 100]
+        ] as const) {
+          vi.setSystemTime(startedAt)
+          await runWithTurnTiming(id, sessionId, async () => {
+            await runTurnPhase(TurnPhase.Execution, async () => {
+              if (id !== 'unavailable') {
+                runTurnPhase(TurnPhase.Tool, () => undefined)
+              }
+              await appendInferenceUsage(profileName, {
+                ...(id === 'prior' ? alternate : target), id: `attempt-${id}`, attemptId: `provider-${id}`,
+                sessionId, turnId: id, stage: TurnStage.AgentLoop,
+                startedAt: startedAt + 1_000, finishedAt: startedAt + 2_000, outcome: 'completed',
+                usage: { inputTokens, cachedInputTokens: 50, outputTokens: 20 }
+              })
+              if (id === 'recorded') {
+                await appendInferenceUsage(profileName, {
+                  ...alternate, id: 'alternate-attempt', sessionId, turnId: id, stage: TurnStage.AgentLoop,
+                  startedAt: startedAt + 2_000, finishedAt: startedAt + 5_000, outcome: 'completed',
+                  usage: { inputTokens: 80, outputTokens: 10, cachedInputTokens: 24 }
+                })
+                vi.setSystemTime(startedAt + 2 * UTC_DAY_MS)
+                await appendInferenceUsage(profileName, {
+                  ...target, id: 'continuation', sessionId, turnId: id, stage: TurnStage.AgentLoop,
+                  startedAt: Date.now() - 1_000, finishedAt: Date.now(), outcome: 'completed',
+                  usage: { inputTokens: 50, outputTokens: 5 }
+                })
+              }
+            })
+            const context = id === 'recorded' || id === 'prior' ? {
+              contextUsedTokens: id === 'recorded' ? 80 : inputTokens,
+              contextWindowTokens: id === 'recorded' ? 320 : 800,
+              contextUsageEstimated: false,
+              contextTarget: { provider: alternate.provider, model: alternate.model }
+            } : undefined
+            recordOwnerTurn('answered', context)
+          })
+        }
+        CONVERSATION_REPOSITORY.upsertMessage('Calendar', {
+          who: 'owner', message: 'What is on my calendar?', messageId: 'recorded', isAddedToHistory: true
+        })
+        CONVERSATION_REPOSITORY.upsertMessage('Calendar', {
+          who: 'leon', message: 'Calendar checked.', messageId: 'recorded:leon', isAddedToHistory: true,
+          agentResponseTrace: {
+            planSteps: [],
+            toolCalls: [{ id: 'calendar-list', name: 'calendar.list', status: 'success', durationMs: 1_000, output: savedOutput }],
+            inferences: [{
+              attemptId: 'provider-recorded', phase: 'agent', startedAt: bucket + UTC_DAY_MS, elapsedMs: 1_000,
+              provider: LLMProviders.OpenAI, model: target.model, duty: LLMDuties.Inference, transport: 'http',
+              outcome: 'completed', inferenceTimeoutMs: 10_000, streamIdleTimeoutMs: 10_000,
+              providerEventCount: 1, providerCompleted: true, lastEvent: 'finish',
+              promptCache: {
+                key: 'binding-fingerprint', systemHash: 'system-fingerprint', toolsHash: 'tools-fingerprint',
+                inputItems: 2, previousInputItems: 1, matchingPrefixItems: 1, changedInputs: ['tools'],
+                toolChanges: { added: 1, removed: 0, modified: 0, reordered: false }
+              }
+            }]
+          }
+        })
+        vi.setSystemTime(bucket + 3 * UTC_DAY_MS + 4_000)
+
+        const chart = await getInsightsUsage({ provider: target.provider })
+        const scope = { through: chart.through, bucket, provider: target.provider }
+        const sessions = await getInsightsUsageBreakdown(scope)
+        const selected = await getInsightsUsageBreakdown({ ...scope, session: 'Calendar' })
+        const turn = await getInsightsUsageBreakdown({ ...scope, session: 'Calendar', turn: 'recorded' })
+        const unavailable = await getInsightsUsageBreakdown({ ...scope, session: 'missing-session', turn: 'unavailable' })
+
+        expect(chart.series.find(({ day }) => day === bucket)?.inputTokens).toBe(450)
+        expect(chart.current.contextCount).toBe(0)
+        expect(sessions).toMatchObject({ level: 'sessions', totals: { inputTokens: 450 }, chartSessions: [
+          { key: 'Calendar', inputTokens: 350, conversationAvailable: true },
+          { key: 'missing-session', inputTokens: 100, conversationAvailable: false }
+        ] })
+        expect(selected).toMatchObject({ level: 'session', session: { inputTokens: 350, turns: 1 },
+          turns: [{ id: 'recorded', prompt: 'What is on my calendar?', inputTokens: 350 }] })
+        expect(turn).toMatchObject({ level: 'turn', savedToolCalls: 1, chartRequests: { total: 2, items: [
+          { kind: 'model', inputTokens: 300, cachedInputTokens: 50, outputTokens: 20,
+            requestChanges: { changedInputs: ['tools'], toolChanges: { added: 1 } } },
+          { kind: 'model', inputTokens: 50, cachedInputTokens: null, outputTokens: 5, requestChanges: null }
+        ] }, chartToolDuration: [{ name: 'calendar.list', durationMs: 1_000 }],
+        chartToolOutput: [{ name: 'calendar.list', savedOutputBytes: Buffer.byteLength(savedOutput) }] })
+        expect(unavailable).toMatchObject({ level: 'turn', turn: { prompt: null, inputTokens: 100 }, savedToolCalls: 0 })
+        await expect(getInsightsUsageBreakdown({ ...scope, session: 'Calendar', turn: 'unavailable' }))
+          .resolves.toMatchObject({ level: 'missing' })
+
+        const filters = { days: 7, provider: alternate.provider, model: alternate.model }
+        const context = await getInsightsUsage({ ...filters, interval: 'month', contextPage: 0 })
+        expect(context.current).toMatchObject({
+          turns: 1, modelCalls: 1, inputTokens: 80, outputTokens: 10, cachedInputTokens: 24,
+          cacheComparableInputTokens: 80, cacheComparableCachedTokens: 24,
+          modelDurationMs: 3_000, toolCalls: 1, contextCount: 1, medianContextPercent: 25, medianTurnTokens: 90
+        })
+        expect(context.previous).toMatchObject({
+          turns: 1, inputTokens: 160, cachedInputTokens: 50, contextCount: 1, medianContextPercent: 20, medianTurnTokens: 180
+        })
+        expect(context.dailyActivity.find(({ day }) => day === bucket)).toEqual({ day: bucket, turns: 1, reportedTokens: 90 })
+        expect(context.dailyActivity.find(({ day }) => day === bucket + UTC_DAY_MS))
+          .toMatchObject({ turns: 0, reportedTokens: null })
+
+        const dayScope = { ...filters, through: context.through, interval: 'day' as const, bucket }
+        await expect(getInsightsUsageBreakdown(dayScope)).resolves.toMatchObject({
+          level: 'sessions', totals: { inputTokens: 80, outputTokens: 10, cachedInputTokens: 24 },
+          sessions: [{ key: 'Calendar', turns: 1, toolCalls: 1 }],
+          models: expect.arrayContaining([{ provider: alternate.provider, model: alternate.model }])
+        })
+        await expect(getInsightsUsageBreakdown({ ...dayScope, session: 'Calendar', turn: 'recorded' }))
+          .resolves.toMatchObject({
+            level: 'turn', turn: { inputTokens: 80, modelCalls: 1, toolCalls: 1 }, savedToolCalls: 1,
+            chartRequests: { total: 1, items: [{ id: 'alternate-attempt', inputTokens: 80, cachedInputTokens: 24 }] }
+          })
+
+        vi.setSystemTime(bucket + 8 * UTC_DAY_MS + 4_000)
+        const priorOnly = await getInsightsUsage({ ...filters, contextPage: 0 })
+        expect(priorOnly.current.turns).toBe(0)
+        expect(priorOnly.previous).toMatchObject({ inputTokens: 80, medianContextPercent: 25 })
+        expect(priorOnly.contextModels).toContainEqual({ provider: alternate.provider, model: alternate.model })
+
+        const anniversary = Date.UTC(2031, 0, 2)
+        vi.setSystemTime(anniversary + 4_000)
+        const year = await getInsightsUsage({ days: 7, interval: 'month', calendar: true })
+        expect(year.dailyActivity).toHaveLength(366)
+        expect(year.dailyActivity[0]).toEqual({ day: bucket, turns: 2, reportedTokens: 585 })
+        expect(year.dailyActivity.at(-1)).toEqual({ day: anniversary, turns: 0, reportedTokens: null })
+        expect(year.calendarModels).toContainEqual({ provider: alternate.provider, model: alternate.model })
+        expect(year.current.turns).toBe(0)
+        expect(year.previous.turns).toBe(0)
+        await expect(getInsightsUsageBreakdown({ ...dayScope, through: year.through, calendar: true })).resolves.toMatchObject({
+          level: 'sessions', from: bucket, totals: { inputTokens: 80, outputTokens: 10 }, sessions: [{ turns: 1 }]
+        })
+
+        const leapDay = Date.UTC(2032, 1, 29)
+        vi.setSystemTime(leapDay)
+        const leapYear = await getInsightsUsage({ days: 7, calendar: true })
+        expect(leapYear.dailyActivity[0]?.day).toBe(Date.UTC(2031, 1, 28))
+        expect(leapYear.dailyActivity.at(-1)?.day).toBe(leapDay)
+      })
+    } finally {
+      await runWithProfileContext({ profileName }, () => CONVERSATION_REPOSITORY.close())
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps chronological chart windows independent of the ranked turn details', async () => {
+    const profileName = 'chart-owner'
+    const paths = profilePaths.getProfilePaths(profileName)
+    vi.spyOn(profilePaths, 'getProfilePaths').mockReturnValue({
+      ...paths, logs: path.join(directory, 'logs'), sessions: path.join(directory, 'sessions')
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const day = Date.UTC(2030, 0, 2)
+    const count = 31
+    const sessionId = 'Calendar'
+
+    try {
+      await runWithProfileContext({ profileName }, async () => {
+        CONVERSATION_REPOSITORY.saveSession(session(sessionId))
+        for (let index = 1; index <= count; index++) {
+          const startedAt = day + index * 1_000
+          const turnId = `calendar-${index}`
+          vi.setSystemTime(startedAt)
+          await runWithTurnTiming(turnId, sessionId, async () => {
+            recordOwnerTurn('answered')
+            await appendInferenceUsage(profileName, {
+              id: `request-${index}`, provider: 'openai', model: 'example-model', purpose: 'agent',
+              sessionId, turnId, stage: TurnStage.AgentLoop, startedAt, finishedAt: startedAt + 1,
+              outcome: 'completed', usage: { inputTokens: index * 10, outputTokens: 10 }
+            })
+          })
+        }
+        vi.setSystemTime(day + (count + 1) * 1_000)
+
+        const first = await getInsightsUsageBreakdown({ session: sessionId })
+        const details = await getInsightsUsageBreakdown({ session: sessionId, page: 1 })
+        const later = await getInsightsUsageBreakdown({ session: sessionId, chartPage: 1 })
+
+        expect(first).toMatchObject({ level: 'session', chartTurns: { page: 0, items: expect.arrayContaining([
+          expect.objectContaining({ id: 'calendar-1' })
+        ]) } })
+        if (first.level === 'session') {
+          expect(first.chartTurns.items[0]?.id).toBe('calendar-1')
+          expect(details).toMatchObject({ level: 'session', page: 1, chartTurns: first.chartTurns,
+            turns: [{ id: 'calendar-1' }] })
+          expect(later).toMatchObject({ level: 'session', page: 0, turns: first.turns,
+            chartTurns: { page: 1, total: count } })
+        }
       })
     } finally {
       await runWithProfileContext({ profileName }, () => CONVERSATION_REPOSITORY.close())

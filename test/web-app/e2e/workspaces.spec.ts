@@ -496,6 +496,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     try {
       await page.goto(SESSION_URL)
       const list = page.locator('.session-list-items')
+      await expect(list.getByRole('link', { name: 'Test session 0', exact: true })).toBeVisible()
       const height = (await list.boundingBox())!.height
       const expand = page.getByRole('button', { name: 'Expand Hearthlight', exact: true })
       await expand.click()

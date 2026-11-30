@@ -3,7 +3,7 @@
   "tool_id": "hosted",
   "toolkit_id": "search_web",
   "name": "hosted",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Search and read URLs through the active provider using its selected profile connection.",
   "icon_name": "global-line",
   "distribution": "built-in",
@@ -31,7 +31,7 @@
   },
   "functions": {
     "searchWeb": {
-      "description": "Search the web using the active supported provider and its selected profile connection. Prefer this for ordinary web searches. OpenRouter selects native search or its external fallback; DeepSeek and Kimi return ranked source passages for you to synthesize.",
+      "description": "Search through the active model provider for a synthesized answer or when direct source discovery falls short. OpenRouter uses native search or its external fallback. DeepSeek and Kimi return ranked source passages.",
       "hooks": {
         "post_execution": {
           "response_jq": ".result"

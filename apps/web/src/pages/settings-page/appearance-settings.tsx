@@ -1,15 +1,17 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/button'
+import { Icon } from '@/components/icon'
 import { getStoredAccent, getStoredColorScheme, saveAccent, saveColorScheme } from '@/theme'
+import { Segmented } from '../../../../../aurora/src/v2/components/segmented'
 import { ACCENT_COLORS } from '../../../../../bridges/runtime/contracts/workspace'
 import '@/components/workspace-dialog/workspace-dialog.sass'
 import { SettingRow, SettingSection } from './setting-section'
 
 const COLOR_SCHEMES = [
-  { id: 'system', label: 'System', icon: 'computer' },
-  { id: 'light', label: 'Light', icon: 'sun' },
-  { id: 'dark', label: 'Dark', icon: 'moon' }
+  { value: 'system', label: 'System', icon: <Icon name="computer-line" /> },
+  { value: 'light', label: 'Light', icon: <Icon name="sun-line" /> },
+  { value: 'dark', label: 'Dark', icon: <Icon name="moon-line" /> }
 ] as const
 
 /**
@@ -21,15 +23,16 @@ export function AppearanceSettings() {
 
   return <SettingSection title="Theme">
     <SettingRow id="settings-color-mode" label="Color mode" description="Choose a light or dark theme, or follow your system.">
-      <div className="settings-theme">
-        {COLOR_SCHEMES.map((option) => <Button key={option.id} size="sm" iconName={option.icon}
-          variant={scheme === option.id ? 'secondary' : 'ghost'} ariaPressed={scheme === option.id}
-          onClick={() => void saveColorScheme(option.id).then((applied) => {
+      <Segmented label="Color mode" options={COLOR_SCHEMES} value={scheme} onValueChange={(value) => {
+        const selection = COLOR_SCHEMES.find((option) => option.value === value)
+        if (selection) {
+          void saveColorScheme(selection.value).then((applied) => {
             if (applied) {
-              setScheme(option.id)
+              setScheme(selection.value)
             }
-          })}>{option.label}</Button>)}
-      </div>
+          })
+        }
+      }} />
     </SettingRow>
     <SettingRow id="settings-accent-color" label="Accent color" description="Choose a highlight color for buttons and selected controls.">
       <div className="workspace-color-options">

@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { getProfilePaths, isValidProfileName } from '@/core/profile-runtime/profile-paths'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
+import { BROWSER_USE_DEVICE_TOOL } from '@@/bridges/runtime/contracts/device-execution'
 
 interface PairedDevice {
   id: string
@@ -75,11 +76,36 @@ export function authenticateDevice(value: unknown): (PairedDevice & { profile: s
 }
 
 /**
- * Deletes only the active profile's selected enrollment.
+ * Adds browser access to the authenticated enrollment so its conversations keep the same device.
  */
-export async function revokeDevice(id: string): Promise<void> {
+export function grantDeviceBrowserAccess(id: string, credential: unknown): string[] | null {
+  const device = authenticateDevice(credential)
+  if (device?.profile !== getActiveProfileName() || device.id !== id) {
+    return null
+  }
+  if (device.tools.includes(BROWSER_USE_DEVICE_TOOL)) {
+    return device.tools
+  }
+
+  const filename = devicePath(device.profile, id)
+  const pending = filename + '.' + randomUUID() + '.tmp'
+  const record: PairedDevice = { id, name: device.name, digest: device.digest,
+    tools: [...device.tools, BROWSER_USE_DEVICE_TOOL] }
+  try {
+    // Replace atomically and keep revocation serialized with the grant change.
+    fs.writeFileSync(pending, JSON.stringify(record), { flag: 'wx', mode: 0o600 })
+    fs.renameSync(pending, filename)
+  } finally {
+    fs.rmSync(pending, { force: true })
+  }
+
+  return record.tools
+}
+
+/** Deletes only the active profile's selected enrollment. */
+export function revokeDevice(id: string): void {
   if (DEVICE_ID_PATTERN.test(id)) {
-    await fs.promises.rm(devicePath(getActiveProfileName(), id), { force: true })
+    fs.rmSync(devicePath(getActiveProfileName(), id), { force: true })
   }
 }
 

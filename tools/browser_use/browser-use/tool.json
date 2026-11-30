@@ -3,10 +3,10 @@
   "tool_id": "browser-use",
   "toolkit_id": "browser_use",
   "name": "browser-use",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "execution_target": "device",
   "description": "Operate the configured signed-in browser through the upstream Browser Use CLI and its persistent Browser Harness session.",
-  "progressive_guidance": "Prefer inspect/act when a step needs a new decision. Once targets or selection criteria are grounded, use one bounded run for the dependent actions and their checks, deriving any later targets from fresh observations inside that run. Use record for a browser demonstration within one observed tab. Reuse observed targets and the configured browser; avoid returning to the model between predictable steps. Helpers activate the working tab and record outcomes for shared recovery. A changed page is not task completion; inspect failure evidence before retrying or switching tools. After failure, not_sent means no input was delivered; unverifiable means it may have taken effect. Reinspect rather than replaying blindly. Leave dependency installation and daemon management to Leon.\nReactive results: leon_fill verifies only the entered field value. Before inspecting or choosing results, wait for the page's observed completion signal for that value, such as an advertised aria-busy becoming false, and verify the result identity. Existing text may also belong to the previous query; text presence alone does not establish refresh. leon_observe items include busy (boolean) and controls (controlled element IDs) only when the page advertises those ARIA attributes; absence is unknown. Use the observed field selector and controls relationship to scope readiness checks. If no completion signal exists, wait for a task-relevant change grounded in the page rather than an arbitrary delay or a guessed title.\nNavigation: derive the expected destination from an observed link and verify that URL/route plus any required visible content. Do not invent page sentences or require unrelated text as a completion condition. A successful navigation followed by a failed content check needs inspection, not another click.\nFor research and comparisons, prefer structured data already exposed by the relevant page or an observed read-only endpoint over repeated card scraping. Ground endpoints and request parameters in page evidence; do not guess routes or bypass access controls. Verify active search parameters before comparing results. Use run to extract, filter, sort and summarize records in one bounded call; do not manipulate UI sorting when the available data can be sorted locally. Retain source URLs, record identities, units and coverage evidence with the requested fields. Distinguish advertised result counts from records actually retrieved; follow observed pagination only within the task scope. Missing fields remain unknown, not false or excluded. Return a useful shortlist with unresolved terms rather than exhaustively collecting unrelated offers.",
+  "progressive_guidance": "Use navigate to open a known URL, inspect to discover the current page and its controls, and act on observed targets. Once targets or selection criteria are grounded, use one bounded run for the dependent actions and their checks, deriving any later targets from fresh observations inside that run. Use record for a browser demonstration within one observed tab. Reuse observed targets and the configured browser; avoid returning to the model between predictable steps. Helpers activate the working tab and record outcomes for shared recovery. A changed page is not task completion; inspect failure evidence before retrying or switching tools. After failure, not_sent means no input was delivered; unverifiable means it may have taken effect. Reinspect rather than replaying blindly. Leave dependency installation and daemon management to Leon.\nReactive results: leon_fill verifies only the entered field value. Before inspecting or choosing results, wait for the page's observed completion signal for that value, such as an advertised aria-busy becoming false, and verify the result identity. Existing text may also belong to the previous query; text presence alone does not establish refresh. leon_observe items include busy (boolean) and controls (controlled element IDs) only when the page advertises those ARIA attributes; absence is unknown. Use the observed field selector and controls relationship to scope readiness checks. If no completion signal exists, wait for a task-relevant change grounded in the page rather than an arbitrary delay or a guessed title.\nNavigation: derive the expected destination from an observed link and verify that URL/route plus any required visible content. Do not invent page sentences or require unrelated text as a completion condition. A successful navigation followed by a failed content check needs inspection, not another click.\nFor research and comparisons, prefer structured data already exposed by the relevant page or an observed read-only endpoint over repeated card scraping. Ground endpoints and request parameters in page evidence; do not guess routes or bypass access controls. Verify active search parameters before comparing results. Use run to extract, filter, sort and summarize records in one bounded call; do not manipulate UI sorting when the available data can be sorted locally. Retain source URLs, record identities, units and coverage evidence with the requested fields. Distinguish advertised result counts from records actually retrieved; follow observed pagination only within the task scope. Missing fields remain unknown, not false or excluded. Return a useful shortlist with unresolved terms rather than exhaustively collecting unrelated offers.",
   "icon_name": "window-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -94,8 +94,8 @@
       }
     },
     "screenshot": {
-      "description": "Capture the current browser tab through the CLI and attach its screenshot to the model. Use run to switch to an observed tab first.",
-      "progressive_guidance": "Capture the current tab. Use run to switch to an observed tab first when needed. Prefer inspect for exact page text and reusable targets; screenshots provide visual evidence, not proof that a hidden or paginated collection is complete.",
+      "description": "Capture the current browser tab through the CLI and attach its screenshot to the model.",
+      "progressive_guidance": "Prefer inspect for exact page text and reusable targets. Screenshots provide visual evidence; use inspect to verify a hidden or paginated collection.",
       "deduplicate_calls": false,
       "parameters": {
         "type": "object",
@@ -108,8 +108,8 @@
       }
     },
     "inspect": {
-      "description": "Inspect a tab and return compact visible controls with reusable target descriptors, or ready=false with a pending browser dialog without evaluating blocked page JavaScript. Prefer this to writing inspection scripts.",
-      "progressive_guidance": "Return reusable targets and state_id; paginate with offset/limit until the required scope is known. selector selects returned elements, not a container scope. A snapshot does not prove a collection is complete. ready=false may indicate a pending JavaScript dialog: inspect its evidence and use run to handle it only as authorized, then reinspect. Confirm dialog tab/message because buffered events can be browser-wide. Prefer run's list_tabs to discover tab IDs. Items expose busy and controls when the corresponding ARIA attributes exist; absence does not establish readiness. A populated list may still belong to an earlier query. Use run to wait for the observed refresh signal and continue a grounded sequence in the same call.",
+      "description": "Inspect the current or an observed browser tab. Returns a concrete tab_id and compact visible controls with reusable target descriptors.",
+      "progressive_guidance": "Omit tab_id to discover the current tab, then reuse the returned tab_id for actions on that page. If Browser Use reports browser_tab_unavailable, inspect a listed live tab by its ID before sending input. Paginate with offset/limit until the required scope is known. selector selects returned elements, not a container scope. A snapshot does not prove a collection is complete. ready=false may indicate a pending JavaScript dialog. Confirm its message and tab because buffered events can be browser-wide. Items expose busy and controls when the corresponding ARIA attributes exist; absence is unknown. A populated list may still belong to an earlier query.",
       "deduplicate_calls": false,
       "output_schema": {
         "type": "object",
@@ -120,7 +120,8 @@
         "additionalProperties": false,
         "properties": {
           "tab_id": {
-            "type": "string"
+            "type": "string",
+            "description": "A tab_id returned by Browser Use. Omit to inspect the current tab."
           },
           "selector": {
             "type": "string",
@@ -135,10 +136,33 @@
             "minimum": 1,
             "maximum": 80
           }
+        }
+      }
+    },
+    "navigate": {
+      "description": "Open an HTTP or HTTPS URL in the current or an observed tab and inspect the loaded page.",
+      "progressive_guidance": "Use the owner-supplied URL or a destination grounded in prior observations. Confirm the returned URL and task-relevant content, especially after redirects. Reuse the returned tab_id for actions on that page.",
+      "deduplicate_calls": false,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The HTTP or HTTPS URL to open."
+          },
+          "tab_id": {
+            "type": "string",
+            "description": "A tab_id returned by Browser Use. Omit to use the current tab."
+          }
         },
         "required": [
-          "tab_id"
+          "url"
         ]
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": true
       }
     },
     "act": {

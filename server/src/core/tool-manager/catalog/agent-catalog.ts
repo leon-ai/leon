@@ -1,6 +1,6 @@
 import type { OpenAITool } from '@/core/llm-manager/types'
 import { TOOLKIT_REGISTRY } from '@/core'
-import { COMPUTER_USE_DEVICE_TOOL, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
 import {
   normalizeSearchText, prepareSearchQuery, rankSearchFields, SearchRank
 } from '@/helpers/search-helper'
@@ -78,6 +78,11 @@ export async function searchAgentCatalog(input: Record<string, unknown>): Promis
     if (showComputerUsePermission()) {
       deviceSetupInstruction = COMPUTER_USE_PERMISSION_REQUIRED
     }
+  } else if (selected?.id === BROWSER_USE_DEVICE_TOOL && !isCatalogToolRestricted(selected)) {
+    const { showBrowserUsePermission, BROWSER_USE_PERMISSION_REQUIRED } = await import('@/core/satellite/computer-use-permission')
+    if (showBrowserUsePermission()) {
+      deviceSetupInstruction = BROWSER_USE_PERMISSION_REQUIRED
+    }
   }
 
   return JSON.stringify({
@@ -92,7 +97,7 @@ export async function searchAgentCatalog(input: Record<string, unknown>): Promis
         id: tool.id, name: tool.name.slice(0, MAXIMUM_RESULT_NAME_LENGTH), description: tool.description,
         kind: tool.kind, state: availability?.available === false ? 'unavailable' : state,
         restricted: isCatalogToolRestricted(tool),
-        ...(availability?.reason ? { reason: tool.id === COMPUTER_USE_DEVICE_TOOL && deviceSetupInstruction
+        ...(availability?.reason ? { reason: tool.id === selected?.id && deviceSetupInstruction
           ? deviceSetupInstruction : availability.reason } : {})
       }
     }),

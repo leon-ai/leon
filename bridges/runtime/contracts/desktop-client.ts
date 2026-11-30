@@ -42,6 +42,13 @@ export const DESKTOP_BOOTSTRAP_META_NAME = 'leon-desktop-bootstrap'
 export const DESKTOP_BOOTSTRAP_PATH = '/__desktop/bootstrap/'
 export const DESKTOP_COMPUTER_USE_PATH = '/__desktop/computer-use'
 export const COMPUTER_USE_PERMISSION_WIDGET = 'ComputerUsePermission'
+export const DESKTOP_BROWSER_USE_PATH = '/__desktop/browser-use'
+export const BROWSER_USE_PERMISSION_WIDGET = 'BrowserUsePermission'
+
+export interface BrowserUsePermissionRequest {
+  deviceId: string
+  deviceName: string
+}
 
 export interface DesktopComputerUseSetup {
   server: string

@@ -8,10 +8,14 @@ import axios, { type AxiosResponse } from 'axios'
 import kill from 'tree-kill'
 
 import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
-import type { ResolvedLLMTarget } from '@/core/llm-manager/llm-routing'
+import { getLocalLLMModelForFile, LLAMACPP_IMAGE_INPUTS } from '@/core/llm-manager/local-model-catalog'
+import {
+  getInstalledLocalLLMProjector, type ResolvedLLMTarget
+} from '@/core/llm-manager/llm-routing'
 import { CONFIG_MANAGER } from '@/config'
 import type {
   CompletionParams,
+  LLMReasoningEffort,
   PromptOrChatHistory
 } from '@/core/llm-manager/types'
 import { InferencePurpose } from '@/core/llm-manager/types'
@@ -172,6 +176,8 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
   private static serverReadyPromise: Promise<void> | null = null
   private static instanceCount = 0
   private static contextWindowTokens: number | undefined
+  private static reasoningEffortLevels: string[] = []
+  private static supportsVision = false
   private static readonly inferenceScheduler = new LocalInferenceScheduler()
 
   private readonly modelPath: string
@@ -196,11 +202,10 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         transformRequestBody: configureStructuredRequestThinking,
         prepareRequestBody: LlamaCPPLLMProvider.prepareRequestBody,
         buildProviderOptions: ({ completionParams, reasoningMode }) => ({
-          llamacpp: {
-            ...(completionParams.disableThinking || reasoningMode === 'off'
-              ? { chat_template_kwargs: LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS }
-              : {})
-          }
+          llamacpp: LlamaCPPLLMProvider.getThinkingOptions(
+            completionParams.disableThinking === true || reasoningMode === 'off',
+            completionParams.reasoningEffort
+          )
         })
       }
     )
@@ -227,10 +232,48 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
    * Exposes only capacity verified together with native request token counting.
    */
   public get nativeContextWindowTokens(): number | undefined {
-    return LlamaCPPLLMProvider.activeModelPath === this.modelPath &&
-      LlamaCPPLLMProvider.configuredBaseURL === this.configuredBaseURL
+    return this.hasActiveModel
       ? LlamaCPPLLMProvider.contextWindowTokens
       : undefined
+  }
+
+  /**
+   * Exposes the reasoning effort levels rendered by the loaded chat template.
+   */
+  public get nativeReasoningEffortLevels(): readonly string[] | undefined {
+    return this.hasActiveModel ? LlamaCPPLLMProvider.reasoningEffortLevels : undefined
+  }
+
+  /**
+   * Only the running model can confirm a working vision projector.
+   */
+  public override get inputMediaTypes(): readonly string[] | undefined {
+    if (!this.hasActiveModel) {
+      return undefined
+    }
+
+    return LlamaCPPLLMProvider.supportsVision ? LLAMACPP_IMAGE_INPUTS : []
+  }
+
+  private get hasActiveModel(): boolean {
+    return LlamaCPPLLMProvider.activeModelPath === this.modelPath &&
+      LlamaCPPLLMProvider.configuredBaseURL === this.configuredBaseURL
+  }
+
+  /**
+   * Applies per-request controls the native chat template can render.
+   */
+  private static getThinkingOptions(
+    disableThinking: boolean,
+    reasoningEffort: LLMReasoningEffort | undefined
+  ): Record<string, unknown> {
+    const effort = disableThinking ? 'none' : reasoningEffort
+
+    // Unsupported efforts can be rejected by the template or ignored silently.
+    return {
+      ...(disableThinking ? { chat_template_kwargs: LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS } : {}),
+      ...(effort && this.reasoningEffortLevels.includes(effort) ? { reasoning_effort: effort } : {})
+    }
   }
 
   /**
@@ -314,7 +357,8 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     await this.ensureServerReady()
 
     const isPlainTextRequest =
-      !Array.isArray(completionParams.tools) && completionParams.data === null
+      !Array.isArray(completionParams.tools) && completionParams.data === null &&
+      !this.isAgentToolTranscript(prompt)
 
     if (completionParams.shouldStream === true && isPlainTextRequest) {
       LogHelper.title('llama.cpp LLM Provider')
@@ -386,7 +430,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     completionParams: CompletionParams,
     shouldStream: boolean
   ): Record<string, unknown> {
-    const payload: Record<string, unknown> = {
+    return {
       model: this.modelPath,
       messages: this.toDirectChatMessages(prompt, completionParams),
       stream: shouldStream,
@@ -397,16 +441,12 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       max_tokens:
         typeof completionParams.maxTokens === 'number'
           ? completionParams.maxTokens
-          : 256
+          : 256,
+      ...LlamaCPPLLMProvider.getThinkingOptions(
+        completionParams.disableThinking === true,
+        completionParams.reasoningEffort
+      )
     }
-
-    if (completionParams.disableThinking === true) {
-      payload['chat_template_kwargs'] = {
-        ...LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS
-      }
-    }
-
-    return payload
   }
 
   /**
@@ -837,9 +877,12 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     baseURL: string,
     contextSize: number | undefined,
     memoryReserveMiB: number | undefined,
-    kvCacheType: LlamaCPPKVCacheType | undefined
+    kvCacheType: LlamaCPPKVCacheType | undefined,
+    allowProjector = true
   ): Promise<void> {
     this.contextWindowTokens = undefined
+    this.reasoningEffortLevels = []
+    this.supportsVision = false
     this.configuredBaseURL = baseURL
     const existingServerProbe = await this.probeServerReady(
       baseURL,
@@ -886,11 +929,21 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       `Starting llama-server with model "${modelPath}".`
     )
     const modelArguments = getLlamaCPPModelArguments(modelPath, kvCacheType)
+    const projector = allowProjector ? getInstalledLocalLLMProjector(modelPath) : undefined
     const contextPlan = await resolveLlamaCPPContextPlan(
       binaryPath, modelArguments, memoryReserveMiB, contextSize,
-      { requireGPU: await SystemHelper.hasGPU(), preserveContext: contextSize !== undefined }
+      {
+        requireGPU: await SystemHelper.hasGPU(),
+        preserveContext: contextSize !== undefined,
+        ...(projector ? { projectorSizeBytes: projector.sizeBytes } : {})
+      }
     )
-    const contextArguments = contextPlan.arguments
+    const projectorEnabled = Boolean(projector && contextPlan.projectorOnGPU !== undefined)
+    const projectorArguments = projector && projectorEnabled
+      ? ['--mmproj', projector.path, ...(contextPlan.projectorOnGPU
+          ? ['--mmproj-device', contextPlan.devices[0]!.name]
+          : ['--no-mmproj-offload'])]
+      : []
     const message = `${contextSize === undefined ? 'Automatic' : 'Configured'} llama.cpp context | tokens=${contextPlan.contextTokens} | gpu_layers=${contextPlan.gpuLayers} | cache_mib=${contextPlan.cacheMiB} | ${describeLlamaCPPContextPlan(contextPlan)} | devices=${JSON.stringify(contextPlan.devices)}`
     LogHelper.info(message)
     this.writeServerLogLine(message)
@@ -907,7 +960,8 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         runtimeServerURL.hostname,
         '--port',
         String(getURLPort(runtimeServerURL)),
-        ...contextArguments,
+        ...contextPlan.arguments,
+        ...projectorArguments,
         '--jinja',
         '--parallel',
         '1',
@@ -938,7 +992,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       this.serverReady = false
       this.contextWindowTokens = undefined
       this.isUsingExternalServer = false
-      this.serverReadyPromise = null
+      this.supportsVision = false
 
       LogHelper.title('llama.cpp LLM Provider')
       LogHelper.warning(
@@ -961,6 +1015,9 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
 
     try {
       await this.waitForServerReady(serverProcess)
+      if (projectorEnabled && !this.supportsVision) {
+        throw new Error('llama.cpp did not report a working vision projector.')
+      }
       this.serverReady = true
       this.writeServerLogLine(`Allocated context capacity: ${this.contextWindowTokens ?? 'unverified'} tokens.`)
 
@@ -968,7 +1025,11 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       LogHelper.success('llama-server is ready')
       this.writeServerLogLine('llama-server is ready.')
     } catch (error) {
-      await this.disposeSharedServer()
+      await this.disposeSharedServer(true)
+      if (projectorEnabled) {
+        LogHelper.warning(`I could not load the vision projector. Starting the local model for text. ${String(error)}`)
+        return this.startSharedServer(modelPath, baseURL, contextSize, memoryReserveMiB, kvCacheType, false)
+      }
       throw error
     }
   }
@@ -1041,6 +1102,16 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
           return { ready: false, errorMessage: 'The running llama.cpp server has a different model.' }
         }
 
+        this.supportsVision = props.modalities?.vision === true
+        const reasoningEffortLevels: unknown = props.chat_template_caps?.reasoning_effort_levels
+        const nativeLevels = Array.isArray(reasoningEffortLevels)
+          ? reasoningEffortLevels.filter((effort): effort is string => typeof effort === 'string')
+          : []
+        const modelLevels = getLocalLLMModelForFile(path.basename(modelPath))?.reasoningEffortLevels
+        this.reasoningEffortLevels = modelLevels
+          ? modelLevels.filter((effort) => nativeLevels.includes(effort))
+          : nativeLevels
+
         const capacity: unknown = props.default_generation_settings?.n_ctx
         this.contextWindowTokens = undefined
         if (typeof capacity === 'number' && Number.isSafeInteger(capacity) && capacity > 0) {
@@ -1073,7 +1144,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     }
   }
 
-  private static async disposeSharedServer(): Promise<void> {
+  private static async disposeSharedServer(preserveStartup = false): Promise<void> {
     const serverProcess = this.serverProcess
 
     this.serverProcess = null
@@ -1081,8 +1152,12 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     this.runtimeBaseURL = DEFAULT_LLAMACPP_BASE_URL
     this.serverReady = false
     this.isUsingExternalServer = false
-    this.serverReadyPromise = null
+    if (!preserveStartup) {
+      this.serverReadyPromise = null
+    }
     this.contextWindowTokens = undefined
+    this.reasoningEffortLevels = []
+    this.supportsVision = false
 
     if (!serverProcess?.pid) {
       this.closeServerLogStream()

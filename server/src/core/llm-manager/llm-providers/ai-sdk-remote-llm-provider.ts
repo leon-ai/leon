@@ -695,7 +695,7 @@ export default class AISDKRemoteLLMProvider {
     return messages
   }
 
-  private isAgentToolTranscript(
+  protected isAgentToolTranscript(
     prompt: PromptOrChatHistory
   ): prompt is AgentToolTranscriptMessage[] {
     return (
@@ -718,6 +718,15 @@ export default class AISDKRemoteLLMProvider {
   }
 
   /**
+   * Reports media accepted by the selected provider and model.
+   */
+  public get inputMediaTypes(): readonly string[] | undefined {
+    return getLLMModelCatalogEntry(
+      this.config.providerName as LLMProviders, this.model
+    )?.inputMediaTypes ?? undefined
+  }
+
+  /**
    * Converts Leon's canonical transcript into the AI SDK provider protocol.
    * Keeping this conversion at the provider boundary lets the agent loop retain
    * exact tool-call IDs without coupling orchestration to one API flavor.
@@ -727,7 +736,7 @@ export default class AISDKRemoteLLMProvider {
   ): LanguageModelV4Prompt {
     const messages: LanguageModelV4Prompt = []
     transcript = restoreCompactionSources(transcript, this.compactionBinding)
-    const supported = getLLMModelCatalogEntry(this.config.providerName as LLMProviders, this.model)?.inputMediaTypes
+    const supported = this.inputMediaTypes
     // A session can change models. Keep extracted text and source references,
     // but never replay unsupported binary inputs or claim they were observed.
     transcript = transcript.map((message) => {

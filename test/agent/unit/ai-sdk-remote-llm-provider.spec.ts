@@ -24,6 +24,7 @@ import { ProviderPromptCache } from '@/core/llm-manager/llm-providers/prompt-cac
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { readCompletionAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
+import { runWithInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
 import { CONFIG_MANAGER } from '@/config'
 import {
   getActiveTurnInference,
@@ -263,6 +264,75 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
+  it.each([false, true])('sends uploaded images and tool previews only when llama.cpp reports vision (%s)', async (vision) => {
+    const model = path.resolve('local-model')
+    const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
+      writeServerLogLine(line: string): void
+    }, 'writeServerLogLine').mockImplementation(() => undefined)
+    const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/props')
+        ? { model_path: model, modalities: { vision }, default_generation_settings: { n_ctx: 16_384 } }
+        : { data: [{ id: model }] }
+    }))
+    const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { input_tokens: 100 } })
+    const fetch = vi.fn().mockResolvedValue(Response.json(CHAT_RESPONSE))
+    vi.stubGlobal('fetch', fetch)
+    const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model })
+
+    try {
+      await provider.runChatCompletion([
+        { role: 'user', content: 'Compare the attached and observed images.',
+          files: [{ dataBase64: 'dXBsb2Fk', mediaType: 'image/png' }] },
+        { role: 'assistant', content: '', toolCalls: [
+          { id: 'preview', type: 'function', function: { name: 'observe', arguments: '{}' } }
+        ] },
+        { role: 'tool', content: 'Observed screen.', toolCallId: 'preview', toolName: 'observe',
+          files: [{ dataBase64: 'c2NyZWVu', mediaType: 'image/png' }] }
+      ], { ...createCompletionParams(null), shouldStream: false })
+
+      const body = JSON.parse(fetch.mock.calls[0]![1].body)
+      const parts = body.messages.flatMap((message: { content?: unknown[] }) =>
+        Array.isArray(message.content) ? message.content : [])
+      const images = parts.filter((part: { type: string }) => part.type === 'image_url')
+
+      expect(images).toEqual(vision ? [
+        { type: 'image_url', image_url: expect.objectContaining({ url: 'data:image/png;base64,dXBsb2Fk' }) },
+        { type: 'image_url', image_url: expect.objectContaining({ url: 'data:image/png;base64,c2NyZWVu' }) }
+      ] : [])
+      expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ messages: body.messages })
+      expect(JSON.stringify(body.messages)).toContain('Observed screen.')
+    } finally {
+      provider.dispose()
+      get.mockRestore()
+      log.mockRestore()
+    }
+  })
+
+  it('reports reasoning levels the managed model can use effectively', async () => {
+    const model = path.resolve(`Ternary-Bonsai-2.5-27B-Q2_0-${'a'.repeat(64)}.gguf`)
+    const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
+      writeServerLogLine(line: string): void
+    }, 'writeServerLogLine').mockImplementation(() => undefined)
+    const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/props')
+        ? { model_path: model, chat_template_caps: { reasoning_effort_levels: ['low', 'medium', 'xhigh'] } }
+        : { data: [{ id: model }] }
+    }))
+    const provider = new LlamaCPPLLMProvider({
+      ...TARGET, provider: LLMProviders.LlamaCPP, model
+    })
+
+    try {
+      await provider.boot()
+
+      expect(provider.nativeReasoningEffortLevels).toEqual(['medium', 'xhigh'])
+    } finally {
+      provider.dispose()
+      get.mockRestore()
+      log.mockRestore()
+    }
+  })
+
   it.each([InferencePurpose.PulsePlanning, InferencePurpose.PulseReaction])('keeps %s behind the whole owner turn while allowing active inference to finish', async (usagePurpose) => {
     const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model: 'local-model' })
     let releaseActive: (() => void) | undefined
@@ -301,14 +371,25 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
-  it.each([false, true])('preserves llama.cpp schemas, explicit thinking controls and native output capacity (stream=%s)', async (shouldStream) => {
+  it.each([
+    { shouldStream: false, disableThinking: true, levels: ['low', 'high'] },
+    { shouldStream: true, disableThinking: true, levels: ['low', 'high'] },
+    { shouldStream: true, disableThinking: true, levels: ['none', 'low', 'high'] },
+    { shouldStream: true, disableThinking: false, levels: ['low', 'high'] },
+    { shouldStream: true, disableThinking: false, levels: undefined }
+  ])('preserves llama.cpp output constraints and supported thinking controls (%j)', async ({
+    shouldStream, disableThinking, levels
+  }) => {
     const model = path.resolve('local-model')
     const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
       writeServerLogLine(line: string): void
     }, 'writeServerLogLine').mockImplementation(() => undefined)
     const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
       data: String(url).endsWith('/props')
-        ? { model_path: model, default_generation_settings: { n_ctx: 1_024 } }
+        ? {
+            model_path: model, default_generation_settings: { n_ctx: 1_024 },
+            chat_template_caps: { reasoning_effort_levels: levels }
+          }
         : { data: [{ id: model }] }
     }))
     const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { input_tokens: 100 } })
@@ -333,14 +414,20 @@ describe('AISDKRemoteLLMProvider', () => {
           type: 'object', properties: { safe: { type: 'boolean' } },
           required: ['safe'], additionalProperties: false
         }),
-        shouldStream, disableThinking: true, maxTokens: 2_048
+        shouldStream, disableThinking, reasoningEffort: 'low', maxTokens: 2_048
       })
 
       const body = JSON.parse(fetch.mock.calls[0]![1].body)
       expect(body.response_format).toMatchObject({
         type: 'json_schema', json_schema: { schema: { required: ['safe'], additionalProperties: false } }
       })
-      expect(body.chat_template_kwargs.enable_thinking).toBe(false)
+      expect(body.chat_template_kwargs.enable_thinking).toBe(!disableThinking)
+      const expectedEffort = disableThinking ? 'none' : 'low'
+      if (levels?.includes(expectedEffort)) {
+        expect(body.reasoning_effort).toBe(expectedEffort)
+      } else {
+        expect(body).not.toHaveProperty('reasoning_effort')
+      }
       expect(body).not.toHaveProperty('reasoning_format')
       expect(body.max_tokens).toBe(860)
       expect(post.mock.calls.at(-1)?.[1]).toEqual({ ...body, stream: false, max_tokens: 2_048 })
@@ -1520,6 +1607,24 @@ describe('AISDKRemoteLLMProvider', () => {
     )).not.toBe(initial.observation!.key)
     expect(JSON.stringify(changed)).not.toContain('Private')
     expect(JSON.stringify(changed)).not.toContain('first-account')
+  })
+
+  it('preserves the owner prompt prefix across Pulse research in the same conversation', () => {
+    const cache = new ProviderPromptCache()
+    const prepare = (...messages: string[]): ReturnType<ProviderPromptCache['prepare']> => {
+      return cache.prepare({
+        model: 'test-model',
+        prompt_cache_key: AGENT_PROMPT_CACHE_KEY,
+        input: messages.map((content) => ({ role: 'user', content }))
+      }, 'account')
+    }
+
+    const owner = prepare('Owner request', 'Earlier evidence')
+    const pulse = runWithInferencePurpose(InferencePurpose.Pulse, () => prepare('Research lead'))
+    const followUp = prepare('Owner request', 'Earlier evidence', 'New evidence')
+
+    expect(pulse.observation).toMatchObject({ key: owner.observation!.key, previousInputItems: 0 })
+    expect(followUp.observation).toMatchObject({ previousInputItems: 2, matchingPrefixItems: 2, changedInputs: [] })
   })
 
   it('shares instruction prefixes across sessions while keeping profile, binding and observations isolated', () => {
@@ -2748,6 +2853,26 @@ describe('managed llama.cpp memory budgets', () => {
     expect(run.mock.calls[1]![1]).toContain('1639')
     expect(run.mock.calls[1]![1]).not.toContain('--ctx-size')
     expect(run.mock.calls[2]![1]).toContain('blk.*.ffn_up_exps.weight=CPU')
+  })
+
+  it('moves the projector to RAM when that keeps language decoding fully on the GPU', async () => {
+    const run = vi.spyOn(RuntimeHelper, 'runBinary')
+      .mockResolvedValueOnce(estimate([device, host]))
+      .mockResolvedValueOnce('-c 131072 -ngl 30')
+      .mockResolvedValueOnce(estimate([{ ...device, model: 3_000 }, host]))
+      .mockResolvedValueOnce(estimate([device, host]))
+      .mockResolvedValueOnce('-c 262144 -ngl -1')
+      .mockResolvedValueOnce(estimate([device, host]))
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, undefined, {
+      requireGPU: true, projectorSizeBytes: 600 * 1_024 ** 2
+    })
+
+    expect(plan).toMatchObject({
+      contextTokens: 262_144, executionMode: LlamaCPPExecutionMode.GPU,
+      projectorOnGPU: false, hostBudgetMiB: 14_043
+    })
+    expect(run.mock.calls[1]?.[1]).toContain('2751')
+    expect(run.mock.calls[4]?.[1]).toContain('1639')
   })
 
   it('accounts for occupied RAM when the native CPU fitter uses total host memory', async () => {

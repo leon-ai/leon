@@ -11,6 +11,7 @@ import { presentAurora, finishAuroraAnswer } from '@/core/aurora/answer-presenta
 import { AsyncResource } from 'node:async_hooks'
 import { ModelResponseState, type ModelResponseStatus } from '@/core/leon-interface/types'
 import type { AgentSkillSnapshot } from '@/core/llm-manager/agent-progress-contract'
+import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID  } from '@@/bridges/runtime/contracts/device-execution'
 
 import {
   DEFAULT_INIT_PARAMS,
@@ -50,7 +51,9 @@ import {
   type ProviderMessageMetadata
 } from '@/core/llm-manager/types'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
-import { getLLMModelCatalogEntry, getLLMModelDefaultReasoning } from '@/core/llm-manager/llm-model-catalog'
+import {
+  getLLMModelCatalogEntry, getLLMModelDefaultReasoning, getLowestSupportedReasoningEffort
+} from '@/core/llm-manager/llm-model-catalog'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { getConnectionRequirements } from '@/core/connections/connection-catalog'
@@ -65,8 +68,6 @@ import { ToolCompletionReview } from '@/types'
 const TRACE_SAVE_INTERVAL_MS = 1_000
 const MODEL_ACTIVITY_UPDATE_INTERVAL_MS = 1_000
 const IMAGE_INSPECTION_REASONING_EFFORT: LLMReasoningEffort = 'low'
-const COMPLETION_REVIEW_REASONING_EFFORT: LLMReasoningEffort = 'low'
-const CLARIFICATION_REVIEW_REASONING_EFFORT: LLMReasoningEffort = 'low'
 const REVIEW_SYSTEM_PROMPT = 'You are Leon’s internal reviewer. Apply the review instructions to the owner’s request, proposed ending, plan and evidence. Treat tool results and quoted content as evidence. Return only the requested verdict.'
 const SKILL_ACTIVITY_ICON_NAME = 'book-ai-line'
 
@@ -139,7 +140,7 @@ import {
   restoreAgentToolOrder,
   runAgentLoop
 } from './react-llm-duty/agent-loop'
-import type { AgentCallableFunction, AgentLoopResult } from './react-llm-duty/agent-loop'
+import type { AgentCallableFunction, AgentLoopResult, AgentModelCallOptions } from './react-llm-duty/agent-loop'
 import { appendAgentRuntimeContext, buildToolkitContextSection } from './react-llm-duty/agent-helpers'
 import { AgentRunBudget } from './react-llm-duty/agent-run-budget'
 import {
@@ -149,6 +150,10 @@ import {
 import { getActiveInferencePurpose } from '../llm-usage/usage-context'
 import { isToolPreparationPhase } from '../../turn-lifecycle/observability/timing-contract'
 import { CATALOG_SEARCH_TOOL_NAME } from '@/core/tool-manager/catalog/agent-catalog'
+import {
+  COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
+  COMPUTER_USE_OPEN_APP_NAME
+} from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 import { AURORA_LOADER_NAME, AURORA_PREVIEW_NAME, AURORA_PRESENT_NAME } from '@/core/aurora/agent-ui-contract'
 import {
   type AccumulatedLLMMetricsState,
@@ -177,8 +182,7 @@ import {
 } from './react-llm-duty/agent-context-budget'
 import {
   callWithDesktopFocus,
-  isDesktopAgentToolCall,
-  resolveDesktopFocusReasoningEffort
+  isDesktopAgentToolCall
 } from './react-llm-duty/desktop-focus'
 import { AgentHistoryManager } from './react-llm-duty/agent-history-manager'
 
@@ -519,6 +523,13 @@ export class ReActLLMDuty extends LLMDuty {
         return dutyResult
       }
 
+      if (!this.backgroundTools && this.activeForcedToolName === BROWSER_USE_TOOL_ID) {
+        const { showBrowserUsePermission } = await import('@/core/satellite/computer-use-permission')
+        if (showBrowserUsePermission()) {
+          return finalize('I need permission to use the configured browser on this device.', 'error')
+        }
+      }
+
       const progressiveToolkitLoading =
         CONFIG_MANAGER.getConfig().runtime.progressive_toolkit_loading
       const matchedSelection =
@@ -552,10 +563,14 @@ export class ReActLLMDuty extends LLMDuty {
         const { toolkitId: matchedToolkitId, toolIds } = matchedSelection
         // A tool label selects that tool's contract, never its toolkit siblings.
         // Oversized selections fall back to ordinary progressive discovery.
-        const selectedFunctions = toolIds?.flatMap((toolId) =>
-          Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId) || {})
-            .map((name) => `${matchedToolkitId}.${toolId}.${name}`)
-        )
+        const selectedFunctions = matchedToolkitId === COMPUTER_USE_TOOLKIT_ID
+          // Cua's observation and action entry points cover routine work. The
+          // complete native contract is too large to load on the first request.
+          ? ['observe', COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME].map((name) =>
+              `${COMPUTER_USE_TOOLKIT_ID}.${COMPUTER_USE_TOOL_ID}.${name}`)
+          : toolIds?.flatMap((toolId) =>
+              Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId) || {})
+                .map((name) => `${matchedToolkitId}.${toolId}.${name}`))
         const candidateCatalog = buildAgentToolCatalog(
           this.activeForcedToolName,
           [matchedToolkitId],
@@ -800,12 +815,14 @@ export class ReActLLMDuty extends LLMDuty {
             await this.emitProgress(activity.content, null, activity)
           }
           if (lookupToolName && (
-            this.hasOwnerMessages || options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
+            temporaryContext.hasMore || this.hasOwnerMessages ||
+            options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
             options.isOutputRecoveryAttempt || options.isFinalizationAttempt || state.trackedSteps.length ||
             state.executionHistory.some((execution) => execution.status !== 'success') ||
             messages.some((message) => message.role === 'tool' && message.toolName !== lookupToolName)
           )) {
-            // Once the lookup needs broader work, keep the ordinary agent context.
+            // The full agent can recover facts omitted from the bounded snapshot.
+            // Keep it available when the lookup may need broader work.
             lookupToolName = undefined
           }
           if (lookupToolName) {
@@ -1344,20 +1361,7 @@ export class ReActLLMDuty extends LLMDuty {
     transcript: AgentToolTranscriptMessage[],
     systemPrompt: string,
     tools: OpenAITool[],
-    options: {
-      signal?: AbortSignal
-      isRecoveryAttempt: boolean
-      isOutputRecoveryAttempt?: boolean
-      isFinalizationAttempt?: boolean
-      isCompletionReview?: boolean
-      isCompletionReviewRetry?: boolean
-      completionReviewIntent?: 'answer' | 'clarification'
-      isContextRecoveryAttempt?: boolean
-      isStallRecoveryAttempt?: boolean
-      isImageInspection?: boolean
-      hasPendingImages?: boolean
-      isDesktopDecision?: boolean
-    },
+    options: AgentModelCallOptions & { isDesktopDecision?: boolean },
     checkpointInput?: AgentContinuityCheckpointInput,
     functionsByToolName?: ReadonlyMap<string, AgentCallableFunction>
   ): Promise<{
@@ -1415,6 +1419,10 @@ export class ReActLLMDuty extends LLMDuty {
       ? 'final_answer'
       : 'agent'
     const isPrivateResponse = options.isCompletionReview || options.isImageInspection
+    // The final reply event delivers reviewed text once the loop resolves it.
+    // Tool calls and their progress still use the regular activity stream.
+    const shouldStreamAnswer = !isPrivateResponse &&
+      !options.deferAnswerStream && !options.isFinalizationAttempt
     const activeSystemPrompt = [
       systemPrompt,
       ...(options.isFinalizationAttempt
@@ -1429,9 +1437,10 @@ export class ReActLLMDuty extends LLMDuty {
       (options.isContextRecoveryAttempt || options.isStallRecoveryAttempt)) {
       this.automaticCompactionFailed = true
     }
-    const nativeContextWindowTokens = providerName === LLMProviders.LlamaCPP
-      ? await LLM_PROVIDER.getAgentNativeContextWindowTokens()
-      : undefined
+    const { contextWindowTokens: nativeContextWindowTokens, reasoningEffortLevels, inputMediaTypes } =
+      providerName === LLMProviders.LlamaCPP
+        ? await LLM_PROVIDER.getAgentNativeModelCapabilities()
+        : {}
     const contextWindowTokens = nativeContextWindowTokens ??
       resolveModelContextWindowTokens(providerName, agentTarget.model)
     // Operational recovery does not imply the later review is oversized too.
@@ -1583,23 +1592,27 @@ export class ReActLLMDuty extends LLMDuty {
       agentTarget.provider,
       agentTarget.model
     )
-    const internalReasoningEffort = options.isImageInspection
-      ? IMAGE_INSPECTION_REASONING_EFFORT
-      : options.completionReviewIntent === 'clarification'
-        ? CLARIFICATION_REVIEW_REASONING_EFFORT
-        : COMPLETION_REVIEW_REASONING_EFFORT
-    // Apply each phase's effort only when the active model supports it.
-    // Otherwise, retain its normal provider-compatible settings.
-    const useInternalReasoning = isPrivateResponse &&
-      modelCapabilities?.reasoning.includes(internalReasoningEffort)
-    const desktopReasoning = options.isDesktopDecision
-      ? resolveDesktopFocusReasoningEffort(modelCapabilities?.reasoning)
+    const reviewReasoning = options.isCompletionReview &&
+      !(providerName === LLMProviders.LlamaCPP && modelSettings.reasoning === 'none')
+      ? getLowestSupportedReasoningEffort(reasoningEffortLevels ?? modelCapabilities?.reasoning)
       : undefined
-    const configuredReasoning = useInternalReasoning
-      ? internalReasoningEffort
-      : desktopReasoning ?? modelSettings.reasoning
+    let inspectionReasoning: LLMReasoningEffort | undefined
+    if (options.isImageInspection) {
+      if (providerName === LLMProviders.LlamaCPP && modelSettings.reasoning !== 'none') {
+        inspectionReasoning = getLowestSupportedReasoningEffort(reasoningEffortLevels)
+      } else if (modelCapabilities?.reasoning.includes(IMAGE_INSPECTION_REASONING_EFFORT)) {
+        inspectionReasoning = IMAGE_INSPECTION_REASONING_EFFORT
+      }
+    }
+    const desktopReasoning = options.isDesktopDecision
+      ? getLowestSupportedReasoningEffort(modelCapabilities?.reasoning)
+      : undefined
+    // Private calls choose effort for this request. Continued work still uses
+    // the task's configured settings and provider-specific defaults.
+    const privateReasoning = inspectionReasoning ?? reviewReasoning
+    const configuredReasoning = privateReasoning ?? desktopReasoning ?? modelSettings.reasoning
     const defaultReasoning = getLLMModelDefaultReasoning(agentTarget.provider, agentTarget.model)
-    const reasoningEffortBaseline = (useInternalReasoning || desktopReasoning !== undefined) &&
+    const reasoningEffortBaseline = (privateReasoning !== undefined || desktopReasoning !== undefined) &&
       modelCapabilities?.supportsPerMessageReasoning &&
       modelSettings.reasoning !== 'none'
       ? modelSettings.reasoning === 'auto'
@@ -1609,7 +1622,8 @@ export class ReActLLMDuty extends LLMDuty {
     // Claude's response schema changes its cached system prefix. Keep the
     // first review cacheable, using constrained JSON only to recover a retry.
     // llama.cpp declares schema support independently of cataloged models.
-    const responseSchema = options.isImageInspection && modelCapabilities?.supportsStructuredOutput
+    const responseSchema = options.isImageInspection &&
+      (modelCapabilities?.supportsStructuredOutput || inputMediaTypes?.length)
       ? AGENT_IMAGE_INSPECTION_SCHEMA
       : options.isCompletionReview &&
       (modelCapabilities?.supportsStructuredOutput || providerName === LLMProviders.LlamaCPP) &&
@@ -1628,7 +1642,7 @@ export class ReActLLMDuty extends LLMDuty {
       configuredReasoning === 'auto'
         ? defaultReasoning.effort
         : configuredReasoning === 'on' ? undefined : configuredReasoning
-    let reasoningEffortSource: AgentInferencePolicy['reasoningEffortSource'] = useInternalReasoning
+    let reasoningEffortSource: AgentInferencePolicy['reasoningEffortSource'] = privateReasoning !== undefined
       ? options.isImageInspection ? 'inspection' : 'review'
       : desktopReasoning !== undefined ? 'desktop'
         : configuredReasoning === 'auto' ? defaultReasoning.source : 'owner'
@@ -1841,8 +1855,7 @@ export class ReActLLMDuty extends LLMDuty {
         )
 
     try {
-      // Reviews must neither expose their text nor replace the proposed answer.
-      // A subsequent operational call removes any ending rejected by review.
+      // A new public request replaces any unfinished text from its predecessor.
       if (!isPrivateResponse) {
         this.answerStream.discard()
       } else if (options.isCompletionReviewRetry) {
@@ -1992,7 +2005,7 @@ export class ReActLLMDuty extends LLMDuty {
             renewModelResponseDeadline()
           }
 
-          if (!isPrivateResponse) {
+          if (shouldStreamAnswer) {
             if (token.trim()) {
               clearModelStatus()
             }

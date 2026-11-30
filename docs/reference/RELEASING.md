@@ -23,7 +23,7 @@ The release maintainer selects the batch, reviews its commits and pushes the bum
 
 Set `desktop.minimumServerVersion` in `release.json` to the oldest compatible server version in the same major. Desktop embeds it for startup and updates. Carry it forward until a newer server capability is required.
 
-Freeze the batch by pushing `release/<version>` from the reviewed `origin/develop` commit. Verify and tag it there while work continues on `develop`.
+Once the batch, version bump and notes are ready on `develop`, cut and push `release/<version>` from that reviewed `origin/develop` commit. Keep merging reviewed work into `develop` while the release proceeds from the frozen candidate.
 
 **Planned release media.** Keep draft screenshots and clips in local version folders outside the checkout. The planned publisher attaches them to the GitHub release draft for display in the update dialog before installation.
 

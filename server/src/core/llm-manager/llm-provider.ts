@@ -89,9 +89,26 @@ export default class LLMProvider {
    * Resolves native admission for the active session before preparing its context.
    */
   public async getAgentNativeContextWindowTokens(): Promise<number | undefined> {
+    const { contextWindowTokens } = await this.getAgentNativeModelCapabilities()
+
+    return contextWindowTokens
+  }
+
+  /**
+   * Returns the active agent model's native capabilities for request preparation.
+   */
+  public async getAgentNativeModelCapabilities(): Promise<{
+    contextWindowTokens: number | undefined
+    reasoningEffortLevels: readonly string[] | undefined
+    inputMediaTypes: readonly string[] | undefined
+  }> {
     const provider = await this.resolveProviderForDuty(LLMDuties.ReAct)
 
-    return provider?.nativeContextWindowTokens
+    return {
+      contextWindowTokens: provider?.nativeContextWindowTokens,
+      reasoningEffortLevels: provider?.nativeReasoningEffortLevels,
+      inputMediaTypes: provider?.inputMediaTypes
+    }
   }
 
   /**

@@ -1,4 +1,4 @@
-import { Icon } from '@/components/icon'
+import { Icon, PULSE_ICON_NAME } from '@/components/icon'
 import { MemoryDetails } from '@/components/activity-details/memory-details'
 import { clsx } from 'clsx'
 import { lazy, memo, Suspense, type ReactNode } from 'react'
@@ -31,6 +31,7 @@ import { useActivityNodeEntrance } from '@/hooks/use-activity-node-entrance'
 import './leon-message.sass'
 
 const ConnectionSetupCard = lazy(() => import('@/components/connection-setup/connection-setup'))
+const BrowserUsePermission = lazy(() => import('@/components/desktop-setup/browser-use-permission'))
 
 interface LeonMessageProps {
   entry: LeonFeedEntry
@@ -38,6 +39,8 @@ interface LeonMessageProps {
 
 interface ExecutionActivityProps {
   activity: FeedPlanActivity | FeedToolsActivity
+  isCurrent: boolean
+  isWaiting: boolean
 }
 
 /**
@@ -61,7 +64,7 @@ function getToolGroupDuration(toolCalls: FeedToolCall[]): number | undefined {
   return toolCalls.length > 0 && Number.isFinite(duration) ? duration : undefined
 }
 
-function ExecutionActivity({ activity }: ExecutionActivityProps) {
+function ExecutionActivity({ activity, isCurrent, isWaiting }: ExecutionActivityProps) {
   if (activity.type === 'plan') {
     const planDuration = formatToolDuration(activity.durationMs, DurationFormat.Compact)
     const planIsActive = activity.steps.some((step) =>
@@ -81,7 +84,15 @@ function ExecutionActivity({ activity }: ExecutionActivityProps) {
             ? `Completed plan${planDuration ? ` for ${planDuration}` : ''}` : 'Execution plan'}
           indicator={<Icon name="map-2-line" />}
         >
-          <TaskList planId={activity.id} steps={activity.steps} renderActivity={renderActivity} />
+          <TaskList
+            planId={activity.id}
+            steps={activity.steps}
+            renderStepActivities={(step) => renderActivities(
+              step.activities ?? [],
+              isCurrent && step.status === 'in_progress',
+              isWaiting
+            )}
+          />
         </ProcessGroup>
       </div>
     )
@@ -109,6 +120,7 @@ function ExecutionActivity({ activity }: ExecutionActivityProps) {
         completedLabel={`Used ${toolCount} ${
           toolCount === 1 ? 'tool' : 'tools'
         }${duration ? ` for ${duration}` : ''}`}
+        retainExpansion={isWaiting}
         indicator={(
           <Icon name="pencil-ruler-2-line" />
         )}
@@ -129,7 +141,23 @@ function ActivitySummary({ animationId, children }: { animationId: string, child
   )
 }
 
-function renderActivity(activity: LeonFeedActivity) {
+/**
+ * Treats the trailing working status as a pause in the current activity.
+ */
+function renderActivities(activities: LeonFeedActivity[], isLive: boolean, waitingAfterScope = false) {
+  const last = activities.at(-1)
+  const hasWorkingStatus = last?.type === 'working' || (last?.type === 'processing' &&
+    last.requests?.findLast((request) => request.isActive)?.isGeneric === true)
+  const current = isLive ? activities.at(hasWorkingStatus ? -2 : -1) : undefined
+
+  return activities.map((activity) => renderActivity(
+    activity,
+    activity === current,
+    activity === current && (hasWorkingStatus || waitingAfterScope)
+  ))
+}
+
+function renderActivity(activity: LeonFeedActivity, isCurrent: boolean, isWaiting: boolean) {
   if (activity.type === 'compaction') {
     const duration = formatToolDuration(activity.durationMs, DurationFormat.Compact)
     const completed = activity.status === 'completed'
@@ -328,10 +356,17 @@ function renderActivity(activity: LeonFeedActivity) {
     )
   }
 
-  return <ExecutionActivity key={activity.id} activity={activity} />
+  return <ExecutionActivity key={activity.id} activity={activity} isCurrent={isCurrent} isWaiting={isWaiting} />
 }
 
 export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps) {
+  if (entry.browserUsePermission) {
+    return <div className="leon-message">
+      <Suspense fallback={<Loader size="sm" label="Getting browser access ready…" />}>
+        <BrowserUsePermission {...entry.browserUsePermission} />
+      </Suspense>
+    </div>
+  }
   if (entry.computerUsePermission) {
     return isDesktopClient() ? <ComputerUsePermission /> : <p>Open Leon Desktop to enable computer use.</p>
   }
@@ -341,7 +376,13 @@ export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps
     </Suspense>
   }
   const bonusResponse = entry.bonusResponse
-  const activities = entry.activities.map(renderActivity)
+  const hasAnswer = entry.finalAnswer.trim().length > 0 || Boolean(
+    entry.answerParts?.length || entry.artifacts?.length || entry.connections?.length
+  )
+  const activities = renderActivities(
+    entry.activities,
+    entry.status === FeedTurnStatus.InProgress && !entry.continues && !hasAnswer
+  )
   const duration = formatToolDuration(entry.durationMs, DurationFormat.Compact)
 
   return (
@@ -349,7 +390,7 @@ export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps
       {entry.origin === 'pulse' ? (
         <div>
           <div className="leon-message-origin">
-            <Icon name="heart-pulse-line" />
+            <Icon name={PULSE_ICON_NAME} />
             Pulse
           </div>
           {entry.pulseReason ? <p className="leon-message-pulse-reason">{entry.pulseReason}</p> : null}
@@ -368,7 +409,7 @@ export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps
           {activities.length > 0 ? <div className="leon-message-activities">{activities}</div> : undefined}
         </ProcessGroup>
       ) : activities}
-      {(entry.finalAnswer.trim().length > 0 || entry.answerParts?.length || entry.artifacts?.length || entry.connections?.length) ? (
+      {hasAnswer ? (
         <FinalAnswer animationId={`${entry.id}:${entry.answerGenerationId ?? 'accepted'}:final-answer`}
           active={entry.status !== FeedTurnStatus.Completed}
           parts={entry.answerParts}

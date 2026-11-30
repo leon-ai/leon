@@ -74,6 +74,8 @@ export interface PromptAbortError extends Error {
 export interface Provider {
   modelName?: string
   nativeContextWindowTokens?: number | undefined
+  nativeReasoningEffortLevels?: readonly string[] | undefined
+  inputMediaTypes?: readonly string[] | undefined
   transport?: CompletionAttemptTiming['transport']
   compactionBinding?: string
   beginForegroundTurn?: () => () => void

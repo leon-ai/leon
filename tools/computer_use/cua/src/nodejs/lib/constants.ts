@@ -1,4 +1,4 @@
-import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME } from './action-contract'
+import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME } from './action-contract'
 
 export const COMPUTER_USE_PROVIDER_ID = 'computer_use'
 export const COMPUTER_USE_ARTIFACT_DIRECTORY = 'computer-use'
@@ -27,6 +27,8 @@ export const COMPUTER_USE_ACTION_SEQUENCE_LIMIT = 8
 export const COMPUTER_USE_ACTION_SEQUENCE_PIXEL_CLICK_LIMIT = 1
 export const COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS = 2_000
 export const COMPUTER_USE_DIALOG_POLL_INTERVAL_MS = 50
+export const COMPUTER_USE_OPEN_APP_WAIT_MS = 8_000
+export const COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS = 250
 export const COMPUTER_USE_LAUNCH_WINDOW_RETRY_DELAYS_MS = [
   250,
   500,
@@ -47,6 +49,9 @@ export const CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE = 'screenshot_context_mis
 export const CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE = 'window_capture_occluded'
 export const COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE = 'capture_failed'
 export const COMPUTER_USE_CAPTURE_AFTER_PARAMETER = 'capture_after'
+export const COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER = 'follow_new_window'
+export const CUA_POST_ACTION_WAIT_PARAMETER = 'post_action_wait'
+export const CUA_SKIP_POST_ACTION_WAIT = 'none'
 export const COMPUTER_USE_ACTION_SEQUENCE_NAME = 'perform_actions'
 export const COMPUTER_USE_COPY_SETTLE_MS = 250
 export const COMPUTER_USE_COPY_ACTIONS = new Set(['click', 'hotkey', 'invoke_menu'])
@@ -56,6 +61,7 @@ export const COMPUTER_USE_SCREEN_CAPTURE_ACTIONS = new Set([
 
 export const COMPUTER_USE_ACTION_NAMES = [
   'observe',
+  COMPUTER_USE_OPEN_APP_NAME,
   'list_apps',
   'list_windows',
   'health_report',
