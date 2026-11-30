@@ -11,7 +11,9 @@ import { NotFoundPage } from '@/pages/not-found-page'
 import { queryClient } from '@/query-client'
 import { PROFILE_AUTH_QUERY_KEY } from '@/data/profile'
 import { isSettingsPath } from '@/data/settings-sections'
-import { isInsightsTab } from '@/layout/app-layout/dialog-navigation'
+import {
+  INSIGHTS_SESSIONS_PATH, INSIGHTS_SESSION_PATH, INSIGHTS_TURN_PATH, isInsightsTab, parseUsageBreakdownSearch
+} from '@/layout/app-layout/dialog-navigation'
 import { prefetchConversation, prepareConversationForNavigation } from '@/data/conversation-queries'
 import {
   parseVibesPreviewSearch,
@@ -67,6 +69,12 @@ const routeTree = rootRoute.addChildren([
         throw notFound()
       }
     }, component: NewSessionPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: INSIGHTS_SESSIONS_PATH,
+    validateSearch: parseUsageBreakdownSearch, component: NewSessionPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: INSIGHTS_SESSION_PATH,
+    validateSearch: parseUsageBreakdownSearch, component: NewSessionPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: INSIGHTS_TURN_PATH,
+    validateSearch: parseUsageBreakdownSearch, component: NewSessionPage }),
   ...(import.meta.env.DEV
     ? [createRoute({
         getParentRoute: () => rootRoute,

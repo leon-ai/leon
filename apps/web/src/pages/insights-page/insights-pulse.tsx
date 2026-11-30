@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { DialogSection } from '@/components/dialog/dialog-section'
 import { Button } from '@/components/button'
 import { Loader } from '@/components/loader'
 import { useInsightsPulse } from '@/data/insights'
@@ -43,7 +44,6 @@ function PulseTickRow({ tick }: { tick: PulseTick }) {
         {tick.durationMs !== null && <> · {formatToolDuration(tick.durationMs)}</>}
       </small>
     </summary>
-    {tick.recovered && <p className="insights-note">This entry shows the details I saved at the time.</p>}
     <ol className="insights-pulse-events">
       {tick.events.map((event, index) => <li key={`${event.code}-${index}`}>
         <small>{PHASE_LABELS[event.phase]}</small>
@@ -101,28 +101,32 @@ export function InsightsPulse() {
           <dd className="insights-previous">{NUMBER.format(saved)} saved · {NUMBER.format(shared)} shared</dd>
         </div>
       </dl>
-      {data.total > 0 && <dl className="insights-pulse-breakdown">
-        {otherOutcomes.filter(([outcome]) =>
-          outcome !== PulseTickOutcome.Unknown || outcomes[PulseTickOutcome.Unknown]
-        ).map(([outcome, label]) => <div key={outcome}>
-          <dt>{label}</dt><dd>{NUMBER.format(outcomes[outcome as PulseTickOutcome] ?? 0)}</dd>
-        </div>)}
-      </dl>}
-      {data.nextFollowUp && <section className="insights-trend">
-        <h3>Next follow-up</h3>
-        <p><strong>{data.nextFollowUp.matter}</strong> · <PulseDate at={data.nextFollowUp.checkAt} /></p>
-        <p>{data.nextFollowUp.question}</p>
-        <small>Expires <PulseDate at={data.nextFollowUp.expiresAt} /></small>
-      </section>}
-      {data.total === 0 ? <p className="insights-empty">I don’t have any Pulse activity recorded for this period.</p> : <section>
-        <h3>Pulse history</h3>
-        {data.ticks.map((tick) => <PulseTickRow key={tick.id} tick={tick} />)}
-      </section>}
-      {data.pages > 1 && <div className="insights-actions">
-        <Button size="sm" disabled={data.page === 0} onClick={() => setPage(data.page - 1)}>Newer</Button>
-        <small>Page {data.page + 1} of {data.pages}</small>
-        <Button size="sm" disabled={data.page + 1 >= data.pages} onClick={() => setPage(data.page + 1)}>Older</Button>
-      </div>}
+      {data.nextFollowUp && <DialogSection title="Next follow-up" padded>
+        <div className="insights-chart-stack">
+          <p><strong>{data.nextFollowUp.matter}</strong> · <PulseDate at={data.nextFollowUp.checkAt} /></p>
+          <p>{data.nextFollowUp.question}</p>
+          <small>Expires <PulseDate at={data.nextFollowUp.expiresAt} /></small>
+        </div>
+      </DialogSection>}
+      {data.total === 0 ? <p className="insights-empty">I have no Pulse activity for this period.</p> : <DialogSection title="Pulse history" padded>
+        <div>
+          {data.ticks.map((tick) => <PulseTickRow key={tick.id} tick={tick} />)}
+        </div>
+        {data.pages > 1 && <div className="insights-actions">
+          <Button size="sm" disabled={data.page === 0} onClick={() => setPage(data.page - 1)}>Newer</Button>
+          <small>Page {data.page + 1} of {data.pages}</small>
+          <Button size="sm" disabled={data.page + 1 >= data.pages} onClick={() => setPage(data.page + 1)}>Older</Button>
+        </div>}
+      </DialogSection>}
+      {data.total > 0 && <DialogSection padded title="Pulse outcomes">
+        <dl className="insights-pulse-breakdown">
+          {otherOutcomes.filter(([outcome]) =>
+            outcome !== PulseTickOutcome.Unknown || outcomes[PulseTickOutcome.Unknown]
+          ).map(([outcome, label]) => <div key={outcome}>
+            <dt>{label}</dt><dd>{NUMBER.format(outcomes[outcome as PulseTickOutcome] ?? 0)}</dd>
+          </div>)}
+        </dl>
+      </DialogSection>}
     </>}
   </div>
 }

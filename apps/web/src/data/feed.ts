@@ -206,6 +206,7 @@ export interface LeonFeedEntry {
   connections?: import('../../../../aurora/src/contracts/connection-setup').ConnectionSetupDescriptor[]
   connection?: import('../../../../aurora/src/contracts/connection-setup').ConnectionSetupDescriptor
   computerUsePermission?: boolean
+  browserUsePermission?: import('../../../../bridges/runtime/contracts/desktop-client').BrowserUsePermissionRequest
   answerParts?: import('../../../../aurora/src/v2/contracts/answer').AnswerPart[]
   sentAt?: number | undefined
   metrics?: ConversationMetrics | undefined

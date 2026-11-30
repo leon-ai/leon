@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { clsx } from 'clsx'
 import { useExitCleanup } from '@/hooks/use-exit-cleanup'
@@ -12,7 +12,8 @@ export type TooltipPosition = 'top' | 'right' | 'bottom' | 'left'
 interface TooltipProps {
   children: ReactNode
   hint?: ReactNode | (() => ReactNode)
-  message: string | (() => string)
+  message: string | ((target: HTMLElement) => string)
+  targetSelector?: string
   position?: TooltipPosition
   className?: string
   multiline?: boolean
@@ -54,10 +55,14 @@ function getTooltipStyle(
   }
 }
 
+/**
+ * Uses one live tooltip for a trigger or a collection of delegated targets.
+ */
 export function Tooltip({
   children,
   hint,
   message,
+  targetSelector,
   position = 'bottom',
   className,
   multiline = false,
@@ -69,27 +74,35 @@ export function Tooltip({
   const [open, setOpen] = useState(false)
   const [tooltipStyle, setTooltipStyle] = useState<CSSProperties>()
   const triggerRef = useRef<HTMLSpanElement>(null)
+  const anchorRef = useRef<HTMLElement | null>(null)
   const hoveredRef = useRef(false)
   const waitForMouseMoveRef = useRef(false)
   const contentRef = useRef<HTMLSpanElement>(null)
   const [content, setContent] = useState<{ message: string, hint: ReactNode }>({ message: '', hint: null })
   useExitCleanup(contentRef, rendered && !open, () => setRendered(false))
 
-  function openTooltip(): void {
-    if (disabled || triggerRef.current === null) {
+  function openTooltip(target: HTMLElement | null = triggerRef.current): void {
+    if (disabled || target === null) {
       return
     }
 
-    setTooltipStyle(getTooltipStyle(
-      triggerRef.current.getBoundingClientRect(),
-      position
-    ))
+    anchorRef.current = target
+    setTooltipStyle(getTooltipStyle(target.getBoundingClientRect(), position))
     setRendered(true)
     setContent({
-      message: typeof message === 'function' ? message() : message,
+      message: typeof message === 'function' ? message(target) : message,
       hint: typeof hint === 'function' ? hint() : hint
     })
     setOpen(true)
+  }
+
+  function delegatedTarget(target: EventTarget | null): HTMLElement | null {
+    if (!(target instanceof Element) || targetSelector === undefined) {
+      return null
+    }
+
+    const match = target.closest<HTMLElement>(targetSelector)
+    return match && triggerRef.current?.contains(match) ? match : null
   }
 
   function closeTooltip(): void {
@@ -130,30 +143,33 @@ export function Tooltip({
     closeTooltip()
   }
 
-  useEffect(() => {
-    if (!open || triggerRef.current === null) {
+  const updateTooltipPosition = useCallback((): void => {
+    const anchor = anchorRef.current
+    if (anchor === null) {
       return
     }
 
-    function updateTooltipPosition(): void {
-      if (triggerRef.current === null) {
-        return
-      }
+    const style = getTooltipStyle(anchor.getBoundingClientRect(), position)
+    if (multiline && (position === 'top' || position === 'bottom')) {
+      const halfWidth = (contentRef.current?.offsetWidth ?? 0) / 2
+      style.left = Math.max(TOOLTIP_OFFSET + halfWidth, Math.min(
+        Number(style.left), window.innerWidth - TOOLTIP_OFFSET - halfWidth
+      ))
+    }
+    setTooltipStyle(style)
+  }, [position, multiline])
 
-      const style = getTooltipStyle(
-        triggerRef.current.getBoundingClientRect(),
-        position
-      )
-      if (multiline && (position === 'top' || position === 'bottom')) {
-        const halfWidth = (contentRef.current?.offsetWidth ?? 0) / 2
-        style.left = Math.max(TOOLTIP_OFFSET + halfWidth, Math.min(
-          Number(style.left), window.innerWidth - TOOLTIP_OFFSET - halfWidth
-        ))
-      }
-      setTooltipStyle(style)
+  useLayoutEffect(() => {
+    if (open) {
+      updateTooltipPosition()
+    }
+  }, [content, open, updateTooltipPosition])
+
+  useEffect(() => {
+    if (!open) {
+      return
     }
 
-    updateTooltipPosition()
     window.addEventListener('resize', updateTooltipPosition)
     window.addEventListener('scroll', updateTooltipPosition, true)
 
@@ -161,26 +177,40 @@ export function Tooltip({
       window.removeEventListener('resize', updateTooltipPosition)
       window.removeEventListener('scroll', updateTooltipPosition, true)
     }
-  }, [open, position, multiline])
+  }, [open, updateTooltipPosition])
 
   return (
     <>
       <span
         ref={triggerRef}
         className={clsx('tooltip', className)}
-        onMouseEnter={() => {
+        onMouseOver={targetSelector === undefined ? undefined : (event) => {
+          const target = delegatedTarget(event.target)
+          if (target && target !== delegatedTarget(event.relatedTarget)) {
+            hoveredRef.current = true
+            openTooltip(target)
+          }
+        }}
+        onMouseOut={targetSelector === undefined ? undefined : (event) => {
+          const target = delegatedTarget(event.target)
+          if (target && target !== delegatedTarget(event.relatedTarget)) {
+            hoveredRef.current = false
+            closeInactiveTooltip()
+          }
+        }}
+        onMouseEnter={targetSelector !== undefined ? undefined : () => {
           if (!waitForMouseMoveRef.current) {
             openHoveredTooltip()
           }
         }}
-        onMouseMove={() => {
+        onMouseMove={targetSelector !== undefined ? undefined : () => {
           // Closing an overlay can uncover the trigger under a stationary mouse.
           if (waitForMouseMoveRef.current && !hoveredRef.current) {
             waitForMouseMoveRef.current = false
             openHoveredTooltip()
           }
         }}
-        onMouseLeave={() => {
+        onMouseLeave={targetSelector !== undefined ? undefined : () => {
           hoveredRef.current = false
           closeInactiveTooltip()
         }}
@@ -190,7 +220,7 @@ export function Tooltip({
             return
           }
 
-          openTooltip()
+          openTooltip(targetSelector === undefined ? triggerRef.current : delegatedTarget(event.target))
         }}
         onBlur={closeInactiveTooltip}
         onClick={closeTooltipAndBlurTrigger}

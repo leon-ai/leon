@@ -93,7 +93,7 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
             <Suspense fallback={<Loader size="md" label={dialog.kind === 'settings' ? 'Opening settings…' : 'Opening insights…'} />}>
               {dialog.kind === 'settings'
                 ? <SettingsPage view={dialog} open={open} />
-                : <Insights tab={dialog.tab} selectTab={(tab) => open({ kind: 'insights', tab })} />}
+                : <Insights view={dialog} open={open} />}
             </Suspense>
           </Dialog>}
         </ProfileAccessGate>}

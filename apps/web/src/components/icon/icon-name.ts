@@ -1,3 +1,5 @@
+export const PULSE_ICON_NAME = 'heart-pulse-line'
+
 const ICON_PREFIX = 'ri-'
 const ICON_VARIANTS = ['line', 'fill'] as const
 
