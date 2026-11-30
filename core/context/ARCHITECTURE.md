@@ -1,6 +1,6 @@
 > Routing and tool execution, client and profile runtimes, Satellite and computer use, agent loop, context, memory, and reliability. Leon-native skills are layered as Skills -> Actions -> Tools -> Functions (-> Binaries).
 # ARCHITECTURE
-- Generated at: 2026-11-26T11:58:36+08:00
+- Generated at: 2026-11-30T22:43:13+08:00
 - Leon-native layer model: `Skills -> Actions -> Tools -> Functions (-> Binaries)`.
 - Routing model: agent mode is the default and runs the continuous agent loop, optionally following selected agent skills; smart mode auto-selects the best path; controlled mode runs deterministic Leon-native skills/actions.
 - Server runtime: `core/brain/brain.ts`, `llm-duties/react-llm-duty.ts`, `tool-manager/toolkit-registry.ts`, `tool-manager/tool-executor.ts`.
@@ -32,6 +32,10 @@
 ## Browser & Computer Use
 - The browser_use toolkit uses Browser Use CLI for direct browser inspection and actions in the configured browser session. Cua handles graphical application control locally or through Leon Satellite, retaining its session and cleaning up native resources through the worker host.
 - Computer use respects owner app preferences and permissions, adapts to platform capabilities, and uses observed results to verify actions and recover from ineffective attempts.
+## Desktop Interaction Focus
+- After a successful Cua exchange with a usable screenshot or accessibility tree, the agent sends lightweight context dedicated to the next desktop decision. It keeps the current turn, earlier user messages and the latest prior reply, and uses the active model's lowest cataloged reasoning effort when available.
+- The same loop keeps the full transcript and execution history. A proposal involving a non-desktop tool is reconsidered with full context and configured reasoning effort before any call runs.
+- Cua batches predictable inputs with on-device checks and can raise and capture a window in one call. It keeps original captures and can send compact previews. Completion review can use a screenshot from the latest Cua result.
 ## Agent Loop
 - Owner-agent turns enter `core/turn-lifecycle/`: pre-turn preparation, the existing agent loop, foreground persistence/delivery, then shared asynchronous post-turn maintenance. Execution-time inferences stay inside the loop; transport adapters do not independently select maintenance tasks.
 - Session title inference starts alongside the first owner-agent turn without blocking it; in-flight generation is coalesced and manual renames or deletion take precedence over late results.

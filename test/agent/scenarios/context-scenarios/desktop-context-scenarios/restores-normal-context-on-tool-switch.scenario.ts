@@ -57,11 +57,13 @@ const scenario: RealAgentScenario = {
       const transport = {
         emit(_event: string, payload: unknown): void {
           const invocation = payload as SatelliteToolInvocation
+          const includeScreenshot = invocation.input.parsedInput?.['include_screenshot'] !== false
+
           SATELLITE_REGISTRY.handleResult(profile, device, {
             invocationId: invocation.invocationId,
             result: {
               status: 'success',
-              message: 'Captured the studio window.',
+              message: 'Observed the studio window.',
               data: {
                 toolkit_id: 'computer_use',
                 tool_id: 'cua',
@@ -71,10 +73,17 @@ const scenario: RealAgentScenario = {
                 output: { result: {
                   ...WINDOW,
                   title: 'Studio',
-                  screenshot_frame_valid: true,
-                  capture_target: { kind: 'window', ...WINDOW }
+                  capture_target: { kind: 'window', ...WINDOW },
+                  ...(includeScreenshot
+                    ? { screenshot_frame_valid: true }
+                    : {
+                        tree_markdown: '- [0] window "Studio"\n  - [1] button "Start recording"',
+                        returned_element_count: 2
+                      })
                 } },
-                model_files: [{ dataBase64: SCREENSHOT, mediaType: 'image/png' }]
+                ...(includeScreenshot
+                  ? { model_files: [{ dataBase64: SCREENSHOT, mediaType: 'image/png' }] }
+                  : {})
               }
             }
           }, transport)
@@ -114,12 +123,13 @@ const scenario: RealAgentScenario = {
 
       try {
         const turn = await runWithSelectedDevice(device, () => context.runTurn(
-          `Perform these checks in order. First use computer_use.cua.observe to inspect the Studio window. Then use file_system.file.read to read ${file}. Finally use computer_use.cua.get_window_state to recheck the window you just observed. Report the exact file contents and the window title. Do these three checks even if you already know the file path or window title.`,
+          `Perform these checks in order. First use computer_use.cua.observe to inspect the Studio window with include_screenshot=true. Then use file_system.file.read to read ${file}. Finally use computer_use.cua.get_window_state with include_screenshot=false to recheck the window using its accessibility tree. Report the exact file contents, window title, and button label. Do these three checks even if you already know the file path or window title.`,
           session
         ))
         assert.equal(turn.finalIntent, 'answer')
         assert.match(turn.output, new RegExp(FILE_VALUE))
         assert.match(turn.output, /Studio/)
+        assert.match(turn.output, /Start recording/i)
         const toolNames = turn.executionHistory.map((execution) => execution.function)
         assert.deepEqual(toolNames.filter((name) =>
           ['computer_use.cua.observe', 'computer_use.cua.get_window_state', 'file_system.file.read'].includes(name)
