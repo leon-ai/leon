@@ -158,6 +158,13 @@
   .menu-item.menu-item-active
     background-color: var(--color-sidebar-background-active)
 
+.routed-dialog-navigation
+  flex: 1 1 auto
+  min-height: 0
+
+.routed-dialog-section-picker
+  display: none
+
 .routed-dialog-content
   min-width: 0
   min-height: 0
@@ -182,6 +189,12 @@
     padding: var(--space-sm) var(--space-md)
     border-inline-end: 0
     border-block-end: 1px solid var(--color-border-secondary)
+
+    .routed-dialog-navigation
+      display: none
+
+    .routed-dialog-section-picker
+      display: block
 
   .routed-dialog-content
     padding: var(--space-md)

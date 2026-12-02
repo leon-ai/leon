@@ -2,13 +2,15 @@ import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent 
 import { Link } from '@tanstack/react-router'
 
 import { SETTINGS_SECTIONS } from '@/data/settings-sections'
-import { Icon } from '@/components/icon'
+import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
+import { Icon, resolveIconName } from '@/components/icon'
 import { Input } from '@/components/input'
 import { ScrollList } from '@/components/scroll-list'
 import { Loader } from '@/components/loader'
 import { Shortcut } from '@/components/shortcut'
 import { useProfile } from '@/data/profile'
 import type { DialogView } from '@/layout/app-layout/dialog-navigation'
+import { COARSE_POINTER_QUERY } from '@/layout/app-layout/mobile-layout'
 import { getListNavigationIndex } from '@/utils/list-navigation'
 import { createSearchIndex, searchIndex } from '@/utils/search'
 
@@ -30,6 +32,9 @@ const searchTargets = SETTINGS_SECTIONS.flatMap((category) => [
 const settingsIndex = createSearchIndex(searchTargets, ({ category, target }) => target
   ? [target.label, ...target.aliases, `${category.label} ${target.label}`]
   : [category.label, ...category.aliases])
+const sectionOptions = SETTINGS_SECTIONS.map(({ id, label, icon }) => ({
+  value: id, label, iconName: resolveIconName(icon)
+}))
 
 type SettingsView = Extract<DialogView, { kind: 'settings' }>
 
@@ -43,6 +48,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
   const input = useRef<HTMLInputElement | HTMLTextAreaElement>(null)
   const content = useRef<HTMLElement>(null)
   const resultsId = useId()
+  const [touchInput] = useState(() => window.matchMedia(COARSE_POINTER_QUERY).matches)
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [active, setActive] = useState(-1)
@@ -90,11 +96,15 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
     return null
   }
 
-  function select(result: (typeof searchTargets)[number]): void {
+  function select(sectionId: string, targetId?: string): void {
+    if (touchInput) {
+      input.current?.blur()
+    }
+
     setQuery('')
     setExpanded(false)
     setActive(-1)
-    open({ kind: 'settings', section: result.category.id, ...(result.target ? { target: result.target.id } : {}) })
+    open({ kind: 'settings', section: sectionId, ...(targetId ? { target: targetId } : {}) })
   }
 
   function handleSearchKey(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): void {
@@ -111,7 +121,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
       event.preventDefault()
       const result = results[active < 0 ? 0 : active]
       if (result) {
-        select(result.item)
+        select(result.item.category.id, result.item.target?.id)
       }
       return
     }
@@ -129,7 +139,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
     <div className="routed-dialog-sidebar">
       <div className="settings-search">
         <div className="settings-search-field">
-          <Input autoFocus fieldRef={input} iconName="search" type="search" ariaLabel="Search settings"
+          <Input autoFocus={!touchInput} fieldRef={input} iconName="search" type="search" ariaLabel="Search settings"
             placeholder="Search settings" role="combobox" aria-autocomplete="list"
             aria-keyshortcuts="/" aria-expanded={visible} aria-controls={visible ? resultsId : undefined}
             aria-activedescendant={visible && active >= 0 ? `${resultsId}-${active}` : undefined}
@@ -139,12 +149,12 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
               setExpanded(true)
               setActive(-1)
             }} />
-          <Shortcut keys={['/']} variant="inset" />
+          {!touchInput && <Shortcut keys={['/']} variant="inset" />}
         </div>
         {visible && <ul className="settings-search-results" role="listbox" id={resultsId} aria-label="Matching settings">
           {results.map(({ item }, index) => <li key={`${item.category.id}/${item.target?.id ?? ''}`}
             id={`${resultsId}-${index}`} role="option" aria-selected={active === index}
-            onMouseDown={(event) => event.preventDefault()} onClick={() => select(item)}>
+            onMouseDown={(event) => event.preventDefault()} onClick={() => select(item.category.id, item.target?.id)}>
             <Icon name={item.category.icon} />
             <span>{item.target?.label ?? item.category.label}
               {item.target && <small>{item.category.label}</small>}
@@ -153,7 +163,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
         </ul>}
         {expanded && query.trim() && results.length === 0 && <div className="settings-search-empty" role="status">No matching settings.</div>}
       </div>
-      <ScrollList className="settings-navigation" aria-label="Settings navigation">
+      <ScrollList className="routed-dialog-navigation" aria-label="Settings navigation">
         <nav className="routed-dialog-nav" aria-label="Settings">{SETTINGS_SECTIONS.map((entry) => <Link key={entry.id}
           to="/settings/$section" params={{ section: entry.id }}
           className={`menu-item${section === entry.id ? ' menu-item-active' : ''}`}
@@ -161,12 +171,15 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
           onClick={(event) => {
             if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
               event.preventDefault()
-              select({ category: entry, target: undefined })
+              select(entry.id)
             }
           }}>
           <Icon name={entry.icon} className="menu-item-icon" /><span className="menu-item-label">{entry.label}</span>
         </Link>)}</nav>
       </ScrollList>
+      <div className="routed-dialog-section-picker">
+        <DropdownPicker label="Settings section" value={section} stretch options={sectionOptions} onChange={select} />
+      </div>
     </div>
     <section ref={content} className="routed-dialog-content" aria-label={category.label} data-target={target}>
       {section === 'tools' ? <SettingSection title="Tool catalog" id="settings-tool-catalog"><Suspense fallback={<Loader size="md" label="Getting your tools ready…" />}><ToolsConnections key={profile} /></Suspense></SettingSection> :

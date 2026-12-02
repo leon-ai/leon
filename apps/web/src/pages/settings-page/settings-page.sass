@@ -1,13 +1,9 @@
-.settings-navigation
-  flex: 1 1 auto
-  min-height: 0
-
 .settings-search
   position: relative
   z-index: 1
 
 .settings-search-field
-  .input-field
+  &:has(.shortcut) .input-field
     padding-inline-end: calc(22px + var(--space-lg))
 
   .shortcut
@@ -92,11 +88,11 @@
   padding-block: var(--space-xl)
 
 @media (max-width: 680px)
-  .settings-navigation
-    max-height: 144px
-
-    nav
-      grid-template-columns: repeat(2, minmax(0, 1fr))
+  .settings-search-results,
+  .settings-search-empty
+    position: static
+    max-height: min(340px, calc(var(--visual-viewport-height, 100dvh) * .35))
+    margin-block-start: var(--space-xs)
 
 @media (max-width: 500px)
   .setting-row

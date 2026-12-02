@@ -83,9 +83,9 @@ export function Insights({ view, open }: {
     }
   }
 
-  return <div className="routed-dialog-layout insights-layout">
+  return <div className="routed-dialog-layout">
     <div className="routed-dialog-sidebar">
-      <ScrollList className="insights-navigation" aria-label="Insights navigation">
+      <ScrollList className="routed-dialog-navigation" aria-label="Insights navigation">
         <nav className="routed-dialog-nav" aria-label="Insights">{INSIGHTS_TABS.map((section) => {
           const { label, icon } = SECTIONS[section]
           const target = section === 'sessions' ? usageDrilldownTarget(sessions) : {
@@ -103,7 +103,7 @@ export function Insights({ view, open }: {
           </Link>
         })}</nav>
       </ScrollList>
-      <div className="insights-section-picker">
+      <div className="routed-dialog-section-picker">
         <DropdownPicker label="Insights section" value={tab} stretch onChange={selectSection}
           options={INSIGHTS_TABS.map((section) => ({ value: section, label: SECTIONS[section].label,
             iconName: resolveIconName(SECTIONS[section].icon) }))} />

@@ -146,3 +146,51 @@ test('keeps drafting and session search above the keyboard on a phone', async ({
   }).toBe(true)
   await expect(search.getByRole('combobox', { name: 'Search sessions' })).toBeVisible()
 })
+
+test('uses the mobile Settings section picker and keeps it within the keyboard viewport', async ({ page, ui }, testInfo) => {
+  void ui
+  await page.goto('settings/general')
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const search = settings.getByRole('combobox', { name: 'Search settings' })
+  const picker = settings.getByRole('button', { name: /^Settings section ·/ })
+  const choices = page.getByRole('menu', { name: 'Settings section', exact: true })
+
+  await expect(picker).toHaveText('General')
+  await expect(search).not.toBeFocused()
+  await expect(settings.getByRole('navigation', { name: 'Settings', exact: true })).toHaveCount(0)
+  await picker.tap()
+  await expect(choices.getByRole('menuitemradio', { name: 'General', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await choices.getByRole('menuitemradio', { name: 'Appearance', exact: true }).tap()
+  await expect(page).toHaveURL(/\/settings\/appearance$/)
+  await expect(picker).toHaveText('Appearance')
+  await finishFiniteAnimations(page.locator('body'))
+  await testInfo.attach('mobile-settings', { body: await page.screenshot(), contentType: 'image/png' })
+
+  await search.tap()
+  await search.fill('accent')
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!
+    Object.defineProperties(viewport, {
+      offsetTop: { configurable: true, value: 170 },
+      offsetLeft: { configurable: true, value: 20 },
+      width: { configurable: true, value: 350 },
+      height: { configurable: true, value: 240 },
+      scale: { configurable: true, value: 1.1 }
+    })
+    viewport.dispatchEvent(new Event('resize'))
+  })
+  await expect.poll(async () => {
+    const bounds = (await settings.boundingBox())!
+    return bounds.x >= 20 && bounds.x + bounds.width <= 370 && bounds.y >= 170 && bounds.y + bounds.height <= 410
+  }).toBe(true)
+  const result = settings.getByRole('option', { name: /Accent color/ })
+  await expect(result).toBeInViewport()
+  await result.tap()
+  await expect(page).toHaveURL(/\/settings\/appearance\/accent-color$/)
+  await expect(search).not.toBeFocused()
+  await picker.tap()
+  await expect.poll(async () => {
+    const menu = await choices.boundingBox()
+    return menu !== null && menu.y >= 170 && menu.y + menu.height <= 410
+  }).toBe(true)
+})
