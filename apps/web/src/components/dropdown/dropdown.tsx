@@ -57,9 +57,15 @@ function getDropdownPosition(
   placement: DropdownPlacement
   style: CSSProperties
 } {
-  const width = Math.min(dropdownWidth, window.innerWidth - DROPDOWN_OFFSET * 2)
-  const spaceBelow = window.innerHeight - triggerRect.bottom
-  const spaceAbove = triggerRect.top
+  const viewport = window.visualViewport
+  const viewportTop = viewport?.offsetTop ?? 0
+  const viewportLeft = viewport?.offsetLeft ?? 0
+  const viewportWidth = viewport?.width ?? window.innerWidth
+  const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight)
+  const viewportRight = viewportLeft + viewportWidth
+  const width = Math.min(dropdownWidth, viewportWidth - DROPDOWN_OFFSET * 2)
+  const spaceBelow = viewportBottom - triggerRect.bottom
+  const spaceAbove = triggerRect.top - viewportTop
   const placement = preferredPlacement === 'top'
     ? spaceAbove >= estimatedHeight + DROPDOWN_OFFSET || spaceAbove >= spaceBelow
       ? 'top' : 'bottom'
@@ -73,12 +79,12 @@ function getDropdownPosition(
     ? triggerRect.bottom + DROPDOWN_OFFSET
     : triggerRect.top - dropdownHeight - DROPDOWN_OFFSET
   const top = Math.min(
-    Math.max(preferredTop, DROPDOWN_OFFSET),
-    window.innerHeight - dropdownHeight - DROPDOWN_OFFSET
+    Math.max(preferredTop, viewportTop + DROPDOWN_OFFSET),
+    viewportBottom - dropdownHeight - DROPDOWN_OFFSET
   )
   const left = Math.min(
-    Math.max(triggerRect.right - width, DROPDOWN_OFFSET),
-    window.innerWidth - width - DROPDOWN_OFFSET
+    Math.max(triggerRect.right - width, viewportLeft + DROPDOWN_OFFSET),
+    viewportRight - width - DROPDOWN_OFFSET
   )
 
   return {
@@ -283,6 +289,15 @@ export function Dropdown({
 
     updateDropdownPosition()
     const observer = new ResizeObserver(updateDropdownPosition)
+    const viewport = window.visualViewport
+    let frame: number | undefined
+
+    function scheduleViewportUpdate(): void {
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined
+        updateDropdownPosition()
+      })
+    }
 
     if (triggerRef.current !== null) {
       observer.observe(triggerRef.current)
@@ -295,6 +310,8 @@ export function Dropdown({
     document.addEventListener('focusin', handleFocusIn)
     window.addEventListener('resize', updateDropdownPosition)
     window.addEventListener('scroll', updateDropdownPosition, true)
+    viewport?.addEventListener('resize', scheduleViewportUpdate)
+    viewport?.addEventListener('scroll', scheduleViewportUpdate)
 
     return () => {
       observer.disconnect()
@@ -304,6 +321,11 @@ export function Dropdown({
       document.removeEventListener('focusin', handleFocusIn)
       window.removeEventListener('resize', updateDropdownPosition)
       window.removeEventListener('scroll', updateDropdownPosition, true)
+      viewport?.removeEventListener('resize', scheduleViewportUpdate)
+      viewport?.removeEventListener('scroll', scheduleViewportUpdate)
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame)
+      }
     }
   }, [closeDropdown, open, updateDropdownPosition])
 

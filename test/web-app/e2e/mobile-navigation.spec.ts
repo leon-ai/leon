@@ -132,8 +132,17 @@ test('keeps drafting and session search above the keyboard on a phone', async ({
   await page.getByRole('button', { name: 'Search sessions' }).tap()
   const search = page.getByRole('dialog', { name: 'Search sessions' })
   await expect(search).toBeVisible()
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!
+    Object.defineProperties(viewport, {
+      offsetTop: { configurable: true, value: 160 },
+      height: { configurable: true, value: 260 }
+    })
+    viewport.dispatchEvent(new Event('scroll'))
+  })
   await expect.poll(async () => {
     const dialog = (await search.boundingBox())!
-    return dialog.y + dialog.height
-  }).toBeLessThan(shortenedHeight)
+    return dialog.y >= 160 && dialog.y + dialog.height <= 420
+  }).toBe(true)
+  await expect(search.getByRole('combobox', { name: 'Search sessions' })).toBeVisible()
 })

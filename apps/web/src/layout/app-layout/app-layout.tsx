@@ -89,26 +89,54 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
       return
     }
 
-    // On iOS the keyboard resizes the visual viewport while fixed elements
-    // still use the layout viewport. The composer and portaled dialogs share it.
-    function updateViewport(): void {
-      if (!viewport || viewport.scale !== 1) {
+    const values = new Map<string, number>()
+    let frame: number | undefined
+
+    function setPixels(property: string, value: number): void {
+      if (values.get(property) !== value) {
+        values.set(property, value)
+        root.style.setProperty(property, `${value}px`)
+      }
+    }
+
+    const updateViewport = (): void => {
+      frame = undefined
+      const { height, width, offsetTop, offsetLeft, scale } = viewport
+      const bottom = scale === 1 ? Math.max(0, window.innerHeight - height - offsetTop) : 0
+
+      // Keyboard focus can move the visual viewport as well as shrink it.
+      setPixels('--visual-viewport-top', offsetTop)
+      setPixels('--visual-viewport-left', offsetLeft)
+      setPixels('--visual-viewport-width', width)
+      setPixels('--visual-viewport-height', height)
+
+      // Keep the conversation layout stable when the owner zooms in.
+      if (scale === 1) {
+        setPixels('--app-visible-height', height)
+        setPixels('--app-viewport-bottom', bottom)
+      }
+    }
+
+    function scheduleViewportUpdate(): void {
+      if (frame !== undefined) {
         return
       }
 
-      const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
-      root.style.setProperty('--app-visible-height', `${viewport.height}px`)
-      root.style.setProperty('--app-viewport-bottom', `${bottom}px`)
+      frame = requestAnimationFrame(updateViewport)
     }
 
     updateViewport()
-    viewport.addEventListener('resize', updateViewport)
-    viewport.addEventListener('scroll', updateViewport)
+    viewport.addEventListener('resize', scheduleViewportUpdate)
+    viewport.addEventListener('scroll', scheduleViewportUpdate)
     return () => {
-      viewport.removeEventListener('resize', updateViewport)
-      viewport.removeEventListener('scroll', updateViewport)
-      root.style.removeProperty('--app-visible-height')
-      root.style.removeProperty('--app-viewport-bottom')
+      viewport.removeEventListener('resize', scheduleViewportUpdate)
+      viewport.removeEventListener('scroll', scheduleViewportUpdate)
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame)
+      }
+      for (const property of values.keys()) {
+        root.style.removeProperty(property)
+      }
     }
   }, [mobile])
 
