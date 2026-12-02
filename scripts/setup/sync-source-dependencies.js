@@ -13,7 +13,6 @@ import {
 
 import {
   CODEBASE_PATH,
-  PNPM_RUNTIME_BIN_PATH,
   PYTHON_RUNTIME_BIN_PATH,
   UV_RUNTIME_BIN_PATH
 } from '@/constants'
@@ -81,7 +80,12 @@ const getSyncFingerprint = async (sourcePath, configPaths) => {
 /**
  * Combine shared build policy with source-owned configuration before installation.
  */
-const getNodejsInstallEnvironment = async (workspacePath, hookPath, fingerprint) => {
+const getNodejsInstallEnvironment = async (
+  pnpmPath,
+  workspacePath,
+  hookPath,
+  fingerprint
+) => {
   let config = YAML.parse(await fs.promises.readFile(workspacePath, 'utf8')) || {}
   const environment = await getRegionalInstallerEnvironment(RuntimeHelper.getManagedNodeEnvironment(), { python: false })
 
@@ -89,7 +93,7 @@ const getNodejsInstallEnvironment = async (workspacePath, hookPath, fingerprint)
     // Ask pnpm to resolve user/source .npmrc files before supplying defaults.
     // Replacing their registry through an environment variable would bypass
     // private routes and their URI-bound authentication.
-    const { stdout } = await execa(PNPM_RUNTIME_BIN_PATH, [
+    const { stdout } = await execa(pnpmPath, [
       'config', 'list', '--json', '--ignore-workspace'
     ], { cwd: path.dirname(hookPath), env: environment })
     const settings = JSON.parse(stdout)
@@ -177,7 +181,14 @@ export const syncNodejsSourceDependencies = async (
     return
   }
 
-  const environment = await getNodejsInstallEnvironment(workspacePath, hookPath, fingerprint)
+  // Cold setup provisions the managed binary after this module is loaded.
+  const pnpmPath = RuntimeHelper.getPNPMBinPath()
+  const environment = await getNodejsInstallEnvironment(
+    pnpmPath,
+    workspacePath,
+    hookPath,
+    fingerprint
+  )
 
   onInstall?.()
 
@@ -193,7 +204,7 @@ export const syncNodejsSourceDependencies = async (
     '--lockfile=false'
   ]
 
-  await execa(PNPM_RUNTIME_BIN_PATH, installArgs, {
+  await execa(pnpmPath, installArgs, {
     cwd: sourcePath,
     env: environment,
     stdio

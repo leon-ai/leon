@@ -49,10 +49,9 @@ jobs:
           check-latest: true
           package-manager-cache: false
 
-      - name: Install latest pnpm
+      - name: Install pnpm
         uses: pnpm/action-setup@v6.1.1
         with:
-          version: latest
           run_install: false
 
       - name: Test installation and DeepSeek inferences
@@ -140,10 +139,9 @@ jobs:
           check-latest: true
           package-manager-cache: false
 
-      - name: Install latest pnpm
+      - name: Install pnpm
         uses: pnpm/action-setup@v6.1.1
         with:
-          version: latest
           run_install: false
 
       # Use the owner's installer, including managed runtimes, without the CI
