@@ -1,3 +1,7 @@
+.dialog-overlay,
+.mobile-sidebar-backdrop
+  background-color: rgba(0, 0, 0, .2)
+
 .dialog-overlay
   --dialog-top-offset: min(112px, 12dvh)
   position: fixed
@@ -8,7 +12,6 @@
   justify-content: center
   box-sizing: border-box
   padding: var(--space-lg)
-  background-color: rgba(0, 0, 0, .2)
   backdrop-filter: blur(2px)
   opacity: 0
   pointer-events: none
@@ -25,6 +28,21 @@
 
   > .dialog
     translate: none
+
+@media (max-width: 960px)
+  .dialog-overlay
+    --dialog-viewport-top: var(--visual-viewport-top, 0px)
+    --dialog-top-inset: max(var(--desktop-titlebar-height), var(--dialog-viewport-top))
+    inset: var(--dialog-top-inset) auto auto var(--visual-viewport-left, 0px)
+    width: var(--visual-viewport-width, 100%)
+    height: calc(var(--visual-viewport-height, 100dvh) - (var(--dialog-top-inset) - var(--dialog-viewport-top)))
+    padding-block: max(var(--space-lg), env(safe-area-inset-top)) max(var(--space-lg), env(safe-area-inset-bottom))
+    padding-inline: max(var(--space-lg), env(safe-area-inset-left)) max(var(--space-lg), env(safe-area-inset-right))
+
+    > .dialog
+      min-width: 0
+      max-width: 100%
+      translate: none
 
 .dialog
   display: flex

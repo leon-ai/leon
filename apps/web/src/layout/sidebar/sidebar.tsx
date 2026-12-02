@@ -13,6 +13,7 @@ import { useTheme } from '@/hooks/use-theme'
 import { loadImage } from '@/utils/load-image'
 import { restoreOverlayFocus } from '@/utils/overlay-focus'
 import { AppShortcutKey, hasAppModifier, NEW_SESSION_REQUIRES_SHIFT } from '@/utils/keyboard-shortcuts'
+import { COARSE_POINTER_QUERY } from '@/layout/app-layout/mobile-layout'
 import {
   getStoredSidebarExpanded,
   saveSidebarExpanded,
@@ -88,12 +89,16 @@ function shouldReduceMotion(): boolean {
   return window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches
 }
 
-export function Sidebar({ inert, onInsights, onSettings }: {
+export function Sidebar({ inert, mobile, drawerOpen, onDrawerClose, onInsights, onSettings }: {
   inert?: boolean
+  mobile: boolean
+  drawerOpen: boolean
+  onDrawerClose: () => void
   onInsights: () => void
   onSettings: () => void
 }) {
   const navigate = useNavigate()
+  const drawerClose = useRef<HTMLDivElement>(null)
   const sidebarScrollAreaRef = useRef<HTMLDivElement>(null)
   const searchReturnFocusRef = useRef<HTMLElement | null>(null)
   const theme = useTheme()
@@ -106,6 +111,15 @@ export function Sidebar({ inert, onInsights, onSettings }: {
     useState(false)
   const [searchSessionsDialogOpen, setSearchSessionsDialogOpen] =
     useState(false)
+  const expanded = mobile || sidebarExpanded
+  const collapsed = !mobile && sidebarContentCollapsed
+  const prefetchHistory = !window.matchMedia(COARSE_POINTER_QUERY).matches
+
+  useEffect(() => {
+    if (drawerOpen) {
+      drawerClose.current?.querySelector('button')?.focus({ preventScroll: true })
+    }
+  }, [drawerOpen])
 
   useEffect(() => registerThemePreparation(async (nextTheme) => {
     await loadImage(
@@ -234,14 +248,29 @@ export function Sidebar({ inert, onInsights, onSettings }: {
   const logoSrc = theme === 'dark' ? DARK_THEME_LOGO_SRC : LIGHT_THEME_LOGO_SRC
 
   return (
-    <aside inert={inert} className={clsx(
+    <aside id="app-sidebar" inert={inert} role={mobile ? 'dialog' : undefined}
+      aria-modal={drawerOpen || undefined} aria-label={mobile ? 'Navigation' : undefined}
+      className={clsx(
       'sidebar',
-      sidebarExpanded ? 'sidebar-expanded' : 'sidebar-collapsed',
+      expanded ? 'sidebar-expanded' : 'sidebar-collapsed',
       {
-        'sidebar-closing': sidebarClosing,
-        'sidebar-content-collapsed': sidebarContentCollapsed
+        'sidebar-closing': !mobile && sidebarClosing,
+        'sidebar-content-collapsed': collapsed
       }
     )}
+    onClickCapture={(event) => {
+      if (drawerOpen && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+        event.target instanceof Element && event.target.closest('#app-sidebar a[href]')) {
+        onDrawerClose()
+      }
+    }}
+    onKeyDown={(event) => {
+      if (drawerOpen && !searchSessionsDialogOpen && event.key === 'Escape' && !event.defaultPrevented &&
+        event.target instanceof Node && event.currentTarget.contains(event.target)) {
+        event.preventDefault()
+        onDrawerClose()
+      }
+    }}
     onTransitionEnd={handleSidebarTransitionEnd}>
       <header className="sidebar-header">
         <div className="sidebar-logo-slot">
@@ -262,16 +291,18 @@ export function Sidebar({ inert, onInsights, onSettings }: {
         </div>
         <div className="sidebar-controls">
           <SidebarUpdateControl />
-          <Button
-            iconName={sidebarExpanded ? 'sidebar-fold' : 'sidebar-unfold'}
-            tone="muted"
-            tooltipMessage={sidebarExpanded ? 'Close sidebar' : 'Open sidebar'}
-            onClick={() => updateSidebarExpanded(!sidebarExpanded)}
-          />
+          {mobile
+            ? <div ref={drawerClose}>
+              <Button iconName="sidebar-fold" tone="muted" ariaLabel="Close navigation" className="mobile-app-menu"
+                onClick={onDrawerClose} />
+            </div>
+            : <Button iconName={sidebarExpanded ? 'sidebar-fold' : 'sidebar-unfold'} tone="muted"
+              tooltipMessage={sidebarExpanded ? 'Close sidebar' : 'Open sidebar'}
+              onClick={() => updateSidebarExpanded(!sidebarExpanded)} />}
         </div>
       </header>
       <Menu
-        collapsed={sidebarContentCollapsed}
+        collapsed={collapsed}
         onSearchSessions={openSearchSessionsDialog}
         onSearchIntent={() => prefetchModule(loadSearchSessions)}
       />
@@ -284,7 +315,9 @@ export function Sidebar({ inert, onInsights, onSettings }: {
       >
         <div className="sidebar-scroll-area-mask" aria-hidden="true" />
         <SessionList
-          collapsed={sidebarContentCollapsed}
+          collapsed={collapsed}
+          active={!mobile || drawerOpen}
+          prefetchHistory={prefetchHistory}
           scrollElementRef={sidebarScrollAreaRef}
         />
       </div>
@@ -313,6 +346,9 @@ export function Sidebar({ inert, onInsights, onSettings }: {
           onSessionSelect={() => {
             searchReturnFocusRef.current = null
             setSearchSessionsDialogOpen(false)
+            if (drawerOpen) {
+              onDrawerClose()
+            }
           }}
         />
       </Dialog>

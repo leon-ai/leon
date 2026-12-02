@@ -74,11 +74,14 @@ export function sessionsQueryOptions(profile: string, query = '', workspaceId?: 
 /**
  * Fetches pages only as the owner approaches the end of a virtualized list.
  */
-export function useSessions(profile: string, query = '', workspaceId?: string): UseInfiniteQueryResult<InfiniteData<SessionsPage>, Error> & {
+export function useSessions(profile: string, query = '', workspaceId?: string, active = true): UseInfiniteQueryResult<InfiniteData<SessionsPage>, Error> & {
   sessions: ConversationSession[]
   searchMatches: Record<string, SessionSearchMatch>
 } {
-  const result = useInfiniteQuery(sessionsQueryOptions(profile, query, workspaceId))
+  const result = useInfiniteQuery({
+    ...sessionsQueryOptions(profile, query, workspaceId),
+    enabled: Boolean(profile && active)
+  })
   const { sessions, searchMatches } = useMemo(() => {
     const unique = new Map<string, ConversationSession>()
     const matches = new Map<string, SessionSearchMatch>()

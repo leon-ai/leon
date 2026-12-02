@@ -38,20 +38,91 @@
     &::-webkit-scrollbar-thumb:hover
       background-color: var(--color-scrollbar-thumb)
 
+.mobile-app-bar
+  display: none
+
 @media (max-width: 960px)
   .app-layout
-    .sidebar
-      transform: translateX(calc(var(--sidebar-width) * -1))
+    --active-sidebar-width: 0px
+    --mobile-app-bar-height: calc(52px + env(safe-area-inset-top))
+    --app-viewport-height: calc(var(--app-visible-height, 100dvh) - var(--desktop-titlebar-height))
+    --app-content-height: calc(var(--app-viewport-height) - var(--mobile-app-bar-height))
+
+    .mobile-app-bar
+      position: relative
+      z-index: 3
+      display: flex
+      align-items: center
+      box-sizing: border-box
+      height: var(--mobile-app-bar-height)
+      padding: env(safe-area-inset-top) max(var(--space-sm), env(safe-area-inset-right)) 0 max(var(--space-sm), env(safe-area-inset-left))
+      background-color: var(--color-background)
+
+    .mobile-app-menu
+      min-width: 44px
+      min-height: 44px
+
+    > .sidebar
+      box-sizing: border-box
+      bottom: auto
+      height: var(--app-viewport-height)
+      width: min(var(--sidebar-width), calc(100vw - 44px))
+      padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left)
+      backdrop-filter: none
+      transform: translateX(-100%)
+      visibility: hidden
+      transition: transform var(--transition-duration-main) var(--transition-timing-sidebar), visibility 0s var(--transition-duration-main)
+      will-change: auto
+
+      .sidebar-scroll-area
+        overscroll-behavior: contain
+
+      .sidebar-logo-open-button,
+      .sidebar-collapsed-unfold-hit
+        display: none
+
+    &[data-drawer-open] > .sidebar
+      transform: translateX(0)
+      visibility: visible
+      transition-delay: 0s
+
+    .mobile-sidebar-backdrop
+      position: fixed
+      inset: 0
+      z-index: 4
 
     > .app-main
-      --active-sidebar-width: 0px
-      --app-main-inline-padding: var(--space-lg)
+      --app-main-inline-padding: max(var(--space-md), env(safe-area-inset-left), env(safe-area-inset-right))
+      height: var(--app-content-height)
+      min-height: 0
       margin-left: 0
+      overscroll-behavior: contain
+
+    .session-page,
+    .not-found-page
+      min-height: var(--app-content-height)
+
+@media (max-width: 960px) and (max-height: 500px)
+  .app-layout > .sidebar
+    // Keep room for scrollable conversations in short landscape viewports.
+    --sidebar-footer-height: 44px
+
+    .sidebar-header
+      min-height: 56px
+      padding-block: var(--space-sm)
+
+    .menu-item:disabled,
+    .sidebar-footer-link
+      display: none
 
 @media (prefers-reduced-motion: reduce)
   .app-layout,
   .app-layout > .app-main
     transition: none
+
+  @media (max-width: 960px)
+    .app-layout > .sidebar
+      transition: none
 
 .routed-dialog
   height: min(820px, 100%)
@@ -87,6 +158,13 @@
   .menu-item.menu-item-active
     background-color: var(--color-sidebar-background-active)
 
+.routed-dialog-navigation
+  flex: 1 1 auto
+  min-height: 0
+
+.routed-dialog-section-picker
+  display: none
+
 .routed-dialog-content
   min-width: 0
   min-height: 0
@@ -111,6 +189,12 @@
     padding: var(--space-sm) var(--space-md)
     border-inline-end: 0
     border-block-end: 1px solid var(--color-border-secondary)
+
+    .routed-dialog-navigation
+      display: none
+
+    .routed-dialog-section-picker
+      display: block
 
   .routed-dialog-content
     padding: var(--space-md)

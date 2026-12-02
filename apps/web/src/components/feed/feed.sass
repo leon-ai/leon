@@ -64,7 +64,7 @@
   padding-bottom: calc(var(--feed-entry-gap) + var(--space-xl))
 
 .feed-turn-latest
-  min-height: calc(var(--app-viewport-height) - var(--feed-top-clearance) - var(--feed-bottom-clearance) - var(--feed-history-clearance))
+  min-height: calc(var(--app-content-height, var(--app-viewport-height)) - var(--feed-top-clearance) - var(--feed-bottom-clearance) - var(--feed-history-clearance))
 
 .feed-turn-awaiting-owner .owner-message-animate
   animation-play-state: paused
@@ -95,12 +95,12 @@
 
 .feed-mask-top
   --feed-mask-gradient: linear-gradient(to bottom, #000, transparent)
-  top: var(--desktop-titlebar-height)
+  top: calc(var(--desktop-titlebar-height) + var(--mobile-app-bar-height, 0px))
   height: var(--feed-top-clearance)
 
 .feed-mask-bottom
   --feed-mask-gradient: linear-gradient(to top, #000, transparent)
-  bottom: 0
+  bottom: var(--app-viewport-bottom, 0px)
   height: var(--feed-bottom-clearance)
 
 @media (max-width: 680px)
