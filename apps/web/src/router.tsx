@@ -3,6 +3,7 @@ import {
   createRoute,
   createRouter,
   lazyRouteComponent,
+  redirect,
   notFound
 } from '@tanstack/react-router'
 
@@ -56,6 +57,13 @@ const sessionRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/index.html',
+    beforeLoad: ({ search }) => {
+      throw redirect({ to: '/', search, replace: true })
+    }
+  }),
   sessionRoute,
   createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: NewSessionPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/$section',
