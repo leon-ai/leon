@@ -1,8 +1,9 @@
 import { Outlet, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 
 import { Vibes } from '@/components/vibes'
 import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/button'
 import { Loader } from '@/components/loader'
 import { PageContainer } from '@/layout/page-container'
 import { Sidebar } from '@/layout/sidebar'
@@ -11,6 +12,7 @@ import { ProfileAccessGate, ProfileBoundary } from '@/data/profile'
 import { ConversationConnection } from '@/data/conversation-connection'
 import { restoreOverlayFocus } from '@/utils/overlay-focus'
 import { DEFAULT_SETTINGS_CATEGORY, useDialogNavigation, type DialogView } from './dialog-navigation'
+import { useMobileLayout } from './mobile-layout'
 import {
   getVibesPreviewConfiguration,
   parseVibesPreviewSearch,
@@ -53,10 +55,68 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
   const { view, open, close } = useDialogNavigation()
   const dialog = previewOnly ? undefined : view
   const returnFocus = useRef<HTMLElement | null>(null)
+  const mobileBar = useRef<HTMLElement>(null)
+  const restoreDrawerFocus = useRef(false)
+  const mobile = useMobileLayout()
+  const [drawerLocation, setDrawerLocation] = useState<string>()
+  const drawerOpen = mobile && !dialog && drawerLocation === location.href
+
+  function closeDrawer(): void {
+    setDrawerLocation(undefined)
+  }
+
+  useEffect(() => {
+    if (drawerOpen) {
+      return
+    }
+
+    setDrawerLocation(undefined)
+    if (!restoreDrawerFocus.current || !mobile || dialog) {
+      return
+    }
+
+    const frame = requestAnimationFrame(() => {
+      restoreDrawerFocus.current = false
+      restoreOverlayFocus(mobileBar.current?.querySelector('button'))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [drawerOpen, mobile, dialog])
+
+  useEffect(() => {
+    const root = document.documentElement
+    const viewport = window.visualViewport
+    if (!mobile || !viewport) {
+      return
+    }
+
+    // On iOS the keyboard resizes the visual viewport while fixed elements
+    // still use the layout viewport. The composer and portaled dialogs share it.
+    function updateViewport(): void {
+      if (!viewport || viewport.scale !== 1) {
+        return
+      }
+
+      const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+      root.style.setProperty('--app-visible-height', `${viewport.height}px`)
+      root.style.setProperty('--app-viewport-bottom', `${bottom}px`)
+    }
+
+    updateViewport()
+    viewport.addEventListener('resize', updateViewport)
+    viewport.addEventListener('scroll', updateViewport)
+    return () => {
+      viewport.removeEventListener('resize', updateViewport)
+      viewport.removeEventListener('scroll', updateViewport)
+      root.style.removeProperty('--app-visible-height')
+      root.style.removeProperty('--app-viewport-bottom')
+    }
+  }, [mobile])
 
   function openDialog(next: DialogView): void {
     if (!view && document.activeElement instanceof HTMLElement) {
-      returnFocus.current = document.activeElement
+      returnFocus.current = drawerOpen
+        ? mobileBar.current?.querySelector('button') ?? null
+        : document.activeElement
     }
     open(next)
   }
@@ -70,7 +130,7 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
   }, [dialog])
 
   return (
-    <div className="app-layout">
+    <div className="app-layout" data-drawer-open={drawerOpen || undefined}>
       {!previewOnly && <ConversationConnection />}
       <Vibes
         animateTransitions={previewConfiguration === undefined}
@@ -78,14 +138,24 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
           ? {}
           : { environment: vibeEnvironment })}
       />
-      <Sidebar inert={Boolean(dialog)}
+      <header ref={mobileBar} className="mobile-app-bar" inert={drawerOpen || Boolean(dialog)}>
+        <Button className="mobile-app-menu" iconName="sidebar-unfold" tone="muted"
+          ariaLabel="Open navigation" ariaExpanded={drawerOpen} ariaControls="app-sidebar"
+          ariaHasPopup="dialog" onClick={() => {
+            restoreDrawerFocus.current = true
+            setDrawerLocation(location.href)
+          }} />
+      </header>
+      {drawerOpen && <div className="mobile-sidebar-backdrop" onClick={closeDrawer} aria-hidden="true" />}
+      <Sidebar inert={Boolean(dialog) || mobile && !drawerOpen}
+        mobile={mobile} drawerOpen={drawerOpen} onDrawerClose={closeDrawer}
         onSettings={() => {
           if (dialog?.kind !== 'settings') {
             openDialog({ kind: 'settings', section: DEFAULT_SETTINGS_CATEGORY })
           }
         }}
         onInsights={() => openDialog({ kind: 'insights', tab: 'overview' })} />
-      <main className="app-main">
+      <main className="app-main" inert={drawerOpen}>
         {previewOnly ? <PageContainer><Outlet /></PageContainer> : <ProfileAccessGate>
           <PageContainer inert={Boolean(dialog)}><Outlet /></PageContainer>
           {dialog && <Dialog title={dialog.kind === 'settings' ? 'Settings' : 'Insights'} onClose={close}

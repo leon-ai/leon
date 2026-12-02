@@ -31,6 +31,10 @@
   transform: translate3d(-50%, 0, 0)
   transition-delay: 0s
 
+@media (max-width: 960px)
+  .session-page .session-page-composer
+    bottom: calc(var(--app-viewport-bottom, 0px) + max(var(--space-md), env(safe-area-inset-bottom)))
+
 @media (prefers-reduced-motion: reduce)
   .session-page .session-page-composer,
   .session-page-scroll-to-bottom

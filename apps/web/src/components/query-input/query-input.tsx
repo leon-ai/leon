@@ -147,7 +147,7 @@ export function QueryInput({
   useEffect(() => () => submissionRef.current?.abort(), [])
 
   useLayoutEffect(() => {
-    if (autoFocus && !disabled && !loading) {
+    if (autoFocus && !disabled && !loading && !window.matchMedia('(pointer: coarse)').matches) {
       // Navigation should focus drafting without moving the conversation viewport.
       keyboardFocusIntentRef.current = false
       textareaRef.current?.focus({ preventScroll: true })

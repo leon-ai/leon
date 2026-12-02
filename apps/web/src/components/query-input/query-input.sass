@@ -178,6 +178,12 @@ $particles: ((8%, -12px, -64px, 12s, -3s), (12%, -16px, -80px, 13s, -6s), (16%, 
     pointer-events: none
     resize: none
 
+@media (pointer: coarse)
+  .query-input
+    .query-input-field .input-field,
+    .query-input-measurement
+      font-size: max(16px, var(--font-size-lg))
+
 .query-input-focus-wave
   z-index: 4
   color: var(--query-input-focus-wave-color)
