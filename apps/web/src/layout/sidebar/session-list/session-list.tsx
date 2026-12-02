@@ -24,7 +24,9 @@ const RECENTS_STORAGE_PREFIX = 'leon.web-app.recents-expanded.'
 const EXPANSION_STORAGE_PREFIX = 'leon.web-app.workspace-expanded.'
 
 interface SessionListProps {
+  active: boolean
   collapsed?: boolean
+  prefetchHistory: boolean
   scrollElementRef: RefObject<HTMLDivElement | null>
 }
 interface GroupPage {
@@ -60,8 +62,13 @@ function readExpanded(profile: string): Set<string> {
 
 // Open groups own ordinary infinite queries. Their metadata joins one flat
 // virtual list; collapsed groups never mount histories or nested scroll regions.
-const GroupLoader = memo(function GroupLoader({ profile, id, onPage }: { profile: string, id: string, onPage: (id: string, page: GroupPage) => void }) {
-  const query = useSessions(profile, '', id)
+const GroupLoader = memo(function GroupLoader({ profile, id, active, onPage }: {
+  profile: string
+  id: string
+  active: boolean
+  onPage: (id: string, page: GroupPage) => void
+}) {
+  const query = useSessions(profile, '', id, active)
   useEffect(() => {
     onPage(id, { sessions: query.sessions, hasNextPage: query.hasNextPage, isFetching: query.isFetching,
       isError: query.isError, fetchNextPage: query.fetchNextPage, refetch: query.refetch })
@@ -79,7 +86,7 @@ export function SessionList(props: SessionListProps) {
   return <SessionCatalog key={profile} {...props} profile={profile} />
 }
 
-function SessionCatalog({ collapsed = false, scrollElementRef, profile }: SessionListProps & { profile: string }) {
+function SessionCatalog({ active, collapsed = false, prefetchHistory, scrollElementRef, profile }: SessionListProps & { profile: string }) {
   const navigate = useNavigate()
   const { sessionId: viewedSessionId } = useParams({ strict: false })
   const query = useRecents(profile)
@@ -125,13 +132,13 @@ function SessionCatalog({ collapsed = false, scrollElementRef, profile }: Sessio
   }, [])
 
   useEffect(() => {
-    if (!collapsed && recentsExpanded && lastVisibleIndex >= rows.length - OVERSCAN && query.hasNextPage && !query.isFetching && !query.isError) {
+    if (active && !collapsed && recentsExpanded && lastVisibleIndex >= rows.length - OVERSCAN && query.hasNextPage && !query.isFetching && !query.isError) {
       void query.fetchNextPage()
     }
-  }, [collapsed, recentsExpanded, lastVisibleIndex, rows.length, query.hasNextPage, query.isFetching, query.isError, query.fetchNextPage])
+  }, [active, collapsed, recentsExpanded, lastVisibleIndex, rows.length, query.hasNextPage, query.isFetching, query.isError, query.fetchNextPage])
 
   useEffect(() => {
-    if (collapsed || !hasRows) {
+    if (!active || collapsed || !hasRows) {
       return
     }
     let interval: number | undefined
@@ -149,7 +156,7 @@ function SessionCatalog({ collapsed = false, scrollElementRef, profile }: Sessio
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [collapsed, hasRows])
+  }, [active, collapsed, hasRows])
 
   useLayoutEffect(() => {
     if (!pendingFocusId) {
@@ -322,7 +329,7 @@ function SessionCatalog({ collapsed = false, scrollElementRef, profile }: Sessio
       </div>
     </div>
     {openWorkspaces.map((item) =>
-      <GroupLoader key={item.value.id} id={item.value.id} profile={profile} onPage={onPage} />)}
+      <GroupLoader key={item.value.id} id={item.value.id} profile={profile} active={active} onPage={onPage} />)}
     <ul id="recents-items" hidden={!recentsExpanded} className="session-list-items" ref={virtualListRef} onKeyDown={handleListKeyDown}
       style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
       {virtualItems.map((virtualRow) => {
@@ -335,6 +342,7 @@ function SessionCatalog({ collapsed = false, scrollElementRef, profile }: Sessio
           const session = row.session
 
           return <SessionListItem key={row.id} id={session.id} title={session.title} isPinned={session.isPinned}
+            prefetchHistory={prefetchHistory}
             workspaceId={session.workspaceId}
             isUnread={session.id !== viewedSessionId && Object.hasOwn(readState.unread, session.id)} status={session.status}
             timestamp={session.lastMessageAt ?? session.createdAt}

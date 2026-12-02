@@ -13,6 +13,7 @@ import { useTheme } from '@/hooks/use-theme'
 import { loadImage } from '@/utils/load-image'
 import { restoreOverlayFocus } from '@/utils/overlay-focus'
 import { AppShortcutKey, hasAppModifier, NEW_SESSION_REQUIRES_SHIFT } from '@/utils/keyboard-shortcuts'
+import { COARSE_POINTER_QUERY } from '@/layout/app-layout/mobile-layout'
 import {
   getStoredSidebarExpanded,
   saveSidebarExpanded,
@@ -112,6 +113,7 @@ export function Sidebar({ inert, mobile, drawerOpen, onDrawerClose, onInsights, 
     useState(false)
   const expanded = mobile || sidebarExpanded
   const collapsed = !mobile && sidebarContentCollapsed
+  const prefetchHistory = !window.matchMedia(COARSE_POINTER_QUERY).matches
 
   useEffect(() => {
     if (drawerOpen) {
@@ -314,6 +316,8 @@ export function Sidebar({ inert, mobile, drawerOpen, onDrawerClose, onInsights, 
         <div className="sidebar-scroll-area-mask" aria-hidden="true" />
         <SessionList
           collapsed={collapsed}
+          active={!mobile || drawerOpen}
+          prefetchHistory={prefetchHistory}
           scrollElementRef={sidebarScrollAreaRef}
         />
       </div>

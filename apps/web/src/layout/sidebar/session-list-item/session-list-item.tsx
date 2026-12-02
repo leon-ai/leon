@@ -36,6 +36,7 @@ interface SessionListItemProps {
   workspaceId?: string | undefined
   rowKind?: 'session' | 'workspace'
   workspaceColor?: WorkspaceColor
+  prefetchHistory?: boolean
   expanded?: boolean
   onToggle?: (id: string) => void
   onNewSession?: (id: string) => void
@@ -60,6 +61,7 @@ export const SessionListItem = memo(function SessionListItem({
   workspaceId,
   rowKind = 'session',
   workspaceColor,
+  prefetchHistory = true,
   expanded = false,
   onToggle,
   onNewSession,
@@ -416,7 +418,7 @@ export const SessionListItem = memo(function SessionListItem({
         </button>
       ) : (
         <Link
-          preload={canPrefetch() ? 'intent' : false}
+          preload={prefetchHistory && canPrefetch() ? 'intent' : false}
           to="/session/$sessionId"
           params={{ sessionId: id }}
           className="session-list-item-link"

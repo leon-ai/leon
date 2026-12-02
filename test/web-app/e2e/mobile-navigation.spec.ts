@@ -17,6 +17,49 @@ test('opens the Web App and its direct conversation links from a fresh page', as
   expect(ui.historyRequests).toHaveLength(1)
 })
 
+test('loads conversation history only when a phone user selects a row', async ({ page, ui }) => {
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Open navigation' }).tap()
+  const drawer = page.getByRole('dialog', { name: 'Navigation' })
+  const swiped = ui.sessions[1]!
+  const other = drawer.getByRole('link', { name: swiped.title, exact: true })
+  await expect(other).toBeVisible()
+
+  // A gesture can start on a row without committing a tap.
+  await other.dispatchEvent('touchstart')
+  await other.dispatchEvent('touchcancel')
+  await drawer.getByRole('link', { name: ui.sessions[0]!.title, exact: true }).tap()
+  await expect(page.getByText(LATEST_ANSWER, { exact: true })).toBeVisible()
+  expect(ui.historyRequests.some((url) => url.pathname.endsWith('/' + swiped.id))).toBe(false)
+})
+
+test('waits for the mobile drawer before loading expanded workspaces', async ({ page, ui }) => {
+  const workspace = { id: 'notes', name: 'Field notes', brief: '', resources: [], color: 'default' as const, createdAt: 1, updatedAt: 1 }
+  const session = ui.sessions[1]!
+  session.workspaceId = workspace.id
+  ui.workspaces.push(workspace)
+  await page.addInitScript((id) => {
+    localStorage.setItem('leon.web-app.workspace-expanded.ui-tests', JSON.stringify([id]))
+  }, workspace.id)
+
+  await page.goto('./')
+  await expect(page.getByRole('button', { name: 'Collapse Field notes', includeHidden: true })).toHaveCount(1)
+  const groupRequests = (): URL[] => ui.requests.filter((url) => url.searchParams.get('workspace_id') === workspace.id)
+  expect(groupRequests()).toHaveLength(0)
+
+  const opener = page.getByRole('button', { name: 'Open navigation' })
+  const drawer = page.getByRole('dialog', { name: 'Navigation' })
+  await opener.tap()
+  await expect(drawer.getByRole('link', { name: session.title, exact: true })).toBeVisible()
+  expect(groupRequests()).toHaveLength(1)
+
+  await drawer.getByRole('button', { name: 'Close navigation' }).tap()
+  await expect(drawer).toHaveCount(0)
+  await opener.tap()
+  await expect(drawer.getByRole('link', { name: session.title, exact: true })).toBeVisible()
+  expect(groupRequests()).toHaveLength(1)
+})
+
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test('uses the conversation drawer on a phone (' + reducedMotion + ')', async ({ page, ui }, testInfo) => {
     await page.emulateMedia({ reducedMotion })

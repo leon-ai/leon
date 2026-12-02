@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 const MOBILE_LAYOUT_QUERY = '(max-width: 960px)'
+export const COARSE_POINTER_QUERY = '(pointer: coarse)'
 
 function isMobileLayout(): boolean {
   return window.matchMedia(MOBILE_LAYOUT_QUERY).matches
