@@ -20,7 +20,8 @@ These expectations guide agents. The MIT license governs copying, modification, 
 ## Workflow
 
 - For new goals, inspect the implementation and confirm the plan with the owner before changing code. Name the code to change, affected behavior, any necessary refactor and the smallest verifying checks.
-- Start each distinct change on a topic branch from an up-to-date `origin/develop`. Run `git fetch origin develop`, then use `git switch --no-track -c <topic> origin/develop` or pass `origin/develop` explicitly as the start point to `git worktree add`. Before editing, verify the new branch points to the same commit as `origin/develop`.
+- Use the main checkout and switch topic branches for sequential work. Create a linked worktree only when separate checkouts need to stay active at the same time, such as for parallel edits or an isolated clean-install check.
+- Start each distinct change on a topic branch from an up-to-date `origin/develop`. Run `git fetch origin develop`, then use `git switch --no-track -c <topic> origin/develop` in the main checkout. When a linked worktree is needed, pass `origin/develop` explicitly as the start point to `git worktree add`. Before editing, verify the new branch points to the same commit as `origin/develop`.
 - Reuse a topic branch for follow-ups serving the same goal and shipping together. Branch independently reviewable work separately.
 - For bugs, start in the code that owns the behavior, trace the failure through its callers and check the framework’s built-in behavior.
 - Use `pnpm`, never npm. Check call sites, installed libraries and existing helpers, including `server/src/helpers/` and SDK utilities for shared logic. Reuse or compatibly extend existing behavior. Propose and add code, abstractions, state, dependencies or refactors only for demonstrated gaps in the approved scope. Respect runtime boundaries and remove superseded paths.
