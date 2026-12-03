@@ -374,6 +374,9 @@ export function prepareCompletionRequest(
       DEFAULT_REMOTE_PROVIDER_ERROR_RETRIES
     )
 
+  if (completionParams.disableLocalThinking && providerName === LLMProviders.LlamaCPP) {
+    completionParams.disableThinking = true
+  }
   applyConfiguredModelSettings(completionParams, target)
 
   // TODO: support onToken (stream) for Groq provider too

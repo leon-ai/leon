@@ -22,6 +22,7 @@ export interface CompletionResult {
   output: string
   data: Record<string, unknown> | null
   maxTokens: number | undefined
+  effectiveMaxTokens?: number
   thoughtTokensBudget?: number
   usedInputTokens: number
   usedOutputTokens: number

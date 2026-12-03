@@ -10,6 +10,7 @@ export interface InferenceOptions {
   thoughtTokensBudget?: number
   jsonSchema?: Record<string, unknown>
   disableThinking?: boolean
+  disableLocalThinking?: boolean
   reasoningMode?: 'off' | 'guarded' | 'on'
   trackProviderErrors?: boolean
   timeout?: number
@@ -23,6 +24,8 @@ export interface InferenceResult {
   reasoning?: string
   usedInputTokens: number
   usedOutputTokens: number
+  reasoningOutputTokens?: number
+  effectiveMaxTokens?: number
   generationDurationMs?: number
   providerDecodeDurationMs?: number
   providerTokensPerSecond?: number
@@ -45,6 +48,7 @@ export async function runInference(
       ? { thoughtTokensBudget: options.thoughtTokensBudget }
       : {}),
     data: options.jsonSchema ?? null,
+    ...(options.disableLocalThinking ? { disableLocalThinking: true } : {}),
     ...(options.disableThinking !== undefined
       ? { disableThinking: options.disableThinking }
       : {}),
@@ -65,7 +69,11 @@ export async function runInference(
   const inferenceResult: InferenceResult = {
     output: result.output,
     usedInputTokens: result.usedInputTokens,
-    usedOutputTokens: result.usedOutputTokens
+    usedOutputTokens: result.usedOutputTokens,
+    ...(result.accounting?.reasoningOutputTokens !== undefined
+      ? { reasoningOutputTokens: result.accounting.reasoningOutputTokens } : {}),
+    ...(result.effectiveMaxTokens !== undefined
+      ? { effectiveMaxTokens: result.effectiveMaxTokens } : {})
   }
 
   if (result.finishReason !== undefined) {

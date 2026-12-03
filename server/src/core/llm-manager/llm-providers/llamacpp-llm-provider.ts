@@ -385,16 +385,17 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     prompt: PromptOrChatHistory,
     completionParams: CompletionParams
   ): Promise<AxiosResponse> {
+    const body = await LlamaCPPLLMProvider.prepareRequestBody(
+      this.buildDirectPlainTextPayload(prompt, completionParams, false),
+      completionParams.signal
+    )
     const response = await axios.post(
       LlamaCPPLLMProvider.getChatCompletionsURL(),
-      await LlamaCPPLLMProvider.prepareRequestBody(
-        this.buildDirectPlainTextPayload(prompt, completionParams, false),
-        completionParams.signal
-      ),
+      body,
       this.buildDirectRequestConfig(completionParams)
     )
 
-    return response as AxiosResponse
+    return Object.assign(response, { effectiveMaxTokens: body['max_tokens'] })
   }
 
   private async runDirectPlainTextStreamingCompletion(

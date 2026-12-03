@@ -282,6 +282,24 @@ describe('LLMProvider', () => {
     expect(params.serviceTier).toBe('priority')
   })
 
+  it('reserves the Pulse decision budget for local output and preserves remote maintenance reasoning', () => {
+    const decision: CompletionParams = {
+      dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.PulsePlanning,
+      systemPrompt: '', disableLocalThinking: true, maxTokens: 360
+    }
+    const local = { ...decision }
+    const remote = { ...decision }
+    prepareCompletionRequest(local, LLMProviders.LlamaCPP, {
+      ...celerisTarget, provider: LLMProviders.LlamaCPP, model: 'local.gguf', isLocal: true
+    })
+    prepareCompletionRequest(remote, LLMProviders.OpenAI, {
+      ...celerisTarget, provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol'
+    })
+
+    expect(local).toMatchObject({ disableThinking: true, maxTokens: 360 })
+    expect(remote).toMatchObject({ reasoningEffort: 'low', maxTokens: 360 })
+  })
+
   it.each([{ disableThinking: true }, { reasoningMode: 'off' as const }])('preserves explicit non-thinking maintenance settings: %j', (override) => {
     const params: CompletionParams = {
       dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.Memory,

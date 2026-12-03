@@ -9,7 +9,7 @@ import type { ExecutionRecord, ReactLLMDutyParams } from '@/core/llm-manager/llm
 import { LEON_PULSE_INTERVAL_MS } from '@/constants'
 import { CONFIG_MANAGER } from '@/config'
 import { PulseTickOutcome, type PulseTick, type PulseTickEvent, type PulseTickTrigger } from '@/core/insights/insights-contract'
-import { runInference } from '@/core/llm-manager/inference'
+import { runInference, type InferenceResult } from '@/core/llm-manager/inference'
 import { InferenceDiagnosticError, logFailureDiagnostic } from '@/core/turn-lifecycle/observability/failure'
 import { InferencePurpose } from '@/core/llm-manager/types'
 import { runWithInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
@@ -212,6 +212,37 @@ function clipText(value: string, maxChars: number): string {
   }
 
   return `${value.slice(0, maxChars).trimEnd()}...`
+}
+
+/**
+ * Records content-free decision diagnostics in the owner's Pulse timeline.
+ */
+function logDecisionInference(
+  log: LogPulseTickEvent | undefined,
+  phase: 'planning' | 'review',
+  requestedMaxTokens: number,
+  startedAt: number,
+  result: InferenceResult | null
+): void {
+  if (!log) {
+    return
+  }
+
+  const details = [`Requested output limit: ${requestedMaxTokens}`,
+    `Effective output limit: ${result?.effectiveMaxTokens ?? 'unknown'}`,
+    `Time: ${Date.now() - startedAt}ms`]
+  if (result) {
+    details.push(
+      `Stop reason: ${clipText(result.finishReason ?? 'unknown', 48)}`,
+      `Input tokens: ${result.usedInputTokens}`,
+      `Output tokens: ${result.usedOutputTokens}`,
+      `Reasoning tokens: ${result.reasoningOutputTokens ?? 'unknown'}`,
+      `Reasoning returned: ${Boolean(result.reasoning)}`,
+      `Final text returned: ${Boolean(result.output.trim())}`
+    )
+  }
+
+  log({ phase, code: result ? 'decision_inference' : 'decision_inference_unavailable', detail: details.join(' · ') })
 }
 
 function toIsoString(value: number): string {
@@ -1254,6 +1285,7 @@ export default class PulseManager {
         ...(code === PulseFailureCode.PlanningInference ? attemptFailure : {})
       }, cause)
     }
+    const decisionStartedAt = Date.now()
     const result = await withPulseStage(PulseStage.Planning, () => runInference({
       usagePurpose: InferencePurpose.PulsePlanning,
       prompt,
@@ -1272,6 +1304,8 @@ export default class PulseManager {
       ].join('\n'),
       temperature: 0,
       maxTokens: PULSE_PLANNER_MAX_TOKENS,
+      // Reserve the short decision budget for the result on local models.
+      disableLocalThinking: true,
       trackProviderErrors: false,
       onAttempt: (attempt) => {
         if (attempt.outcome === 'started') {
@@ -1286,8 +1320,10 @@ export default class PulseManager {
     }), (label) => {
       inference = label
     }).catch((error: unknown) => {
+      logDecisionInference(log, 'planning', PULSE_PLANNER_MAX_TOKENS, decisionStartedAt, null)
       throw failed(PulseFailureCode.PlanningInference, error)
     })
+    logDecisionInference(log, 'planning', PULSE_PLANNER_MAX_TOKENS, decisionStartedAt, result)
     if (!result) {
       throw failed(PulseFailureCode.PlanningInference)
     }
@@ -1686,6 +1722,7 @@ export default class PulseManager {
       operation = PulseFailureCode.ReviewUnavailable
       deadlineFailure = PulseFailureCode.ReviewDeadline
       inference = undefined
+      const decisionStartedAt = Date.now()
       const review = await withPulseStage(PulseStage.Review, () => runInference({
         usagePurpose: InferencePurpose.PulsePlanning,
         prompt: JSON.stringify({
@@ -1704,10 +1741,15 @@ export default class PulseManager {
         ].join('\n'),
         temperature: 0,
         maxTokens: PULSE_REVIEW_MAX_TOKENS,
+        disableLocalThinking: true,
         timeout: remainingMs,
         maxRetries: 0,
         trackProviderErrors: false
-      }), observeModel)
+      }), observeModel).catch((error: unknown) => {
+        logDecisionInference(log, 'review', PULSE_REVIEW_MAX_TOKENS, decisionStartedAt, null)
+        throw error
+      })
+      logDecisionInference(log, 'review', PULSE_REVIEW_MAX_TOKENS, decisionStartedAt, review)
       if (Date.now() >= deadlineAt) {
         return fail(deadlineFailure)
       }
