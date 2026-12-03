@@ -6,14 +6,13 @@ import {
   projectCommandOutput,
   projectImplicitSourcePage,
   projectSettledAgentEvidence,
-  resolveAgentContextCompactionTriggerTokens,
   resolveAgentContextRecoveryTriggerTokens,
   resolveAgentMaxOutputTokens,
   retainRecentToolImages,
   reuseToolContext
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-context-budget'
 import { projectDesktopAgentContext } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-focus'
-import { LOCAL_LLM_CONTEXT_WINDOW_TOKENS } from '@/core/llm-manager/model-context-windows'
+import { LOCAL_LLM_CONTEXT_WINDOW_TOKENS, resolveContextCompactionTriggerTokens } from '@/core/llm-manager/model-context-windows'
 import type {
   AgentToolTranscriptMessage,
   OpenAITool,
@@ -728,24 +727,15 @@ describe('agent context budget', () => {
     expect(context.transcript).toEqual(transcript)
   })
 
-  it('uses 75% of the shared local context window', () => {
-    expect(
-      resolveAgentContextCompactionTriggerTokens(LLMProviders.LlamaCPP)
-    ).toBe(
-      Math.floor(LOCAL_LLM_CONTEXT_WINDOW_TOKENS * 0.75)
-    )
-    expect(
-      resolveAgentContextCompactionTriggerTokens(LLMProviders.SGLang)
-    ).toBe(Math.floor(LOCAL_LLM_CONTEXT_WINDOW_TOKENS * 0.75))
-  })
-
-  it('scales portable compaction to the endpoint capacity', () => {
-    expect(resolveAgentContextCompactionTriggerTokens(LLMProviders.Anthropic, 200_000))
-      .toBe(150_000)
-    expect(resolveAgentContextCompactionTriggerTokens(LLMProviders.OpenAI, 1_050_000))
-      .toBe(787_500)
-    expect(resolveAgentContextCompactionTriggerTokens(LLMProviders.OpenRouter))
-      .toBe(96_000)
+  it('scales the 90% compaction ceiling to local and remote context limits', () => {
+    expect(resolveContextCompactionTriggerTokens(LLMProviders.LlamaCPP, 'local.gguf'))
+      .toBe(Math.floor(LOCAL_LLM_CONTEXT_WINDOW_TOKENS * 0.9))
+    expect(resolveContextCompactionTriggerTokens(LLMProviders.LlamaCPP, 'local.gguf', 131_072))
+      .toBe(117_964)
+    expect(resolveContextCompactionTriggerTokens(LLMProviders.Anthropic, 'custom-model', 200_000))
+      .toBe(180_000)
+    expect(resolveContextCompactionTriggerTokens(LLMProviders.OpenRouter, 'custom-model'))
+      .toBe(115_200)
   })
 
   it('scales recovery to the failed request within the endpoint budget', () => {

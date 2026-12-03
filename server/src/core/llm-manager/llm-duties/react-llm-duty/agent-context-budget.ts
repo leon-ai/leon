@@ -14,7 +14,6 @@ import {
 } from '@/core/llm-manager/model-context-windows'
 
 import {
-  AGENT_CONTEXT_WINDOW_BUDGET_RATIO,
   AGENT_CONTEXT_RECOVERY_BUDGET_RATIO,
   AGENT_LOCAL_CONTEXT_SAFETY_MARGIN_RATIO,
   AGENT_RECENT_TOOLKIT_SCHEMA_LIMIT,
@@ -68,20 +67,6 @@ interface CompletedToolExchange {
   endIndex: number
   assistantMessage: AssistantToolCallMessage
   toolMessages: ToolTranscriptMessage[]
-}
-
-/**
- * Leaves a quarter of the endpoint window for generation and estimation error
- * when Leon manages the context itself.
- */
-export function resolveAgentContextCompactionTriggerTokens(
-  provider: LLMProviders,
-  contextWindowTokens?: number
-): number {
-  return Math.floor(
-    resolveAgentBudgetContextWindowTokens(provider, contextWindowTokens) *
-      AGENT_CONTEXT_WINDOW_BUDGET_RATIO
-  )
 }
 
 /**
@@ -644,41 +629,45 @@ export function projectSettledAgentEvidence(
 export function splitAgentTranscriptForSummary(
   transcript: AgentToolTranscriptMessage[],
   forceCompaction = false,
-  recentExchangeLimit = SUMMARY_RECENT_EXCHANGES
+  recentExchangeLimit = SUMMARY_RECENT_EXCHANGES,
+  atTurnBoundary = false
 ): {
   older: AgentToolTranscriptMessage[]
   visual: AgentToolTranscriptMessage[]
   recent: AgentToolTranscriptMessage[]
 } | null {
   const exchanges = findCompletedToolExchanges(transcript)
-  // Inspection pages can produce many findings from one tool exchange. They
-  // are safe summary boundaries too, after all matching tool results settled.
-  const boundaries = [...new Set([
-    ...exchanges.map((exchange) => exchange.startIndex),
-    ...transcript.flatMap((message, index) =>
-      message.role === 'user' && message.runtimeContext?.['visualInspectionBatch']
-        ? [index]
-        : []
+  let boundary: number
+  if (atTurnBoundary || (forceCompaction && exchanges.length === 0)) {
+    // Keep the latest owner turn and its tool results together.
+    boundary = transcript.findLastIndex((message) =>
+      message.role === 'user' && !message.runtimeContext
     )
-  ])].sort((left, right) => left - right)
-  // Recovery can reduce even short histories while preserving complete exchanges.
-  const recentExchanges = forceCompaction
-    ? Math.min(recentExchangeLimit, Math.floor(boundaries.length / 2))
-    : SUMMARY_RECENT_EXCHANGES
-  if (boundaries.length === 0 || boundaries.length < recentExchanges * 2) {
-    return null
-  }
+  } else {
+    // Visual inspection pages are also safe boundaries after their work settles.
+    const boundaries = [...new Set([
+      ...exchanges.map((exchange) => exchange.startIndex),
+      ...transcript.flatMap((message, index) =>
+        message.role === 'user' && message.runtimeContext?.['visualInspectionBatch']
+          ? [index]
+          : []
+      )
+    ])].sort((left, right) => left - right)
+    const recentExchanges = forceCompaction
+      ? Math.min(recentExchangeLimit, Math.floor(boundaries.length / 2))
+      : SUMMARY_RECENT_EXCHANGES
+    if (boundaries.length === 0 || boundaries.length < recentExchanges * 2) {
+      return null
+    }
 
-  // The continuation retains the latest owner message separately. Anchoring the
-  // tail to that message would retain all subsequent work in a long task.
-  // The last completed exchange may exceed the budget on its own. Its saved
-  // result can replace it, but unfinished calls must remain in the raw tail.
-  const boundary = recentExchanges > 0
-    ? boundaries[boundaries.length - recentExchanges]!
-    : Math.max(
-        exchanges.at(-1)?.endIndex ?? -1,
-        boundaries.at(-1)!
-      ) + 1
+    // Recovery may summarize all settled work. Leave unfinished calls in the tail.
+    boundary = recentExchanges > 0
+      ? boundaries[boundaries.length - recentExchanges]!
+      : Math.max(
+          exchanges.at(-1)?.endIndex ?? -1,
+          boundaries.at(-1)!
+        ) + 1
+  }
   if (boundary <= 0) {
     return null
   }
