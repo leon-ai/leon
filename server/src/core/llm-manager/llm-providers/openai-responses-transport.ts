@@ -80,7 +80,8 @@ export class OpenAIResponsesTransport {
     input: Parameters<typeof globalThis.fetch>[0],
     init?: RequestInit,
     onStreamEvent?: CompletionParams['onStreamEvent'],
-    responseTransport?: CompletionParams['responseTransport']
+    responseTransport?: CompletionParams['responseTransport'],
+    cachePhase?: string
   ): Promise<Response> {
     let observation: PromptCacheObservation | undefined
     const observe: CompletionParams['onStreamEvent'] = (event) => {
@@ -88,8 +89,8 @@ export class OpenAIResponsesTransport {
       onStreamEvent?.(event)
     }
     const result = await (this.accountId
-      ? this.fetchChatGPT(input, init, observe, responseTransport)
-      : this.fetchOpenAI(input, init, observe, responseTransport))
+      ? this.fetchChatGPT(input, init, observe, responseTransport, cachePhase)
+      : this.fetchOpenAI(input, init, observe, responseTransport, cachePhase))
 
     const { response, transport, socket } = result
     this.transport = transport
@@ -122,7 +123,8 @@ export class OpenAIResponsesTransport {
     input: Parameters<typeof globalThis.fetch>[0],
     init?: RequestInit,
     onStreamEvent?: CompletionParams['onStreamEvent'],
-    responseTransport?: CompletionParams['responseTransport']
+    responseTransport?: CompletionParams['responseTransport'],
+    cachePhase?: string
   ): Promise<TransportResponse> {
     const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
     for (const field of CHATGPT_UNSUPPORTED_FIELDS) {
@@ -151,7 +153,8 @@ export class OpenAIResponsesTransport {
     body['instructions'] ??= ''
     const { sessionId, observation } = this.promptCache.prepare(
       body,
-      String(this.accountId)
+      String(this.accountId),
+      { phase: cachePhase }
     )
 
     let result: TransportResponse | undefined
@@ -188,7 +191,8 @@ export class OpenAIResponsesTransport {
     input: Parameters<typeof globalThis.fetch>[0],
     init?: RequestInit,
     onStreamEvent?: CompletionParams['onStreamEvent'],
-    responseTransport?: CompletionParams['responseTransport']
+    responseTransport?: CompletionParams['responseTransport'],
+    cachePhase?: string
   ): Promise<TransportResponse> {
     init?.signal?.throwIfAborted()
     const authorization = new Headers(init?.headers).get('authorization') || ''
@@ -197,9 +201,7 @@ export class OpenAIResponsesTransport {
     const { observation } = this.promptCache.prepare(
       body,
       JSON.stringify([this.baseURL, authorization]),
-      false,
-      'agent',
-      shareAcrossSessions
+      { phase: cachePhase, shareAcrossSessions }
     )
 
     if (observation) {

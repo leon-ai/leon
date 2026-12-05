@@ -24,6 +24,19 @@ const scenario: RealAgentScenario = {
       const calls = turn.executionHistory.filter((execution) => execution.function === 'weather.openmeteo.getWeather')
       assert.equal(calls.length, 2)
 
+      const { CONFIG_STATE } = await import('@/core/config-states/config-state')
+      const { getLLMModelCatalogEntry } = await import('@/core/llm-manager/llm-model-catalog')
+      const { provider, model } = CONFIG_STATE.getModelState().getAgentTarget()
+      if (getLLMModelCatalogEntry(provider, model)?.supportsAdditionalTools) {
+        const prompts = turn.responseTrace.inferences?.flatMap((inference) =>
+          inference.outcome === 'completed' && inference.promptCache?.phase === 'agent'
+            ? [inference.promptCache] : []
+        ) ?? []
+        const expandedIndex = prompts.findIndex((prompt) => prompt.additionalToolItems)
+        assert.ok(expandedIndex > 0)
+        assert.equal(prompts[expandedIndex]?.toolsHash, prompts[expandedIndex - 1]?.toolsHash)
+      }
+
       return { turn, state }
     })
   }

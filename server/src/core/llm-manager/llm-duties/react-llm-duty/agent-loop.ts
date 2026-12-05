@@ -245,7 +245,7 @@ export const AGENT_SYSTEM_PROMPT = `You are an autonomous agent with tools.
 - Wrap every file path as [FILE_PATH]/path[/FILE_PATH].
 </response_policy>`
 
-export const AGENT_LIMIT_FINALIZATION_SYSTEM_PROMPT = `<execution_limit_checkpoint>
+export const AGENT_LIMIT_FINALIZATION_INSTRUCTIONS = `<execution_limit_checkpoint>
 Operational execution has stopped. Address the owner request and subsequent owner updates now using the evidence already present in the transcript.
 
 - No operational tools are available in this checkpoint.
@@ -628,6 +628,34 @@ export function buildAgentToolCatalog(
 }
 
 /**
+ * Stages a newly selected toolkit without changing the saved tool prefix or
+ * the catalog used when the candidate exceeds the preload budget.
+ */
+export function buildAgentToolkitPreload(
+  catalog: AgentToolCatalog,
+  toolkitId: string,
+  functionNames?: readonly string[]
+): AgentToolCatalog {
+  const candidate = {
+    ...catalog,
+    tools: [...catalog.tools],
+    functionsByToolName: new Map(catalog.functionsByToolName),
+    loadedToolkitIds: new Set(catalog.loadedToolkitIds),
+    loadedToolNames: new Set(catalog.loadedToolNames),
+    loadedProgressiveGuidance: new Map(catalog.loadedProgressiveGuidance)
+  }
+
+  loadToolkitFunctions(
+    candidate,
+    toolkitId,
+    undefined,
+    functionNames ? { functionNames: new Set(functionNames) } : { discover: true }
+  )
+
+  return candidate
+}
+
+/**
  * Keeps the surviving contracts in their persisted order and appends new tools.
  */
 export function restoreAgentToolOrder(tools: OpenAITool[], previous: string[]): void {
@@ -699,7 +727,10 @@ function getToolkitRoutingLabels(toolkit: AgentToolkitSummary): string[][] {
  * Selects one toolkit only when its exact registry label is unambiguous.
  * An explicit computer-use toolkit can also name an app that has its own tool.
  */
-export function findHighConfidenceAgentToolSelection(input: string): {
+export function findHighConfidenceAgentToolSelection(
+  input: string,
+  availableToolkits?: ReadonlyMap<string, AgentToolkitSummary>
+): {
   toolkitId: string
   toolIds?: string[]
 } | null {
@@ -708,7 +739,7 @@ export function findHighConfidenceAgentToolSelection(input: string): {
     return null
   }
 
-  const toolkits = [...getAvailableToolkitSummaries().values()]
+  const toolkits = [...(availableToolkits ?? getAvailableToolkitSummaries()).values()]
   const toolkitLabels = new Map(
     toolkits.map((toolkit) => [
       toolkit.id,
@@ -1608,6 +1639,7 @@ export async function runAgentLoop(
           toolCallId: toolCall.id,
           toolName: toolCall.function.name,
           content: toolResult.content,
+          ...(toolResult.addedToolNames?.length ? { addedToolNames: toolResult.addedToolNames } : {}),
           ...(toolResult.files ? { files: toolResult.files } : {})
         })
         terminalSignal ??= toolResult.signal
@@ -1924,7 +1956,6 @@ async function reviewAgentCompletion(
       }
       return []
     }),
-    { role: 'assistant', content: answer },
     {
       role: 'user',
       content: JSON.stringify({
@@ -1933,7 +1964,6 @@ async function reviewAgentCompletion(
         review_instructions: intent === 'clarification'
           ? AGENT_CLARIFICATION_REVIEW_SYSTEM_PROMPT
           : AGENT_COMPLETION_REVIEW_SYSTEM_PROMPT,
-        remaining_operational_iterations: remainingIterations,
         reported_plan: state.trackedSteps,
         available_toolkits: [...params.catalog.availableToolkitsById.keys()],
         loaded_functions: [...params.catalog.functionsByToolName.values()].map((tool) => tool.qualifiedName),
@@ -1945,6 +1975,15 @@ async function reviewAgentCompletion(
         ...(omittedCount > 0 ? { omitted_tool_evidence_count: omittedCount } : {})
       }),
       ...(desktopImage ? { files: [desktopImage] } : {})
+    },
+    {
+      role: 'user',
+      // Keep stable text and visual evidence reusable when only the ending
+      // or the remaining work budget changes between review requests.
+      content: JSON.stringify({
+        proposed_ending: answer,
+        remaining_operational_iterations: remainingIterations
+      })
     }
   ]
 
@@ -2668,6 +2707,7 @@ async function executeAgentToolCall(
 ): Promise<{
   content: string
   files?: NonNullable<ToolExecutionResult['modelFiles']>
+  addedToolNames?: string[]
   trackedSteps: TrackedPlanStep[]
   signal?: FinalResponseSignal
   rejected?: boolean
@@ -2810,6 +2850,7 @@ async function executeAgentToolCall(
 
     const wasToolkitLoaded = params.catalog.loadedToolkitIds.has(toolkitId)
     const previousLoadedTools = params.catalog.loadedToolNames.size
+    const previouslyCallable = new Set(params.catalog.functionsByToolName.keys())
     const loadedFunctionCount = loadToolkitFunctions(
       params.catalog,
       toolkitId,
@@ -2844,6 +2885,9 @@ async function executeAgentToolCall(
             ]),
         ...(toolkitContext ? ['', toolkitContext] : [])
       ].join('\n'),
+      ...(loadedFunctionCount > 0 ? {
+        addedToolNames: [...params.catalog.functionsByToolName.keys()].filter((name) => !previouslyCallable.has(name))
+      } : {}),
       madeProgress: loadedFunctionCount > 0 || params.catalog.loadedToolNames.size > previousLoadedTools,
       rejected: loadedFunctionCount === 0 && params.catalog.loadedToolNames.size === previousLoadedTools,
       trackedSteps

@@ -22,3 +22,14 @@ export enum InferencePurpose {
   ContextCompaction = 'context-compaction',
   ImageInspection = 'image-inspection'
 }
+
+// Request-time prompt families remain stable when the turn trace later labels
+// an acting response as a tool call, plan update or answer.
+export enum AgentPromptPhase {
+  Acting = 'agent',
+  Lookup = 'lookup',
+  Desktop = 'desktop-decision',
+  Review = 'review',
+  Recovery = 'recovery',
+  Finalization = 'finalization'
+}

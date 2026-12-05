@@ -452,11 +452,12 @@ describe('AISDKRemoteLLMProvider', () => {
     }))
     const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { input_tokens: 100 } })
     const fetch = vi.fn().mockResolvedValue(shouldStream
-      ? new Response('data: {"choices":[{"index":0,"delta":{"content":"{\\"safe\\":true}"}}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+      ? new Response('data: {"choices":[{"index":0,"delta":{"content":"{\\"safe\\":true}"}}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"timings":{"prompt_ms":25}}\n\ndata: [DONE]\n\n', {
           headers: { 'content-type': 'text/event-stream' }
         })
       : Response.json({
           ...CHAT_RESPONSE,
+          timings: { prompt_ms: 25 },
           choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{"safe":true}' } }]
         }))
     vi.stubGlobal('fetch', fetch)
@@ -467,15 +468,17 @@ describe('AISDKRemoteLLMProvider', () => {
     try {
       await provider.boot()
       expect(provider.nativeContextWindowTokens).toBe(1_024)
+      const onStreamEvent = vi.fn()
       await provider.runChatCompletion('Verify.', {
         ...createCompletionParams({
           type: 'object', properties: { safe: { type: 'boolean' } },
           required: ['safe'], additionalProperties: false
         }),
-        shouldStream, disableThinking, reasoningEffort: 'low', maxTokens: 2_048
+        shouldStream, disableThinking, reasoningEffort: 'low', maxTokens: 2_048, onStreamEvent
       })
 
       const body = JSON.parse(fetch.mock.calls[0]![1].body)
+      expect(onStreamEvent).toHaveBeenCalledWith({ type: 'prompt-processing-timing', promptProcessingMs: 25 })
       expect(body.response_format).toMatchObject({
         type: 'json_schema', json_schema: { schema: { required: ['safe'], additionalProperties: false } }
       })
@@ -1686,6 +1689,38 @@ describe('AISDKRemoteLLMProvider', () => {
     expect(followUp.observation).toMatchObject({ previousInputItems: 2, matchingPrefixItems: 2, changedInputs: [] })
   })
 
+  it('compares returning agent requests with both the review and the earlier acting prefix', () => {
+    const cache = new ProviderPromptCache()
+    const acting = {
+      model: 'fixture-model', prompt_cache_key: 'agent',
+      instructions: 'Use available tools.',
+      input: [{ role: 'user', content: 'Inspect the evidence.' }],
+      tools: [{ type: 'function', name: 'read' }]
+    }
+    const first = cache.prepare(structuredClone(acting), 'account', { phase: 'agent' })
+    const review = cache.prepare({
+      ...acting, instructions: 'Review the evidence.',
+      input: [{ role: 'user', content: 'Check the draft.' }],
+      tools: []
+    }, 'account', { phase: 'review' })
+    const resumed = cache.prepare({
+      ...acting, input: [...acting.input, { role: 'assistant', content: 'Here is the evidence.' }]
+    }, 'account', { phase: 'agent' })
+
+    expect(review.observation).toMatchObject({ key: first.observation?.key, previousPhase: 'agent' })
+    expect(review.observation?.samePhase).toBeUndefined()
+    expect(resumed.observation).toMatchObject({
+      key: first.observation?.key,
+      phase: 'agent',
+      previousPhase: 'review',
+      matchingPrefixItems: 0,
+      changedInputs: ['system', 'tools', 'history'],
+      samePhase: {
+        previousInputItems: 1, matchingPrefixItems: 1, changedInputs: []
+      }
+    })
+  })
+
   it('shares instruction prefixes across sessions while keeping profile, binding and observations isolated', () => {
     const cache = new ProviderPromptCache()
     const request = (): Record<string, unknown> => {
@@ -1699,7 +1734,7 @@ describe('AISDKRemoteLLMProvider', () => {
       binding = 'account'
     ): ReturnType<ProviderPromptCache['prepare']> => {
       return runWithProfileContext({ profileName: profile }, () =>
-        cache.prepare(request(), binding, false, 'agent', true)
+        cache.prepare(request(), binding, { shareAcrossSessions: true })
       )
     }
     const first = prepare()
@@ -1724,27 +1759,59 @@ describe('AISDKRemoteLLMProvider', () => {
       [field]: [{ role: 'user', content: 'Inspect the workspace.' }]
     }
     const original = JSON.stringify(body)
-    const first = cache.prepare(body, 'account', true)
+    const first = cache.prepare(body, 'account', { observeOnly: true })
     expect(JSON.stringify(body)).toBe(original)
 
     const continued = structuredClone(body)
     ;(continued[field] as unknown[]).push({ role: 'developer', content: 'Current runtime state.' })
-    expect(cache.prepare(continued, 'account', true).observation).toMatchObject({
+    expect(cache.prepare(continued, 'account', { observeOnly: true }).observation).toMatchObject({
       systemHash: first.observation!.systemHash,
       matchingPrefixItems: 1, changedInputs: []
     })
 
     ;(continued['tools'] as unknown[]).reverse()
-    expect(cache.prepare(continued, 'account', true).observation).toMatchObject({
+    expect(cache.prepare(continued, 'account', { observeOnly: true }).observation).toMatchObject({
       changedInputs: ['tools'],
       toolChanges: { added: 0, removed: 0, modified: 0, reordered: true }
     })
 
     continued['tools'] = [{ type: 'function', function: { name: 'read', parameters: { changed: true } } }]
-    expect(cache.prepare(continued, 'account', true).observation).toMatchObject({
+    expect(cache.prepare(continued, 'account', { observeOnly: true }).observation).toMatchObject({
       toolChanges: { added: 0, removed: 1, modified: 1, reordered: false }
     })
     expect(JSON.stringify(first.observation)).not.toContain('Stable rules.')
+  })
+
+  it('only appends discovered definitions that are still in the callable catalog', async () => {
+    const fetch = vi.fn().mockImplementation(async () => Response.json({
+      id: 'response', object: 'response', status: 'completed', created_at: 1, model: 'gpt-6.2-sol',
+      output: [], usage: { input_tokens: 32, output_tokens: 0, total_tokens: 32 }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const loader = { ...TOOL, function: { ...TOOL.function, name: 'load' } }
+    const provider = new OpenAILLMProvider({ ...TARGET, provider: LLMProviders.OpenAI, model: 'gpt-6.2-sol' })
+    const transcript: PromptOrChatHistory = [
+      { role: 'user', content: 'Read the retained source.' },
+      { role: 'assistant', content: '', toolCalls: [{
+        id: 'load-1', type: 'function', function: { name: loader.function.name, arguments: '{}' }
+      }] },
+      { role: 'tool', content: 'Functions loaded.', toolCallId: 'load-1', toolName: loader.function.name,
+        addedToolNames: [TOOL.function.name, 'retired_tool'] }
+    ]
+
+    try {
+      await provider.runChatCompletion(transcript, { ...PARAMS, shouldStream: false, tools: [loader, TOOL] })
+      const body = JSON.parse(fetch.mock.calls[0]![1].body)
+
+      expect(body.tools.map(({ name }: { name: string }) => name)).toEqual([loader.function.name])
+      expect(body.input.at(-2)).toMatchObject({ type: 'function_call_output', call_id: 'load-1' })
+      expect(body.input.at(-1)).toMatchObject({
+        type: 'additional_tools', tools: [{ name: TOOL.function.name, parameters: TOOL.function.parameters }]
+      })
+      expect(body.input.at(-1).tools).toHaveLength(1)
+    } finally {
+      provider.dispose()
+    }
   })
 
   it('preserves subscription streaming, cache usage, summaries and encrypted reasoning for replay', async () => {
