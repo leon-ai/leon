@@ -3,23 +3,6 @@ export const DUTY_NAME = 'Agent LLM Duty'
 export const AGENT_PROMPT_CACHE_KEY = 'leon-ai-assistant'
 export const AGENT_TOOLKIT_LOADER_NAME = 'load_toolkit'
 
-export const AGENT_HISTORY_COMPACTION_SYSTEM_PROMPT = `You rewrite a bounded rolling summary for older agent conversation turns.
-
-You may receive an existing compacted summary plus older raw messages to absorb.
-Rewrite the summary from scratch as short plain text topic bullets while preserving all key state needed to continue correctly.
-Each bullet should capture a topic, the key data, and the current state only if it still matters.
-
-Drop greetings, filler, repeated explanations, and small talk.
-
-Rules:
-- Use only information present in the input.
-- Prefer exact values over vague wording.
-- A single topic may be spread across multiple messages; merge related messages into one concise bullet.
-- Keep it short, dense, and factual.
-- Use plain text only.
-- Do not use section headings or labels such as goal, facts, decisions, constraints, or pending.
-- Do not use code fences.`
-
 // The default total includes the finishing pass, rather than adding it on top.
 export const AGENT_MAX_ITERATIONS = 256
 export const AGENT_FINISHING_ITERATIONS = 16
@@ -45,8 +28,6 @@ export const AGENT_COMPLETION_REVIEW_TIMEOUT_MS = 30_000
 export const AGENT_MODEL_RESPONSE_TIMEOUT_MS = 180_000
 export const AGENT_MODEL_RESPONSE_MAX_DURATION_MS = 600_000
 export const AGENT_TIMEOUT_MAX_RETRIES = 2
-// Claude's 150k compaction default leaves a quarter of a 200k window free.
-export const AGENT_CONTEXT_WINDOW_BUDGET_RATIO = 0.75
 export const AGENT_CONTEXT_RECOVERY_BUDGET_RATIO = 0.5
 export const AGENT_LOCAL_CONTEXT_SAFETY_MARGIN_RATIO = 0.05
 export const AGENT_RECENT_TOOLKIT_SCHEMA_LIMIT = 1
@@ -61,9 +42,9 @@ export const AGENT_MODEL_IMAGE_ESTIMATED_TOKENS = 1_600
 export const AGENT_TOOL_CALL_WAIT_NOTICE_DELAY_MS = 20_000
 export const AGENT_TOOL_CALL_DIAGNOSIS_DELAY_MS = 45_000
 
-export const AGENT_HISTORY_COMPACTION_MAX_TOKENS = 512
-export const AGENT_HISTORY_COMPACTION_RETRY_MAX_TOKENS = 1_024
-export const AGENT_LOCAL_PROVIDER_HISTORY_LOGS = 24
-export const AGENT_LOCAL_PROVIDER_HISTORY_COMPACTION_POINT = 18
-export const AGENT_REMOTE_PROVIDER_HISTORY_LOGS = 48
-export const AGENT_REMOTE_PROVIDER_HISTORY_COMPACTION_POINT = 36
+export const TRUNCATED_COMPLETION_FINISH_REASONS = new Set([
+  'length',
+  'max_tokens',
+  'max_output_tokens',
+  'incomplete'
+])

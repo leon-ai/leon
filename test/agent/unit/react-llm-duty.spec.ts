@@ -20,7 +20,7 @@ import { ReActLLMDuty } from '@/core/llm-manager/llm-duties/react-llm-duty'
 import Persona from '@/core/llm-manager/persona'
 import { AgentHistoryManager } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-history-manager'
 import { AgentRunBudget, AgentRunDeadlineError } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-run-budget'
-import { AgentSessionState, createEmptyHistoryCompactionProviderState, type AgentConversationState } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-session-state'
+import { AgentSessionState, type AgentConversationState } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-session-state'
 import { ContextStateStore } from '@/core/context-manager/context-state-store'
 import type { MessageLog } from '@/types'
 import { runCompletionAttempt } from '@/core/llm-manager/llm-provider/llm-provider-attempt'
@@ -42,6 +42,7 @@ import {
   AgentModelProviderError,
   AgentModelResponseTimeoutError,
   buildAgentProgressiveGuidanceSystemPrompt,
+  buildAgentTranscriptHistory,
   buildAgentToolCatalog,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
@@ -71,7 +72,6 @@ import {
   AGENT_TOOL_CALL_WAIT_NOTICE_DELAY_MS,
   AGENT_TOOL_CALL_DIAGNOSIS_DELAY_MS,
   AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME,
-  AGENT_REMOTE_PROVIDER_HISTORY_LOGS,
   CHARS_PER_TOKEN,
   AGENT_MODEL_RESPONSE_TIMEOUT_MS,
   AGENT_COMPLETION_REVIEW_TIMEOUT_MS,
@@ -5508,15 +5508,7 @@ describe('conversation protocol history', () => {
       'conversation.json', null, directory
     )
     vi.spyOn(sessionState, 'getConversationStore').mockReturnValue(store)
-    vi.spyOn(sessionState, 'getHistoryCompactionStore').mockReturnValue(
-      new ContextStateStore('history.json', {
-        version: 1,
-        local: createEmptyHistoryCompactionProviderState(),
-        remote: createEmptyHistoryCompactionProviderState()
-      }, directory)
-    )
-    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentProvider').mockReturnValue(LLMProviders.OpenAI)
-    manager = new AgentHistoryManager('Test history', sessionState)
+    manager = new AgentHistoryManager(sessionState)
     coreMocks.loadConversationLogs.mockResolvedValue([owner])
   })
 
@@ -5524,15 +5516,79 @@ describe('conversation protocol history', () => {
     fs.rmSync(directory, { recursive: true, force: true })
   })
 
+  function useCompactionModel(provider: LLMProviders, model: string): void {
+    const state = CONFIG_STATE.getModelState()
+
+    vi.spyOn(state, 'getAgentTarget').mockReturnValue({
+      ...state.getAgentTarget(),
+      provider,
+      model
+    })
+  }
+
+  async function seedCompactionHistory(oldText: string): Promise<void> {
+    const oldOwner = { ...owner, message: oldText, sentAt: -1 }
+    const oldAnswer = { ...answer, message: 'Previous answer.', sentAt: 0 }
+    const logs = [oldOwner, oldAnswer, owner]
+    coreMocks.loadConversationLogs.mockResolvedValue(logs)
+    await manager.saveConversationState({
+      ...snapshot,
+      transcript: [
+        ...buildAgentTranscriptHistory([oldOwner, oldAnswer], ''),
+        ...transcript
+      ]
+    }, answer.message)
+    coreMocks.loadConversationLogs.mockResolvedValue([...logs, answer])
+  }
+
+  it('compacts a few long turns according to the allocated llama.cpp window', async () => {
+    useCompactionModel(LLMProviders.LlamaCPP, 'local-model.gguf')
+    await seedCompactionHistory('Extended source material. '.repeat(400))
+    coreMocks.prompt.mockResolvedValueOnce({ output: 'The older source material was reviewed.' })
+    const context = { systemPrompt: 'Project instructions.', tools: [] }
+
+    expect(manager.prepareHistoryCompactionAfterAnswer({
+      ...context, contextWindowTokens: 4_096
+    })).toBeNull()
+
+    const options = { ...context, contextWindowTokens: 2_048 }
+    const task = manager.prepareHistoryCompactionAfterAnswer(options)
+    expect(task).not.toBeNull()
+    await expect(task!()).resolves.toMatchObject({ outcome: 'completed' })
+
+    const restored = (await manager.loadPreparedHistory()).conversationState?.transcript
+    expect(restored?.some((message) => message.content.includes('The older source material was reviewed.'))).toBe(true)
+    expect(restored?.slice(-transcript.length)).toEqual(transcript)
+    expect(manager.prepareHistoryCompactionAfterAnswer(options)).toBeNull()
+  })
+
+  it('uses the portable summary for remote models and defers to native OpenAI compaction', async () => {
+    await seedCompactionHistory('Extended source material. '.repeat(58_000))
+    const options = { systemPrompt: 'Project instructions.', tools: [] }
+    useCompactionModel(LLMProviders.OpenAI, 'gpt-5.4-mini')
+    expect(manager.prepareHistoryCompactionAfterAnswer(options)).toBeNull()
+    expect(manager.prepareHistoryCompactionAfterAnswer({
+      ...options, nativeCompactionFailed: true
+    })).not.toBeNull()
+
+    useCompactionModel(LLMProviders.OpenRouter, 'openai/gpt-5.4-mini')
+    const task = manager.prepareHistoryCompactionAfterAnswer(options)
+    expect(task).not.toBeNull()
+    coreMocks.prompt.mockResolvedValueOnce({ output: 'Previous source material was reviewed.' })
+    await expect(task!()).resolves.toMatchObject({ outcome: 'completed' })
+    expect(store.load()?.transcript.slice(-transcript.length)).toEqual(transcript)
+  })
+
   it.each(['completed', 'invalid-output', 'persistence-error'])(
     'publishes independently timed history maintenance through its %s outcome',
     async (outcome) => {
-      coreMocks.loadConversationLogs.mockResolvedValue(Array.from({ length: AGENT_REMOTE_PROVIDER_HISTORY_LOGS }, (_, index) => ({
-        ...owner, message: `Historical message ${index}`, sentAt: index + 1
-      })))
+      useCompactionModel(LLMProviders.LlamaCPP, 'local-model.gguf')
+      await seedCompactionHistory('Older project history. '.repeat(500))
       const completion = Promise.withResolvers<{ output: string }>()
       coreMocks.prompt.mockReset().mockReturnValueOnce(completion.promise).mockResolvedValue({ output: '' })
-      const task = await manager.prepareHistoryCompactionAfterAnswer()
+      const task = manager.prepareHistoryCompactionAfterAnswer({
+        systemPrompt: 'Project instructions.', tools: [], contextWindowTokens: 2_048
+      })
       expect(task).not.toBeNull()
       const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
       if (outcome === 'persistence-error') {
@@ -5555,8 +5611,9 @@ describe('conversation protocol history', () => {
         await expect(pending).resolves.toMatchObject({ outcome: 'failed' })
       } else {
         await pending
-        expect(JSON.parse(fs.readFileSync(path.join(directory, 'history.json'), 'utf8')).remote.summary)
-          .toContain('project inspection')
+        expect(store.load()?.transcript.some((message) =>
+          message.content.includes('project inspection')
+        )).toBe(true)
       }
       expect(coreMocks.emitAnswerToChatClients).toHaveBeenLastCalledWith(expect.objectContaining({
         id: started.id, replaceMessageId: started.id, sentAt: 1_000,

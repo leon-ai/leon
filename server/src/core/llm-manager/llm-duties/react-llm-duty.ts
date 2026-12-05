@@ -5,7 +5,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { CompletionAccounting, UsageAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
 import { captureContextUsage, type ContextUsageMetrics } from '@/core/llm-manager/llm-usage/context-usage'
-import { resolveModelContextWindowTokens } from '@/core/llm-manager/model-context-windows'
+import {
+  resolveContextCompactionTriggerTokens,
+  resolveModelContextWindowTokens,
+  resolveOpenAINativeCompactionTriggerTokens
+} from '@/core/llm-manager/model-context-windows'
 import { randomUUID } from 'node:crypto'
 import { presentAurora, finishAuroraAnswer } from '@/core/aurora/answer-presentation'
 import { AsyncResource } from 'node:async_hooks'
@@ -95,7 +99,8 @@ import {
   AGENT_PROMPT_CACHE_KEY,
   AGENT_CONTINUATION_SUMMARY_MAX_TOKENS,
   AGENT_CONTINUATION_SUMMARY_TIMEOUT_MS,
-  AGENT_CONTINUATION_SUMMARY_SYSTEM_PROMPT
+  AGENT_CONTINUATION_SUMMARY_SYSTEM_PROMPT,
+  TRUNCATED_COMPLETION_FINISH_REASONS
 } from './react-llm-duty/agent-constants'
 import type {
   ReactLLMDutyParams,
@@ -175,7 +180,6 @@ import {
   prepareAgentModelContext,
   projectSettledAgentEvidence,
   retainRecentToolImages,
-  resolveAgentContextCompactionTriggerTokens,
   resolveAgentContextRecoveryTriggerTokens,
   estimateAgentInputTokens,
   resolveAgentMaxOutputTokens
@@ -232,20 +236,10 @@ import {
   hidePendingImagePreviews
 } from './react-llm-duty/agent-image-batches'
 
-const TRUNCATED_COMPLETION_FINISH_REASONS = new Set([
-  'length',
-  'max_tokens',
-  'max_output_tokens',
-  'incomplete'
-])
-
 export class ReActLLMDuty extends LLMDuty {
   private static instance: ReActLLMDuty
   private static readonly sessionState = new AgentSessionState()
-  private static readonly historyManager = new AgentHistoryManager(
-    'Agent LLM Duty',
-    ReActLLMDuty.sessionState
-  )
+  private static readonly historyManager = new AgentHistoryManager(ReActLLMDuty.sessionState)
   protected systemPrompt: LLMDutyParams['systemPrompt'] = null
   protected readonly name = 'Agent LLM Duty'
   protected input: LLMDutyParams['input'] = null
@@ -513,14 +507,7 @@ export class ReActLLMDuty extends LLMDuty {
           ...item
         }))
 
-        const dutyResult = this.makeDutyResult(answer, routineLookup)
-        if (!this.backgroundTools) {
-          scheduleHistoryCompaction(
-            () => ReActLLMDuty.historyManager.prepareHistoryCompactionAfterAnswer(!isPulse)
-          )
-        }
-
-        return dutyResult
+        return this.makeDutyResult(answer, routineLookup)
       }
 
       if (!this.backgroundTools && this.activeForcedToolName === BROWSER_USE_TOOL_ID) {
@@ -1026,6 +1013,9 @@ export class ReActLLMDuty extends LLMDuty {
           StringHelper.normalizeUserFacingText(result.answer)
         )
         ReActLLMDuty.sessionState.getContinuationStore().save(null)
+        if (result.intent === 'answer') {
+          this.scheduleHistoryCompactionAfterAnswer(agentSystemPrompt, catalog.tools, !isPulse)
+        }
       }
 
       this.signal?.throwIfAborted()
@@ -1282,6 +1272,27 @@ export class ReActLLMDuty extends LLMDuty {
   }
 
   /**
+   * Capture the completed turn's context budget before background work runs.
+   */
+  private scheduleHistoryCompactionAfterAnswer(
+    systemPrompt: string,
+    tools: OpenAITool[],
+    announce: boolean
+  ): void {
+    const options = {
+      systemPrompt,
+      tools: [...tools],
+      contextWindowTokens: this.contextUsage?.contextWindowTokens,
+      contextTarget: this.contextUsage?.contextTarget,
+      nativeCompactionFailed: this.automaticCompactionFailed,
+      announce
+    }
+    scheduleHistoryCompaction(
+      () => ReActLLMDuty.historyManager.prepareHistoryCompactionAfterAnswer(options)
+    )
+  }
+
+  /**
    * Preserves native context on pause or summarizes portable context on recovery.
    */
   private async prepareContinuation(
@@ -1449,11 +1460,12 @@ export class ReActLLMDuty extends LLMDuty {
       (!options.isContextRecoveryAttempt ||
         (options.isCompletionReview && !options.isCompletionReviewRetry))
     const providerManagesContext = nativeContextAdmission || (
-      providerName === LLMProviders.OpenAI && contextWindowTokens !== undefined &&
+      providerName === LLMProviders.OpenAI &&
+      resolveOpenAINativeCompactionTriggerTokens(agentTarget.model) !== undefined &&
       !this.automaticCompactionFailed && !options.hasPendingImages
     )
-    let contextCompactionTriggerTokens = resolveAgentContextCompactionTriggerTokens(
-      providerName, contextWindowTokens
+    let contextCompactionTriggerTokens = resolveContextCompactionTriggerTokens(
+      providerName, agentTarget.model, contextWindowTokens
     )
     let stallRecoveryAdmissionTokens: number | undefined
     if (options.isStallRecoveryAttempt) {

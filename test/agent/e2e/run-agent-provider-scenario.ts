@@ -35,8 +35,6 @@ const EMPTY_PROFILE_DISABLED_CONFIG = {
 }
 const AGENT_CONTINUATION_STATE_FILENAME =
   '.agent-loop-continuation-state.json'
-const LEGACY_AGENT_HISTORY_COMPACTION_STATE_FILENAME =
-  '.react-history-compaction-state.json'
 const PROVIDER_UNAVAILABLE_PATTERNS = [
   /cannot find llama\.cpp model/i,
   /credit balance is too low/i,
@@ -458,10 +456,6 @@ async function main(): Promise<void> {
     PROFILE_CONTEXT_PATH,
     AGENT_CONTINUATION_STATE_FILENAME
   )
-  const historyCompactionStatePath = path.join(
-    PROFILE_CONTEXT_PATH,
-    LEGACY_AGENT_HISTORY_COMPACTION_STATE_FILENAME
-  )
 
   // Keep the instruction-following fixture bounded and independent of the
   // owner's repository size, so it tests reading and listing rather than export.
@@ -595,7 +589,6 @@ async function main(): Promise<void> {
     await CONVERSATION_LOGGER.clear()
     await fs.rm(tempAssetPath, { force: true })
     await fs.rm(continuationStatePath, { force: true })
-    await fs.rm(historyCompactionStatePath, { force: true })
     printProgress({ provider, stage: 'cleanup', message:
       `Fixture file cleanup: ${Math.round(performance.now() - fileCleanupStartedAt)} ms` })
   }
@@ -633,7 +626,6 @@ async function main(): Promise<void> {
     })
     await CONVERSATION_LOGGER.clear()
     await fs.rm(continuationStatePath, { force: true })
-    await fs.rm(historyCompactionStatePath, { force: true })
 
     if (realScenario) {
       const { CONVERSATION_SESSION_MANAGER } = await import('../../../server/src/core/session-manager')

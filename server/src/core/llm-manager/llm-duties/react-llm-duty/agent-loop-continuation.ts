@@ -215,7 +215,8 @@ export async function buildAgentContinuationTranscript(
   summarize: (history: string) => Promise<string | null>,
   checkpointInput?: AgentContinuityCheckpointInput,
   forceCompaction = false,
-  recentExchangeLimit?: number
+  recentExchangeLimit?: number,
+  atTurnBoundary = false
 ): Promise<AgentToolTranscriptMessage[]> {
   const rawTranscript = removePreviousContinuityCheckpoint(transcript)
   const checkpoint = checkpointInput
@@ -241,7 +242,7 @@ export async function buildAgentContinuationTranscript(
       ]
     : rawTranscript
   const parts = splitAgentTranscriptForSummary(
-    rawTranscript, forceCompaction, recentExchangeLimit
+    rawTranscript, forceCompaction, recentExchangeLimit, atTurnBoundary
   )
   if (!parts) {
     return checkpointTranscript
