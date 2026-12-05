@@ -187,6 +187,13 @@ const COMPACTION_LABELS = [
   'Freeing context space...'
 ] as const
 
+const PREFILL_LABELS = [
+  'Prefilling...',
+  'Reading the prompt...',
+  'Preparing model context...',
+  'Processing input...'
+] as const
+
 const PHASE_LABELS: Readonly<Partial<Record<TurnPhase, readonly string[]>>> = {
   [TurnPhase.Tools]: TOOL_SELECTION_LABELS,
   [TurnPhase.ToolSchemas]: TOOL_SCHEMA_LABELS,
@@ -202,7 +209,8 @@ const PHASE_LABELS: Readonly<Partial<Record<TurnPhase, readonly string[]>>> = {
   [TurnPhase.Answer]: ANSWER_LABELS,
   [TurnPhase.Review]: REVIEW_LABELS,
   [TurnPhase.Inspection]: INSPECTION_LABELS,
-  [TurnPhase.Compaction]: COMPACTION_LABELS
+  [TurnPhase.Compaction]: COMPACTION_LABELS,
+  [TurnPhase.PromptProcessing]: PREFILL_LABELS
 }
 
 /**

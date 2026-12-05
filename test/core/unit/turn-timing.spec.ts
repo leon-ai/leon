@@ -9,6 +9,7 @@ import { LLMProviders, LLMDuties, type CompletionAttemptTiming } from '@/core/ll
 import { getTurnTimings, recordTurnInference, runOutsideTurnTiming, runTurnPhase,
   runWithTurnTiming, setTurnPhaseGoal, setTurnTimingSession, TurnPhase, observeTurnActivities } from '@/core/turn-lifecycle/observability/timing'
 import type { InferenceActivity } from '@/core/turn-lifecycle/observability/timing-contract'
+import { createLlamaCPPPromptProgress } from '@/core/llm-manager/llm-providers/llamacpp-progress'
 
 const fixture = vi.hoisted(() => ({ root: '' }))
 vi.mock('@/core/profile-runtime/profile-paths', async (importOriginal) => {
@@ -34,6 +35,42 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks()
   await fs.rm(fixture.root, { recursive: true, force: true })
+})
+
+it('reports slow prompt processing once, measured against uncached tokens', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const updates: InferenceActivity[] = []
+  const sample = (processed: number, timeMs: number): Record<string, unknown> => ({
+    prompt_progress: { total: 10_000, cache: 8_000, processed, time_ms: timeMs }
+  })
+
+  try {
+    await runWithProfileContext({ profileName: 'owner' }, () => runWithTurnTiming('prompt', 'session', () =>
+      observeTurnActivities((activity) => updates.push(activity), async () => {
+        const fast = createLlamaCPPPromptProgress()!
+        fast.observe(sample(8_000, 0))
+        fast.observe(sample(10_000, 50))
+
+        const slow = createLlamaCPPPromptProgress()!
+        slow.observe(sample(8_000, 0))
+        await vi.advanceTimersByTimeAsync(1_100)
+        slow.observe(sample(9_000, 1_100))
+        slow.observe(sample(9_000, 1_200))
+        slow.observe(sample(10_000, 1_300))
+        slow.finish('failed')
+
+        expect(getTurnTimings().filter(({ goal }) => goal === TurnPhase.PromptProcessing))
+          .toMatchObject([{ outcome: 'completed', percentage: 100 }])
+      })
+    ))
+  } finally {
+    vi.useRealTimers()
+  }
+
+  expect(updates.map(({ percentage, outcome }) => [percentage, outcome])).toEqual([
+    [0, 'started'], [50, 'started'], [100, 'completed']
+  ])
+  expect(new Set(updates.map(({ id }) => id)).size).toBe(1)
 })
 
 it('logs phases and each inference once with profile, session, turn and parent ownership', async () => {

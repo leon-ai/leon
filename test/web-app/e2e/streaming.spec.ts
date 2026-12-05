@@ -2537,6 +2537,87 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   }
 }
 
+test('shows live prefill progress and lists its timing within the completed inference total', async ({ page, ui }, testInfo) => {
+  await page.goto(SESSION_URL)
+  const startedAt = Date.now()
+  const responseId = 'local-preparation-response'
+  let sequence = 0
+  const emit = (type: string, data: Record<string, unknown>): Promise<void> => ui.emit([{
+    type, data, sequence: ++sequence, session_id: SESSION_ID,
+    turn_id: 'local-preparation-owner', response_id: responseId, created_at: startedAt + sequence
+  }])
+  const loading = { id: 'model-load', kind: 'phase' as const, goal: TurnPhase.ModelLoad,
+    startedAt, durationMs: 0, outcome: 'started' }
+  await emit('turn_status', { status: 'accepted' })
+  await emit('inference_activity', { activity: loading })
+  const loadingCard = page.getByRole('region', { name: 'Loading local model', exact: true })
+  await expect(loadingCard).toBeVisible()
+  await expect(loadingCard.getByRole('progressbar')).toHaveCount(0)
+  await emit('inference_activity', { activity: { ...loading, percentage: 36 } })
+  await expect(loadingCard.getByRole('progressbar')).toHaveAttribute('value', '36')
+  await emit('inference_activity', { activity: { ...loading, percentage: 77 } })
+  await expect(loadingCard).toHaveCount(1)
+  await expect(loadingCard.getByRole('progressbar')).toHaveAttribute('value', '77')
+
+  const completedLoad = { ...loading, outcome: 'completed', durationMs: 2_000, percentage: 100 }
+  const inference = { id: 'local-answer', kind: 'inference' as const, goal: TurnPhase.Answer,
+    startedAt: startedAt + 2_000, durationMs: 0, outcome: 'started' }
+  const prefill = { ...loading, id: 'prompt-processing', goal: TurnPhase.PromptProcessing,
+    startedAt: startedAt + 2_000, percentage: 42 }
+  await emit('inference_activity', { activity: completedLoad })
+  await emit('inference_activity', { activity: inference })
+  await emit('inference_activity', { activity: prefill })
+  const prefillRow = page.getByRole('region', { name: 'Leon’s prompt prefill', exact: true })
+  const inferenceRow = page.getByRole('region', { name: 'Leon’s inference', exact: true })
+  const percentage = prefillRow.getByRole('progressbar')
+  const label = prefillRow.locator('.activity-wave-content .process-group-title')
+  await expect(prefillRow.locator('.activity-wave-content [data-icon="paint"]'))
+    .toHaveCSS('mask-image', /paint-line\.svg/)
+  await expect(percentage).toHaveText('42%')
+  await expect(inferenceRow).toHaveCount(0)
+  const title = await label.textContent()
+  await emit('inference_activity', { activity: { ...prefill, percentage: 79 } })
+  await expect(prefillRow).toHaveCount(1)
+  await expect(percentage).toHaveText('79%')
+  await expect(percentage).toHaveAttribute('aria-valuenow', '79')
+  await expect(label).toHaveText(title!)
+
+  for (const theme of ['light', 'dark']) {
+    await setFixtureTheme(page, theme)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    await page.setViewportSize({ width: theme === 'light' ? 390 : 1_512, height: 982 })
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await finishFiniteAnimations(prefillRow)
+    await prefillRow.screenshot({ path: testInfo.outputPath(`local-prompt-${theme}.png`) })
+  }
+
+  const completedPrompt = { ...prefill, outcome: 'completed', durationMs: 2_000, percentage: 100 }
+  await emit('inference_activity', { activity: completedPrompt })
+  await expect(prefillRow).toHaveCount(0)
+  await expect(inferenceRow).toBeVisible()
+
+  const timings = [completedLoad, completedPrompt, { ...inference, outcome: 'completed', durationMs: 3_000 }]
+  ui.history.get(SESSION_ID)!.push({ who: 'leon', messageId: responseId, message: 'The local model is ready.',
+    sentAt: startedAt, isAddedToHistory: true, llmMetrics: { durationMs: 5_000 },
+    agentResponseTrace: { id: responseId, planSteps: [], toolCalls: [], timings } })
+  await emit('final_answer', { content: 'The local model is ready.', response_trace: {
+    id: responseId, plan_steps: [], tool_calls: [], timings, metrics: { durationMs: 5_000 }
+  } })
+  await expect(page.getByText('The local model is ready.', { exact: true })).toBeVisible()
+  await page.reload()
+  const work = page.getByRole('region', { name: 'Leon’s completed work', exact: true }).last()
+  await work.getByRole('button', { name: /^Worked/ }).click()
+  await expect(work.getByRole('region', { name: 'Local model loaded' }).getByRole('progressbar')).toHaveAttribute('value', '100')
+  const processing = work.getByRole('region', { name: 'Leon’s processing', exact: true })
+  const prefillTiming = processing.getByText('Prefilled prompt in 2s', { exact: true })
+  await expect(prefillTiming).toBeHidden()
+  await processing.getByRole('button', { name: 'Processed for 3s', exact: true }).click()
+  await expect(prefillTiming).toBeVisible()
+  await expect(processing.getByText('Generated answer in 3s', { exact: true })).toBeVisible()
+  await expect(work.getByRole('progressbar')).toHaveCount(1)
+  await expect(prefillRow).toHaveCount(0)
+})
+
 test('shows remote connection and discovery as runtime activities and replays their measured durations', async ({ page, ui }) => {
   await page.goto(SESSION_URL)
   const startedAt = Date.now()

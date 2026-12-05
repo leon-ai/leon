@@ -7,6 +7,7 @@ interface WorkingMessageProps {
   label?: string
   iconName?: string
   ariaLabel?: string
+  percentage?: number | undefined
   startedAt?: number | undefined
 }
 
@@ -14,7 +15,7 @@ interface WorkingMessageProps {
  * Reuses one status row through waiting and known model phases, without timers
  * or a retained label cache. Generic waiting remains icon-free.
  */
-export function WorkingMessage({ phaseId, label, iconName, startedAt, ariaLabel }: WorkingMessageProps) {
+export function WorkingMessage({ phaseId, label, iconName, percentage, startedAt, ariaLabel }: WorkingMessageProps) {
   return (
     <ProcessGroup
       active
@@ -25,6 +26,7 @@ export function WorkingMessage({ phaseId, label, iconName, startedAt, ariaLabel 
       ariaLabel={ariaLabel ?? (iconName ? 'Leon’s inference' : 'Leon’s work')}
       completedLabel="Worked"
       indicator={iconName ? <Icon name={`${iconName}`} /> : undefined}
+      percentage={percentage}
     />
   )
 }

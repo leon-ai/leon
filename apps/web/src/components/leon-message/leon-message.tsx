@@ -12,6 +12,7 @@ import type {
   LeonFeedEntry
 } from '@/data/feed'
 import { FeedTurnStatus, hasActiveActivityPreparation, isToolCallVisible } from '@/data/feed'
+import { getProcessingLabel } from '@/data/activity-labels'
 import { DurationFormat, formatToolDuration } from '@/utils/format-tool-duration'
 import { BonusResponse } from '@/components/bonus-response'
 import { FinalAnswer } from '@/components/final-answer'
@@ -27,6 +28,8 @@ import { ActivityTimestamp } from '@/components/activity-timestamp'
 import { isDesktopClient } from '@/data/turn-client'
 import { ComputerUsePermission } from '@/components/desktop-setup/computer-use-permission'
 import { useActivityNodeEntrance } from '@/hooks/use-activity-node-entrance'
+import { PreparationStatus, PreparationWidget } from '../../../../../aurora/src/v2/widgets/preparation'
+import { TurnPhase } from '../../../../../server/src/core/turn-lifecycle/observability/timing-contract'
 
 import './leon-message.sass'
 
@@ -189,6 +192,20 @@ function renderActivity(activity: LeonFeedActivity, isCurrent: boolean, isWaitin
     )
   }
 
+  if (activity.type === 'prefill') {
+    return (
+      <WorkingMessage
+        key={activity.id}
+        phaseId={activity.id}
+        label={getProcessingLabel(TurnPhase.PromptProcessing, activity.id)}
+        iconName="paint-line"
+        ariaLabel="Leon’s prompt prefill"
+        percentage={activity.percentage}
+        startedAt={activity.startedAt}
+      />
+    )
+  }
+
   if (activity.type === 'processing') {
     const currentRequest = activity.requests?.findLast((request) => request.isActive)
     if (currentRequest) {
@@ -314,6 +331,24 @@ function renderActivity(activity: LeonFeedActivity, isCurrent: boolean, isWaitin
     return (
       <ActivitySummary key={activity.id} animationId={activity.id}>
         <ToolPreparation key={activity.preparation.executionId} preparation={activity.preparation} />
+      </ActivitySummary>
+    )
+  }
+
+  if (activity.type === 'model-preparation') {
+    const ready = activity.status === PreparationStatus.Ready
+    const failed = activity.status === PreparationStatus.Failed
+    const cancelled = activity.status === PreparationStatus.Cancelled
+    const title = ready ? 'Local model loaded' : 'Loading local model'
+    const detail = failed ? 'I couldn’t load my local model.'
+      : cancelled ? 'I stopped waiting for my local model.' : undefined
+
+    return (
+      <ActivitySummary key={activity.id} animationId={activity.id}>
+        <PreparationWidget title={title} status={activity.status} showCompletedProgress
+          {...(detail ? { detail } : {})}
+          {...(activity.percentage !== undefined ? { completed: activity.percentage, total: 100 } : {})}
+        />
       </ActivitySummary>
     )
   }

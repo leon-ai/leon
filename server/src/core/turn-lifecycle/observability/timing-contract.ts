@@ -21,6 +21,8 @@ export enum TurnPhase {
   Lifecycle = 'inference-lifecycle',
   Execution = 'agent-execution',
   Provider = 'provider-resolution',
+  ModelLoad = 'local-model-loading',
+  PromptProcessing = 'local-prompt-processing',
   Request = 'model-request',
   Wait = 'provider-wait',
   Stream = 'response-stream',
@@ -107,6 +109,7 @@ export interface TurnTiming {
   startedAt: number
   durationMs: number
   outcome: string
+  percentage?: number
   failureCode?: TurnDiagnosticCode
   duty?: string
   purpose?: string
@@ -122,7 +125,7 @@ export interface TurnTiming {
 
 // The event name remains compatible with saved clients; kind distinguishes
 // measured preparation from provider inference and token accounting.
-export type InferenceActivity = Pick<TurnTiming, 'id' | 'goal' | 'subject' | 'startedAt' | 'durationMs' | 'outcome' | 'planStepId'> & {
+export type InferenceActivity = Pick<TurnTiming, 'id' | 'goal' | 'subject' | 'startedAt' | 'durationMs' | 'outcome' | 'planStepId' | 'percentage'> & {
   kind?: TurnTiming['kind']
 }
 

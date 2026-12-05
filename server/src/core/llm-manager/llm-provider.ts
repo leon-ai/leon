@@ -120,6 +120,9 @@ export default class LLMProvider {
     const release = provider?.beginForegroundTurn?.()
 
     try {
+      if (provider?.isServerReady?.() === false) {
+        await provider.boot?.()
+      }
       return await execute()
     } finally {
       release?.()

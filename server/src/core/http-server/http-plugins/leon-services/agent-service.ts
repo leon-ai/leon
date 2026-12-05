@@ -8,9 +8,9 @@ import type { AgentResponseTrace } from '@/types'
 import { CONVERSATION_LOGGER } from '@/core'
 import { prepareAgentTurn } from '@/core/turn-lifecycle/pre-turn'
 import { runTurnLifecycle, runWithOwnerTurnTiming } from '@/core/turn-lifecycle'
-import { runTurnPhase, TurnPhase, setTurnTimingSession, getTurnTimings } from '@/core/turn-lifecycle/observability/timing'
+import { runTurnPhase, TurnPhase, setTurnTimingSession, getTurnTimings, observeTurnActivities } from '@/core/turn-lifecycle/observability/timing'
 import { measureOtherProcessingDuration } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-metrics'
-import { isToolPreparationPhase } from '@/core/turn-lifecycle/observability/timing-contract'
+import { isToolPreparationPhase, type InferenceActivity } from '@/core/turn-lifecycle/observability/timing-contract'
 import { prepareOwnerAttachments } from '@/core/owner-attachments/owner-attachments'
 import { prepareStoredOwnerAttachments } from '@/core/owner-attachments/stored-owner-attachments'
 import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
@@ -104,13 +104,8 @@ export async function runAgent(
 
   return runWithProfileContext({ profileName }, () => runWithOwnerTurnTiming(turnId, input.session_id ?? null, async () => {
     const totalStartedAt = performance.now()
-    await runTurnPhase(TurnPhase.Runtime, () => ensureActiveProfileRuntime())
-    input.signal?.throwIfAborted()
     const sessionId = runTurnPhase(TurnPhase.Session, () => resolveSessionId(input))
     setTurnTimingSession(sessionId)
-    const { query, files } = await runTurnPhase(TurnPhase.Attachments, () => input.attachment_ids?.length
-      ? prepareStoredOwnerAttachments(input.query.trim(), sessionId, input.attachment_ids)
-      : prepareOwnerAttachments(input.query.trim(), input.attachments, sessionId))
     const planSteps = new Map<
       string,
       HTTPPluginAgentTrace['plan_steps'][number]
@@ -136,7 +131,7 @@ export async function runAgent(
       type: HTTPPluginAgentEvent['type'],
       data: Record<string, unknown>
     ): void => {
-      publishAgentEvent(getActiveProfileName(), {
+      publishAgentEvent(profileName, {
         session_id: sessionId,
         turn_id: requestId,
         response_id: messageId || null,
@@ -149,6 +144,9 @@ export async function runAgent(
       stream.flush()
       publish(type, data)
     }
+    const emitInferenceActivity = (activity: InferenceActivity): void => {
+      emit('inference_activity', { activity })
+    }
 
     emit('session_changed', {
       session: normalizeConversationSession(
@@ -156,7 +154,16 @@ export async function runAgent(
       ),
       is_active: true
     })
-    const result = await runTurnLifecycle(
+    // Runtime and session-specific provider startup can both precede the duty.
+    await observeTurnActivities(emitInferenceActivity, () =>
+      runTurnPhase(TurnPhase.Runtime, () => ensureActiveProfileRuntime())
+    )
+    input.signal?.throwIfAborted()
+    const { query, files } = await runTurnPhase(TurnPhase.Attachments, () => input.attachment_ids?.length
+      ? prepareStoredOwnerAttachments(input.query.trim(), sessionId, input.attachment_ids)
+      : prepareOwnerAttachments(input.query.trim(), input.attachments, sessionId))
+
+    const result = await observeTurnActivities(emitInferenceActivity, () => runTurnLifecycle(
       { sessionId, query, turnId: requestId ?? messageId, responseId: messageId,
         ...(input.signal ? { signal: input.signal } : {}),
         onFyi: (fyi) => emit('fyi', { fyi }),
@@ -191,7 +198,7 @@ export async function runAgent(
           allowDirectAnswerHandoff: input.allow_direct_answer_handoff === true,
           onProgressEvent: (event): void => {
             if (event.type === 'inference_activity') {
-              emit('inference_activity', { activity: event.activity })
+              emitInferenceActivity(event.activity)
               return
             }
             if (event.type === 'progress_message') {
@@ -269,7 +276,8 @@ export async function runAgent(
         const durationMs = elapsedMilliseconds(totalStartedAt)
         const otherDuration = startedAt === undefined ? undefined : measureOtherProcessingDuration(
           startedAt, durationMs,
-          timings.filter((timing) => timing.kind === 'inference' || timing.goal === TurnPhase.Tool || isToolPreparationPhase(timing.goal))
+          timings.filter((timing) => timing.kind === 'inference' || timing.goal === TurnPhase.Tool ||
+            timing.goal === TurnPhase.ModelLoad || isToolPreparationPhase(timing.goal))
         )
         const metrics = {
           ...(llmMetrics || {}),
@@ -352,7 +360,7 @@ export async function runAgent(
 
         return dutyResult
       }
-    ).finally(stream.flush)
+    )).finally(stream.flush)
     const data = result?.data || {}
     const output = result?.output as unknown
 

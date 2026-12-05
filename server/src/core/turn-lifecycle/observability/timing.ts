@@ -219,11 +219,71 @@ function notifyActivity(scope: TurnTimingScope, timing: TurnTiming): void {
       ...(timing.subject ? { subject: timing.subject } : {}),
       startedAt: timing.startedAt,
       durationMs: timing.durationMs,
-      outcome: timing.outcome
+      outcome: timing.outcome,
+      ...(timing.percentage !== undefined ? { percentage: timing.percentage } : {})
     })
   } catch {
     // A disconnected progress consumer must never fail the model request.
     LogHelper.warning('Could not publish turn activity.')
+  }
+}
+
+/**
+ * Limits native progress requests to turns with a live activity consumer.
+ */
+export function canReportTurnProgress(): boolean {
+  const scope = storage.getStore()
+
+  return Boolean(scope?.onActivity && !scope.state.closed && !scope.taskId && scope.stage !== TurnStage.PostTurn)
+}
+
+/**
+ * Keeps native progress in the originating foreground turn. Only the latest
+ * snapshot of a potentially long operation is retained in the trace.
+ */
+export function createTurnProgress(goal: TurnPhase.ModelLoad | TurnPhase.PromptProcessing): {
+  update: (percentage?: number, startedAt?: number) => void
+  finish: (outcome: 'completed' | 'failed' | 'canceled') => void
+} | undefined {
+  const scope = storage.getStore()
+  if (!scope || !canReportTurnProgress()) {
+    return undefined
+  }
+
+  let timing: TurnTiming | undefined
+  return {
+    update(percentage, startedAt = Date.now()): void {
+      if (scope.state.closed || timing && (timing.outcome !== 'started' || timing.percentage === percentage)) {
+        return
+      }
+      if (!timing) {
+        if (scope.state.timings.size >= MAXIMUM_TURN_TIMINGS) {
+          return
+        }
+        timing = {
+          id: randomUUID(), ...(scope.parentId ? { parentId: scope.parentId } : {}),
+          stage: scope.stage, kind: 'phase', goal, startedAt, durationMs: 0, outcome: 'started'
+        }
+        scope.state.timings.set(timing.id, timing)
+      }
+      if (percentage === undefined) {
+        delete timing.percentage
+      } else {
+        timing.percentage = percentage
+      }
+      notifyActivity(scope, timing)
+    },
+    finish(outcome): void {
+      if (!timing || scope.state.closed || timing.outcome !== 'started') {
+        return
+      }
+      timing.durationMs = Math.max(0, Date.now() - timing.startedAt)
+      timing.outcome = outcome
+      if (outcome === 'completed') {
+        timing.percentage = 100
+      }
+      notifyActivity(scope, timing)
+    }
   }
 }
 

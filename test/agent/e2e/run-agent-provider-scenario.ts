@@ -95,6 +95,7 @@ export interface RealScenarioTurn extends AgentTurnResult {
  * An opt-in workflow with real agent turns and explicit external-service fixtures.
  */
 export interface RealAgentScenario {
+  startWithColdProvider?: boolean
   prepareProfile?(profilePath: string): Promise<void>
   toolResult?(input: ToolExecutionInput): ToolExecutionResult | undefined
   run(context: {
@@ -608,22 +609,24 @@ async function main(): Promise<void> {
      * The e2e subprocess bypasses the normal server bootstrap, so initialize
      * the selected provider explicitly before the first agent turn.
      */
-    const isProviderInitialized = await LLM_PROVIDER.init()
-    if (!isProviderInitialized) {
-      const target = CONFIG_STATE.getModelState().getAgentTarget()
-      throw new Error(
-        target.resolutionError ||
-          `Could not initialize provider "${provider}" with target "${llmTarget}".`
-      )
-    }
-    printProgress({
-      provider,
-      stage: 'bootstrap',
-      message: `Initialized provider ${provider}`,
-      data: {
-        assetPath: tempAssetPath
+    if (!realScenario?.startWithColdProvider) {
+      const isProviderInitialized = await LLM_PROVIDER.init()
+      if (!isProviderInitialized) {
+        const target = CONFIG_STATE.getModelState().getAgentTarget()
+        throw new Error(
+          target.resolutionError ||
+            `Could not initialize provider "${provider}" with target "${llmTarget}".`
+        )
       }
-    })
+      printProgress({
+        provider,
+        stage: 'bootstrap',
+        message: `Initialized provider ${provider}`,
+        data: {
+          assetPath: tempAssetPath
+        }
+      })
+    }
     await CONVERSATION_LOGGER.clear()
     await fs.rm(continuationStatePath, { force: true })
 

@@ -2091,7 +2091,8 @@ export default class AISDKRemoteLLMProvider {
 
   private async runStreamingCompletion(
     prompt: PromptOrChatHistory,
-    completionParams: CompletionParams
+    completionParams: CompletionParams,
+    onRawStreamChunk?: (chunk: Record<string, unknown>) => void
   ): Promise<Record<string, unknown>> {
     const state = this.createCallState()
     const callOptions = this.buildCallOptions(prompt, completionParams)
@@ -2110,7 +2111,9 @@ export default class AISDKRemoteLLMProvider {
           }
         : completionParams.onStreamEvent
     )
-    const result = await languageModel.doStream(callOptions)
+    const result = await languageModel.doStream(onRawStreamChunk
+      ? { ...callOptions, includeRawChunks: true }
+      : callOptions)
     const outputItems: Record<string, unknown>[] = []
     let hasCompleteOutput = false
 
@@ -2130,6 +2133,9 @@ export default class AISDKRemoteLLMProvider {
 
       if (type === 'raw') {
         const raw = part['rawValue'] as Record<string, unknown> | undefined
+        if (raw) {
+          onRawStreamChunk?.(raw)
+        }
 
         if (
           raw?.['type'] === 'response.output_item.done' &&
@@ -2360,7 +2366,8 @@ export default class AISDKRemoteLLMProvider {
 
   public async runChatCompletion(
     prompt: PromptOrChatHistory,
-    completionParams: CompletionParams
+    completionParams: CompletionParams,
+    onRawStreamChunk?: (chunk: Record<string, unknown>) => void
   ): Promise<AxiosResponse> {
     completionParams.signal?.throwIfAborted()
     this.checkAPIKey()
@@ -2368,7 +2375,7 @@ export default class AISDKRemoteLLMProvider {
     const shouldStream = completionParams.shouldStream === true ||
       this.config.credentials?.['auth_kind'] === 'chatgpt'
     const responseData = await (shouldStream
-      ? this.runStreamingCompletion(prompt, completionParams)
+      ? this.runStreamingCompletion(prompt, completionParams, onRawStreamChunk)
       : this.runNonStreamingCompletion(prompt, completionParams))
 
     completionParams.signal?.throwIfAborted()

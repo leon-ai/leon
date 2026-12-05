@@ -2,7 +2,7 @@ import type { MemoryActivitySnapshot } from '../../../../server/src/core/llm-man
 import type { Artifact } from '../../../../server/src/core/artifacts/artifact-types'
 import type { ConversationMetrics } from './conversation'
 import type { AgentSkillSnapshot } from '../../../../server/src/core/llm-manager/agent-progress-contract'
-import type { ToolPreparationSnapshot } from '../../../../aurora/src/v2/contracts/preparation'
+import { PreparationStatus, type ToolPreparationSnapshot } from '../../../../aurora/src/v2/contracts/preparation'
 
 export enum FeedTurnStatus {
   InProgress = 'in_progress',
@@ -73,11 +73,13 @@ export function hasActiveStepPreparation(step: FeedPlanStep): boolean {
 }
 
 /**
- * Detects ongoing preparation so the disclosures above its card open by default.
+ * Opens the disclosures above ongoing preparation by default.
  */
 export function hasActiveActivityPreparation(activity: LeonFeedActivity): boolean {
-  return activity.type === 'preparation' ? activity.isActive
-    : activity.type === 'plan' && activity.steps.some(hasActiveStepPreparation)
+  return activity.type === 'preparation' && activity.isActive ||
+    activity.type === 'model-preparation' && activity.status === PreparationStatus.Preparing ||
+    activity.type === 'prefill' ||
+    activity.type === 'plan' && activity.steps.some(hasActiveStepPreparation)
 }
 
 export interface FeedThinkingActivity extends FeedActivityTime {
@@ -176,6 +178,19 @@ export interface FeedCompactionActivity extends FeedActivityTime {
   durationMs?: number
 }
 
+export interface FeedModelPreparationActivity extends FeedActivityTime {
+  id: string
+  type: 'model-preparation'
+  status: PreparationStatus
+  percentage?: number
+}
+
+export interface FeedPrefillActivity extends FeedActivityTime {
+  id: string
+  type: 'prefill'
+  percentage?: number | undefined
+}
+
 // Preserve agent-loop chronology by representing each phase as its own node.
 // In particular, later reasoning must create another thinking activity.
 export type LeonFeedActivity =
@@ -190,6 +205,8 @@ export type LeonFeedActivity =
   | FeedRetryActivity
   | FeedOtherProcessingActivity
   | FeedModelProcessingActivity
+  | FeedModelPreparationActivity
+  | FeedPrefillActivity
   | FeedCompactionActivity
 
 export interface OwnerFeedEntry {

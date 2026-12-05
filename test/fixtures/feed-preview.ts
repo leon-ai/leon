@@ -143,7 +143,22 @@ export function createFeedPreviewExamples(now: number): FeedPreviewExample[] {
         })),
         { id: 'processed', type: 'processing', durationMs: 3_840,
           requests: [TurnPhase.ToolSchemas, TurnPhase.ToolRequest, TurnPhase.Plan, TurnPhase.Inspection,
-            TurnPhase.MCPConnection, TurnPhase.MCPDiscovery].map((goal) => processingRequest(goal)) }
+            TurnPhase.MCPConnection, TurnPhase.MCPDiscovery, TurnPhase.PromptProcessing].map((goal) => processingRequest(goal)) }
+      ])]
+    },
+    {
+      id: 'model-preparation', title: 'Local model preparation', kind: 'activity',
+      description: 'Model loading cards and live prompt prefill with a measured percentage.',
+      entries: [response('model-preparation-example', [
+        { id: 'model-load-starting', type: 'model-preparation',
+          status: PreparationStatus.Preparing, startedAt },
+        { id: 'model-load-progress', type: 'model-preparation',
+          status: PreparationStatus.Preparing, percentage: 36, startedAt },
+        { id: 'model-load-failed', type: 'model-preparation',
+          status: PreparationStatus.Failed, startedAt },
+        { id: 'model-load-complete', type: 'model-preparation',
+          status: PreparationStatus.Ready, percentage: 100, startedAt },
+        { id: 'prefill-progress', type: 'prefill', percentage: 64, startedAt }
       ])]
     },
     {

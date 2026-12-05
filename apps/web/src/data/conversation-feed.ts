@@ -1,5 +1,5 @@
 import { FeedTurnStatus } from './feed'
-import type { FeedEntry, FeedToolCall, LeonFeedActivity, LeonFeedEntry, FeedModelProcessingActivity, FeedPlanActivity, FeedPlanStep, FeedCompactionActivity } from './feed'
+import type { FeedEntry, FeedToolCall, LeonFeedActivity, LeonFeedEntry, FeedModelProcessingActivity, FeedPlanActivity, FeedPlanStep, FeedCompactionActivity, FeedModelPreparationActivity } from './feed'
 import type { ConversationMetrics, ConversationRecord, ConversationTool, ConversationTrace } from './conversation'
 import { TurnPhase, isToolPreparationPhase } from '../../../../server/src/core/turn-lifecycle/observability/timing-contract'
 import { isFyiEligible } from '../../../../server/src/core/fyi/fyi-contract'
@@ -14,6 +14,30 @@ const entryCache = new WeakMap<ConversationRecord, { active: boolean, entry: Fee
 const MINIMUM_PROCESSING_DURATION_MS = 1_000
 const LEGACY_PLAN_WIDGET = 'PlanWidget'
 const LEGACY_COMPACTION_LABEL = 'Compacting history...'
+
+/**
+ * Keeps the model loading card in live turns and saved history.
+ */
+function toModelLoadingActivities(trace: ConversationTrace, active: boolean): FeedModelPreparationActivity[] {
+  const activities: FeedModelPreparationActivity[] = []
+
+  for (const timing of trace.timings ?? []) {
+    if (timing.goal !== TurnPhase.ModelLoad) {
+      continue
+    }
+
+    const status = timing.outcome === 'completed' ? PreparationStatus.Ready
+      : timing.outcome === 'started' && active ? PreparationStatus.Preparing
+        : timing.outcome === 'failed' ? PreparationStatus.Failed : PreparationStatus.Cancelled
+    activities.push({
+      id: timing.id, type: 'model-preparation', status, startedAt: timing.startedAt,
+      ...(timing.planStepId !== undefined ? { planStepId: timing.planStepId } : {}),
+      ...(timing.percentage !== undefined ? { percentage: timing.percentage } : {})
+    })
+  }
+
+  return activities
+}
 
 /**
  * Reads explicit maintenance state, or the checkbox of saved legacy widgets.
@@ -73,9 +97,8 @@ function getProcessingDuration(requests: readonly { startedAt?: number | undefin
 }
 
 /**
- * Uses recorded request goals, with a neutral duty label for older unclassified
- * traces. Model and remote-preparation time use interval coverage, never gaps
- * between requests; runtime phases do not become inference/token records.
+ * Uses recorded request goals and completed prefill timings. Interval coverage
+ * counts overlapping prefill and inference time once and excludes idle gaps.
  */
 function toProcessingActivity(trace: ConversationTrace, active: boolean): FeedModelProcessingActivity | undefined {
   const recorded = trace.timings?.filter((timing) =>
@@ -88,7 +111,10 @@ function toProcessingActivity(trace: ConversationTrace, active: boolean): FeedMo
     startedAt: attempt.startedAt, durationMs: attempt.elapsedMs, outcome: attempt.outcome ?? 'completed',
     planStepId: undefined, subject: undefined, kind: 'inference' as const
   }))
-  const valid = timings.filter((timing) => Number.isFinite(timing.startedAt) && Number.isFinite(timing.durationMs) && timing.durationMs >= 0)
+  const prefills = active ? [] : (trace.timings ?? []).filter((timing) =>
+    timing.goal === TurnPhase.PromptProcessing && timing.outcome === 'completed')
+  const valid = [...timings, ...prefills]
+    .filter((timing) => Number.isFinite(timing.startedAt) && Number.isFinite(timing.durationMs) && timing.durationMs >= 0)
     .sort((left, right) => left.startedAt - right.startedAt)
   if (!valid.length) {
     return undefined
@@ -97,10 +123,11 @@ function toProcessingActivity(trace: ConversationTrace, active: boolean): FeedMo
     return {
       id: timing.id,
       ...getProcessingCategory(timing.goal, timing.subject, timing.outcome),
-      isRuntime: timing.kind === 'phase',
+      isRuntime: timing.kind === 'phase' && isToolPreparationPhase(timing.goal),
       durationMs: timing.durationMs,
       startedAt: timing.startedAt,
-      planStepId: timing.planStepId,
+      // Keep prefill details in the processing disclosure for planned turns too.
+      planStepId: timing.goal === TurnPhase.PromptProcessing ? null : timing.planStepId,
       isActive: active && timing.outcome === 'started',
       activeLabel: getProcessingLabel(timing.goal, timing.id, `${trace.id}:waiting`, timing.subject)
     }
@@ -184,7 +211,20 @@ function toActivities(
 ): LeonFeedActivity[] {
   const processing = toProcessingActivity(trace, active)
   const currentInference = active ? trace.timings?.findLast((timing) => timing.kind === 'inference' && timing.outcome === 'started') : undefined
-  const items: { timestamp: number, activity: LeonFeedActivity }[] = []
+  const items: { timestamp: number, activity: LeonFeedActivity }[] = toModelLoadingActivities(trace, active)
+    .map((activity) => ({ activity, timestamp: activity.startedAt ?? sentAt }))
+  const prefill = active ? trace.timings?.findLast((timing) =>
+    timing.goal === TurnPhase.PromptProcessing && timing.outcome === 'started'
+  ) : undefined
+
+  // Prefill has one live status. Completed timings belong in the processing disclosure.
+  if (prefill) {
+    items.push({ timestamp: prefill.startedAt, activity: {
+      id: prefill.id, type: 'prefill', startedAt: prefill.startedAt,
+      planStepId: prefill.planStepId, percentage: prefill.percentage
+    } })
+  }
+
   for (const [index, block] of (trace.reasoning ?? []).entries()) {
     const nextAt = trace.reasoning?.[index + 1]?.startedAt ??
       trace.toolCalls.find((call) => (call.startedAt ?? 0) > block.startedAt)?.startedAt
@@ -260,6 +300,8 @@ function toActivities(
   }
 
   const hasVisibleWork = active && activities.some((activity) =>
+    activity.type === 'prefill' ||
+    activity.type === 'model-preparation' && activity.status === PreparationStatus.Preparing ||
     activity.type === 'thinking' && activity.isActive ||
     activity.type === 'tools' && activity.toolCalls.some((call) =>
       (call.status === 'preparing' || call.status === 'running') &&
@@ -409,6 +451,8 @@ function attachPlanActivities(
   const unownedRequests: NonNullable<FeedModelProcessingActivity['requests']> = []
   const currentRequest = processing?.requests?.findLast((request) => request.isActive)
   const visibleWork = active && activities.some((activity) =>
+    activity.type === 'prefill' ||
+    activity.type === 'model-preparation' && activity.status === PreparationStatus.Preparing ||
     activity.type === 'thinking' && activity.isActive ||
     activity.type === 'tools' && activity.toolCalls.some((call) =>
       (call.status === 'preparing' || call.status === 'running') &&

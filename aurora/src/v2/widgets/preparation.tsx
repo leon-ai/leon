@@ -22,20 +22,26 @@ const DOWNLOAD_STATUSES: Record<Exclude<DownloadStatus, 'downloading'>, { label:
 export interface PreparationWidgetProps {
   title: string
   status: PreparationStatus
-  detail: string
+  detail?: string
   completed?: number
   total?: number
   downloads?: FileDownloadProgress[]
   onCancel?: () => void
   onRetry?: () => void
   cancelling?: boolean
+  showCompletedProgress?: boolean
 }
 
 /**
  * Presents host-reported preparation state without estimating or simulating progress.
  */
-export function PreparationWidget({ title, status, detail, completed, total, downloads, onCancel, onRetry, cancelling = false }: PreparationWidgetProps) {
+export function PreparationWidget({
+  title, status, detail, completed, total, downloads, onCancel, onRetry,
+  cancelling = false, showCompletedProgress = false
+}: PreparationWidgetProps) {
   const active = status === PreparationStatus.Preparing || status === PreparationStatus.Downloading
+  const measured = completed !== undefined && total !== undefined && total > 0
+  const showProgress = active || (status === PreparationStatus.Ready && showCompletedProgress && measured)
 
   return <Surface title={title} footer={active && onCancel ?
     <Button variant="secondary" loading={cancelling} onClick={onCancel}>Cancel</Button> :
@@ -61,9 +67,9 @@ export function PreparationWidget({ title, status, detail, completed, total, dow
             {file.error && <p className="aurora-feedback">{file.error}</p>}
           </li>)}
         </ul>
-      </ScrollContainer> : active ? <Progress label={detail}
-        {...(completed !== undefined && total !== undefined && total > 0 ? { value: completed, max: total } : {})}
-      /> : <p className="aurora-feedback">{detail}</p>}
+      </ScrollContainer> : showProgress ? <Progress label={detail ?? title} showLabel={detail !== undefined}
+        {...(measured ? { value: completed, max: total } : {})}
+      /> : detail && <p className="aurora-feedback">{detail}</p>}
       {downloads?.length && (status === PreparationStatus.Failed || status === PreparationStatus.Cancelled) &&
         !downloads.some((file) => file.error) ? <p className="aurora-feedback">{detail}</p> : null}
     </div>

@@ -35,9 +35,13 @@ import { readCompletionAccounting, type CompletionAccounting } from '@/core/llm-
 import { recordInferenceUsage, getActiveInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { LocalInferenceScheduler, LocalInferencePriority } from '@/core/llm-manager/local-inference-scheduler'
-import { getTurnTimingContext, recordPulseQueueSample, runTurnPhase, TurnPhase, TurnStage } from '@/core/turn-lifecycle/observability/timing'
+import {
+  canReportTurnProgress, createTurnProgress, getTurnTimingContext,
+  recordPulseQueueSample, runTurnPhase, TurnPhase, TurnStage
+} from '@/core/turn-lifecycle/observability/timing'
 import { InferenceDiagnosticError } from '@/core/turn-lifecycle/observability/failure'
 import { getActivePulseStage } from '@/core/telemetry/pulse-measurements'
+import { createLlamaCPPPromptProgress, watchLlamaCPPModelLoad } from './llamacpp-progress'
 
 const DEFAULT_LLAMACPP_BASE_URL = 'http://127.0.0.1:8080/v1'
 const LLAMACPP_READY_TIMEOUT_MS = 120_000
@@ -65,6 +69,16 @@ const BACKGROUND_INFERENCE_PURPOSES = new Set<InferencePurpose>([
   InferencePurpose.PulsePlanning,
   InferencePurpose.PulseReaction
 ])
+
+type ModelLoadObserver = (percentage?: number) => void
+
+interface LlamaCPPStartup {
+  modelPath: string
+  baseURL: string
+  ready: Promise<void>
+  observers: Set<ModelLoadObserver>
+  percentage: number | null | undefined
+}
 
 function wait(delayMs: number): Promise<void> {
   return new Promise((resolve) => {
@@ -201,7 +215,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
   private static configuredBaseURL = DEFAULT_LLAMACPP_BASE_URL
   private static serverReady = false
   private static isUsingExternalServer = false
-  private static serverReadyPromise: Promise<void> | null = null
+  private static startup: LlamaCPPStartup | null = null
   private static instanceCount = 0
   private static contextWindowTokens: number | undefined
   private static reasoningEffortLevels: string[] = []
@@ -390,16 +404,24 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       !Array.isArray(completionParams.tools) && completionParams.data === null &&
       !this.isAgentToolTranscript(prompt)
 
-    if (completionParams.shouldStream === true && isPlainTextRequest) {
-      LogHelper.title('llama.cpp LLM Provider')
-      LogHelper.debug(
-        'Using direct llama.cpp streaming chat completion for plain-text request.'
-      )
+    if (completionParams.shouldStream === true) {
+      const progress = createLlamaCPPPromptProgress()
 
-      return this.runDirectPlainTextStreamingCompletion(prompt, completionParams)
+      try {
+        const response = await (isPlainTextRequest
+          ? this.runDirectPlainTextStreamingCompletion(prompt, completionParams, progress?.observe)
+          : super.runChatCompletion(prompt, completionParams, progress?.observe))
+        progress?.finish('completed')
+        return response
+      } catch (error) {
+        const canceled = completionParams.cancellationSignal?.aborted ||
+          (completionParams.signal?.aborted && completionParams.signal.reason?.name === 'AbortError')
+        progress?.finish(canceled ? 'canceled' : 'failed')
+        throw error
+      }
     }
 
-    if (completionParams.shouldStream !== true && isPlainTextRequest) {
+    if (isPlainTextRequest) {
       LogHelper.title('llama.cpp LLM Provider')
       LogHelper.debug(
         'Using direct non-stream llama.cpp chat completion for plain-text request.'
@@ -430,8 +452,12 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
 
   private async runDirectPlainTextStreamingCompletion(
     prompt: PromptOrChatHistory,
-    completionParams: CompletionParams
+    completionParams: CompletionParams,
+    onRawStreamChunk?: (chunk: Record<string, unknown>) => void
   ): Promise<AxiosResponse> {
+    LogHelper.title('llama.cpp LLM Provider')
+    LogHelper.debug('Using direct llama.cpp streaming chat completion for plain-text request.')
+
     const response = await axios.post(
       LlamaCPPLLMProvider.getChatCompletionsURL(),
       await LlamaCPPLLMProvider.prepareRequestBody(
@@ -447,7 +473,8 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     const stream = response.data as Readable
     const aggregated = await this.consumeStreamingResponse(
       stream,
-      completionParams
+      completionParams,
+      onRawStreamChunk
     )
 
     return {
@@ -487,9 +514,12 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     body: Record<string, unknown>,
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
+    const request = body['stream'] === true && canReportTurnProgress()
+      ? { ...body, return_progress: true }
+      : body
     const capacity = LlamaCPPLLMProvider.contextWindowTokens
     if (!capacity) {
-      return body
+      return request
     }
 
     const response = await axios.post(
@@ -520,7 +550,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       : LLAMACPP_MAX_OUTPUT_TOKENS
 
     return {
-      ...body,
+      ...request,
       max_tokens: Math.min(requestedTokens, remainingTokens)
     }
   }
@@ -549,7 +579,8 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
 
   private async consumeStreamingResponse(
     stream: Readable,
-    completionParams: CompletionParams
+    completionParams: CompletionParams,
+    onRawStreamChunk?: (chunk: Record<string, unknown>) => void
   ): Promise<Record<string, unknown>> {
     let text = ''
     let reasoning = ''
@@ -565,6 +596,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     let lastStreamBlockAt: number | null = null
 
     const applyChunk = (chunk: Record<string, unknown>): void => {
+      onRawStreamChunk?.(chunk)
       const usage =
         chunk['usage'] && typeof chunk['usage'] === 'object'
           ? (chunk['usage'] as Record<string, unknown>)
@@ -870,34 +902,72 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       }
     }
 
+    const pendingStartup = LlamaCPPLLMProvider.startup
+    if (pendingStartup) {
+      if (pendingStartup.modelPath === this.modelPath && pendingStartup.baseURL === this.configuredBaseURL) {
+        await this.waitForStartup(pendingStartup)
+        return
+      }
+      await pendingStartup.ready
+      return this.ensureServerReady()
+    }
+
     if (
       LlamaCPPLLMProvider.serverProcess &&
       (LlamaCPPLLMProvider.activeModelPath !== this.modelPath ||
         LlamaCPPLLMProvider.configuredBaseURL !== this.configuredBaseURL)
     ) {
       await LlamaCPPLLMProvider.disposeSharedServer()
-    }
-
-    if (LlamaCPPLLMProvider.serverReadyPromise) {
-      await LlamaCPPLLMProvider.serverReadyPromise
       return this.ensureServerReady()
     }
 
-    const startupPromise = LlamaCPPLLMProvider.startSharedServer(
-      this.modelPath,
-      this.configuredBaseURL,
-      this.contextSize,
-      this.memoryReserveMiB,
-      this.kvCacheType
-    )
-    LlamaCPPLLMProvider.serverReadyPromise = startupPromise
+    const startup: LlamaCPPStartup = {
+      modelPath: this.modelPath,
+      baseURL: this.configuredBaseURL,
+      observers: new Set(),
+      percentage: undefined,
+      ready: LlamaCPPLLMProvider.startSharedServer(
+        this.modelPath, this.configuredBaseURL, this.contextSize, this.memoryReserveMiB, this.kvCacheType,
+        (percentage) => {
+          startup.percentage = percentage ?? null
+          for (const observe of startup.observers) {
+            observe(percentage)
+          }
+        }
+      )
+    }
+    LlamaCPPLLMProvider.startup = startup
 
     try {
-      await startupPromise
-      this.setBaseURL(LlamaCPPLLMProvider.runtimeBaseURL)
+      await this.waitForStartup(startup)
     } finally {
-      if (LlamaCPPLLMProvider.serverReadyPromise === startupPromise) {
-        LlamaCPPLLMProvider.serverReadyPromise = null
+      if (LlamaCPPLLMProvider.startup === startup) {
+        LlamaCPPLLMProvider.startup = null
+      }
+    }
+  }
+
+  private async waitForStartup(startup: LlamaCPPStartup): Promise<void> {
+    const activity = createTurnProgress(TurnPhase.ModelLoad)
+    if (activity) {
+      // Each waiting turn gets its own activity, even if another caller
+      // started the native process. Probe-only reuse emits no activity.
+      startup.observers.add(activity.update)
+      if (startup.percentage !== undefined) {
+        activity.update(startup.percentage ?? undefined)
+      }
+    }
+
+    try {
+      await startup.ready
+      this.setBaseURL(LlamaCPPLLMProvider.runtimeBaseURL)
+      activity?.finish('completed')
+    } catch (error) {
+      activity?.finish('failed')
+      throw error
+    } finally {
+      if (activity) {
+        startup.observers.delete(activity.update)
       }
     }
   }
@@ -908,6 +978,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     contextSize: number | undefined,
     memoryReserveMiB: number | undefined,
     kvCacheType: LlamaCPPKVCacheType | undefined,
+    reportLoad: ModelLoadObserver,
     allowProjector = true
   ): Promise<void> {
     this.contextWindowTokens = undefined
@@ -952,6 +1023,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       )
     }
 
+    reportLoad()
     LogHelper.title('llama.cpp LLM Provider')
     LogHelper.info(`Starting llama-server with model "${modelPath}"...`)
 
@@ -1044,7 +1116,17 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     })
 
     try {
-      await this.waitForServerReady(serverProcess)
+      const progressController = new AbortController()
+      const progress = watchLlamaCPPModelLoad(
+        runtimeBaseURL, `Bearer ${CONFIG_MANAGER.getProviderAPIKey('llamacpp') || 'no-key'}`,
+        progressController.signal, LLAMACPP_READY_POLL_INTERVAL_MS, reportLoad
+      )
+      try {
+        await this.waitForServerReady(serverProcess)
+      } finally {
+        progressController.abort()
+        await progress
+      }
       if (projectorEnabled && !this.supportsVision) {
         throw new Error('llama.cpp did not report a working vision projector.')
       }
@@ -1058,7 +1140,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       await this.disposeSharedServer(true)
       if (projectorEnabled) {
         LogHelper.warning(`I could not load the vision projector. Starting the local model for text. ${String(error)}`)
-        return this.startSharedServer(modelPath, baseURL, contextSize, memoryReserveMiB, kvCacheType, false)
+        return this.startSharedServer(modelPath, baseURL, contextSize, memoryReserveMiB, kvCacheType, reportLoad, false)
       }
       throw error
     }
@@ -1180,7 +1262,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     this.serverReady = false
     this.isUsingExternalServer = false
     if (!preserveStartup) {
-      this.serverReadyPromise = null
+      this.startup = null
     }
     this.contextWindowTokens = undefined
     this.reasoningEffortLevels = []

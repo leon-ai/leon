@@ -29,6 +29,7 @@ interface ProcessGroupProps {
   defaultExpanded?: boolean
   indicator?: ReactNode
   onExpandedChange?: (expanded: boolean) => void
+  percentage?: number | undefined
   retainExpansion?: boolean
   startedAt?: number | undefined
 }
@@ -57,6 +58,7 @@ export function ProcessGroup({
   defaultExpanded = active,
   indicator,
   onExpandedChange,
+  percentage,
   retainExpansion = false,
   startedAt
 }: ProcessGroupProps) {
@@ -93,18 +95,27 @@ export function ProcessGroup({
   }
 
   const label = active ? activeLabel : completedLabel
+  // Keep changing numbers outside the animated heading's copied content.
   const heading = (
-    <ActivityWave
-      active={active && animateWhileActive}
-      className="process-group-heading-layer"
-    >
-      {indicator !== undefined && indicator !== null && (
-        <span className="process-group-indicator" aria-hidden="true">
-          {indicator}
+    <>
+      <ActivityWave
+        active={active && animateWhileActive}
+        className="process-group-heading-layer"
+      >
+        {indicator !== undefined && indicator !== null && (
+          <span className="process-group-indicator" aria-hidden="true">
+            {indicator}
+          </span>
+        )}
+        <span className="process-group-title">{label}</span>
+      </ActivityWave>
+      {active && percentage !== undefined && (
+        <span className="process-group-percentage" role="progressbar"
+          aria-label={ariaLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage}>
+          {percentage}%
         </span>
       )}
-      <span className="process-group-title">{label}</span>
-    </ActivityWave>
+    </>
   )
 
   return (

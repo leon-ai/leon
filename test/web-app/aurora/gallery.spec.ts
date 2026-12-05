@@ -71,6 +71,10 @@ for (const [theme, reducedMotion] of [['light', 'reduce'], ['dark', 'no-preferen
     const chooser = feed.getByRole('combobox', { name: 'Feed example', exact: true })
     await expect(chooser).toBeVisible()
     expect(modules.some((url) => url.includes('/feed-preview-') && url.endsWith('.js'))).toBe(true)
+    const download = feed.getByRole('region', { name: 'Downloads', exact: true })
+    await expect(download.getByRole('progressbar')).toBeVisible()
+    await finishFiniteAnimations(feed)
+    await download.screenshot({ path: testInfo.outputPath(`feed-download-${theme}.png`) })
     for (const status of ['preparing', 'running', 'success', 'error']) {
       await expect(feed.locator(`.tool-call-${status}`).first()).toBeVisible()
     }
@@ -111,6 +115,12 @@ for (const [theme, reducedMotion] of [['light', 'reduce'], ['dark', 'no-preferen
         await expect(feed.locator('.owner-message')).toContainText('Check the project')
       }
     }
+    await chooser.selectOption('model-preparation')
+    const prompt = feed.getByRole('region', { name: 'Leon’s prompt prefill', exact: true })
+    await expect(prompt.getByRole('progressbar')).toHaveText('64%')
+    await expect(feed.getByRole('alert')).toHaveText('I couldn’t load my local model.')
+    await finishFiniteAnimations(feed)
+    await prompt.screenshot({ path: testInfo.outputPath(`feed-prompt-${theme}.png`) })
     await chooser.selectOption('code')
     for (const language of ['TypeScript', 'Python']) {
       const logo = feed.locator('.markdown-code-header').getByRole('img', { name: language, exact: true })

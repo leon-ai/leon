@@ -7,6 +7,7 @@ export const ASSET_ICONS: Readonly<Record<string, { path: string, service?: bool
   'grok-ai': { path: 'img/icons/grok-ai.svg', service: true },
   'qwen-ai': { path: 'img/icons/qwen-ai.svg', service: true },
   openai: { path: 'img/icons/openai.svg', service: true },
+  paint: { path: 'img/icons/paint-line.svg' },
   spotify: { path: 'img/icons/spotify.svg', service: true },
   youtube: { path: 'img/icons/youtube.svg', service: true },
   notion: { path: 'img/icons/notion.svg', service: true },

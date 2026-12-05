@@ -31,6 +31,7 @@ const CATEGORIES: Readonly<Partial<Record<string, ProcessingCategory>>> = {
   [TurnPhase.Review]: { label: 'Reviewed for', iconName: 'search-eye-line' },
   [TurnPhase.Inspection]: { label: 'Inspected images in', iconName: 'eye-2-line' },
   [TurnPhase.Compaction]: { label: 'Compacted context in', iconName: 'file-reduce-line' },
+  [TurnPhase.PromptProcessing]: { label: 'Prefilled prompt in', iconName: 'paint-line' },
   [LLMDuties.SkillRouter]: { label: 'Routed request in', iconName: 'route-line' },
   [LLMDuties.ActionCalling]: { label: 'Selected action in', iconName: 'function-line' },
   [LLMDuties.SlotFilling]: { label: 'Filled parameters in', iconName: 'input-field' },
