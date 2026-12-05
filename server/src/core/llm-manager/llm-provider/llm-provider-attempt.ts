@@ -689,6 +689,10 @@ export async function runCompletionAttempt(
     return null
   }
 
+  const effectiveMaxTokens = rawResult && typeof rawResult === 'object' &&
+    'effectiveMaxTokens' in rawResult && typeof rawResult.effectiveMaxTokens === 'number'
+    ? rawResult.effectiveMaxTokens
+    : undefined
   let usedInputTokens = 0
   let usedOutputTokens = 0
   let generationDurationMs = 0
@@ -951,6 +955,7 @@ export async function runCompletionAttempt(
     output: parseCompletionOutput(rawResultString, isJSONMode, completionParams),
     data: completionParams.data,
     maxTokens: completionParams.maxTokens,
+    ...(effectiveMaxTokens !== undefined ? { effectiveMaxTokens } : {}),
     ...(typeof completionParams.thoughtTokensBudget === 'number'
       ? { thoughtTokensBudget: completionParams.thoughtTokensBudget }
       : {}),

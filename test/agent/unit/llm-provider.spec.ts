@@ -262,8 +262,8 @@ describe('LLMProvider', () => {
     expect(cancelled).not.toHaveProperty('failureSummary')
   })
 
-  it.each([InferencePurpose.Memory, InferencePurpose.SelfModel, InferencePurpose.PulsePlanning, InferencePurpose.PulseReaction])('uses supported low reasoning for %s maintenance despite owner high reasoning', (usagePurpose) => {
-    vi.spyOn(CONFIG_STATE, 'getModelSettingsState').mockReturnValue({
+  it.each([InferencePurpose.Memory, InferencePurpose.SelfModel, InferencePurpose.Experience])('uses supported low reasoning for %s maintenance despite owner high reasoning', (usagePurpose) => {
+    vi.spyOn(CONFIG_STATE, 'getModelSettingsState').mockReturnValueOnce({
       getSettings: () => ({ reasoning: 'high', speed: 'fast' })
     } as ReturnType<typeof CONFIG_STATE.getModelSettingsState>)
     const params: CompletionParams = {
@@ -282,6 +282,23 @@ describe('LLMProvider', () => {
     expect(params.serviceTier).toBe('priority')
   })
 
+  it.each([
+    { provider: LLMProviders.LlamaCPP, model: 'local.gguf', isLocal: true },
+    { provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol', isLocal: false }
+  ])('uses $provider defaults for Pulse planning and review', (target) => {
+    const params: CompletionParams = {
+      dutyType: LLMDuties.Inference,
+      usagePurpose: InferencePurpose.PulsePlanning,
+      systemPrompt: ''
+    }
+
+    prepareCompletionRequest(params, target.provider, { ...celerisTarget, ...target })
+
+    expect(params.maxTokens).toBeUndefined()
+    expect(params.disableThinking).toBeUndefined()
+    expect(params.reasoningEffort).toBeUndefined()
+  })
+
   it.each([{ disableThinking: true }, { reasoningMode: 'off' as const }])('preserves explicit non-thinking maintenance settings: %j', (override) => {
     const params: CompletionParams = {
       dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.Memory,
@@ -298,10 +315,12 @@ describe('LLMProvider', () => {
 
   it.each([
     { dutyType: LLMDuties.ReAct, usagePurpose: InferencePurpose.Pulse, model: 'gpt-6.1-sol' },
+    { dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.PulsePlanning, model: 'gpt-6.1-sol' },
+    { dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.PulseReaction, model: 'gpt-6.1-sol' },
     { dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.ProviderTool, model: 'gpt-6.1-sol' },
     { dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.Memory, model: 'uncatalogued-model' }
   ])('preserves owner reasoning outside supported maintenance requests: %j', ({ dutyType, usagePurpose, model }) => {
-    vi.spyOn(CONFIG_STATE, 'getModelSettingsState').mockReturnValue({
+    vi.spyOn(CONFIG_STATE, 'getModelSettingsState').mockReturnValueOnce({
       getSettings: () => ({ reasoning: 'high', speed: 'auto' })
     } as ReturnType<typeof CONFIG_STATE.getModelSettingsState>)
     const params: CompletionParams = { dutyType, usagePurpose, systemPrompt: '' }

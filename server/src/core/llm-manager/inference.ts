@@ -23,6 +23,8 @@ export interface InferenceResult {
   reasoning?: string
   usedInputTokens: number
   usedOutputTokens: number
+  reasoningOutputTokens?: number
+  effectiveMaxTokens?: number
   generationDurationMs?: number
   providerDecodeDurationMs?: number
   providerTokensPerSecond?: number
@@ -65,7 +67,11 @@ export async function runInference(
   const inferenceResult: InferenceResult = {
     output: result.output,
     usedInputTokens: result.usedInputTokens,
-    usedOutputTokens: result.usedOutputTokens
+    usedOutputTokens: result.usedOutputTokens,
+    ...(result.accounting?.reasoningOutputTokens !== undefined
+      ? { reasoningOutputTokens: result.accounting.reasoningOutputTokens } : {}),
+    ...(result.effectiveMaxTokens !== undefined
+      ? { effectiveMaxTokens: result.effectiveMaxTokens } : {})
   }
 
   if (result.finishReason !== undefined) {

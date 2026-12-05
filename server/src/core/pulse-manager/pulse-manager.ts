@@ -9,7 +9,7 @@ import type { ExecutionRecord, ReactLLMDutyParams } from '@/core/llm-manager/llm
 import { LEON_PULSE_INTERVAL_MS } from '@/constants'
 import { CONFIG_MANAGER } from '@/config'
 import { PulseTickOutcome, type PulseTick, type PulseTickEvent, type PulseTickTrigger } from '@/core/insights/insights-contract'
-import { runInference } from '@/core/llm-manager/inference'
+import { runInference, type InferenceResult } from '@/core/llm-manager/inference'
 import { InferenceDiagnosticError, logFailureDiagnostic } from '@/core/turn-lifecycle/observability/failure'
 import { InferencePurpose } from '@/core/llm-manager/types'
 import { runWithInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
@@ -176,9 +176,7 @@ const PULSE_DECLINE_COOLDOWN_MS = [
 const PULSE_MEMORY_QUERY =
   'owner priorities recent work unresolved issues recurring friction follow up commitments useful proactive actions'
 const PULSE_MEMORY_TOKEN_BUDGET = 260
-const PULSE_PLANNER_MAX_TOKENS = 360
 const PULSE_RESEARCH_TIMEOUT_MS = 3 * 60 * 1_000
-const PULSE_REVIEW_MAX_TOKENS = 320
 const PULSE_MAX_FOLLOW_UP_WINDOW_MS = 30 * 24 * 60 * 60 * 1_000
 const PULSE_SESSION_SAMPLE_SIZE = 6
 const PULSE_OWNER_REACTION_MAX_TOKENS = 180
@@ -212,6 +210,37 @@ function clipText(value: string, maxChars: number): string {
   }
 
   return `${value.slice(0, maxChars).trimEnd()}...`
+}
+
+/**
+ * Records content-free decision diagnostics in the owner's Pulse timeline.
+ */
+function logDecisionInference(
+  log: LogPulseTickEvent | undefined,
+  phase: 'planning' | 'review',
+  startedAt: number,
+  result: InferenceResult | null
+): void {
+  if (!log) {
+    return
+  }
+
+  const details = [
+    `Effective output limit: ${result?.effectiveMaxTokens ?? 'unknown'}`,
+    `Time: ${Date.now() - startedAt}ms`
+  ]
+  if (result) {
+    details.push(
+      `Stop reason: ${clipText(result.finishReason ?? 'unknown', 48)}`,
+      `Input tokens: ${result.usedInputTokens}`,
+      `Output tokens: ${result.usedOutputTokens}`,
+      `Reasoning tokens: ${result.reasoningOutputTokens ?? 'unknown'}`,
+      `Reasoning returned: ${Boolean(result.reasoning)}`,
+      `Final text returned: ${Boolean(result.output.trim())}`
+    )
+  }
+
+  log({ phase, code: result ? 'decision_inference' : 'decision_inference_unavailable', detail: details.join(' · ') })
 }
 
 function toIsoString(value: number): string {
@@ -1254,6 +1283,7 @@ export default class PulseManager {
         ...(code === PulseFailureCode.PlanningInference ? attemptFailure : {})
       }, cause)
     }
+    const decisionStartedAt = Date.now()
     const result = await withPulseStage(PulseStage.Planning, () => runInference({
       usagePurpose: InferencePurpose.PulsePlanning,
       prompt,
@@ -1271,7 +1301,6 @@ export default class PulseManager {
         'A later decision determines whether to notify.'
       ].join('\n'),
       temperature: 0,
-      maxTokens: PULSE_PLANNER_MAX_TOKENS,
       trackProviderErrors: false,
       onAttempt: (attempt) => {
         if (attempt.outcome === 'started') {
@@ -1286,8 +1315,10 @@ export default class PulseManager {
     }), (label) => {
       inference = label
     }).catch((error: unknown) => {
+      logDecisionInference(log, 'planning', decisionStartedAt, null)
       throw failed(PulseFailureCode.PlanningInference, error)
     })
+    logDecisionInference(log, 'planning', decisionStartedAt, result)
     if (!result) {
       throw failed(PulseFailureCode.PlanningInference)
     }
@@ -1686,6 +1717,7 @@ export default class PulseManager {
       operation = PulseFailureCode.ReviewUnavailable
       deadlineFailure = PulseFailureCode.ReviewDeadline
       inference = undefined
+      const decisionStartedAt = Date.now()
       const review = await withPulseStage(PulseStage.Review, () => runInference({
         usagePurpose: InferencePurpose.PulsePlanning,
         prompt: JSON.stringify({
@@ -1703,11 +1735,14 @@ export default class PulseManager {
           'Normally set follow_up to null. For a new verified finding, use {"question":"what to verify and the source to check","check_at":"ISO 8601 timestamp","expires_at":"ISO 8601 timestamp"} only if there is evidence that a later check can change an owner decision. Use a concrete source or decision milestone for the timing. The check must be at least 30 minutes ahead, before expiry, and within 30 days from now. An unresolved question alone does not justify repeated checks.'
         ].join('\n'),
         temperature: 0,
-        maxTokens: PULSE_REVIEW_MAX_TOKENS,
         timeout: remainingMs,
         maxRetries: 0,
         trackProviderErrors: false
-      }), observeModel)
+      }), observeModel).catch((error: unknown) => {
+        logDecisionInference(log, 'review', decisionStartedAt, null)
+        throw error
+      })
+      logDecisionInference(log, 'review', decisionStartedAt, review)
       if (Date.now() >= deadlineAt) {
         return fail(deadlineFailure)
       }
