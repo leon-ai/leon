@@ -44,6 +44,7 @@ import {
   buildAgentProgressiveGuidanceSystemPrompt,
   buildAgentTranscriptHistory,
   buildAgentToolCatalog,
+  buildAgentToolkitPreload,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
   runAgentLoop as runAgentLoopWithCompletionReview
@@ -1591,8 +1592,8 @@ describe('continuous agent loop', () => {
     expect(executeFunction).toHaveBeenCalledOnce()
     expect(reviews.map((review) => review.recovering)).toEqual([false, true])
     expect(reviews[1]!.messages).toEqual(reviews[0]!.messages)
-    expect(reviews[1]!.messages.at(-2)?.content).toBe(answer)
-    expect(JSON.parse(reviews[1]!.messages.at(-1)!.content).completion_review).toBe(true)
+    expect(JSON.parse(reviews[1]!.messages.at(-2)!.content).completion_review).toBe(true)
+    expect(JSON.parse(reviews[1]!.messages.at(-1)!.content).proposed_ending).toBe(answer)
   })
 
   it('bounds completion review recovery and retains evidence when capacity remains insufficient', async () => {
@@ -2531,7 +2532,7 @@ describe('continuous agent loop', () => {
     expect(
       callModel.mock.calls[1]?.[0].slice(0, transcript.length)
     ).toEqual(transcript)
-    const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-1).content)
+    const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
 
     expect(review.loaded_functions).toEqual([callable.qualifiedName])
     expect(review.tool_evidence).toContainEqual(expect.objectContaining({
@@ -2570,7 +2571,7 @@ describe('continuous agent loop', () => {
       })
       .mockResolvedValueOnce({ textContent: 'I verified the archive.' })
       .mockImplementationOnce(async (messages) => {
-        const { tool_evidence: evidence } = JSON.parse(messages.at(-1).content)
+        const { tool_evidence: evidence } = JSON.parse(messages.at(-2).content)
 
         expect(Array.isArray(evidence)).toBe(true)
         expect(JSON.stringify(evidence).length).toBeLessThanOrEqual(TOOL_RESULT_INLINE_MAX_CHARS)
@@ -2618,7 +2619,7 @@ describe('continuous agent loop', () => {
     const callModel = vi.fn()
       .mockResolvedValueOnce({ textContent: 'The About window shows version 2.3.' })
       .mockImplementationOnce(async (messages) => {
-        const review = messages.at(-1)
+        const review = messages.at(-2)
         expect(messages.flatMap((message: AgentToolTranscriptMessage) =>
           message.role === 'assistant' ? [] : message.files ?? []
         )).toEqual([frame])
@@ -2707,6 +2708,11 @@ describe('continuous agent loop', () => {
     expect(executeFunction).toHaveBeenCalledOnce()
     expect(onProgressMessage).not.toHaveBeenCalled()
     expect(callModel).toHaveBeenCalledTimes(6)
+    const firstReview = callModel.mock.calls[2]?.[0]
+    const secondReview = callModel.mock.calls[4]?.[0]
+    expect(secondReview.slice(0, -1)).toEqual(firstReview.slice(0, -1))
+    expect(JSON.parse(firstReview.at(-1).content).proposed_ending).toBe(firstDraft)
+    expect(JSON.parse(secondReview.at(-1).content).proposed_ending).toBe(revisedDraft)
     expect(callModel.mock.calls[5]?.[0].at(-2)).toMatchObject({
       role: 'assistant', content: revisedDraft
     })
@@ -2815,7 +2821,7 @@ describe('continuous agent loop', () => {
 
     const reviewMessages = callModel.mock.calls[3]![0] as AgentToolTranscriptMessage[]
 
-    expect(reviewMessages.slice(0, -1).filter((message) => message.role === 'user'))
+    expect(reviewMessages.slice(0, -2).filter((message) => message.role === 'user'))
       .toEqual([ownerMessage])
   })
 
@@ -3665,14 +3671,14 @@ describe('continuous agent loop', () => {
     expect(result.answer).toBe('The usage logs report a cold cache.')
     expect(executeFunction).toHaveBeenCalledOnce()
     expect(callModel.mock.calls[1]?.[2]).toMatchObject({ isCompletionReview: true })
-    const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-1).content)
+    const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
 
     expect(review.review_intent).toBe('clarification')
     expect(review.review_instructions).toContain('<clarification_review>')
 
     const answerReviewMessages = callModel.mock.calls[4]![0] as AgentToolTranscriptMessage[]
 
-    expect(answerReviewMessages.slice(0, -1).filter((message) => message.role === 'user'))
+    expect(answerReviewMessages.slice(0, -2).filter((message) => message.role === 'user'))
       .toEqual([ownerMessage])
   })
 
@@ -5005,7 +5011,7 @@ describe('continuous agent loop', () => {
     expect(findHighConfidenceAgentToolSelection('深圳今天天气如何？')).toBeNull()
   })
 
-  it('keeps discovery contracts stable when a toolkit is preloaded', () => {
+  it('keeps the discovery contract and loaded tools stable when a toolkit is preloaded', () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       {
         toolkitId: 'weather',
@@ -5035,15 +5041,21 @@ describe('continuous agent loop', () => {
       }
     })
 
-    const catalog = buildAgentToolCatalog(null, ['weather'])
+    const previousCatalog = buildAgentToolCatalog(null, ['search_web'])
+    const previousTools = [...previousCatalog.tools]
+    const catalog = buildAgentToolkitPreload(previousCatalog, 'weather')
     const loader = catalog.tools.find(
       (tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME
     )
 
-    expect(catalog.loadedToolkitIds).toEqual(new Set(['weather']))
-    expect(catalog.tools.map((tool) => tool.function.name)).toContain(
-      'weather__openmeteo__run'
-    )
+    expect(catalog.loadedToolkitIds).toEqual(new Set(['search_web', 'weather']))
+    expect(catalog.tools.slice(0, previousTools.length)).toEqual(previousTools)
+    expect(catalog.tools.at(-1)?.function.name).toBe('weather__openmeteo__run')
+    expect([...catalog.functionsByToolName.keys()]).toEqual([
+      'search_web__hosted__run', 'weather__openmeteo__run'
+    ])
+    expect(previousCatalog.loadedToolkitIds).toEqual(new Set(['search_web']))
+    expect(previousCatalog.tools).toEqual(previousTools)
     expect(loader?.function.parameters).toMatchObject({
       properties: {
         toolkit_id: {
@@ -6053,6 +6065,8 @@ describe('agent automatic compaction', () => {
       expect(messages.every((message: AgentToolTranscriptMessage) =>
         message.role === 'assistant' || !message.files?.length)).toBe(true)
       expect(params.disableContextCompaction).toBe(true)
+      expect(params.systemPrompt).toBe('Report the incomplete work.')
+      expect(messages.at(-1)?.runtimeContext?.finalization_instructions).toContain('Operational execution has stopped.')
       return { output: 'Inspection remains incomplete.' }
     })
     const duty = new ReActLLMDuty({ input: 'Report current progress.' })
@@ -6065,6 +6079,7 @@ describe('agent automatic compaction', () => {
     expect(transcript[0]).toMatchObject({ files: [expect.objectContaining({
       dataBase64: 'uninspected-image', inspectionPending: true
     })] })
+    expect(transcript).toHaveLength(1)
   })
 
   it('lets OpenAI decide when to compact and passes returned context to the loop', async () => {

@@ -60,6 +60,17 @@ const BACKGROUND_INFERENCE_PURPOSES = new Set<InferencePurpose>([
   InferencePurpose.PulseReaction
 ])
 
+/**
+ * Reads native prefill duration, excluding model loading and token generation.
+ */
+function readPromptProcessingMs(body: unknown): number | undefined {
+  const timings = (body as { timings?: { prompt_ms?: unknown } } | undefined)?.timings
+  const duration = timings?.prompt_ms
+
+  return typeof duration === 'number' && Number.isFinite(duration) && duration >= 0
+    ? duration : undefined
+}
+
 function wait(delayMs: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, delayMs)
@@ -201,6 +212,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         supportsStructuredOutputs: true,
         transformRequestBody: configureStructuredRequestThinking,
         prepareRequestBody: LlamaCPPLLMProvider.prepareRequestBody,
+        readPromptProcessingMs,
         buildProviderOptions: ({ completionParams, reasoningMode }) => ({
           llamacpp: LlamaCPPLLMProvider.getThinkingOptions(
             completionParams.disableThinking === true || reasoningMode === 'off',
@@ -389,11 +401,19 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       this.buildDirectPlainTextPayload(prompt, completionParams, false),
       completionParams.signal
     )
+    const config = this.buildDirectRequestConfig(completionParams)
+
+    this.observePromptCache(body, completionParams.onStreamEvent, {
+      scope: completionParams.usagePurpose ?? completionParams.dutyType,
+      phase: completionParams.usagePurpose ?? completionParams.promptCachePhase
+    })
     const response = await axios.post(
       LlamaCPPLLMProvider.getChatCompletionsURL(),
       body,
-      this.buildDirectRequestConfig(completionParams)
+      config
     )
+
+    this.observePromptProcessing(response.data, completionParams.onStreamEvent)
 
     return Object.assign(response, { effectiveMaxTokens: body['max_tokens'] })
   }
@@ -402,14 +422,21 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     prompt: PromptOrChatHistory,
     completionParams: CompletionParams
   ): Promise<AxiosResponse> {
+    const body = await LlamaCPPLLMProvider.prepareRequestBody(
+      this.buildDirectPlainTextPayload(prompt, completionParams, true),
+      completionParams.signal
+    )
+    const config = this.buildDirectRequestConfig(completionParams)
+
+    this.observePromptCache(body, completionParams.onStreamEvent, {
+      scope: completionParams.usagePurpose ?? completionParams.dutyType,
+      phase: completionParams.usagePurpose ?? completionParams.promptCachePhase
+    })
     const response = await axios.post(
       LlamaCPPLLMProvider.getChatCompletionsURL(),
-      await LlamaCPPLLMProvider.prepareRequestBody(
-        this.buildDirectPlainTextPayload(prompt, completionParams, true),
-        completionParams.signal
-      ),
+      body,
       {
-        ...this.buildDirectRequestConfig(completionParams),
+        ...config,
         responseType: 'stream'
       }
     )
@@ -556,10 +583,14 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
           : null
 
       if (timings) {
+        this.observePromptProcessing(chunk, completionParams.onStreamEvent)
+        const cachedTokens = timings['cache_n']
+        if (typeof cachedTokens === 'number' && Number.isSafeInteger(cachedTokens) && cachedTokens >= 0) {
+          accounting.cachedInputTokens ??= cachedTokens
+        }
         // Timing counts exclude cached tokens; usage already contains the total.
         if (!hasPromptUsage && typeof timings['prompt_n'] === 'number') {
-          promptTokens = timings['prompt_n'] +
-            (typeof timings['cache_n'] === 'number' ? timings['cache_n'] : 0)
+          promptTokens = timings['prompt_n'] + (accounting.cachedInputTokens ?? 0)
         }
         if (typeof timings['predicted_n'] === 'number') {
           completionTokens = timings['predicted_n'] as number

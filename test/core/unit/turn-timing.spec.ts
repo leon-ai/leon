@@ -51,8 +51,18 @@ it('logs phases and each inference once with profile, session, turn and parent o
         await Promise.resolve()
         recordTurnInference({
           ...timing, elapsedMs: 12, firstTokenMs: 5, outcome: 'completed',
-          firstCompactionMs: 1, compactionCount: 1, compactionDurationMs: 4
+          firstCompactionMs: 1, compactionCount: 1, compactionDurationMs: 4,
+          promptProcessingMs: 3,
+          promptCache: {
+            key: 'fixture-key', systemHash: 'system', toolsHash: 'tools', inputItems: 4,
+            phase: 'agent', previousPhase: 'review',
+            previousInputItems: 2, matchingPrefixItems: 0, changedInputs: ['system'],
+            samePhase: { previousInputItems: 3, matchingPrefixItems: 3, changedInputs: [] }
+          }
         })
+        const diagnostic = getTurnTimings().find(({ id }) => id === `${profile}-attempt`)
+        expect(diagnostic).not.toHaveProperty('promptCache')
+        expect(diagnostic).not.toHaveProperty('promptProcessingMs')
         setTurnPhaseGoal(TurnPhase.Tools)
         runOutsideTurnTiming(() => runTurnPhase(TurnPhase.Review, () => undefined))
       })
@@ -69,7 +79,12 @@ it('logs phases and each inference once with profile, session, turn and parent o
     expect(inference).toHaveLength(1)
     expect(inference[0]).toMatchObject({
       id: `${profile}-attempt`, goal: TurnPhase.Tools, durationMs: 12, outcome: 'completed',
-      firstCompactionMs: 1, compactionCount: 1, compactionDurationMs: 4
+      firstCompactionMs: 1, compactionCount: 1, compactionDurationMs: 4,
+      promptProcessingMs: 3,
+      promptCache: {
+        phase: 'agent', previousPhase: 'review',
+        samePhase: { matchingPrefixItems: 3, changedInputs: [] }
+      }
     })
     expect(records.some((record) => record['id'] === inference[0]!['parentId'])).toBe(true)
     expect(records.filter((record) => record['parentId'] === `${profile}-attempt`).map((record) => record['durationMs'])).toEqual([5, 7])

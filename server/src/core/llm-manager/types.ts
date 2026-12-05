@@ -6,7 +6,7 @@ import type { MessageLog } from '@/types'
 import type { SharedV4ProviderOptions } from '@ai-sdk/provider'
 import type { InferenceFailureCode } from '../turn-lifecycle/observability/timing-contract'
 
-import { LLMDuties, type InferencePurpose } from './inference-contract'
+import { LLMDuties, type AgentPromptPhase, type InferencePurpose } from './inference-contract'
 
 export { LLMDuties, InferencePurpose } from './inference-contract'
 
@@ -110,6 +110,8 @@ export type AgentToolTranscriptMessage =
       toolName: string
       content: string
       files?: AgentModelFile[]
+      // Capability names selected by the host at this point in the transcript.
+      addedToolNames?: string[]
     }
 
 export type PromptOrChatHistory = string | AgentToolTranscriptMessage[]
@@ -175,6 +177,7 @@ export interface LLMPromptAbortReason {
  */
 export interface CompletionStreamEvent {
   type: string
+  promptProcessingMs?: number
   requestBytes?: number
   uploadDurationMs?: number
   /**
@@ -204,15 +207,9 @@ export interface CompletionStreamEvent {
 }
 
 /**
- * Describes consecutive wire requests using fingerprints, never prompt content.
+ * Measures how a request's wire sections differ from a previous request.
  */
-export interface PromptCacheObservation {
-  key: string
-  systemHash: string
-  toolsHash: string
-  inputItems: number
-  compactionItems?: number
-  preCompactionItems?: number
+export interface PromptCacheComparison {
   previousInputItems: number
   matchingPrefixItems: number
   changedInputs: string[]
@@ -222,6 +219,22 @@ export interface PromptCacheObservation {
     modified: number
     reordered: boolean
   }
+}
+
+/**
+ * Describes wire request comparisons using fingerprints, never prompt content.
+ */
+export interface PromptCacheObservation extends PromptCacheComparison {
+  key: string
+  systemHash: string
+  toolsHash: string
+  inputItems: number
+  additionalToolItems?: number
+  compactionItems?: number
+  preCompactionItems?: number
+  phase?: string
+  previousPhase?: string
+  samePhase?: PromptCacheComparison
   inputTokens?: number
   cachedInputTokens?: number
 }
@@ -332,6 +345,7 @@ export interface CompletionAttemptTiming extends ProviderActivitySnapshot {
   failureKind?: CompletionFailureKind | undefined
   diagnosticCode?: InferenceFailureCode | undefined
   promptCache?: PromptCacheObservation | undefined
+  promptProcessingMs?: number
   inferenceTimeoutMs: number
   streamIdleTimeoutMs: number
   estimatedInputTokens?: number | undefined
@@ -357,6 +371,7 @@ export interface CompletionAttemptTiming extends ProviderActivitySnapshot {
 export interface CompletionParams {
   dutyType: LLMDuties
   usagePurpose?: InferencePurpose
+  promptCachePhase?: AgentPromptPhase
   systemPrompt: string
   maxTokens?: number | undefined
   /**

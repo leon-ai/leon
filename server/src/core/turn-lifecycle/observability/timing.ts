@@ -50,6 +50,7 @@ export interface CompletedOwnerTurn {
 
 interface PulseQueueSample { model: string, waitMs: number, pulseActive: boolean }
 type ForegroundInferenceUsage = Pick<InferenceUsageRecord, 'provider' | 'model' | 'outcome' | 'usage'>
+type JournalTiming = TurnTiming & Pick<CompletionAttemptTiming, 'promptCache' | 'promptProcessingMs'>
 
 const MAXIMUM_TURN_TIMINGS = 10_000
 
@@ -73,7 +74,7 @@ interface TurnTimingScope extends TurnTimingContext {
   onActivity?: (activity: InferenceActivity) => void
   state: {
     sessionId: string | null
-    timings: Map<string, TurnTiming>
+    timings: Map<string, JournalTiming>
     closed: boolean
     omitted: number
     ownerTurn?: OwnerTurnMeasurement
@@ -435,6 +436,10 @@ export function recordTurnInference(timing: CompletionAttemptTiming, error?: unk
     ...(failureCode ? { failureCode } : {}),
     duty: timing.duty, ...(timing.usagePurpose ? { purpose: timing.usagePurpose } : {}),
     provider: timing.provider, ...(timing.model ? { model: timing.model } : {}),
+    ...(timing.promptCache ? { promptCache: timing.promptCache } : {}),
+    ...(timing.promptProcessingMs === undefined ? {} : {
+      promptProcessingMs: timing.promptProcessingMs
+    }),
     ...(timing.firstCompactionMs === undefined ? {} : {
       firstCompactionMs: timing.firstCompactionMs
     }),
@@ -466,7 +471,15 @@ export function recordTurnInference(timing: CompletionAttemptTiming, error?: unk
  * Supplies a content-free snapshot for the persisted conversation trace.
  */
 export function getTurnTimings(): TurnTiming[] {
-  return [...(storage.getStore()?.state.timings.values() ?? [])].map((timing) => ({ ...timing }))
+  // Provider cache fingerprints belong in the local journal, outside session traces.
+  return [...(storage.getStore()?.state.timings.values() ?? [])].map((timing) => {
+    const snapshot = { ...timing }
+
+    delete snapshot.promptCache
+    delete snapshot.promptProcessingMs
+
+    return snapshot
+  })
 }
 
 /**
@@ -669,7 +682,7 @@ export async function runWithTurnTiming<T>(
       try {
         const directory = path.join(getProfilePaths(scope.profile).logs, 'turns')
         const records = new Map<string, string[]>()
-        for (const timing of timings) {
+        for (const timing of scope.state.timings.values()) {
           const date = new Date(timing.startedAt).toISOString().slice(0, 10)
           const entries = records.get(date) ?? []
           entries.push(JSON.stringify({

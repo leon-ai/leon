@@ -68,6 +68,7 @@ import { getWorkspaceGrounding } from '@/core/session-manager/workspace-context'
 import { getActiveConversationSessionId, runWithConversationResponse } from '@/core/session-manager/session-context'
 import { LLAMACPP_MAX_OUTPUT_TOKENS } from '@/constants'
 import { ToolCompletionReview } from '@/types'
+import { AgentPromptPhase } from '../inference-contract'
 
 const TRACE_SAVE_INTERVAL_MS = 1_000
 const MODEL_ACTIVITY_UPDATE_INTERVAL_MS = 1_000
@@ -133,12 +134,13 @@ import {
   AGENT_PLAN_TOOL_NAME,
   AGENT_CLARIFICATION_TOOL_NAME,
   AGENT_CANCELLATION_TOOL_NAME,
-  AGENT_LIMIT_FINALIZATION_SYSTEM_PROMPT,
+  AGENT_LIMIT_FINALIZATION_INSTRUCTIONS,
   AGENT_SYSTEM_PROMPT,
   AgentModelProviderError,
   AgentModelResponseTimeoutError,
   buildAgentConnectionGuidance,
   buildAgentToolCatalog,
+  buildAgentToolkitPreload,
   buildAgentTranscriptHistory,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
@@ -519,15 +521,6 @@ export class ReActLLMDuty extends LLMDuty {
 
       const progressiveToolkitLoading =
         CONFIG_MANAGER.getConfig().runtime.progressive_toolkit_loading
-      const matchedSelection =
-        !this.backgroundTools &&
-        !continuation &&
-        !conversationState &&
-        !this.activeForcedToolName &&
-        !caller.agentSkillContext &&
-        progressiveToolkitLoading
-          ? findHighConfidenceAgentToolSelection(originalInput)
-          : null
       let catalog = runTurnPhase(TurnPhase.Catalog, () => buildAgentToolCatalog(
         this.activeForcedToolName,
         loadedState?.loadedToolkitIds,
@@ -543,10 +536,18 @@ export class ReActLLMDuty extends LLMDuty {
           : undefined,
         this.backgroundTools
       ))
+      const matchedSelection =
+        !this.backgroundTools &&
+        !continuation &&
+        !this.activeForcedToolName &&
+        !caller.agentSkillContext &&
+        progressiveToolkitLoading
+          ? findHighConfidenceAgentToolSelection(originalInput, catalog.availableToolkitsById)
+          : null
 
       let preloadedToolkitContext = ''
       let lookupToolName: string | undefined
-      if (matchedSelection) {
+      if (matchedSelection && !catalog.loadedToolkitIds.has(matchedSelection.toolkitId)) {
         const { toolkitId: matchedToolkitId, toolIds } = matchedSelection
         // A tool label selects that tool's contract, never its toolkit siblings.
         // Oversized selections fall back to ordinary progressive discovery.
@@ -558,12 +559,14 @@ export class ReActLLMDuty extends LLMDuty {
           : toolIds?.flatMap((toolId) =>
               Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId) || {})
                 .map((name) => `${matchedToolkitId}.${toolId}.${name}`))
-        const candidateCatalog = buildAgentToolCatalog(
-          this.activeForcedToolName,
-          [matchedToolkitId],
-          progressiveToolkitLoading,
-          selectedFunctions
-        )
+        const candidateCatalog = conversationState
+          ? buildAgentToolkitPreload(catalog, matchedToolkitId, selectedFunctions)
+          : buildAgentToolCatalog(
+              this.activeForcedToolName,
+              [matchedToolkitId],
+              progressiveToolkitLoading,
+              selectedFunctions
+            )
         const candidateToolkitContext = [
           `<preloaded_toolkit toolkit_id="${matchedToolkitId}">`,
           'Use available function schemas directly. Call load_toolkit to discover and select additional functions before constructing calls.',
@@ -576,10 +579,13 @@ export class ReActLLMDuty extends LLMDuty {
           candidateToolkitContext,
           this.estimateTokensFromText.bind(this)
         )
+        const addedFunctions = candidateCatalog.functionsByToolName.size - catalog.functionsByToolName.size
 
+        // A toolkit name alone cannot select among several functions. Avoid
+        // paying to reprocess a warm conversation for a speculative expansion.
         if (
           cost.shouldPreload &&
-          candidateCatalog.functionsByToolName.size > catalog.functionsByToolName.size &&
+          (conversationState ? addedFunctions === 1 : addedFunctions > 0) &&
           candidateCatalog.loadedToolkitIds.has(matchedToolkitId)
         ) {
           catalog = candidateCatalog
@@ -1430,16 +1436,34 @@ export class ReActLLMDuty extends LLMDuty {
       ? 'final_answer'
       : 'agent'
     const isPrivateResponse = options.isCompletionReview || options.isImageInspection
+    let promptCachePhase = AgentPromptPhase.Acting
+
+    if (options.isCompletionReview) {
+      promptCachePhase = AgentPromptPhase.Review
+    } else if (options.isDesktopDecision) {
+      promptCachePhase = AgentPromptPhase.Desktop
+    } else if (options.isFinalizationAttempt) {
+      promptCachePhase = AgentPromptPhase.Finalization
+    } else if (
+      options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
+      options.isOutputRecoveryAttempt || options.isStallRecoveryAttempt
+    ) {
+      promptCachePhase = AgentPromptPhase.Recovery
+    } else if (systemPrompt === LOOKUP_SYSTEM_PROMPT) {
+      promptCachePhase = AgentPromptPhase.Lookup
+    }
     // The final reply event delivers reviewed text once the loop resolves it.
     // Tool calls and their progress still use the regular activity stream.
     const shouldStreamAnswer = !isPrivateResponse &&
       !options.deferAnswerStream && !options.isFinalizationAttempt
-    const activeSystemPrompt = [
-      systemPrompt,
-      ...(options.isFinalizationAttempt
-        ? [AGENT_LIMIT_FINALIZATION_SYSTEM_PROMPT]
-        : [])
-    ].join('\n\n')
+    if (options.isFinalizationAttempt) {
+      // Synthesis has its own tool allowance. Keep its temporary instructions
+      // after the saved conversation so resuming work can replay the same prefix.
+      transcript = [...transcript]
+      appendAgentRuntimeContext(transcript, {
+        finalization_instructions: AGENT_LIMIT_FINALIZATION_INSTRUCTIONS
+      })
+    }
     const providerName = getLLMProviderName()
     const agentTarget = CONFIG_STATE.getModelState().getAgentTarget()
     const useOpenAIHttp = providerName === LLMProviders.OpenAI &&
@@ -1475,7 +1499,7 @@ export class ReActLLMDuty extends LLMDuty {
       )
       // A small stalled request can still need its instructions, capabilities
       // and continuity checkpoint to make a safe, meaningful recovery.
-      const requiredInputTokens = estimateAgentInputTokens(conversation, activeSystemPrompt, tools)
+      const requiredInputTokens = estimateAgentInputTokens(conversation, systemPrompt, tools)
       const recoveryTarget = resolveAgentContextRecoveryTriggerTokens(
         providerName, contextWindowTokens, this.lastDispatchedInputTokens
       )
@@ -1500,7 +1524,7 @@ export class ReActLLMDuty extends LLMDuty {
     }
     let preparedContext = prepareAgentModelContext({
       transcript,
-      systemPrompt: activeSystemPrompt,
+      systemPrompt,
       tools,
       // Reviews need the complete capability contract even when text compacts.
       preserveToolSchemas: options.isCompletionReview === true,
@@ -1510,7 +1534,7 @@ export class ReActLLMDuty extends LLMDuty {
         : contextCompactionTriggerTokens,
       forceCompaction: nativeContextAdmission
         ? false
-        : options.isRecoveryAttempt || Boolean(options.isFinalizationAttempt)
+        : options.isRecoveryAttempt
     })
     const estimatedTokensBeforeReduction = preparedContext.estimatedInputTokensBeforePreparation
     let hasAttemptedSummary = false
@@ -1538,7 +1562,7 @@ export class ReActLLMDuty extends LLMDuty {
       transcript.splice(0, transcript.length, ...summarized)
       preparedContext = prepareAgentModelContext({
         transcript,
-        systemPrompt: activeSystemPrompt,
+        systemPrompt,
         tools,
         preserveToolSchemas: options.isCompletionReview === true,
         compactionTriggerTokens: contextCompactionTriggerTokens
@@ -1563,7 +1587,7 @@ export class ReActLLMDuty extends LLMDuty {
       transcript.splice(0, transcript.length, ...compacted)
       preparedContext = prepareAgentModelContext({
         transcript,
-        systemPrompt: activeSystemPrompt,
+        systemPrompt,
         tools,
         preserveToolSchemas: options.isCompletionReview === true,
         compactionTriggerTokens: contextCompactionTriggerTokens
@@ -1701,7 +1725,7 @@ export class ReActLLMDuty extends LLMDuty {
     this.logAgentPromptDispatch({
       estimatedInputTokens: preparedContext.estimatedInputTokens,
       prompt: promptForLog,
-      systemPrompt: activeSystemPrompt,
+      systemPrompt,
       tools: preparedTools,
       toolChoice,
       phasePolicySummary: formatAgentInferencePolicyForLog({
@@ -1885,7 +1909,7 @@ export class ReActLLMDuty extends LLMDuty {
       completionResult = await runTurnPhase(requestGoal, () => LLM_PROVIDER.prompt(preparedTranscript, {
         dutyType: LLMDuties.ReAct,
         ...(options.isImageInspection ? { usagePurpose: InferencePurpose.ImageInspection } : {}),
-        systemPrompt: activeSystemPrompt,
+        systemPrompt,
         ...(responseSchema ? { data: responseSchema } : {}),
         temperature: AGENT_TEMPERATURE,
         // Operational calls leave time for recovery. Finishing and review use
@@ -2092,6 +2116,7 @@ export class ReActLLMDuty extends LLMDuty {
             }
           : {}),
         promptCacheKey: AGENT_PROMPT_CACHE_KEY,
+        promptCachePhase,
         ...(inferencePolicy.textVerbosity
           ? { textVerbosity: inferencePolicy.textVerbosity }
           : {}),

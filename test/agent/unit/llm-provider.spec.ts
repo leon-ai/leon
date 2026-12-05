@@ -614,25 +614,29 @@ describe('LLMProvider', () => {
     manager.dispose()
   })
 
-  it('preserves cache accounting and total input tokens on direct llama.cpp streams', async () => {
+  it.each([true, false])('reports cache usage and prefill on direct llama.cpp streams (usage=%s)', async (hasUsage) => {
     // Exercise the direct parser without starting a model server.
-    const provider = Object.create(LlamaCPPLLMProvider.prototype) as {
+    const instance = new LlamaCPPLLMProvider({
+      ...celerisTarget, provider: LLMProviders.LlamaCPP, model: 'fixture.gguf', isLocal: true
+    })
+    const provider = instance as unknown as {
       consumeStreamingResponse(
         stream: Readable,
         params: CompletionParams
       ): Promise<Record<string, unknown>>
     }
     const onToken = vi.fn()
+    const onStreamEvent = vi.fn()
     const chunks = [
       { choices: [{ delta: { content: 'Hello' } }] },
       {
         choices: [],
-        usage: {
+        ...(hasUsage ? { usage: {
           prompt_tokens: 100,
           completion_tokens: 2,
           prompt_tokens_details: { cached_tokens: 80 }
-        },
-        timings: { cache_n: 80, prompt_n: 20, predicted_n: 2 }
+        } } : {}),
+        timings: { cache_n: hasUsage ? 75 : 80, prompt_n: 20, prompt_ms: 25, predicted_n: 2 }
       }
     ]
     const stream = Readable.from(chunks.map((chunk) =>
@@ -641,10 +645,13 @@ describe('LLMProvider', () => {
       dutyType: LLMDuties.ReAct,
       systemPrompt: '',
       data: null,
-      onToken
+      onToken,
+      onStreamEvent
     })
+    instance.dispose()
 
     expect(onToken).toHaveBeenCalledWith('Hello')
+    expect(onStreamEvent).toHaveBeenCalledWith({ type: 'prompt-processing-timing', promptProcessingMs: 25 })
     expect(result['usage']).toEqual({
       prompt_tokens: 100,
       completion_tokens: 2,

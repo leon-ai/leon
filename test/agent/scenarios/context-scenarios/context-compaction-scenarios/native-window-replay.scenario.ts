@@ -6,7 +6,8 @@ import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario
 import type { AgentToolTranscriptMessage } from '@/core/llm-manager/types'
 import { LLMProviders } from '@/core/llm-manager/types'
 
-const ROW_COUNT = 9_000
+const FIXTURE_CONTEXT_WINDOW_TOKENS = 64_000
+const ROW_COUNT = 4_500
 const MARKER = 'SPRUCE-482'
 
 const scenario: RealAgentScenario = {
@@ -15,6 +16,14 @@ const scenario: RealAgentScenario = {
     if (CONFIG_STATE.getModelState().getAgentProvider() !== LLMProviders.OpenAI) {
       return { skipped: true, reason: 'Native Responses compaction requires OpenAI.' }
     }
+
+    // Exercise actual provider compaction without sending a model-sized archive.
+    // Each scenario owns its subprocess and its model catalog.
+    const { getLLMModelCatalogEntry } = await import('@/core/llm-manager/llm-model-catalog')
+    const { model } = CONFIG_STATE.getModelState().getAgentTarget()
+    const modelEntry = getLLMModelCatalogEntry(LLMProviders.OpenAI, model)
+    assert.ok(modelEntry?.contextWindowTokens)
+    modelEntry.contextWindowTokens = Math.min(modelEntry.contextWindowTokens, FIXTURE_CONTEXT_WINDOW_TOKENS)
 
     const rows = Array.from({ length: ROW_COUNT }, (_, index) =>
       `Record ${index}: item-${index}; observation=verified; value=${index}.`

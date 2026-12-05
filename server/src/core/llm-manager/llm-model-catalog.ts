@@ -46,6 +46,7 @@ export interface LLMModelCatalogEntry {
   supportsToolChoiceNone?: boolean
   supportsTemperature?: boolean
   supportsPromptCacheOptions?: boolean
+  supportsAdditionalTools?: boolean
   supportsStructuredOutput?: boolean
   supportsPerMessageReasoning?: boolean
   // Verified endpoint capacity; omitted when the limit is unknown.
@@ -883,6 +884,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     model: 'gpt-6.2-sol',
     label: 'GPT-6.2 Sol',
     supportsPromptCacheOptions: true,
+    supportsAdditionalTools: true,
     speed: ROUTABLE_SPEED
   },
   /**

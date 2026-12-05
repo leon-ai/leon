@@ -61,7 +61,7 @@ const scenario: RealAgentScenario = {
       for (const { event, activity } of activities) {
         assert.equal(event.turn_id, requestId)
         assert.deepEqual(Object.keys(activity).sort(), [
-          'durationMs', 'goal', 'id', 'outcome', 'startedAt',
+          'durationMs', 'goal', 'id', 'kind', 'outcome', 'startedAt',
           ...(activity.planStepId !== undefined ? ['planStepId'] : [])
         ].sort())
         assert.ok(result.response_trace.timings?.some(

@@ -6,6 +6,7 @@ import {
 } from '@/core/session-manager/session-context'
 import type { AxiosResponse } from 'axios'
 import type {
+  JSONObject,
   JSONSchema7,
   LanguageModelV4,
   LanguageModelV4CallOptions,
@@ -109,6 +110,7 @@ interface AISDKRemoteProviderConfig {
     context: AISDKProviderOptionsContext
   ) => Record<string, unknown>
   shouldOmitTemperature?: (completionParams: CompletionParams) => boolean
+  readPromptProcessingMs?: (body: unknown) => number | undefined
 }
 
 interface CallState {
@@ -293,7 +295,7 @@ export default class AISDKRemoteLLMProvider {
     contexts: ProviderCompactionContext[] = [],
     onStreamEvent?: CompletionParams['onStreamEvent'],
     toolCalls: OpenAIToolCall[] = [],
-    cacheScope?: string,
+    cacheContext?: { scope: string, phase?: string | undefined },
     responseTransport?: CompletionParams['responseTransport']
   ): LanguageModelV4 {
     const apiKey = this.apiKey || ''
@@ -337,19 +339,15 @@ export default class AISDKRemoteLLMProvider {
           init = { ...init, body: JSON.stringify(body) }
         }
 
-        return this.getOpenAITransport().fetch(input, init, onStreamEvent, responseTransport)
+        return this.getOpenAITransport().fetch(
+          input, init, onStreamEvent, responseTransport, cacheContext?.phase
+        )
       } else {
         init?.signal?.throwIfAborted()
         if (onStreamEvent && typeof init?.body === 'string') {
-          const { observation } = this.promptCache.prepare(
-            JSON.parse(init.body) as Record<string, unknown>,
-            this.compactionBinding,
-            true,
-            cacheScope
+          this.observePromptCache(
+            JSON.parse(init.body) as Record<string, unknown>, onStreamEvent, cacheContext
           )
-          if (observation) {
-            onStreamEvent({ type: 'prompt-cache', promptCache: observation })
-          }
         }
         this.recordInference(input instanceof Request ? input.url : String(input))
         onStreamEvent?.({ type: 'request-dispatched', transport: this.transport })
@@ -559,7 +557,10 @@ export default class AISDKRemoteLLMProvider {
     if (contexts.length > 0 || toolCalls.length > 0 || onStreamEvent || completionParams.responseTransport) {
       return this.createLanguageModel(
         flavor, contexts, onStreamEvent, toolCalls,
-        completionParams.usagePurpose || completionParams.dutyType,
+        {
+          scope: completionParams.usagePurpose ?? completionParams.dutyType,
+          phase: completionParams.usagePurpose ?? completionParams.promptCachePhase
+        },
         completionParams.responseTransport
       )
     }
@@ -622,10 +623,42 @@ export default class AISDKRemoteLLMProvider {
     }))
   }
 
+  /**
+   * Compares dispatched prompts without changing the provider's cache identity.
+   */
+  protected observePromptCache(
+    body: Record<string, unknown>,
+    onStreamEvent?: CompletionParams['onStreamEvent'],
+    context?: { scope: string, phase?: string | undefined }
+  ): void {
+    if (onStreamEvent) {
+      const { observation } = this.promptCache.prepare(body, this.compactionBinding, {
+        observeOnly: true, ...context
+      })
+      if (observation) {
+        onStreamEvent({ type: 'prompt-cache', promptCache: observation })
+      }
+    }
+  }
+
+  /**
+   * Reports prefill only when the inference engine supplies an explicit timing.
+   */
+  protected observePromptProcessing(
+    body: unknown,
+    onStreamEvent?: CompletionParams['onStreamEvent']
+  ): void {
+    const promptProcessingMs = this.config.readPromptProcessingMs?.(body)
+    if (promptProcessingMs !== undefined) {
+      onStreamEvent?.({ type: 'prompt-processing-timing', promptProcessingMs })
+    }
+  }
+
   private toTextPrompt(
     prompt: PromptOrChatHistory,
     completionParams: CompletionParams,
-    requiresStructuredOutputInstruction = false
+    requiresStructuredOutputInstruction: boolean,
+    deferredTools?: ReadonlyMap<string, OpenAITool[]>
   ): LanguageModelV4Prompt {
     const normalizedSystemPrompt = [
       String(completionParams.systemPrompt ?? '').trim(),
@@ -648,7 +681,7 @@ export default class AISDKRemoteLLMProvider {
     }
 
     if (this.isAgentToolTranscript(prompt)) {
-      messages.push(...this.toAgentToolMessages(prompt))
+      messages.push(...this.toAgentToolMessages(prompt, deferredTools))
       return messages
     }
 
@@ -732,7 +765,8 @@ export default class AISDKRemoteLLMProvider {
    * exact tool-call IDs without coupling orchestration to one API flavor.
    */
   private toAgentToolMessages(
-    transcript: AgentToolTranscriptMessage[]
+    transcript: AgentToolTranscriptMessage[],
+    deferredTools?: ReadonlyMap<string, OpenAITool[]>
   ): LanguageModelV4Prompt {
     const messages: LanguageModelV4Prompt = []
     transcript = restoreCompactionSources(transcript, this.compactionBinding)
@@ -777,6 +811,7 @@ export default class AISDKRemoteLLMProvider {
           LanguageModelV4Prompt[number],
           { role: 'user' }
         >['content'] = []
+        const additions: OpenAITool[] = []
 
         // Keep every result from a parallel tool-call batch contiguous. Some
         // provider protocols reject a user message before all results arrive.
@@ -787,6 +822,10 @@ export default class AISDKRemoteLLMProvider {
             break
           }
 
+          const addedTools = deferredTools?.get(toolMessage.toolCallId)
+          if (addedTools) {
+            additions.push(...addedTools)
+          }
           toolResults.push({
             type: 'tool-result',
             toolCallId: toolMessage.toolCallId,
@@ -834,6 +873,20 @@ export default class AISDKRemoteLLMProvider {
           role: 'tool',
           content: toolResults
         })
+        if (additions.length > 0) {
+          messages.push({
+            role: 'system',
+            content: '',
+            providerOptions: { openai: {
+              additionalTools: additions.map(({ type, function: tool }) => ({
+                type,
+                ...tool,
+                parameters: tool.parameters as JSONObject,
+                strict: false
+              }))
+            } }
+          })
+        }
         if (visualEvidence.length > 0) {
           // User-role image parts are the common multimodal input surface.
           // Tool-result image parts are not preserved by every compatible API.
@@ -1004,6 +1057,44 @@ export default class AISDKRemoteLLMProvider {
       inputSchema: tool.function.parameters as JSONSchema7,
       strict: false
     }))
+  }
+
+  /**
+   * Places current catalog definitions after their original discovery result.
+   * Keep header definitions for earlier calls and for opaque provider windows.
+   */
+  private getDeferredToolDefinitions(
+    prompt: PromptOrChatHistory,
+    tools: OpenAITool[] | undefined
+  ): Map<string, OpenAITool[]> | undefined {
+    if (!tools?.length || !this.isAgentToolTranscript(prompt) || prompt.some((message) =>
+      message.role === 'assistant' && message.compactionContext
+    )) {
+      return undefined
+    }
+
+    const byName = new Map(tools.map((tool) => [tool.function.name, tool]))
+    const byResult = new Map<string, OpenAITool[]>()
+
+    for (const message of prompt) {
+      if (message.role === 'assistant') {
+        for (const call of message.toolCalls ?? []) {
+          byName.delete(call.function.name)
+        }
+      } else if (message.role === 'tool' && Array.isArray(message.addedToolNames)) {
+        const added = message.addedToolNames.flatMap((name) => {
+          const tool = byName.get(name)
+          byName.delete(name)
+          return tool ? [tool] : []
+        })
+
+        if (added.length > 0) {
+          byResult.set(message.toolCallId, added)
+        }
+      }
+    }
+
+    return byResult.size > 0 ? byResult : undefined
   }
 
   private toToolChoice(
@@ -1308,9 +1399,13 @@ export default class AISDKRemoteLLMProvider {
       catalogEntry?.supportsTemperature === false ||
       this.config.shouldOmitTemperature?.(completionParams) === true
     const normalizedSchema = this.normalizeSchema(completionParams.data)
+    const deferredTools = this.config.flavor === 'openai-responses' &&
+      catalogEntry?.supportsAdditionalTools && completionParams.toolChoice === 'auto'
+      ? this.getDeferredToolDefinitions(prompt, completionParams.tools)
+      : undefined
     const options: LanguageModelV4CallOptions = {
-      ...(this.config.flavor === 'openai-responses' &&
-        completionParams.dutyType === LLMDuties.ReAct
+      ...(this.config.readPromptProcessingMs ||
+        (this.config.flavor === 'openai-responses' && completionParams.dutyType === LLMDuties.ReAct)
         ? { includeRawChunks: true }
         : {}),
       prompt: this.toTextPrompt(
@@ -1320,7 +1415,8 @@ export default class AISDKRemoteLLMProvider {
         // system prefix instead of adding redundant JSON instructions to it.
         Boolean(normalizedSchema) &&
           this.config.flavor !== 'openai-responses' &&
-          this.config.flavor !== 'anthropic'
+          this.config.flavor !== 'anthropic',
+        deferredTools
       ),
       ...(completionParams.signal ? { abortSignal: completionParams.signal } : {}),
       ...(typeof completionParams.maxTokens === 'number'
@@ -1343,6 +1439,17 @@ export default class AISDKRemoteLLMProvider {
     const tools = this.toTools(omitTools ? undefined : completionParams.tools)
     if (tools.length > 0) {
       options.tools = tools
+
+      if (deferredTools) {
+        const deferredNames = new Set([...deferredTools.values()].flatMap((entries) =>
+          entries.map((tool) => tool.function.name)
+        ))
+        for (const tool of tools) {
+          if (deferredNames.has(tool.name)) {
+            tool.providerOptions = { openai: { omitFromRequestTools: true } }
+          }
+        }
+      }
 
       if (this.config.flavor === 'anthropic' && completionParams.shouldStream) {
         // Claude can emit long arguments without buffering each JSON value.
@@ -2022,6 +2129,7 @@ export default class AISDKRemoteLLMProvider {
       completionParams.onStreamEvent
     )
     const result = await languageModel.doGenerate(callOptions)
+    this.observePromptProcessing(result.response?.body, completionParams.onStreamEvent)
     this.captureResponseOutput(
       state,
       (result.response?.body as Record<string, unknown> | undefined)?.['output']
@@ -2130,6 +2238,7 @@ export default class AISDKRemoteLLMProvider {
 
       if (type === 'raw') {
         const raw = part['rawValue'] as Record<string, unknown> | undefined
+        this.observePromptProcessing(raw, completionParams.onStreamEvent)
 
         if (
           raw?.['type'] === 'response.output_item.done' &&

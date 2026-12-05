@@ -119,6 +119,7 @@ export async function runCompletionAttempt(
     isRemoteProvider ? 'http' : 'local'
   )
   let promptCache: PromptCacheObservation | undefined
+  let promptProcessingMs: number | undefined
   let isReasoning = false
   let isAwaitingReasoningContinuation = false
   let hasNonReasoningOutput = false
@@ -181,6 +182,7 @@ export async function runCompletionAttempt(
         : {}),
       ...retryDiagnostics,
       ...(promptCache ? { promptCache } : {}),
+      ...(promptProcessingMs === undefined ? {} : { promptProcessingMs }),
       elapsedMs: Date.now() - completionStartedAt,
       inferenceTimeoutMs: completionParams.timeout,
       streamIdleTimeoutMs: idleTimeout,
@@ -344,6 +346,11 @@ export async function runCompletionAttempt(
   }
   const onStreamEvent = (event: CompletionStreamEvent): void => {
     if (abortController.signal.aborted) {
+      return
+    }
+
+    if (event.promptProcessingMs !== undefined) {
+      promptProcessingMs = event.promptProcessingMs
       return
     }
 
