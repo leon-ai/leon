@@ -21,14 +21,10 @@ const LOW_VERBOSITY_DUTIES = new Set<LLMDuties>([
 ])
 const MEMORY_EXTRACTION_REASONING_EFFORT: LLMReasoningEffort = 'low'
 const SELF_MODEL_REFLECTION_REASONING_EFFORT: LLMReasoningEffort = 'low'
-const PULSE_PLANNING_REASONING_EFFORT: LLMReasoningEffort = 'low'
-const PULSE_REACTION_REASONING_EFFORT: LLMReasoningEffort = 'low'
 const INFERENCE_REASONING_EFFORTS: Partial<Record<InferencePurpose, LLMReasoningEffort>> = {
   [InferencePurpose.Memory]: MEMORY_EXTRACTION_REASONING_EFFORT,
   [InferencePurpose.SelfModel]: SELF_MODEL_REFLECTION_REASONING_EFFORT,
-  [InferencePurpose.Experience]: MEMORY_EXTRACTION_REASONING_EFFORT,
-  [InferencePurpose.PulsePlanning]: PULSE_PLANNING_REASONING_EFFORT,
-  [InferencePurpose.PulseReaction]: PULSE_REACTION_REASONING_EFFORT
+  [InferencePurpose.Experience]: MEMORY_EXTRACTION_REASONING_EFFORT
 }
 
 const DEFAULT_MAX_TOKENS = 8_192
@@ -359,10 +355,11 @@ export function prepareCompletionRequest(
   completionParams.systemPrompt = completionParams.systemPrompt ?? ''
   completionParams.temperature =
     completionParams.temperature ?? DEFAULT_TEMPERATURE
-  // Agent output includes reasoning and tool arguments. Let remote adapters
-  // apply model defaults instead of imposing a small workflow-sized ceiling.
-  if (completionParams.dutyType !== LLMDuties.ReAct ||
-    LOCAL_SERVER_PROVIDERS.has(providerName)) {
+  // Agent turns and Pulse decisions may generate reasoning before their
+  // visible result. Honor explicit caps and otherwise use provider defaults
+  // for remote agent turns and Pulse decisions.
+  if (completionParams.usagePurpose !== InferencePurpose.PulsePlanning &&
+    (completionParams.dutyType !== LLMDuties.ReAct || LOCAL_SERVER_PROVIDERS.has(providerName))) {
     completionParams.maxTokens ??= DEFAULT_MAX_TOKENS
   }
   completionParams.textVerbosity =
@@ -374,9 +371,6 @@ export function prepareCompletionRequest(
       DEFAULT_REMOTE_PROVIDER_ERROR_RETRIES
     )
 
-  if (completionParams.disableLocalThinking && providerName === LLMProviders.LlamaCPP) {
-    completionParams.disableThinking = true
-  }
   applyConfiguredModelSettings(completionParams, target)
 
   // TODO: support onToken (stream) for Groq provider too

@@ -176,9 +176,7 @@ const PULSE_DECLINE_COOLDOWN_MS = [
 const PULSE_MEMORY_QUERY =
   'owner priorities recent work unresolved issues recurring friction follow up commitments useful proactive actions'
 const PULSE_MEMORY_TOKEN_BUDGET = 260
-const PULSE_PLANNER_MAX_TOKENS = 360
 const PULSE_RESEARCH_TIMEOUT_MS = 3 * 60 * 1_000
-const PULSE_REVIEW_MAX_TOKENS = 320
 const PULSE_MAX_FOLLOW_UP_WINDOW_MS = 30 * 24 * 60 * 60 * 1_000
 const PULSE_SESSION_SAMPLE_SIZE = 6
 const PULSE_OWNER_REACTION_MAX_TOKENS = 180
@@ -220,7 +218,6 @@ function clipText(value: string, maxChars: number): string {
 function logDecisionInference(
   log: LogPulseTickEvent | undefined,
   phase: 'planning' | 'review',
-  requestedMaxTokens: number,
   startedAt: number,
   result: InferenceResult | null
 ): void {
@@ -228,9 +225,10 @@ function logDecisionInference(
     return
   }
 
-  const details = [`Requested output limit: ${requestedMaxTokens}`,
+  const details = [
     `Effective output limit: ${result?.effectiveMaxTokens ?? 'unknown'}`,
-    `Time: ${Date.now() - startedAt}ms`]
+    `Time: ${Date.now() - startedAt}ms`
+  ]
   if (result) {
     details.push(
       `Stop reason: ${clipText(result.finishReason ?? 'unknown', 48)}`,
@@ -1303,9 +1301,6 @@ export default class PulseManager {
         'A later decision determines whether to notify.'
       ].join('\n'),
       temperature: 0,
-      maxTokens: PULSE_PLANNER_MAX_TOKENS,
-      // Reserve the short decision budget for the result on local models.
-      disableLocalThinking: true,
       trackProviderErrors: false,
       onAttempt: (attempt) => {
         if (attempt.outcome === 'started') {
@@ -1320,10 +1315,10 @@ export default class PulseManager {
     }), (label) => {
       inference = label
     }).catch((error: unknown) => {
-      logDecisionInference(log, 'planning', PULSE_PLANNER_MAX_TOKENS, decisionStartedAt, null)
+      logDecisionInference(log, 'planning', decisionStartedAt, null)
       throw failed(PulseFailureCode.PlanningInference, error)
     })
-    logDecisionInference(log, 'planning', PULSE_PLANNER_MAX_TOKENS, decisionStartedAt, result)
+    logDecisionInference(log, 'planning', decisionStartedAt, result)
     if (!result) {
       throw failed(PulseFailureCode.PlanningInference)
     }
@@ -1740,16 +1735,14 @@ export default class PulseManager {
           'Normally set follow_up to null. For a new verified finding, use {"question":"what to verify and the source to check","check_at":"ISO 8601 timestamp","expires_at":"ISO 8601 timestamp"} only if there is evidence that a later check can change an owner decision. Use a concrete source or decision milestone for the timing. The check must be at least 30 minutes ahead, before expiry, and within 30 days from now. An unresolved question alone does not justify repeated checks.'
         ].join('\n'),
         temperature: 0,
-        maxTokens: PULSE_REVIEW_MAX_TOKENS,
-        disableLocalThinking: true,
         timeout: remainingMs,
         maxRetries: 0,
         trackProviderErrors: false
       }), observeModel).catch((error: unknown) => {
-        logDecisionInference(log, 'review', PULSE_REVIEW_MAX_TOKENS, decisionStartedAt, null)
+        logDecisionInference(log, 'review', decisionStartedAt, null)
         throw error
       })
-      logDecisionInference(log, 'review', PULSE_REVIEW_MAX_TOKENS, decisionStartedAt, review)
+      logDecisionInference(log, 'review', decisionStartedAt, review)
       if (Date.now() >= deadlineAt) {
         return fail(deadlineFailure)
       }

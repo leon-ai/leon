@@ -359,7 +359,6 @@ export interface CompletionParams {
   usagePurpose?: InferencePurpose
   systemPrompt: string
   maxTokens?: number | undefined
-  disableLocalThinking?: boolean
   /**
    * Context preparation measurements for failure diagnostics.
    */

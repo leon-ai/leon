@@ -333,6 +333,36 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
+  it('fits direct llama.cpp output to the context when the caller supplies no cap', async () => {
+    const model = path.resolve('local-model')
+    const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
+      writeServerLogLine(line: string): void
+    }, 'writeServerLogLine').mockImplementation(() => undefined)
+    const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/props')
+        ? { model_path: model, default_generation_settings: { n_ctx: 4_096 } }
+        : { data: [{ id: model }] }
+    }))
+    const post = vi.spyOn(axios, 'post').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/input_tokens') ? { input_tokens: 100 } : CHAT_RESPONSE
+    }))
+    const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model })
+
+    try {
+      await provider.boot()
+
+      const response = await provider.runChatCompletion('Reply briefly.', createCompletionParams(null))
+
+      expect(post.mock.calls.at(-1)?.[1]).toMatchObject({ max_tokens: 3_932 })
+      expect(response).toMatchObject({ effectiveMaxTokens: 3_932 })
+    } finally {
+      provider.dispose()
+      get.mockRestore()
+      post.mockRestore()
+      log.mockRestore()
+    }
+  })
+
   it.each([InferencePurpose.PulsePlanning, InferencePurpose.PulseReaction])('keeps %s behind the whole owner turn while allowing active inference to finish', async (usagePurpose) => {
     const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model: 'local-model' })
     let releaseActive: (() => void) | undefined

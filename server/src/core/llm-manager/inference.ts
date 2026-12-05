@@ -10,7 +10,6 @@ export interface InferenceOptions {
   thoughtTokensBudget?: number
   jsonSchema?: Record<string, unknown>
   disableThinking?: boolean
-  disableLocalThinking?: boolean
   reasoningMode?: 'off' | 'guarded' | 'on'
   trackProviderErrors?: boolean
   timeout?: number
@@ -48,7 +47,6 @@ export async function runInference(
       ? { thoughtTokensBudget: options.thoughtTokensBudget }
       : {}),
     data: options.jsonSchema ?? null,
-    ...(options.disableLocalThinking ? { disableLocalThinking: true } : {}),
     ...(options.disableThinking !== undefined
       ? { disableThinking: options.disableThinking }
       : {}),

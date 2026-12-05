@@ -439,10 +439,9 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         typeof completionParams.temperature === 'number'
           ? completionParams.temperature
           : 0,
-      max_tokens:
-        typeof completionParams.maxTokens === 'number'
-          ? completionParams.maxTokens
-          : 256,
+      ...(typeof completionParams.maxTokens === 'number'
+        ? { max_tokens: completionParams.maxTokens }
+        : {}),
       ...LlamaCPPLLMProvider.getThinkingOptions(
         completionParams.disableThinking === true,
         completionParams.reasoningEffort
