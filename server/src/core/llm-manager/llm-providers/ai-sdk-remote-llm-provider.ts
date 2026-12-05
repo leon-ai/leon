@@ -53,6 +53,7 @@ import type {
 import { LLMDuties, LLMProviders, ProviderConnectionErrorCode } from '@/core/llm-manager/types'
 import {
   canDisableLLMModelReasoning,
+  DeferredToolLoading,
   getLLMModelCatalogEntry,
   type LLMModelReasoning
 } from '@/core/llm-manager/llm-model-catalog'
@@ -95,6 +96,7 @@ interface AISDKRemoteProviderConfig {
   apiKeyEnv: string
   model: string
   baseURL: string
+  messagesBaseURL?: string
   flavor: AISDKFlavor
   requiresApiKey?: boolean
   sendApiKeyAsBearer?: boolean
@@ -127,6 +129,7 @@ interface CallState {
       id: string
       functionName: string
       arguments: string
+      openAINamespace?: string
     }
   >
   toolCallOrder: string[]
@@ -295,11 +298,13 @@ export default class AISDKRemoteLLMProvider {
     contexts: ProviderCompactionContext[] = [],
     onStreamEvent?: CompletionParams['onStreamEvent'],
     toolCalls: OpenAIToolCall[] = [],
-    cacheContext?: { scope: string, phase?: string | undefined },
-    responseTransport?: CompletionParams['responseTransport']
+    cacheContext?: { scope: string, phase?: string | undefined, serviceTier?: string | undefined },
+    responseTransport?: CompletionParams['responseTransport'],
+    toolReferences?: ReadonlyMap<string, OpenAITool[]>
   ): LanguageModelV4 {
     const apiKey = this.apiKey || ''
     const headers = this.config.headers?.(apiKey)
+    const openRouterMessages = flavor === 'anthropic' && this.config.flavor === 'openrouter'
     const originalCalls = new Map<string, OpenAIToolCall>()
 
     for (const call of toolCalls) {
@@ -344,10 +349,24 @@ export default class AISDKRemoteLLMProvider {
         )
       } else {
         init?.signal?.throwIfAborted()
-        if (onStreamEvent && typeof init?.body === 'string') {
-          this.observePromptCache(
-            JSON.parse(init.body) as Record<string, unknown>, onStreamEvent, cacheContext
-          )
+        if ((onStreamEvent || toolReferences || openRouterMessages) && typeof init?.body === 'string') {
+          const body = JSON.parse(init.body) as Record<string, unknown>
+          if (toolReferences) {
+            this.addToolReferences(body, toolReferences)
+          }
+          if (openRouterMessages) {
+            const sessionId = getActiveConversationSessionId()
+            if (sessionId) {
+              body['session_id'] = sessionId
+            }
+            if (cacheContext?.serviceTier === 'priority') {
+              body['provider'] = { sort: 'throughput' }
+            }
+          }
+          if (toolReferences || openRouterMessages) {
+            init = { ...init, body: JSON.stringify(body) }
+          }
+          this.observePromptCache(body, onStreamEvent, cacheContext)
         }
         this.recordInference(input instanceof Request ? input.url : String(input))
         onStreamEvent?.({ type: 'request-dispatched', transport: this.transport })
@@ -435,7 +454,7 @@ export default class AISDKRemoteLLMProvider {
       return provider(this.model)
     }
 
-    if (this.config.flavor === 'openrouter') {
+    if (flavor === 'openrouter') {
       const provider = createOpenRouter({
         fetch,
         apiKey,
@@ -451,14 +470,15 @@ export default class AISDKRemoteLLMProvider {
       })
     }
 
-    if (this.config.flavor === 'anthropic' || this.config.flavor === 'minimax') {
-      const createProvider = this.config.flavor === 'minimax'
+    if (flavor === 'anthropic' || flavor === 'minimax') {
+      const createProvider = flavor === 'minimax'
         ? createMiniMax
         : createAnthropic
+      const useMessagesRoute = flavor !== this.config.flavor
       const provider = createProvider({
         fetch,
-        apiKey,
-        baseURL: this.config.baseURL,
+        ...(openRouterMessages ? { authToken: apiKey } : { apiKey }),
+        baseURL: (useMessagesRoute ? this.config.messagesBaseURL : undefined) ?? this.config.baseURL,
         ...(headers && Object.keys(headers).length > 0 ? { headers } : {})
       })
 
@@ -528,11 +548,16 @@ export default class AISDKRemoteLLMProvider {
     onStreamEvent?: CompletionParams['onStreamEvent']
   ): LanguageModelV4 {
     let flavor = this.config.flavor
+    const toolLoading = this.getToolLoadingMode(completionParams)
 
     // The dedicated DeepSeek SDK only exposes Chat Completions and downgrades
     // JSON schemas there. Responses retains Leon's schema-constrained calls.
     if (this.config.flavor === 'deepseek' && completionParams.data) {
       flavor = 'open-responses'
+    }
+
+    if (toolLoading === DeferredToolLoading.ToolReferences && this.config.messagesBaseURL) {
+      flavor = 'anthropic'
     }
 
     // Groq Responses supports streaming and tool calls, but has no seed or
@@ -554,14 +579,18 @@ export default class AISDKRemoteLLMProvider {
       ? prompt.flatMap((message) => message.role === 'assistant' ? message.toolCalls || [] : [])
       : []
 
-    if (contexts.length > 0 || toolCalls.length > 0 || onStreamEvent || completionParams.responseTransport) {
+    if (contexts.length > 0 || toolCalls.length > 0 || onStreamEvent || completionParams.responseTransport ||
+      toolLoading === DeferredToolLoading.ToolReferences) {
       return this.createLanguageModel(
         flavor, contexts, onStreamEvent, toolCalls,
         {
           scope: completionParams.usagePurpose ?? completionParams.dutyType,
-          phase: completionParams.usagePurpose ?? completionParams.promptCachePhase
+          phase: completionParams.usagePurpose ?? completionParams.promptCachePhase,
+          serviceTier: completionParams.serviceTier
         },
-        completionParams.responseTransport
+        completionParams.responseTransport,
+        toolLoading === DeferredToolLoading.ToolReferences
+          ? this.getDeferredToolDefinitions(prompt, completionParams.tools) : undefined
       )
     }
 
@@ -658,7 +687,8 @@ export default class AISDKRemoteLLMProvider {
     prompt: PromptOrChatHistory,
     completionParams: CompletionParams,
     requiresStructuredOutputInstruction: boolean,
-    deferredTools?: ReadonlyMap<string, OpenAITool[]>
+    deferredTools?: ReadonlyMap<string, OpenAITool[]>,
+    toolLoading?: DeferredToolLoading
   ): LanguageModelV4Prompt {
     const normalizedSystemPrompt = [
       String(completionParams.systemPrompt ?? '').trim(),
@@ -681,7 +711,7 @@ export default class AISDKRemoteLLMProvider {
     }
 
     if (this.isAgentToolTranscript(prompt)) {
-      messages.push(...this.toAgentToolMessages(prompt, deferredTools))
+      messages.push(...this.toAgentToolMessages(prompt, deferredTools, toolLoading))
       return messages
     }
 
@@ -766,9 +796,11 @@ export default class AISDKRemoteLLMProvider {
    */
   private toAgentToolMessages(
     transcript: AgentToolTranscriptMessage[],
-    deferredTools?: ReadonlyMap<string, OpenAITool[]>
+    deferredTools?: ReadonlyMap<string, OpenAITool[]>,
+    toolLoading?: DeferredToolLoading
   ): LanguageModelV4Prompt {
     const messages: LanguageModelV4Prompt = []
+    const pendingInlineTools: OpenAITool[] = []
     transcript = restoreCompactionSources(transcript, this.compactionBinding)
     const supported = this.inputMediaTypes
     // A session can change models. Keep extracted text and source references,
@@ -786,6 +818,9 @@ export default class AISDKRemoteLLMProvider {
       const message = transcript[index]!
 
       if (message.role === 'user') {
+        if (!message.content && message.localToolDefinitions && !message.files?.length) {
+          continue
+        }
         messages.push({
           role: 'user',
           content: [
@@ -873,7 +908,9 @@ export default class AISDKRemoteLLMProvider {
           role: 'tool',
           content: toolResults
         })
-        if (additions.length > 0) {
+        if (toolLoading === DeferredToolLoading.InlineTools) {
+          pendingInlineTools.push(...additions)
+        } else if (additions.length > 0) {
           messages.push({
             role: 'system',
             content: '',
@@ -894,6 +931,8 @@ export default class AISDKRemoteLLMProvider {
         }
         continue
       }
+
+      this.appendInlineTools(messages, pendingInlineTools)
 
       const content: Extract<
         LanguageModelV4Prompt[number],
@@ -976,7 +1015,9 @@ export default class AISDKRemoteLLMProvider {
           type: 'tool-call',
           toolCallId: toolCall.id,
           toolName: toolCall.function.name,
-          input: this.parseAgentToolInput(toolCall.function.arguments)
+          input: this.parseAgentToolInput(toolCall.function.arguments),
+          ...(this.config.flavor === 'openai-responses' && toolCall.openAINamespace !== undefined
+            ? { providerOptions: { openai: { namespace: toolCall.openAINamespace } } } : {})
         })
       }
 
@@ -985,6 +1026,8 @@ export default class AISDKRemoteLLMProvider {
         content
       })
     }
+
+    this.appendInlineTools(messages, pendingInlineTools)
 
     return messages
   }
@@ -1057,6 +1100,90 @@ export default class AISDKRemoteLLMProvider {
       inputSchema: tool.function.parameters as JSONSchema7,
       strict: false
     }))
+  }
+
+  /**
+   * Selects the documented loading protocol for automatic tool calls.
+   */
+  private getToolLoadingMode(params: CompletionParams): DeferredToolLoading | undefined {
+    if (params.toolChoice !== 'auto' || params.data) {
+      return undefined
+    }
+
+    const provider = this.config.providerName as LLMProviders
+    if (provider === LLMProviders.OpenRouter && params.promptCachePhase && this.config.messagesBaseURL &&
+      this.model.startsWith('anthropic/')) {
+      // OpenRouter's Messages route passes references through to Claude.
+      const model = this.model.slice('anthropic/'.length).replaceAll('.', '-')
+      return getLLMModelCatalogEntry(LLMProviders.Anthropic, model)?.deferredToolLoading
+        ? DeferredToolLoading.ToolReferences : undefined
+    }
+
+    if (provider === LLMProviders.DeepSeek && (!params.promptCachePhase || !this.config.messagesBaseURL)) {
+      return undefined
+    }
+
+    return getLLMModelCatalogEntry(provider, this.model)?.deferredToolLoading
+  }
+
+  /**
+   * Claude accepts tool additions after a complete user turn, including its results.
+   */
+  private appendInlineTools(messages: LanguageModelV4Prompt, pending: OpenAITool[]): void {
+    if (pending.length > 0) {
+      messages.push({
+        role: 'system',
+        content: '',
+        providerOptions: { anthropic: {
+          toolChanges: pending.splice(0).map(({ type, function: tool }) => ({
+            type: 'tool_addition',
+            tool: { type, name: tool.name, description: tool.description ?? '', inputSchema: tool.parameters as JSONObject }
+          }))
+        } }
+      })
+    }
+  }
+
+  /**
+   * Adds Messages API references to the result that discovered each callable tool.
+   */
+  private addToolReferences(body: Record<string, unknown>, byResult: ReadonlyMap<string, OpenAITool[]>): void {
+    const messages = body['messages'] as Array<{ role: string, content: Record<string, unknown>[] }> | undefined
+    const tools = body['tools'] as Array<{ name: string, defer_loading?: boolean }> | undefined
+    const definitions = new Map(tools?.map((tool) => [tool.name, tool]))
+
+    for (const message of messages ?? []) {
+      if (message.role !== 'user' || !Array.isArray(message.content)) {
+        continue
+      }
+
+      const discoveryOutputs: Record<string, unknown>[] = []
+      for (const part of message.content) {
+        if (part['type'] !== 'tool_result' || typeof part['tool_use_id'] !== 'string') {
+          continue
+        }
+
+        const references = byResult.get(part['tool_use_id'])?.flatMap(({ function: tool }) => {
+          const definition = definitions.get(tool.name)
+          if (!definition) {
+            return []
+          }
+
+          definition.defer_loading = true
+          return [{ type: 'tool_reference', tool_name: definition.name }]
+        })
+        if (references?.length) {
+          const content = part['content']
+          const resultBlocks = Array.isArray(content) ? content
+            : typeof content === 'string' ? [{ type: 'text', text: content }] : []
+          // Messages endpoints require dedicated tool-reference results.
+          // Preserve the discovery text after the complete tool-result batch.
+          part['content'] = references
+          discoveryOutputs.push(...resultBlocks)
+        }
+      }
+      message.content.push(...discoveryOutputs)
+    }
   }
 
   /**
@@ -1399,8 +1526,9 @@ export default class AISDKRemoteLLMProvider {
       catalogEntry?.supportsTemperature === false ||
       this.config.shouldOmitTemperature?.(completionParams) === true
     const normalizedSchema = this.normalizeSchema(completionParams.data)
-    const deferredTools = this.config.flavor === 'openai-responses' &&
-      catalogEntry?.supportsAdditionalTools && completionParams.toolChoice === 'auto'
+    const toolLoading = this.getToolLoadingMode(completionParams)
+    const usesAnthropicMessages = toolLoading === DeferredToolLoading.ToolReferences && this.config.messagesBaseURL
+    const deferredTools = toolLoading && toolLoading !== DeferredToolLoading.ToolReferences
       ? this.getDeferredToolDefinitions(prompt, completionParams.tools)
       : undefined
     const options: LanguageModelV4CallOptions = {
@@ -1416,7 +1544,8 @@ export default class AISDKRemoteLLMProvider {
         Boolean(normalizedSchema) &&
           this.config.flavor !== 'openai-responses' &&
           this.config.flavor !== 'anthropic',
-        deferredTools
+        deferredTools,
+        toolLoading
       ),
       ...(completionParams.signal ? { abortSignal: completionParams.signal } : {}),
       ...(typeof completionParams.maxTokens === 'number'
@@ -1436,20 +1565,24 @@ export default class AISDKRemoteLLMProvider {
     // Auto-only endpoints need an empty tool catalog to request a final answer.
     const omitTools = toolChoice?.type === 'none' &&
       catalogEntry?.supportsToolChoiceNone === false
-    const tools = this.toTools(omitTools ? undefined : completionParams.tools)
+    let tools = this.toTools(omitTools ? undefined : completionParams.tools)
     if (tools.length > 0) {
-      options.tools = tools
-
       if (deferredTools) {
         const deferredNames = new Set([...deferredTools.values()].flatMap((entries) =>
           entries.map((tool) => tool.function.name)
         ))
-        for (const tool of tools) {
-          if (deferredNames.has(tool.name)) {
-            tool.providerOptions = { openai: { omitFromRequestTools: true } }
+        if (toolLoading === DeferredToolLoading.InlineTools) {
+          tools = tools.filter((tool) => !deferredNames.has(tool.name))
+        } else {
+          for (const tool of tools) {
+            if (deferredNames.has(tool.name)) {
+              tool.providerOptions = { openai: { omitFromRequestTools: true } }
+            }
           }
         }
       }
+
+      options.tools = tools
 
       if (this.config.flavor === 'anthropic' && completionParams.shouldStream) {
         // Claude can emit long arguments without buffering each JSON value.
@@ -1489,7 +1622,16 @@ export default class AISDKRemoteLLMProvider {
       reasoningMode: managedReasoningMode
     })
 
-    if (customProviderOptions) {
+    if (usesAnthropicMessages) {
+      const disabled = completionParams.disableThinking || managedReasoningMode === 'off' ||
+        managedReasoningMode === 'guarded'
+      const effort = completionParams.reasoningEffort
+      providerOptions['anthropic'] = {
+        thinking: { type: disabled ? 'disabled' : 'adaptive' },
+        ...(!disabled && (effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'max')
+          ? { effort } : {})
+      }
+    } else if (customProviderOptions) {
       Object.assign(providerOptions, customProviderOptions)
     } else if (catalogEntry?.reasoning.length === 1) {
       // Auto-only entries use the provider's reasoning defaults. Do not invent
@@ -1637,7 +1779,8 @@ export default class AISDKRemoteLLMProvider {
       options.providerOptions = providerOptions as SharedV4ProviderOptions
     }
 
-    if (completionParams.promptCacheKey && this.config.providerName === LLMProviders.Anthropic) {
+    if (completionParams.promptCacheKey && (this.config.providerName === LLMProviders.Anthropic ||
+      (usesAnthropicMessages && this.config.providerName === LLMProviders.OpenRouter))) {
       // Claude caching is opt-in; the agent already marks requests whose
       // growing prompt prefix should be reused across iterations.
       options.providerOptions = {
@@ -1660,6 +1803,14 @@ export default class AISDKRemoteLLMProvider {
         arguments: ''
       }
       state.toolCallOrder.push(toolCallId)
+    }
+  }
+
+  private rememberToolNamespace(state: CallState, id: string, part: Record<string, unknown>): void {
+    const metadata = part['providerMetadata'] as SharedV4ProviderOptions | undefined
+    const namespace = metadata?.['openai']?.['namespace']
+    if (typeof namespace === 'string') {
+      state.toolCallsById[id]!.openAINamespace = namespace
     }
   }
 
@@ -1906,6 +2057,7 @@ export default class AISDKRemoteLLMProvider {
         return {
           id: call.id || `tool_call_${index}`,
           type: 'function',
+          ...(call.openAINamespace !== undefined ? { openAINamespace: call.openAINamespace } : {}),
           function: {
             name: call.functionName,
             arguments: call.arguments || '{}'
@@ -1966,7 +2118,7 @@ export default class AISDKRemoteLLMProvider {
   ): void {
     const metadata = part['providerMetadata'] as SharedV4ProviderOptions | undefined
     // MiniMax reuses Anthropic's signed reasoning parts and metadata namespace.
-    const namespace = this.config.flavor === 'anthropic' || this.config.flavor === 'minimax'
+    const namespace = metadata?.['anthropic'] || this.config.flavor === 'anthropic' || this.config.flavor === 'minimax'
       ? 'anthropic'
       : this.config.flavor === 'openai-responses' ? 'openai' : this.config.providerName
     const providerData = metadata?.[namespace]
@@ -1976,7 +2128,7 @@ export default class AISDKRemoteLLMProvider {
     if (!isReasoning && !Array.isArray(reasoningDetails)) {
       return
     }
-    if (this.config.flavor === 'openrouter') {
+    if (this.config.flavor === 'openrouter' && namespace === 'openrouter') {
       // The SDK emits complete snapshots, sometimes on a tool call rather
       // than a reasoning part. Preserve signed/encrypted entries verbatim.
       if (Array.isArray(reasoningDetails) && reasoningDetails.length > 0) {
@@ -2178,6 +2330,7 @@ export default class AISDKRemoteLLMProvider {
         this.ensureToolCall(state, toolCallId)
         state.toolCallsById[toolCallId]!.functionName = toolName
         state.toolCallsById[toolCallId]!.arguments = input
+        this.rememberToolNamespace(state, toolCallId, part)
       }
     }
 
@@ -2384,6 +2537,7 @@ export default class AISDKRemoteLLMProvider {
         this.ensureToolCall(state, toolCallId)
         state.toolCallsById[toolCallId]!.functionName = toolName
         state.toolCallsById[toolCallId]!.arguments = input
+        this.rememberToolNamespace(state, toolCallId, part)
         this.emitToolCall(state, toolCallId, completionParams)
         continue
       }

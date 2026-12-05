@@ -20,8 +20,10 @@ import AnthropicLLMProvider from '@/core/llm-manager/llm-providers/anthropic-llm
 import HuggingFaceLLMProvider from '@/core/llm-manager/llm-providers/huggingface-llm-provider'
 import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
 import LlamaCPPLLMProvider from '@/core/llm-manager/llm-providers/llamacpp-llm-provider'
+import { appendLlamaCPPToolDefinitions, prepareLlamaCPPToolDispatch } from '@/core/llm-manager/llm-providers/llamacpp-tool-dispatch'
 import { ProviderPromptCache } from '@/core/llm-manager/llm-providers/prompt-cache'
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
+import { AgentPromptPhase } from '@/core/llm-manager/inference-contract'
 import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { readCompletionAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
 import { runWithInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
@@ -388,6 +390,51 @@ describe('AISDKRemoteLLMProvider', () => {
     } finally {
       provider.dispose()
     }
+  })
+
+  it('preserves local tool history while the callable catalog changes', () => {
+    const list = {
+      type: 'function' as const,
+      function: { name: 'list_files', parameters: { type: 'object' } }
+    }
+    const read = {
+      type: 'function' as const,
+      function: { name: 'read_file', parameters: { type: 'object' } }
+    }
+    const transcript: Exclude<PromptOrChatHistory, string> = [
+      { role: 'user', content: 'List the files in this workspace.' }
+    ]
+
+    appendLlamaCPPToolDefinitions(transcript, [list])
+    const first = prepareLlamaCPPToolDispatch(transcript, [list])
+    const name = first.tools[0]!.function.name
+    const dispatched: OpenAIToolCall = {
+      id: 'list-call',
+      type: 'function',
+      function: {
+        name,
+        arguments: JSON.stringify({ name: list.function.name, arguments: {} })
+      }
+    }
+    const call = first.decode(dispatched)!
+
+    expect(call.function.name).toBe(list.function.name)
+    transcript.push(
+      { role: 'assistant', content: '', toolCalls: [call] },
+      { role: 'tool', content: 'report.txt', toolCallId: call.id, toolName: call.function.name }
+    )
+    appendLlamaCPPToolDefinitions(transcript, [read])
+    const second = prepareLlamaCPPToolDispatch(transcript, [read])
+
+    expect(second.tools).toEqual(first.tools)
+    expect(second.prompt.slice(0, first.prompt.length)).toEqual(first.prompt)
+    expect(second.prompt[2]).toMatchObject({ toolCalls: [dispatched] })
+    expect(second.prompt[3]).toMatchObject({ toolCallId: call.id, toolName: call.function.name })
+    expect(second.decode(dispatched)).toBeUndefined()
+    expect(second.decode({
+      ...dispatched,
+      function: { name, arguments: '{"name":"read_file","arguments":[]}' }
+    })).toBeUndefined()
   })
 
   it.each([InferencePurpose.PulsePlanning, InferencePurpose.PulseReaction])('keeps %s behind the whole owner turn while allowing active inference to finish', async (usagePurpose) => {
@@ -1782,14 +1829,14 @@ describe('AISDKRemoteLLMProvider', () => {
     expect(JSON.stringify(first.observation)).not.toContain('Stable rules.')
   })
 
-  it('only appends discovered definitions that are still in the callable catalog', async () => {
+  it.each(['gpt-6.2-sol', 'gpt-5.4-mini'])('only appends callable definitions on %s', async (model) => {
     const fetch = vi.fn().mockImplementation(async () => Response.json({
-      id: 'response', object: 'response', status: 'completed', created_at: 1, model: 'gpt-6.2-sol',
+      id: 'response', object: 'response', status: 'completed', created_at: 1, model,
       output: [], usage: { input_tokens: 32, output_tokens: 0, total_tokens: 32 }
     }))
     vi.stubGlobal('fetch', fetch)
     const loader = { ...TOOL, function: { ...TOOL.function, name: 'load' } }
-    const provider = new OpenAILLMProvider({ ...TARGET, provider: LLMProviders.OpenAI, model: 'gpt-6.2-sol' })
+    const provider = new OpenAILLMProvider({ ...TARGET, provider: LLMProviders.OpenAI, model })
     const transcript: PromptOrChatHistory = [
       { role: 'user', content: 'Read the retained source.' },
       { role: 'assistant', content: '', toolCalls: [{
@@ -1809,6 +1856,59 @@ describe('AISDKRemoteLLMProvider', () => {
         type: 'additional_tools', tools: [{ name: TOOL.function.name, parameters: TOOL.function.parameters }]
       })
       expect(body.input.at(-1).tools).toHaveLength(1)
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  it.each([
+    [AnthropicLLMProvider, LLMProviders.Anthropic, 'claude-sonnet-5-5', '/v1/messages', true],
+    [AnthropicLLMProvider, LLMProviders.Anthropic, 'claude-sonnet-4-6', '/v1/messages', false],
+    [DeepSeekLLMProvider, LLMProviders.DeepSeek, 'deepseek-flash', '/anthropic/v1/messages', false],
+    [OpenRouterLLMProvider, LLMProviders.OpenRouter, 'anthropic/claude-sonnet-5.5', '/api/v1/messages', false]
+  ] as const)('adds discovered tools via Messages on %s %s %s', async (Adapter, name, model, endpoint, inline) => {
+    const fetch = vi.fn().mockImplementation(async () => Response.json({
+      id: 'msg', type: 'message', role: 'assistant', model, stop_reason: 'end_turn',
+      content: [{ type: 'text', text: 'Ready.' }],
+      usage: { input_tokens: 24, output_tokens: 2 }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const loader = { ...TOOL, function: { ...TOOL.function, name: 'load_toolkit' } }
+    const provider = new Adapter({ ...TARGET, provider: name, model })
+    const transcript: PromptOrChatHistory = [
+      { role: 'user', content: 'Read the source.' },
+      { role: 'assistant', content: '', toolCalls: [{
+        id: 'load-1', type: 'function', function: { name: loader.function.name, arguments: '{}' }
+      }] },
+      { role: 'tool', content: 'Ready.', toolCallId: 'load-1', toolName: loader.function.name,
+        addedToolNames: [TOOL.function.name, 'retired_tool'] },
+      { role: 'user', content: 'Read the latest copy.' }
+    ]
+
+    try {
+      await provider.runChatCompletion(transcript, {
+        ...PARAMS, shouldStream: false, tools: [loader, TOOL], promptCachePhase: AgentPromptPhase.Acting
+      })
+      const [url, request] = fetch.mock.calls[0]!
+      const body = JSON.parse(request.body)
+      expect(new URL(url).pathname).toBe(endpoint)
+
+      if (inline) {
+        expect(body.tools.map(({ name }: { name: string }) => name)).toEqual([loader.function.name])
+        expect(body.messages.at(-1)).toMatchObject({ role: 'system', content: [{
+          type: 'tool_addition', tool: { type: 'tool_definition', definition: { name: TOOL.function.name } }
+        }] })
+        expect(new Headers(request.headers).get('anthropic-beta')).toContain('inline-tools-2026-09-15')
+      } else {
+        expect(body.tools).toContainEqual(expect.objectContaining({ name: TOOL.function.name, defer_loading: true }))
+        expect(body.messages.at(-1).content[0]).toMatchObject({
+          type: 'tool_result', tool_use_id: 'load-1', content: [
+            { type: 'tool_reference', tool_name: TOOL.function.name }
+          ]
+        })
+        expect(body.messages.at(-1).content[2]).toMatchObject({ type: 'text', text: 'Ready.' })
+      }
+      expect(JSON.stringify(body)).not.toContain('retired_tool')
     } finally {
       provider.dispose()
     }
@@ -1935,6 +2035,7 @@ describe('AISDKRemoteLLMProvider', () => {
     const normalized = normalizeCompletionResultForOpenAICompatibleProvider(result)
     expect(normalized.accounting?.cachedInputTokens).toBe(1_024)
     expect(normalized.accounting?.reasoningOutputTokens).toBe(10)
+    expect(normalized.toolCalls?.[0]?.openAINamespace).toBe(call.namespace)
     expect(normalized.reasoningItems).toEqual([{
       provider: LLMProviders.OpenAI, id: 'rs_test', text: 'Checking the note.\n\n**Preparing the reply**\n\nKeep it clear.',
       encryptedContent: 'encrypted-test', binding: provider.compactionBinding
@@ -1953,7 +2054,7 @@ describe('AISDKRemoteLLMProvider', () => {
     })
     expect(replay.input).toContainEqual({ role: 'assistant', content: 'Checking your note.', phase: 'commentary' })
     expect(replay.input).toContainEqual(expect.objectContaining({
-      type: 'function_call', call_id: call.call_id, arguments: call.arguments
+      type: 'function_call', call_id: call.call_id, arguments: call.arguments, namespace: call.namespace
     }))
     expect(replay.prompt_cache_key).toBe(body.prompt_cache_key)
     expect(new Headers(request?.headers).get('session_id')).toBe('media-session')

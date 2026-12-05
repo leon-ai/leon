@@ -5,6 +5,7 @@ import type { ResolvedLLMTarget } from '@/core/llm-manager/llm-routing'
 import type { CompletionParams, LLMReasoningMode } from '@/core/llm-manager/types'
 
 const PROVIDER_CONFIG = getRequiredLLMProviderAccountConfig(LLMProviders.DeepSeek)
+const DEEPSEEK_MESSAGES_BASE_URL = 'https://api.deepseek.com/anthropic/v1'
 
 /**
  * DeepSeek enables thinking by default; explicit off and guarded calls keep
@@ -26,16 +27,17 @@ function isThinkingDisabled(
  */
 export default class DeepSeekLLMProvider extends AISDKRemoteLLMProvider {
   constructor(target: ResolvedLLMTarget) {
+    const baseURL = AISDKRemoteLLMProvider.resolveBaseURL(PROVIDER_CONFIG, target.accountCredentials)
+
     super({
       credentials: target.accountCredentials,
       name: `${PROVIDER_CONFIG.label} LLM Provider`,
       providerName: PROVIDER_CONFIG.value,
       apiKeyEnv: PROVIDER_CONFIG.apiKeyEnv,
       model: target.model,
-      baseURL: AISDKRemoteLLMProvider.resolveBaseURL(
-        PROVIDER_CONFIG,
-        target.accountCredentials
-      ),
+      baseURL,
+      ...(baseURL.replace(/\/$/, '') === PROVIDER_CONFIG.baseURL
+        ? { messagesBaseURL: DEEPSEEK_MESSAGES_BASE_URL } : {}),
       flavor: 'deepseek',
       supportsToolResultFiles: true,
       shouldOmitTemperature: (params) => !isThinkingDisabled(params),

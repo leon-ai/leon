@@ -27,6 +27,21 @@ function fingerprint(value: unknown): string {
 }
 
 /**
+ * Recognizes tool additions in the final Responses or Messages payload.
+ */
+function hasAdditionalTools(item: Record<string, unknown>): boolean {
+  if (item['type'] === 'additional_tools') {
+    return true
+  }
+
+  const content = item['content']
+  return Array.isArray(content) && content.some((part) =>
+    part?.type === 'tool_addition' || (part?.type === 'tool_result' &&
+      Array.isArray(part.content) && part.content.some((block: { type?: string }) => block?.type === 'tool_reference'))
+  )
+}
+
+/**
  * Compares wire sections without treating a matching prefix as a cache hit.
  */
 function compareSnapshots(
@@ -127,7 +142,7 @@ export class ProviderPromptCache {
     )
     const head = input.slice(0, firstHistoryIndex < 0 ? input.length : firstHistoryIndex)
     const compactionIndex = input.findLastIndex((item) => item?.['type'] === 'compaction')
-    const additionalToolItems = input.filter((item) => item?.['type'] === 'additional_tools').length
+    const additionalToolItems = input.filter(hasAdditionalTools).length
     const tools = new Map<string, string>()
 
     for (const tool of (Array.isArray(body['tools']) ? body['tools'] : [])) {

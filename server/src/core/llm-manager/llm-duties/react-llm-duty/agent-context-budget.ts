@@ -139,7 +139,8 @@ function estimateContextTokens(
   let imageCount = 0
   let compactionTokens = 0
   const serializedTranscript = JSON.stringify(transcript, (key, value) => {
-    if (key === 'runtimeContext' || key === 'providerMessage') {
+    // The tool estimate already accounts for the live definitions.
+    if (key === 'runtimeContext' || key === 'providerMessage' || key === 'localToolDefinitions') {
       return undefined
     }
     if (value?.role === 'assistant' && value.compactionContext) {

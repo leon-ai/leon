@@ -7,16 +7,16 @@ const PROVIDER_CONFIG = getRequiredLLMProviderAccountConfig(LLMProviders.OpenRou
 
 export default class OpenRouterLLMProvider extends AISDKRemoteLLMProvider {
   constructor(target: ResolvedLLMTarget) {
+    const baseURL = AISDKRemoteLLMProvider.resolveBaseURL(PROVIDER_CONFIG, target.accountCredentials)
+
     super({
       credentials: target.accountCredentials,
       name: `${PROVIDER_CONFIG.label} LLM Provider`,
       providerName: PROVIDER_CONFIG.value,
       apiKeyEnv: PROVIDER_CONFIG.apiKeyEnv,
       model: target.model,
-      baseURL: AISDKRemoteLLMProvider.resolveBaseURL(
-        PROVIDER_CONFIG,
-        target.accountCredentials
-      ),
+      baseURL,
+      ...(baseURL.replace(/\/$/, '') === PROVIDER_CONFIG.baseURL ? { messagesBaseURL: baseURL } : {}),
       flavor: 'openrouter'
     })
   }

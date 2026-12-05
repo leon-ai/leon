@@ -253,6 +253,8 @@ export function normalizeCompletionResultForOpenAICompatibleProvider(
             ? (toolCallObject['id'] as string)
             : `tool_call_${index}`,
         type: 'function',
+        ...(typeof toolCallObject['openAINamespace'] === 'string'
+          ? { openAINamespace: toolCallObject['openAINamespace'] } : {}),
         function: {
           name: fnName,
           arguments: fnArguments
@@ -300,6 +302,7 @@ function toOpenAIResponsesToolCall(
   return {
     id,
     type: 'function',
+    ...(typeof item['namespace'] === 'string' ? { openAINamespace: item['namespace'] } : {}),
     function: {
       name,
       arguments: argumentsString

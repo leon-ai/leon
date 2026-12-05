@@ -69,6 +69,7 @@ import { getActiveConversationSessionId, runWithConversationResponse } from '@/c
 import { LLAMACPP_MAX_OUTPUT_TOKENS } from '@/constants'
 import { ToolCompletionReview } from '@/types'
 import { AgentPromptPhase } from '../inference-contract'
+import { appendLlamaCPPToolDefinitions, supportsLlamaCPPToolDispatch } from '../llm-providers/llamacpp-tool-dispatch'
 
 const TRACE_SAVE_INTERVAL_MS = 1_000
 const MODEL_ACTIVITY_UPDATE_INTERVAL_MS = 1_000
@@ -1466,6 +1467,13 @@ export class ReActLLMDuty extends LLMDuty {
     }
     const providerName = getLLMProviderName()
     const agentTarget = CONFIG_STATE.getModelState().getAgentTarget()
+
+    if (!isPrivateResponse && tools.length > 0 && promptCachePhase !== AgentPromptPhase.Recovery &&
+      providerName === LLMProviders.LlamaCPP &&
+      supportsLlamaCPPToolDispatch(agentTarget.model)) {
+      appendLlamaCPPToolDefinitions(transcript, tools)
+    }
+
     const useOpenAIHttp = providerName === LLMProviders.OpenAI &&
       (options.isStallRecoveryAttempt || this.useOpenAIHttpForTurn)
     if (!options.isCompletionReview && providerName === LLMProviders.OpenAI &&

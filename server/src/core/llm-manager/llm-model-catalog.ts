@@ -37,6 +37,12 @@ export enum LLMDefaultReasoningSource {
   Unspecified = 'unspecified'
 }
 
+export enum DeferredToolLoading {
+  AdditionalTools = 'additional-tools',
+  InlineTools = 'inline-tools',
+  ToolReferences = 'tool-references'
+}
+
 export interface LLMModelCatalogEntry {
   provider: LLMProviders
   model: string
@@ -46,7 +52,7 @@ export interface LLMModelCatalogEntry {
   supportsToolChoiceNone?: boolean
   supportsTemperature?: boolean
   supportsPromptCacheOptions?: boolean
-  supportsAdditionalTools?: boolean
+  deferredToolLoading?: DeferredToolLoading
   supportsStructuredOutput?: boolean
   supportsPerMessageReasoning?: boolean
   // Verified endpoint capacity; omitted when the limit is unknown.
@@ -186,6 +192,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
   {
     provider: LLMProviders.DeepSeek,
     model: 'deepseek-flash',
+    deferredToolLoading: DeferredToolLoading.ToolReferences,
     contextWindowTokens: 1_048_576,
     label: 'DeepSeek-V4.1-Flash-1017',
     recommended: true,
@@ -871,6 +878,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     ...GPT_62_CAPABILITIES,
     provider: LLMProviders.OpenAI,
     model: 'gpt-6.2-astra',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     label: 'GPT-6.2 Astra',
     supportsPromptCacheOptions: true,
     speed: ROUTABLE_SPEED
@@ -882,9 +890,9 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     ...GPT_62_CAPABILITIES,
     provider: LLMProviders.OpenAI,
     model: 'gpt-6.2-sol',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     label: 'GPT-6.2 Sol',
     supportsPromptCacheOptions: true,
-    supportsAdditionalTools: true,
     speed: ROUTABLE_SPEED
   },
   /**
@@ -894,6 +902,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-6-astra',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-6 Astra',
@@ -910,6 +919,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-6.1-sol',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-6.1 Sol',
@@ -926,6 +936,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-6.1-terra',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-6.1 Terra',
@@ -942,6 +953,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-6-sol',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-6 Sol',
@@ -957,6 +969,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-6-luna',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-6 Luna',
@@ -973,6 +986,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-5.6-sol',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-5.6 Sol',
@@ -988,6 +1002,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-5.6-terra',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-5.6 Terra',
@@ -1003,6 +1018,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-5.6-luna',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-5.6 Luna',
@@ -1018,6 +1034,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-5.5',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     contextWindowTokens: 1_050_000,
     label: 'GPT-5.5',
     reasoning: OPENAI_GPT_55_REASONING,
@@ -1032,6 +1049,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-5.4',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     contextWindowTokens: 1_050_000,
     label: 'GPT-5.4',
     reasoning: OPENAI_GPT_54_REASONING,
@@ -1045,6 +1063,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-5.4-mini',
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
     contextWindowTokens: 400_000,
     label: 'GPT-5.4 mini',
     reasoning: OPENAI_GPT_54_REASONING,
@@ -1072,6 +1091,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-opus-5-5',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     supportsPerMessageReasoning: true,
     contextWindowTokens: 1_000_000,
     label: 'Claude Opus 5.5',
@@ -1091,6 +1111,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-haiku-5-5',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     supportsPerMessageReasoning: true,
     contextWindowTokens: 1_000_000,
     label: 'Claude Haiku 5.5',
@@ -1107,6 +1128,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
   {
     provider: LLMProviders.Anthropic,
     model: 'claude-fable-5-2',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     contextWindowTokens: 1_000_000,
     label: 'Claude Fable 5.2',
     supportsStructuredOutput: true,
@@ -1124,6 +1146,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
   {
     provider: LLMProviders.Anthropic,
     model: 'claude-mythos-5-2',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     contextWindowTokens: 1_000_000,
     label: 'Claude Mythos 5.2 (verification required)',
     supportsStructuredOutput: true,
@@ -1141,6 +1164,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
   {
     provider: LLMProviders.Anthropic,
     model: 'claude-sonnet-5-5',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     contextWindowTokens: 1_000_000,
     label: 'Claude Sonnet 5.5',
     supportsStructuredOutput: true,
@@ -1159,6 +1183,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-fable-5-1',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     supportsPerMessageReasoning: true,
     contextWindowTokens: 1_000_000,
     label: 'Claude Fable 5.1',
@@ -1176,6 +1201,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-mythos-5-1',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     supportsPerMessageReasoning: true,
     contextWindowTokens: 1_000_000,
     label: 'Claude Mythos 5.1 (invite only)',
@@ -1193,6 +1219,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-fable-5',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     contextWindowTokens: 1_000_000,
     label: 'Claude Fable 5',
     defaultReasoningEffort: 'high',
@@ -1208,6 +1235,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-opus-5',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     supportsPerMessageReasoning: true,
     contextWindowTokens: 1_000_000,
     label: 'Claude Opus 5',
@@ -1224,6 +1252,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-opus-4-8',
+    deferredToolLoading: DeferredToolLoading.InlineTools,
     contextWindowTokens: 1_000_000,
     label: 'Claude Opus 4.8',
     defaultReasoningEffort: 'high',
@@ -1238,6 +1267,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-opus-4-7',
+    deferredToolLoading: DeferredToolLoading.ToolReferences,
     contextWindowTokens: 1_000_000,
     label: 'Claude Opus 4.7',
     defaultReasoningEffort: 'high',
@@ -1252,6 +1282,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-opus-4-6',
+    deferredToolLoading: DeferredToolLoading.ToolReferences,
     contextWindowTokens: 1_000_000,
     label: 'Claude Opus 4.6',
     defaultReasoningEffort: 'high',
@@ -1266,6 +1297,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.Anthropic,
     supportsStructuredOutput: true,
     model: 'claude-sonnet-4-6',
+    deferredToolLoading: DeferredToolLoading.ToolReferences,
     contextWindowTokens: 1_000_000,
     label: 'Claude Sonnet 4.6',
     defaultReasoningEffort: 'high',

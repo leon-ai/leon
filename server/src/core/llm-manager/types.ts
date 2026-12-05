@@ -94,6 +94,8 @@ export type AgentToolTranscriptMessage =
       files?: AgentModelFile[]
       // Host-owned state deltas preserve append-only provider history.
       runtimeContext?: Record<string, unknown>
+      // llama.cpp can replay tool declarations without rewriting its tool header.
+      localToolDefinitions?: Record<string, OpenAIToolFunction | null>
     }
   | {
       role: 'assistant'
@@ -145,6 +147,8 @@ export type OpenAIToolChoice =
 export interface OpenAIToolCall {
   id: string
   type: 'function'
+  // Responses can assign namespaces to dynamically loaded functions.
+  openAINamespace?: string
   function: {
     name: string
     arguments: string

@@ -18,9 +18,11 @@ import { CONFIG_MANAGER } from '@/config'
 import type {
   CompletionParams,
   LLMReasoningEffort,
+  OpenAIToolCall,
   PromptOrChatHistory
 } from '@/core/llm-manager/types'
 import { InferencePurpose } from '@/core/llm-manager/types'
+import { AgentPromptPhase } from '@/core/llm-manager/inference-contract'
 import {
   CODEBASE_PATH,
   LLAMACPP_MAX_OUTPUT_TOKENS
@@ -42,6 +44,7 @@ import {
 import { InferenceDiagnosticError } from '@/core/turn-lifecycle/observability/failure'
 import { getActivePulseStage } from '@/core/telemetry/pulse-measurements'
 import { createLlamaCPPPromptProgress, watchLlamaCPPModelLoad } from './llamacpp-progress'
+import { prepareLlamaCPPToolDispatch, supportsLlamaCPPToolDispatch } from './llamacpp-tool-dispatch'
 
 const DEFAULT_LLAMACPP_BASE_URL = 'http://127.0.0.1:8080/v1'
 const LLAMACPP_READY_TIMEOUT_MS = 120_000
@@ -412,9 +415,38 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
   ): Promise<AxiosResponse> {
     await this.ensureServerReady()
 
+    // Recovery can discard earlier schemas to fit a rejected context window.
+    const dispatch = completionParams.promptCachePhase && completionParams.toolChoice === 'auto' &&
+      completionParams.promptCachePhase !== AgentPromptPhase.Recovery &&
+      !completionParams.data && completionParams.tools?.length &&
+      supportsLlamaCPPToolDispatch(this.model) && this.isAgentToolTranscript(prompt)
+      ? prepareLlamaCPPToolDispatch(prompt, completionParams.tools)
+      : undefined
+    const request = dispatch ? {
+      ...completionParams,
+      tools: dispatch.tools,
+      ...(completionParams.onToolCall ? {
+        onToolCall: (call: OpenAIToolCall): void => {
+          const decoded = dispatch.decode(call)
+          if (decoded) {
+            completionParams.onToolCall?.(decoded)
+          }
+        }
+      } : {})
+    } : completionParams
     const isPlainTextRequest =
       !Array.isArray(completionParams.tools) && completionParams.data === null &&
       !this.isAgentToolTranscript(prompt)
+
+    const run = async (progress?: ReturnType<typeof createLlamaCPPPromptProgress>): Promise<AxiosResponse> => {
+      const response = await super.runChatCompletion(dispatch?.prompt ?? prompt, request, progress?.observe)
+      const message = response.data?.choices?.[0]?.message
+
+      if (dispatch && Array.isArray(message?.tool_calls)) {
+        message.tool_calls = message.tool_calls.map((call: OpenAIToolCall) => dispatch.decode(call) ?? call)
+      }
+      return response
+    }
 
     if (completionParams.shouldStream === true) {
       const progress = createLlamaCPPPromptProgress()
@@ -422,7 +454,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       try {
         const response = await (isPlainTextRequest
           ? this.runDirectPlainTextStreamingCompletion(prompt, completionParams, progress?.observe)
-          : super.runChatCompletion(prompt, completionParams, progress?.observe))
+          : run(progress))
         progress?.finish('completed')
         return response
       } catch (error) {
@@ -442,7 +474,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       return this.runDirectPlainTextCompletion(prompt, completionParams)
     }
 
-    return super.runChatCompletion(prompt, completionParams)
+    return run()
   }
 
   private async runDirectPlainTextCompletion(

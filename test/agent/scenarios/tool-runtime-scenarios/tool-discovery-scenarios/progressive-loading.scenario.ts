@@ -25,16 +25,26 @@ const scenario: RealAgentScenario = {
       assert.equal(calls.length, 2)
 
       const { CONFIG_STATE } = await import('@/core/config-states/config-state')
-      const { getLLMModelCatalogEntry } = await import('@/core/llm-manager/llm-model-catalog')
+      const { DeferredToolLoading, getLLMModelCatalogEntry } = await import('@/core/llm-manager/llm-model-catalog')
+      const { LLMProviders } = await import('@/core/llm-manager/types')
+      const { supportsLlamaCPPToolDispatch } = await import('@/core/llm-manager/llm-providers/llamacpp-tool-dispatch')
       const { provider, model } = CONFIG_STATE.getModelState().getAgentTarget()
-      if (getLLMModelCatalogEntry(provider, model)?.supportsAdditionalTools) {
-        const prompts = turn.responseTrace.inferences?.flatMap((inference) =>
-          inference.outcome === 'completed' && inference.promptCache?.phase === 'agent'
-            ? [inference.promptCache] : []
-        ) ?? []
+      const toolLoading = getLLMModelCatalogEntry(provider, model)?.deferredToolLoading
+      const prompts = turn.responseTrace.inferences?.flatMap((inference) =>
+        inference.outcome === 'completed' && inference.promptCache?.phase === 'agent'
+          ? [inference.promptCache] : []
+      ) ?? []
+      if (toolLoading) {
         const expandedIndex = prompts.findIndex((prompt) => prompt.additionalToolItems)
         assert.ok(expandedIndex > 0)
-        assert.equal(prompts[expandedIndex]?.toolsHash, prompts[expandedIndex - 1]?.toolsHash)
+        if (toolLoading !== DeferredToolLoading.ToolReferences) {
+          assert.equal(prompts[expandedIndex]?.toolsHash, prompts[expandedIndex - 1]?.toolsHash)
+        }
+      }
+      if (provider === LLMProviders.LlamaCPP && supportsLlamaCPPToolDispatch(model)) {
+        assert.ok(prompts.length > 1)
+        assert.equal(new Set(prompts.map((prompt) => prompt.toolsHash)).size, 1)
+        assert.ok((prompts[1]?.cachedInputTokens ?? 0) > (prompts[0]?.inputTokens ?? Infinity) / 2)
       }
 
       return { turn, state }
