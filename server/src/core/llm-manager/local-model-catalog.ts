@@ -1,5 +1,3 @@
-import type { LLMReasoningEffort } from './types'
-
 export const LLAMACPP_IMAGE_INPUTS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
 
 // Quality deductions follow the pinned llmfit quantization policy. BF16 remains
@@ -12,13 +10,20 @@ const ORNITH_PRECISIONS = [
   { name: 'Q4_K_M', qualityPenalty: 5 }
 ] as const
 
-// Bonsai's packing preserves its trained ternary weights. llmfit approximates
-// throughput with a low-bit quant it understands, while llama.cpp fits the GGUF.
-const BONSAI_PRECISIONS = [
-  { name: 'Q2_0', llmfitQuantization: 'Q2_K', qualityPenalty: 0 }
+// llmfit approximates the available quants. Native fitting uses both shards
+// and the actual tensor types for every candidate.
+const QWEN4_PRECISIONS = [
+  { name: 'UD-Q8_K_XL', llmfitQuantization: 'Q8_0', qualityPenalty: 0 },
+  { name: 'UD-Q6_K_XL', llmfitQuantization: 'Q6_K', qualityPenalty: 1 },
+  { name: 'UD-Q5_K_M', llmfitQuantization: 'Q5_K_M', qualityPenalty: 2 },
+  { name: 'UD-Q4_K_XL', llmfitQuantization: 'Q4_K_M', qualityPenalty: 4 },
+  { name: 'UD-Q4_K_M', llmfitQuantization: 'Q4_K_M', qualityPenalty: 5 },
+  { name: 'UD-IQ4_XS', llmfitQuantization: 'Q4_K_M', qualityPenalty: 6 }
 ] as const
 
-export const LOCAL_LLM_PRECISIONS = [...ORNITH_PRECISIONS, ...BONSAI_PRECISIONS] as const
+export const LOCAL_LLM_PRECISIONS = [...ORNITH_PRECISIONS, ...QWEN4_PRECISIONS] as const
+export const QWEN4_LOCAL_MODEL_ID = 'Qwen/Qwen4-35B-A3B'
+const QWEN4_SHARD_SUFFIXES = ['00001-of-00002', '00002-of-00002']
 
 interface LocalLLMModel {
   id: string
@@ -26,30 +31,51 @@ interface LocalLLMModel {
   repository: string
   projectorFileName: string
   precisions: readonly (typeof LOCAL_LLM_PRECISIONS)[number][]
-  referenceQuality?: number
-  reasoningEffortLevels?: readonly LLMReasoningEffort[]
+  referenceQuality: number
 }
 
-// Limit setup to single-file builds supported by the managed llama.cpp runtime.
+// BenchLM capability scores give setup a common full-precision reference for both model families.
+// https://benchlm.ai/compare/ornith-1-5-9b-vs-qwen4-35b-a3b
 export const LOCAL_LLM_MODELS: readonly LocalLLMModel[] = [
   {
     id: 'ornith-ai/Ornith-1.5-9B',
     name: 'Ornith-1.5-9B',
     repository: 'ornith-ai/Ornith-1.5-9B-GGUF',
     projectorFileName: 'mmproj-Ornith-1.5-9B-BF16.gguf',
-    precisions: ORNITH_PRECISIONS
+    precisions: ORNITH_PRECISIONS,
+    referenceQuality: 35.5
   },
   {
-    id: 'prism-ml/Ternary-Bonsai-2.5-27B',
-    name: 'Ternary-Bonsai-2.5-27B',
-    repository: 'prism-ml/Ternary-Bonsai-2.5-27B-GGUF',
-    projectorFileName: 'Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf',
-    precisions: BONSAI_PRECISIONS,
-    referenceQuality: 94,
-    // The template renders low distinctly, but the model treats it like xhigh.
-    reasoningEffortLevels: ['medium', 'xhigh']
+    id: QWEN4_LOCAL_MODEL_ID,
+    name: 'Qwen4-35B-A3B',
+    repository: 'unsloth/Qwen4-35B-A3B-GGUF',
+    projectorFileName: 'mmproj-BF16.gguf',
+    precisions: QWEN4_PRECISIONS,
+    referenceQuality: 52.3
   }
 ]
+
+/**
+ * Returns the published files for a precision, starting with the GGUF entry
+ * point that llama.cpp loads.
+ */
+export function getLocalLLMWeightFiles(model: LocalLLMModel, precision: string): {
+  fileName: string
+  repositoryPath: string
+}[] {
+  const stem = `${model.name}-${precision}`
+  if (model.id === QWEN4_LOCAL_MODEL_ID) {
+    return QWEN4_SHARD_SUFFIXES.map((suffix) => {
+      const fileName = `${stem}-${suffix}.gguf`
+
+      return { fileName, repositoryPath: `${precision}/${fileName}` }
+    })
+  }
+
+  const fileName = `${stem}.gguf`
+
+  return [{ fileName, repositoryPath: fileName }]
+}
 
 /**
  * Matches managed GGUF names, including copies with a checksum suffix.

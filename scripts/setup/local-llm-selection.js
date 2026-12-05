@@ -19,13 +19,15 @@ import {
   getLlamaCPPServerBinaryPath,
   listLlamaCPPDevices,
   resolveLlamaCPPContextPlan,
+  supportsManagedQwen4,
   LlamaCPPExecutionMode,
   LlamaCPPBackendError,
   LlamaCPPCapacityError
 } from '@/core/llm-manager/llm-providers/llamacpp-context'
 
 import {
-  getLocalLLMModelForFile, LOCAL_LLM_MODELS, LOCAL_LLM_PRECISIONS
+  getLocalLLMModelForFile, getLocalLLMWeightFiles, LOCAL_LLM_MODELS,
+  QWEN4_LOCAL_MODEL_ID
 } from '@/core/llm-manager/local-model-catalog'
 import { getLocalLLMProjectorPath, readLLMManifest } from '@/core/llm-manager/llm-routing'
 
@@ -33,20 +35,18 @@ const MIB_PER_GIB = 1_024
 const BYTES_PER_MIB = 1_024 * 1_024
 const INSPECTION_TIMEOUT_MS = 60_000
 const METADATA_TIMEOUT_MS = 30_000
-const GGUF_HEADER_PREFIX_BYTES = 16 * BYTES_PER_MIB
+const GGUF_HEADER_PREFIX_BYTES = 12 * BYTES_PER_MIB
+const MAXIMUM_GGUF_HEADER_PREFIX_BYTES = 16 * BYTES_PER_MIB
+const ENGRAM_HEADER_PREFIX_BYTES = 64 * 1_024
+const HEADER_PREFETCH_BATCH_SIZE = 3
 const MODEL_URL = 'https://huggingface.co'
 const LLMFIT_MODELS_PATH = fileURLToPath(new URL('./llmfit/local-llmfit-models.json', import.meta.url))
+const MAXIMUM_REFERENCE_QUALITY = Math.max(...LOCAL_LLM_MODELS.map(({ referenceQuality }) => referenceQuality))
 const ROI_WEIGHTS = { quality: 0.7, speed: 0.1, context: 0.15, headroom: 0.05 }
 // Decode estimates are a usability filter, not a benchmark: once replies are
 // interactive, additional speed should not dominate model capability.
 const MINIMUM_INTERACTIVE_TPS = 10
 const TARGET_INTERACTIVE_TPS = 20
-// llmfit may score a lower quant as its baseline on constrained hosts. Only
-// the model's managed precision ladder can supply installation candidates.
-const CATALOG_QUANT_PENALTIES = new Map([
-  ...LOCAL_LLM_PRECISIONS.map(({ name, qualityPenalty }) => [name, qualityPenalty]),
-  ['mlx-8bit', 0], ['mlx-4bit', 4], ['Q3_K_M', 8], ['Q2_K', 12]
-])
 const IGNORED_GGUF_KEYS = [
   'tokenizer.ggml.tokens', 'tokenizer.ggml.scores',
   'tokenizer.ggml.token_type', 'tokenizer.ggml.merges'
@@ -86,6 +86,21 @@ export async function isLocalLLMFileVerified(filePath, selected) {
  * Keep an installed build stable when a publisher reuses its GGUF filename.
  */
 export async function resolveLocalLLMInstallation(selected) {
+  if (selected.shards?.length) {
+    const weights = [selected, ...selected.shards]
+    // Split GGUFs must keep their original adjacent filenames. Version the
+    // directory by all shard checksums so their files can never be mixed.
+    const version = createHash('sha256').update(weights.map(({ checksum }) => checksum).join(':')).digest('hex')
+    const directory = path.join(LLM_DIR_PATH, `${selected.name}-${selected.precision}-${version}`)
+    const files = await Promise.all(weights.map(async (file) => {
+      const targetPath = path.join(directory, file.fileName)
+
+      return { targetPath, file, verified: await isLocalLLMFileVerified(targetPath, file) }
+    }))
+
+    return { targetPath: files[0].targetPath, files, verified: files.every((file) => file.verified) }
+  }
+
   const original = path.join(LLM_DIR_PATH, selected.fileName)
   if (await isLocalLLMFileVerified(original, selected)) {
     return { targetPath: original, verified: true }
@@ -133,11 +148,10 @@ export function rankLocalLLMPlans(candidates) {
     first.sizeBytes - second.sizeBytes)
 }
 
-async function readRepository(repository, revision) {
+async function readRepository(repository, revision, endpoint) {
   const reference = revision ? `/revision/${encodeURIComponent(revision)}` : ''
-  const url = await NetworkHelper.setHuggingFaceURL(
-    `${MODEL_URL}/api/models/${repository}${reference}?blobs=true`
-  )
+  const origin = endpoint ?? await NetworkHelper.setHuggingFaceURL(MODEL_URL)
+  const url = `${origin}/api/models/${repository}${reference}?blobs=true`
   const { data } = await axios.get(url, { timeout: METADATA_TIMEOUT_MS })
 
   if (typeof data.sha !== 'string' || !Array.isArray(data.siblings)) {
@@ -147,9 +161,8 @@ async function readRepository(repository, revision) {
   return data
 }
 
-function readProjector(metadata, model) {
-  const fileName = model.projectorFileName
-  const file = metadata.siblings.find((entry) => entry.rfilename === fileName)
+function readModelFile(metadata, model, { fileName, repositoryPath }) {
+  const file = metadata.siblings.find((entry) => entry.rfilename === repositoryPath)
   if (!file) {
     return undefined
   }
@@ -160,8 +173,14 @@ function readProjector(metadata, model) {
 
   return {
     fileName, sizeBytes: file.size, checksum: file.lfs.sha256, revision: metadata.sha,
-    downloadURL: `${MODEL_URL}/${model.repository}/resolve/${metadata.sha}/${fileName}`
+    downloadURL: `${MODEL_URL}/${model.repository}/resolve/${metadata.sha}/${repositoryPath}`
   }
+}
+
+function readProjector(metadata, model) {
+  return readModelFile(metadata, model, {
+    fileName: model.projectorFileName, repositoryPath: model.projectorFileName
+  })
 }
 
 /**
@@ -182,54 +201,103 @@ export async function findLocalLLMProjector(modelPath) {
 
   // A publisher can add a companion after releasing the unchanged weights.
   const current = await readRepository(model.repository)
-  if (installed.sha256 && current.siblings.some((file) =>
-    file.lfs?.sha256 === installed.sha256 && model.precisions.some(({ name }) =>
-      file.rfilename === `${model.name}-${name}.gguf`))) {
+  if (installed.sha256 && model.precisions.some(({ name }) => {
+    const [primary, ...shards] = getLocalLLMWeightFiles(model, name)
+
+    return current.siblings.some((file) =>
+      file.rfilename === primary.repositoryPath && file.lfs?.sha256 === installed.sha256
+    ) && shards.every((shard) => {
+      const checksum = installed.shards?.find((file) => file.fileName === shard.fileName)?.checksum
+
+      return checksum && current.siblings.some((file) =>
+        file.rfilename === shard.repositoryPath && file.lfs?.sha256 === checksum)
+    })
+  })) {
     return readProjector(current, model)
   }
 
   return undefined
 }
 
-async function inspectCandidate(candidate, directory, binary, settings, readGgufFileInfo, hardware) {
+async function prepareWeightHeader(file, directory, endpoint, headerLimit, signal) {
   // One bounded range avoids repeated CDN round trips for large tokenizers.
   // Reject servers that ignore Range instead of downloading weights for a probe.
-  const modelPath = path.join(directory, candidate.fileName)
-  const prefixBytes = Math.min(GGUF_HEADER_PREFIX_BYTES, candidate.sizeBytes)
-  const { data } = await axios.get(candidate.downloadURL, {
+  const modelPath = path.join(directory, file.fileName)
+  const prefixBytes = Math.min(headerLimit, file.sizeBytes)
+  const requestHeader = () => axios.get(file.downloadURL.replace(MODEL_URL, endpoint), {
     headers: { Range: `bytes=0-${prefixBytes - 1}` },
     responseType: 'arraybuffer',
     maxContentLength: prefixBytes,
     timeout: METADATA_TIMEOUT_MS,
+    signal,
     validateStatus: (status) => status === 206
   })
-  await fs.promises.writeFile(modelPath, data)
-  const info = await readGgufFileInfo(modelPath, {
-    readTensorInfo: true,
-    logWarnings: false,
-    spliceSplitFiles: false,
-    ignoreKeys: IGNORED_GGUF_KEYS,
-    signal: AbortSignal.timeout(INSPECTION_TIMEOUT_MS)
+  // A short network outage should not invalidate every successful native fit.
+  const { data } = await requestHeader().catch(async (error) => {
+    if (signal.aborted || (error.response && error.response.status < 500 && error.response.status !== 429)) {
+      throw error
+    }
+
+    return requestHeader()
   })
-  const architecture = info.metadata.general.architecture
-  const maximumContextTokens = info.metadata[architecture]?.context_length
+  await fs.promises.writeFile(modelPath, data)
+  // Native fitting checks original file bounds without allocating weights.
+  if (SystemHelper.isWindows()) {
+    await RuntimeHelper.runBinary('fsutil.exe', ['sparse', 'setflag', modelPath],
+      { timeoutMs: METADATA_TIMEOUT_MS })
+  }
+  await fs.promises.truncate(modelPath, file.sizeBytes)
+
+  return { modelPath, headerBytes: data.length }
+}
+
+async function prepareCandidateHeaders(candidate, directory, endpoint, readGgufFileInfo, signal) {
+  const readHeader = async (limit) => {
+    const { modelPath, headerBytes } = await prepareWeightHeader(
+      candidate, directory, endpoint, limit, signal
+    )
+    try {
+      const info = await readGgufFileInfo(modelPath, {
+        readTensorInfo: true,
+        logWarnings: false,
+        spliceSplitFiles: false,
+        ignoreKeys: IGNORED_GGUF_KEYS,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(INSPECTION_TIMEOUT_MS)])
+      })
+      if (!Number.isSafeInteger(info.infoEndOffset) || info.infoEndOffset > headerBytes) {
+        throw new Error(`Incomplete GGUF header for ${candidate.fileName}.`)
+      }
+
+      return { modelPath, info }
+    } catch (error) {
+      // A larger tokenizer or tensor table may extend beyond the first range.
+      if (signal.aborted || limit >= Math.min(candidate.sizeBytes, MAXIMUM_GGUF_HEADER_PREFIX_BYTES)) {
+        throw error
+      }
+
+      return undefined
+    }
+  }
+  const header = await readHeader(GGUF_HEADER_PREFIX_BYTES) ??
+    await readHeader(MAXIMUM_GGUF_HEADER_PREFIX_BYTES)
+
+  for (const shard of candidate.shards ?? []) {
+    // The standalone Engram shard has no tokenizer metadata.
+    await prepareWeightHeader(shard, directory, endpoint, ENGRAM_HEADER_PREFIX_BYTES, signal)
+  }
+
+  return header
+}
+
+async function inspectCandidate(candidate, { modelPath, info }, binary, settings, hardware) {
+  const modelMetadata = info.metadata[info.metadata.general.architecture]
+  const maximumContextTokens = modelMetadata?.context_length
   if (!Number.isSafeInteger(maximumContextTokens) || maximumContextTokens < 1) {
     throw new Error(`Invalid native context metadata for ${candidate.fileName}.`)
   }
   if (settings?.context_size === undefined && maximumContextTokens < MINIMUM_LOCAL_CONTEXT_TOKENS) {
     throw new LlamaCPPCapacityError(`The model's native context is below the required ${MINIMUM_LOCAL_CONTEXT_TOKENS.toLocaleString('en-US')} tokens.`)
   }
-
-  if (!Number.isSafeInteger(info.infoEndOffset) || info.infoEndOffset > data.length) {
-    throw new Error(`Incomplete GGUF header for ${candidate.fileName}.`)
-  }
-  // Native fitting checks original file bounds without allocating weights.
-  // Sparse extension preserves those bounds without model-size disk allocation.
-  if (SystemHelper.isWindows()) {
-    await RuntimeHelper.runBinary('fsutil.exe', ['sparse', 'setflag', modelPath],
-      { timeoutMs: METADATA_TIMEOUT_MS })
-  }
-  await fs.promises.truncate(modelPath, candidate.sizeBytes)
 
   const kvCacheType = settings?.kv_cache_type ?? LLAMACPP_DEFAULT_KV_CACHE_TYPE
   const contextPlan = await resolveLlamaCPPContextPlan(binary,
@@ -258,7 +326,8 @@ async function inspectCandidate(candidate, directory, binary, settings, readGguf
   }
   let estimatedTPS = speedEstimate?.estimated_tps
   const cpuShare = contextPlan.cpuOffloadedModelRatio
-  if (!candidate.isMoE && contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload && cpuShare > 0) {
+  const isMoE = modelMetadata.expert_count > 0
+  if (!isMoE && contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload && cpuShare > 0) {
     const gpuTPS = estimate.run_paths?.find((entry) =>
       entry.path === LlamaCPPExecutionMode.GPU && entry.feasible)?.estimated_tps
     const cpuTPS = estimate.run_paths?.find((entry) =>
@@ -290,6 +359,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   const availableGiB = hostBudgetMiB / MIB_PER_GIB
   const hasGPU = capability?.hasGPU ?? await SystemHelper.hasGPU()
   const binary = getLlamaCPPServerBinaryPath()
+  const supportsQwen4 = supportsManagedQwen4()
   // The runtime selected by setup owns the live memory budget. The general
   // hardware probe may use a different backend on the same GPU.
   let availableVRAM = 0
@@ -307,55 +377,38 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
     ...(hasGPU ? ['--memory', `${unifiedMemory ? Math.min(availableVRAM, availableGiB) : availableVRAM}G`] : []),
     '--ram', `${availableGiB}G`
   ] }
-  const comparison = await runLLMFit([
-    ...hardware.arguments,
-    '--max-context', String(MINIMUM_LOCAL_CONTEXT_TOKENS),
-    'diff', ...LOCAL_LLM_MODELS.map((model) => model.id)
-  ])
   const candidates = []
   const weightBudgetMiB = hostBudgetMiB + (unifiedMemory ? 0 : availableVRAM * MIB_PER_GIB)
+  const endpoint = await NetworkHelper.setHuggingFaceURL(MODEL_URL)
 
   for (const model of LOCAL_LLM_MODELS) {
-    const recommendation = comparison.models?.find((entry) => entry.model?.name === model.id)
-    if (!Number.isFinite(recommendation?.score_components?.quality)) {
-      throw new Error(`llmfit did not assess ${model.id}.`)
+    if (model.id === QWEN4_LOCAL_MODEL_ID && !supportsQwen4) {
+      continue
     }
-    const baselinePenalty = CATALOG_QUANT_PENALTIES.get(recommendation.best_quant)
-    if (model.referenceQuality === undefined && baselinePenalty === undefined) {
-      throw new Error(`Unsupported llmfit precision: ${recommendation.best_quant}.`)
-    }
-
-    const metadata = await readRepository(model.repository)
+    const metadata = await readRepository(model.repository, undefined, endpoint)
     const projector = readProjector(metadata, model)
-    const referenceQuality = model.referenceQuality ??
-      recommendation.score_components.quality + (baselinePenalty ?? 0)
+    // Apply quant penalties on the same scale as the speed and context scores.
+    const rankingQuality = 100 * model.referenceQuality / MAXIMUM_REFERENCE_QUALITY
 
     for (const precision of model.precisions) {
-      const stem = `${model.name}-${precision.name}`
-      const fileName = `${stem}.gguf`
-      const file = metadata.siblings.find((entry) => entry.rfilename === fileName)
-      if (!file) {
+      const files = getLocalLLMWeightFiles(model, precision.name).map((file) =>
+        readModelFile(metadata, model, file))
+      if (files.some((file) => !file)) {
         continue
       }
-      const sizeBytes = file.size
+      const [primary, ...shards] = files
       // Reject impossible weights before spending network traffic on headers.
-      if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 ||
-          sizeBytes > weightBudgetMiB * BYTES_PER_MIB) {
+      // The standalone Engram shard is mapped from SSD instead of allocated.
+      if (primary.sizeBytes > weightBudgetMiB * BYTES_PER_MIB) {
         continue
-      }
-      const checksum = file.lfs?.sha256
-      if (typeof checksum !== 'string' || checksum.length !== 64) {
-        throw new Error(`Missing weight checksum for ${fileName}.`)
       }
 
       candidates.push({
         modelId: model.id, name: model.name, repository: model.repository,
-        isMoE: recommendation.model.is_moe === true,
-        revision: metadata.sha, precision: precision.name,
+        ...primary, precision: precision.name,
         llmfitQuantization: precision.llmfitQuantization ?? precision.name,
-        quality: Math.min(100, referenceQuality - precision.qualityPenalty),
-        fileName, sizeBytes, checksum, projector,
-        downloadURL: `${MODEL_URL}/${model.repository}/resolve/${metadata.sha}/${fileName}`
+        quality: rankingQuality - precision.qualityPenalty,
+        ...(shards.length ? { shards } : {}), projector
       })
     }
   }
@@ -365,24 +418,43 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   const directory = await fs.promises.mkdtemp(path.join(TMP_PATH, 'local-llm-plan-'))
   const plans = []
   const failures = []
+  const headerDownloads = new AbortController()
+  const prefetchHeaders = (offset) => Promise.allSettled(
+    candidates.slice(offset, offset + HEADER_PREFETCH_BATCH_SIZE).map((candidate) =>
+      prepareCandidateHeaders(candidate, directory, endpoint, readGgufFileInfo, headerDownloads.signal))
+  )
+  let pendingHeaders = prefetchHeaders(0)
 
   try {
-    // Native probes share the GPU's allocator and free-memory counters.
-    // Run them serially so one probe cannot constrain another candidate.
-    for (const candidate of candidates) {
-      onProgress(`Assessing ${candidate.name} ${candidate.precision}...`)
-      try {
-        plans.push(await inspectCandidate(candidate, directory, binary, settings, readGgufFileInfo, hardware))
-      } catch (error) {
-        if (error instanceof LlamaCPPBackendError) {
-          throw error
-        }
-        if (!(error instanceof LlamaCPPCapacityError)) {
-          failures.push(`${candidate.fileName}: ${error.message}`)
+    for (let offset = 0; offset < candidates.length; offset += HEADER_PREFETCH_BATCH_SIZE) {
+      onProgress('Fetching local model metadata...')
+      const headers = await pendingHeaders
+      // Overlap the next downloads with fitting. GPU memory probes stay serial
+      // so one probe cannot change the available memory seen by another.
+      pendingHeaders = prefetchHeaders(offset + HEADER_PREFETCH_BATCH_SIZE)
+
+      for (const [index, header] of headers.entries()) {
+        const candidate = candidates[offset + index]
+        onProgress(`Assessing ${candidate.name} ${candidate.precision}...`)
+        try {
+          if (header.status === 'rejected') {
+            throw header.reason
+          }
+
+          plans.push(await inspectCandidate(candidate, header.value, binary, settings, hardware))
+        } catch (error) {
+          if (error instanceof LlamaCPPBackendError) {
+            throw error
+          }
+          if (!(error instanceof LlamaCPPCapacityError)) {
+            failures.push(`${candidate.fileName}: ${error.message}`)
+          }
         }
       }
     }
   } finally {
+    headerDownloads.abort()
+    await pendingHeaders
     await fs.promises.rm(directory, { recursive: true, force: true })
   }
 
@@ -402,14 +474,22 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   const available = []
   for (const candidate of rankLocalLLMPlans(plans)) {
     const { projector } = candidate
-    let requiredBytes = candidate.sizeBytes + (projector?.sizeBytes ?? 0)
-    if (requiredBytes > freeBytes && (await resolveLocalLLMInstallation(candidate)).verified) {
-      requiredBytes -= candidate.sizeBytes
-    }
-    if (requiredBytes > freeBytes && projector && await isLocalLLMFileVerified(
-      getLocalLLMProjectorPath(LLM_DIR_PATH, projector), projector
-    )) {
-      requiredBytes -= projector.sizeBytes
+    const weightBytes = candidate.sizeBytes +
+      (candidate.shards ?? []).reduce((sum, shard) => sum + shard.sizeBytes, 0)
+    let requiredBytes = weightBytes + (projector?.sizeBytes ?? 0)
+    if (requiredBytes > freeBytes) {
+      const installation = await resolveLocalLLMInstallation(candidate)
+      if (installation.files) {
+        requiredBytes -= installation.files.reduce((sum, file) =>
+          sum + (file.verified ? file.file.sizeBytes : 0), 0)
+      } else if (installation.verified) {
+        requiredBytes -= weightBytes
+      }
+      if (requiredBytes > freeBytes && projector && await isLocalLLMFileVerified(
+        getLocalLLMProjectorPath(path.dirname(installation.targetPath), projector), projector
+      )) {
+        requiredBytes -= projector.sizeBytes
+      }
     }
     if (requiredBytes <= freeBytes) {
       available.push(candidate)

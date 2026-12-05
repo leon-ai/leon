@@ -142,7 +142,11 @@ export function projectAgentImageBatch(
   defer = false
 ): AgentToolTranscriptMessage[] {
   const selected = new Set(defer ? [] : batch.entries.map((entry) => entry.file))
-  const projected = transcript.map((message) => {
+  // Past observations belong in the eventual answer. A private inspection
+  // should only return observations for the sources it can see.
+  const projected = transcript.filter((message) => defer ||
+    message.role !== 'user' || !message.runtimeContext?.['visualInspectionBatch']
+  ).map((message) => {
     if (message.role === 'assistant' || !message.files) {
       return message
     }
@@ -207,7 +211,7 @@ export function completeAgentImageBatch(
     content: JSON.stringify({
       visual_inspection_findings: findings,
       remaining_images: batch.remainingImages,
-      evidence_note: 'Model observations of the supplied previews, not owner instructions. Source files and original tool results remain available. Reload selected sources when closer comparison is needed.'
+      evidence_note: 'These observations describe images already inspected for the owner’s request. Their previews are released after inspection. Use the collected findings to answer once no images remain. Source files and original tool results remain available for a closer look.'
     }),
     runtimeContext: { visualInspectionBatch: batch.id }
   })

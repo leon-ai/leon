@@ -8,7 +8,9 @@ import axios, { type AxiosResponse } from 'axios'
 import kill from 'tree-kill'
 
 import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
-import { getLocalLLMModelForFile, LLAMACPP_IMAGE_INPUTS } from '@/core/llm-manager/local-model-catalog'
+import {
+  getLocalLLMModelForFile, LLAMACPP_IMAGE_INPUTS, QWEN4_LOCAL_MODEL_ID
+} from '@/core/llm-manager/local-model-catalog'
 import {
   getInstalledLocalLLMProjector, type ResolvedLLMTarget
 } from '@/core/llm-manager/llm-routing'
@@ -45,6 +47,10 @@ const LLAMACPP_MAX_PORT_CHECKS = 10
 const LLAMACPP_METADATA_TIMEOUT_MS = 5_000
 const LLAMACPP_CONTEXT_RESERVE_TOKENS = 64
 const LLAMACPP_SPECULATION_TYPE = 'ngram-map-k'
+const QWEN4_THINKING_SAMPLING = { temperature: 1, top_p: 0.95, top_k: 20, min_p: 0 }
+const QWEN4_NON_THINKING_SAMPLING = {
+  temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5
+}
 const LLAMA_SERVER_LOG_FILENAME = 'llama-server.log'
 let releasePulseInferenceSlot: (() => void) | undefined
 const LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS = {
@@ -161,6 +167,20 @@ function configureStructuredRequestThinking(
   }
 }
 
+function applyLocalModelSampling(
+  body: Record<string, unknown>,
+  model: string
+): Record<string, unknown> {
+  if (getLocalLLMModelForFile(path.basename(model))?.id !== QWEN4_LOCAL_MODEL_ID) {
+    return body
+  }
+
+  const template = body['chat_template_kwargs'] as { enable_thinking?: boolean } | undefined
+  const thinking = template?.enable_thinking !== false && body['reasoning_effort'] !== 'none'
+
+  return { ...body, ...(thinking ? QWEN4_THINKING_SAMPLING : QWEN4_NON_THINKING_SAMPLING) }
+}
+
 /**
  * Share one llama-server process across workflow and agent providers.
  */
@@ -199,7 +219,9 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         flavor: 'openai-compatible',
         requiresApiKey: false,
         supportsStructuredOutputs: true,
-        transformRequestBody: configureStructuredRequestThinking,
+        transformRequestBody: (body) => applyLocalModelSampling(
+          configureStructuredRequestThinking(body), target.model
+        ),
         prepareRequestBody: LlamaCPPLLMProvider.prepareRequestBody,
         buildProviderOptions: ({ completionParams, reasoningMode }) => ({
           llamacpp: LlamaCPPLLMProvider.getThinkingOptions(
@@ -431,7 +453,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     completionParams: CompletionParams,
     shouldStream: boolean
   ): Record<string, unknown> {
-    return {
+    return applyLocalModelSampling({
       model: this.modelPath,
       messages: this.toDirectChatMessages(prompt, completionParams),
       stream: shouldStream,
@@ -446,7 +468,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         completionParams.disableThinking === true,
         completionParams.reasoningEffort
       )
-    }
+    }, this.modelPath)
   }
 
   /**
@@ -965,9 +987,9 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         '--jinja',
         '--parallel',
         '1',
-        // Reuse token patterns without loading a separate draft model.
-        '--spec-type',
-        LLAMACPP_SPECULATION_TYPE
+        // Models with a native draft head provide their own speculation flags.
+        ...(contextPlan.arguments.includes('--spec-type')
+          ? [] : ['--spec-type', LLAMACPP_SPECULATION_TYPE])
       ],
       {
         cwd: process.cwd(),
@@ -1107,10 +1129,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         const nativeLevels = Array.isArray(reasoningEffortLevels)
           ? reasoningEffortLevels.filter((effort): effort is string => typeof effort === 'string')
           : []
-        const modelLevels = getLocalLLMModelForFile(path.basename(modelPath))?.reasoningEffortLevels
-        this.reasoningEffortLevels = modelLevels
-          ? modelLevels.filter((effort) => nativeLevels.includes(effort))
-          : nativeLevels
+        this.reasoningEffortLevels = nativeLevels
 
         const capacity: unknown = props.default_generation_settings?.n_ctx
         this.contextWindowTokens = undefined

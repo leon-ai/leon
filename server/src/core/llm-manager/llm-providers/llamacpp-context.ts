@@ -11,6 +11,7 @@ import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 import { CPUArchitectures } from '@/types'
 import type { LeonConfigSchema } from '@/schemas/config-schema'
+import { getLocalLLMModelForFile, QWEN4_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
 
 /**
  * Owner-selected precision shared by KV memory estimates and inference.
@@ -39,6 +40,14 @@ const MINIMUM_DEVICE_RESERVE_MIB = MIB_PER_GIB
 // llama-fit-params only counts language allocations. Leave room for the image
 // encoder's working buffers in addition to its projector weights.
 const PROJECTOR_WORKSPACE_MIB = 512
+const QWEN4_EXPERT_CACHE_MIB = 1_024
+const QWEN4_DRAFT_DEPTH = 2
+const QWEN4_CACHED_EXPERT_DRAFT_DEPTH = 1
+const QWEN4_MINIMUM_RUNTIME_BUILD = 13_002
+// The fit executable measures the main context only. MTP shares the model
+// weights but still needs a second context and working buffers.
+const QWEN4_DRAFT_RESERVE_MIB = 2_048
+const QWEN4_ENGRAM_OVERRIDE = 'per_layer_token_embd=CPU'
 const MAXIMUM_PROMPT_CACHE_MIB = 8 * MIB_PER_GIB
 const CONTEXT_ALIGNMENT = 256
 const ESTIMATION_TIMEOUT_MS = 30_000
@@ -111,6 +120,16 @@ export function getLlamaCPPServerBinaryPath(): string {
 }
 
 /**
+ * Excludes Qwen4 if setup recovered with an older managed release.
+ */
+export function supportsManagedQwen4(): boolean {
+  const version = readLlamaCPPInstallation()?.version
+  const build = typeof version === 'string' ? version.match(/^b(\d+)$/)?.[1] : undefined
+
+  return build === undefined || Number(build) >= QWEN4_MINIMUM_RUNTIME_BUILD
+}
+
+/**
  * Read actual devices from a native binary, excluding backend startup logs.
  */
 export async function listLlamaCPPDevices(binary: string): Promise<{
@@ -144,8 +163,11 @@ export function getLlamaCPPModelArguments(
   modelPath: string,
   kvCacheType: LlamaCPPKVCacheType = LLAMACPP_DEFAULT_KV_CACHE_TYPE
 ): string[] {
+  const isQwen4 = getLocalLLMModelForFile(path.basename(modelPath))?.id === QWEN4_LOCAL_MODEL_ID
+
   return ['--model', modelPath, '--flash-attn', 'on',
-    '--cache-type-k', kvCacheType, '--cache-type-v', kvCacheType]
+    '--cache-type-k', kvCacheType, '--cache-type-v', kvCacheType,
+    ...(isQwen4 ? ['--load-mode', 'mmap', '--lazy-mode', 'on'] : [])]
 }
 
 /**
@@ -320,14 +342,31 @@ export async function resolveLlamaCPPContextPlan(
   maximumContextTokens?: number,
   options: { requireGPU?: boolean, preserveContext?: boolean, projectorSizeBytes?: number } = {}
 ): Promise<LlamaCPPContextPlan> {
+  const modelPath = modelArguments[modelArguments.indexOf('--model') + 1] ?? ''
+  const isQwen4 = getLocalLLMModelForFile(path.basename(modelPath))?.id === QWEN4_LOCAL_MODEL_ID
   const projectorMiB = options.projectorSizeBytes
     ? Math.ceil(options.projectorSizeBytes / BYTES_PER_MIB) + PROJECTOR_WORKSPACE_MIB
     : 0
-  const fit = (projectorOnGPU?: boolean): Promise<LlamaCPPContextPlan> =>
-    fitLlamaCPPContext(serverBinary, modelArguments, reserveMiB, maximumContextTokens, {
-      ...options,
+  const fit = async (projectorOnGPU?: boolean): Promise<LlamaCPPContextPlan> => {
+    const fitOptions = {
+      ...options, isQwen4,
       ...(projectorOnGPU === undefined ? {} : { projectorMiB, projectorOnGPU })
-    })
+    }
+    const plan = await fitLlamaCPPContext(
+      serverBinary, modelArguments, reserveMiB, maximumContextTokens, fitOptions
+    )
+    if (!isQwen4 || !plan.arguments.includes('-ot') ||
+        !plan.devices.some(({ name }) => name.startsWith('CUDA'))) {
+      return plan
+    }
+
+    const cachedPlan = await fitLlamaCPPContext(
+      serverBinary, modelArguments, reserveMiB, maximumContextTokens,
+      { ...fitOptions, expertCacheMiB: QWEN4_EXPERT_CACHE_MIB }
+    ).catch(allowCapacityFallback)
+
+    return cachedPlan ?? plan
+  }
 
   if (projectorMiB) {
     let gpuPlan: LlamaCPPContextPlan | undefined
@@ -370,6 +409,8 @@ async function fitLlamaCPPContext(
     preserveContext?: boolean
     projectorMiB?: number
     projectorOnGPU?: boolean
+    isQwen4?: boolean
+    expertCacheMiB?: number
   }
 ): Promise<LlamaCPPContextPlan> {
   const binary = path.join(path.dirname(serverBinary),
@@ -378,14 +419,18 @@ async function fitLlamaCPPContext(
   const hostBudget = getLlamaCPPHostMemoryBudget(reserveMiB)
   const { cacheMiB, unifiedMemory } = hostBudget
   const projectorMiB = options.projectorMiB ?? 0
+  const draftMiB = options.isQwen4 ? QWEN4_DRAFT_RESERVE_MIB : 0
+  const expertCacheArguments = options.expertCacheMiB
+    ? ['--moe-cache-mib', String(options.expertCacheMiB)] : []
   const hostBudgetMiB = hostBudget.hostBudgetMiB -
-    (unifiedMemory || !options.projectorOnGPU ? projectorMiB : 0)
+    (unifiedMemory || !options.projectorOnGPU ? projectorMiB : 0) - draftMiB
 
   if (hostBudgetMiB <= 0) {
-    throw new LlamaCPPCapacityError('Not enough available RAM to load the vision projector.')
+    throw new LlamaCPPCapacityError('Not enough available RAM for the local model and its inference buffers.')
   }
 
-  const initial = await estimateMemory(binary, modelArguments)
+  const fitModelArguments = [...modelArguments, ...expertCacheArguments]
+  const initial = await estimateMemory(binary, fitModelArguments)
   const devices = initial.filter((row) => row.kind === MemoryKind.Device)
   if (options.requireGPU && devices.length === 0) {
     throw new LlamaCPPBackendError('I cannot use the detected GPU with my managed llama.cpp runtime. Check its backend, runtime libraries and graphics driver before selecting a local model.')
@@ -393,6 +438,7 @@ async function fitLlamaCPPContext(
 
   const deviceReserve = (row: MemoryRow): number => (reserveMiB ??
     Math.max(MINIMUM_DEVICE_RESERVE_MIB, Math.ceil(row.total! * MEMORY_RESERVE_RATIO))) +
+    (!unifiedMemory ? draftMiB : 0) +
     (options.projectorOnGPU && row.name === devices[0]?.name ? projectorMiB : 0)
   const hostAllocation = initial.find((row) => row.kind === MemoryKind.Host)!.self
   const margins = devices.length > 0
@@ -409,7 +455,7 @@ async function fitLlamaCPPContext(
     let output: string
     try {
       output = await RuntimeHelper.runBinary(binary, [
-        ...modelArguments, ...fitArguments,
+        ...fitModelArguments, ...fitArguments,
         ...(contextLimit ? ['--ctx-size', String(contextLimit)] : []),
         '--log-disable'
       ], { timeoutMs: ESTIMATION_TIMEOUT_MS })
@@ -420,6 +466,11 @@ async function fitLlamaCPPContext(
       throw error
     }
     const fitted = parseFitArguments(output)
+    // The fitter refuses explicit tensor overrides during automatic placement.
+    // Keep the Engram on CPU in the final allocation check and at startup.
+    const allocationArguments = options.isQwen4
+      ? [...fitted, '--override-tensor', QWEN4_ENGRAM_OVERRIDE]
+      : fitted
     const contextTokens = Number(fitted[fitted.indexOf('-c') + 1])
     // A memory fit must still leave enough context for the agent's instructions,
     // tools and ongoing work. Explicit owner capacities can opt out of this floor.
@@ -428,7 +479,7 @@ async function fitLlamaCPPContext(
       throw new LlamaCPPCapacityError(`The local model cannot retain the required ${MINIMUM_LOCAL_CONTEXT_TOKENS.toLocaleString('en-US')}-token context within the available memory budgets.`)
     }
 
-    const rows = await estimateMemory(binary, [...modelArguments, ...fitted])
+    const rows = await estimateMemory(binary, [...fitModelArguments, ...allocationArguments])
     const hostMiB = rows.filter((row) => unifiedMemory || row.kind === MemoryKind.Host)
       .reduce((total, row) => total + row.self, 0)
     const devicesFit = rows.every((row) => row.kind !== MemoryKind.Device ||
@@ -458,7 +509,19 @@ async function fitLlamaCPPContext(
       }
 
       return {
-        arguments: [...fitted, '--fit', 'off', '--cache-ram', String(cacheMiB)],
+        arguments: [
+          ...allocationArguments,
+          ...expertCacheArguments,
+          ...(options.isQwen4
+            // Shorter drafts limit the extra expert work when some weights
+            // remain on the host and verified tokens use the device cache.
+            ? ['--spec-type', 'draft-mtp', '--spec-draft-n-max',
+                String(options.expertCacheMiB ? QWEN4_CACHED_EXPERT_DRAFT_DEPTH : QWEN4_DRAFT_DEPTH),
+                '--spec-draft-type-k', modelArguments[modelArguments.indexOf('--cache-type-k') + 1]!,
+                '--spec-draft-type-v', modelArguments[modelArguments.indexOf('--cache-type-v') + 1]!]
+            : []),
+          '--fit', 'off', '--cache-ram', String(cacheMiB)
+        ],
         contextTokens, hostBudgetMiB, cacheMiB,
         estimatedMiB: rows.reduce((total, row) => total + row.self, 0),
         hostEstimatedMiB: hostMiB,

@@ -126,6 +126,33 @@ describe('managed model downloads', () => {
     expect(metadata.kvCacheType).toBe('q4_0')
   })
 
+  it('publishes only the entry point of a complete split GGUF model', async () => {
+    const stem = 'Qwen4-35B-A3B-UD-IQ4_XS'
+    const primary = `${stem}-00001-of-00002.gguf`
+    const engram = `${stem}-00002-of-00002.gguf`
+    corrupt = false
+
+    const installed = await downloadLocalLLM({
+      ...selected(primary),
+      name: 'Qwen4-35B-A3B',
+      repository: 'unsloth/Qwen4-35B-A3B-GGUF',
+      precision: 'UD-IQ4_XS',
+      shards: [selected(engram)],
+      projector: selected('mmproj-BF16.gguf')
+    })
+    const relative = path.relative(fixture.root, installed)
+    const engramPath = path.join(path.dirname(installed), engram)
+
+    expect(path.basename(installed)).toBe(primary)
+    expect(await fs.readFile(engramPath)).toEqual(weights)
+    expect(getInstalledLocalLLMProjector(installed)).toBeDefined()
+    expect(await listInstalledLLMModels(fixture.root)).toContain(relative)
+    expect((await listInstalledLLMModels(fixture.root)).some((name) => name.endsWith(engram))).toBe(false)
+
+    await fs.unlink(engramPath)
+    expect(await listInstalledLLMModels(fixture.root)).not.toContain(relative)
+  })
+
   it('retains working weights when a replacement fails checksum verification', async () => {
     const targetPath = path.join(fixture.root, 'replacement.gguf')
     await fs.writeFile(targetPath, 'working weights')

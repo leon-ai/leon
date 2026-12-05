@@ -3,8 +3,8 @@ import path from 'node:path'
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { selectLocalLLM, rankLocalLLMPlans } from '@@/scripts/setup/local-llm-selection'
-import { LOCAL_LLM_MODELS } from '@/core/llm-manager/local-model-catalog'
+import { planLocalLLMs, selectLocalLLM, rankLocalLLMPlans } from '@@/scripts/setup/local-llm-selection'
+import { getLocalLLMWeightFiles, LOCAL_LLM_MODELS } from '@/core/llm-manager/local-model-catalog'
 import { LlamaCPPBackendError, LlamaCPPCapacityError, LlamaCPPExecutionMode } from '@/core/llm-manager/llm-providers/llamacpp-context'
 
 const fixture = await vi.hoisted(async () => {
@@ -14,6 +14,7 @@ const fixture = await vi.hoisted(async () => {
   return {
     root: await fs.mkdtemp(path.join(os.tmpdir(), 'leon-model-selection-')),
     run: vi.fn(), get: vi.fn(), read: vi.fn(), fit: vi.fn(), devices: vi.fn(),
+    selectEndpoint: vi.fn(),
     budget: { hostBudgetMiB: 12_000, cacheMiB: 1_000, unifiedMemory: true },
     settings: {} as { context_size?: number, kv_cache_type?: 'q4_0' | 'q8_0' }
   }
@@ -35,7 +36,7 @@ vi.mock('@/helpers/system-helper', () => ({ SystemHelper: {
   hasGPU: async (): Promise<boolean> => true,
   getFreeVRAM: async (): Promise<number> => 12
 } }))
-vi.mock('@/helpers/network-helper', () => ({ NetworkHelper: { setHuggingFaceURL: async (url: string): Promise<string> => url } }))
+vi.mock('@/helpers/network-helper', () => ({ NetworkHelper: { setHuggingFaceURL: fixture.selectEndpoint } }))
 vi.mock('axios', () => ({ default: { get: fixture.get } }))
 vi.mock('node-llama-cpp', () => ({ readGgufFileInfo: fixture.read }))
 vi.mock('@/core/llm-manager/llm-providers/llamacpp-context', () => ({
@@ -44,6 +45,7 @@ vi.mock('@/core/llm-manager/llm-providers/llamacpp-context', () => ({
   LlamaCPPExecutionMode: { GPU: 'gpu', CPUOffload: 'cpu_offload', CPUOnly: 'cpu_only' },
   getLlamaCPPHostMemoryBudget: (): object => fixture.budget,
   getLlamaCPPServerBinaryPath: (): string => '/fixture/llama-server',
+  supportsManagedQwen4: (): boolean => true,
   listLlamaCPPDevices: fixture.devices,
   getLlamaCPPModelArguments: (model: string, cacheType: string): string[] => [
     '--model', model, '--cache-type-k', cacheType, '--cache-type-v', cacheType
@@ -56,31 +58,34 @@ beforeEach(() => {
   fixture.budget.unifiedMemory = true
   fixture.settings = {}
   fixture.devices.mockReset().mockResolvedValue([])
+  fixture.selectEndpoint.mockReset().mockImplementation(async (url: string) => url)
   fixture.get.mockReset().mockImplementation(async (url: string, options?: { responseType?: string }) =>
     options?.responseType === 'arraybuffer' ? { data: Buffer.from('GGUF') } : { data: {
     sha: 'pinned-revision',
     siblings: LOCAL_LLM_MODELS.filter((model) => url.includes(model.repository)).flatMap((model) => [
-      ...model.precisions.map((precision) => ({
-        rfilename: `${model.name}-${precision.name}.gguf`,
-        size: 1_024,
-        lfs: { sha256: 'a'.repeat(64) }
-      })),
+      ...model.precisions.flatMap(({ name }) => getLocalLLMWeightFiles(model, name).map(({ repositoryPath }) => ({
+        rfilename: repositoryPath, size: 1_024, lfs: { sha256: 'a'.repeat(64) }
+      }))),
       { rfilename: model.projectorFileName, size: 2_048, lfs: { sha256: 'b'.repeat(64) } }
     ])
     } })
-  fixture.run.mockReset().mockImplementation(async (_binary: string, args: string[]) => JSON.stringify(
-    args.includes('diff') ? { models: LOCAL_LLM_MODELS.map((model) => ({
-      model: { name: model.id }, best_quant: 'Q8_0', score_components: { quality: 90 }
-    })) } : { run_paths: [
+  fixture.run.mockReset().mockResolvedValue(JSON.stringify({
+    run_paths: [
       { path: 'gpu', feasible: true, estimated_tps: 25 },
       { path: 'cpu_offload', feasible: true, estimated_tps: 3 },
       { path: 'cpu_only', feasible: true, estimated_tps: 1 }
-    ] }
-  ))
-  fixture.read.mockReset().mockResolvedValue({
-    metadata: { general: { architecture: 'fixture' }, fixture: { context_length: 262_144 } },
+    ]
+  }))
+  fixture.read.mockReset().mockImplementation(async (file: string) => ({
+    metadata: {
+      general: { architecture: 'fixture' },
+      fixture: {
+        context_length: 262_144,
+        ...(file.includes('Qwen4-35B-A3B') ? { expert_count: 256 } : {})
+      }
+    },
     infoEndOffset: 4
-  })
+  }))
   fixture.fit.mockReset().mockResolvedValue({
     arguments: [], contextTokens: 262_144, hostBudgetMiB: 12_000,
     estimatedMiB: 8_000, cacheMiB: 1_000,
@@ -99,6 +104,73 @@ describe('local model selection', () => {
     expect(await fs.readdir(path.join(fixture.root, 'tmp'))).toEqual([])
   })
 
+  it('prefetches headers during serial native fitting through one selected endpoint', async () => {
+    const get = fixture.get.getMockImplementation()!
+    const fit = fixture.fit.getMockImplementation()!
+    let downloads = 0
+    let simultaneousDownloads = 0
+    let fitting = false
+    let overlapped = false
+
+    fixture.get.mockImplementation(async (url: string, options?: { responseType?: string }) => {
+      if (options?.responseType !== 'arraybuffer') {
+        return get(url, options)
+      }
+
+      downloads++
+      simultaneousDownloads = Math.max(simultaneousDownloads, downloads)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      downloads--
+      return get(url, options)
+    })
+    fixture.fit.mockImplementation(async (...args: unknown[]) => {
+      expect(fitting).toBe(false)
+      fitting = true
+      overlapped ||= downloads > 0
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      fitting = false
+      return fit(...args)
+    })
+
+    await selectLocalLLM()
+    expect(fixture.selectEndpoint).toHaveBeenCalledOnce()
+    expect(simultaneousDownloads).toBeGreaterThan(1)
+    expect(simultaneousDownloads).toBeLessThanOrEqual(3)
+    expect(overlapped).toBe(true)
+  })
+
+  it('tries a larger range when the first response lacks the full tensor table', async () => {
+    const get = fixture.get.getMockImplementation()!
+    const read = fixture.read.getMockImplementation()!
+    const ranges: string[] = []
+    const fileName = 'Ornith-1.5-9B-Q6_K.gguf'
+    const mib = 1_024 * 1_024
+
+    fixture.get.mockImplementation(async (url: string, options?: {
+      responseType?: string
+      headers?: { Range: string }
+    }) => {
+      const result = await get(url, options)
+      if (url.endsWith(fileName) && options?.headers) {
+        ranges.push(options.headers.Range)
+        return ranges.length === 1 ? result : { data: Buffer.alloc(8) }
+      }
+      const file = result.data.siblings?.find(({ rfilename }: { rfilename: string }) =>
+        rfilename === fileName)
+      if (file) {
+        file.size = 20 * mib
+      }
+      return result
+    })
+    fixture.read.mockImplementation(async (file: string) => {
+      const info = await read(file)
+      return file.endsWith(fileName) ? { ...info, infoEndOffset: 8 } : info
+    })
+
+    await selectLocalLLM()
+    expect(ranges).toEqual([`bytes=0-${12 * mib - 1}`, `bytes=0-${16 * mib - 1}`])
+  })
+
   it('rejects weights exceeding current available memory before fetching their headers', async () => {
     const getMetadata = fixture.get.getMockImplementation()!
     fixture.get.mockImplementation(async (url: string) => {
@@ -114,7 +186,7 @@ describe('local model selection', () => {
 
   it('uses another fitting model when native allocation rejects a candidate', async () => {
     fixture.fit.mockImplementation(async (_binary: string, args: string[]) => {
-      if (args.some((arg) => arg.includes('Ternary-Bonsai'))) {
+      if (args.some((arg) => arg.includes('Qwen4-35B-A3B'))) {
         throw new LlamaCPPCapacityError('No available device memory')
       }
       return {
@@ -129,7 +201,7 @@ describe('local model selection', () => {
   it('skips models with insufficient native context without treating their metadata as broken', async () => {
     fixture.read.mockImplementation(async (file: string) => ({
       metadata: { general: { architecture: 'fixture' }, fixture: {
-        context_length: file.includes('Ternary-Bonsai') ? 65_536 : 262_144
+        context_length: file.includes('Qwen4-35B-A3B') ? 65_536 : 262_144
       } },
       infoEndOffset: 4
     }))
@@ -187,27 +259,18 @@ describe('local model selection', () => {
     expect(ranked[0].precision).toBe('Q6_K')
   })
 
-  it('fits the exact ternary GGUF and estimates throughput with a compatible quant', async () => {
-    const run = fixture.run.getMockImplementation()!
-    fixture.run.mockImplementation(async (binary: string, args: string[]) => {
-      const result = JSON.parse(await run(binary, args))
-      if (args.includes('diff')) {
-        const bonsai = result.models.find((model: { model: { name: string } }) =>
-          model.model.name.startsWith('prism-ml/'))
-        bonsai.best_quant = 'I2_S'
-      }
-
-      return JSON.stringify(result)
-    })
-
+  it('fits both GGUF shards and estimates throughput with a compatible quant', async () => {
     const selected = await selectLocalLLM()
 
     expect(selected).toMatchObject({
-      precision: 'Q2_0',
-      fileName: 'Ternary-Bonsai-2.5-27B-Q2_0.gguf',
-      downloadURL: expect.stringMatching(/\/Ternary-Bonsai-2\.5-27B-Q2_0\.gguf$/),
+      precision: 'UD-Q8_K_XL',
+      fileName: 'Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf',
+      shards: [{
+        fileName: 'Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf',
+        downloadURL: expect.stringContaining('/UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf')
+      }],
       projector: {
-        fileName: 'Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf',
+        fileName: 'mmproj-BF16.gguf',
         revision: 'pinned-revision',
         sizeBytes: 2_048
       },
@@ -215,34 +278,29 @@ describe('local model selection', () => {
     })
     expect(fixture.fit.mock.calls.at(-1)?.[4]).toMatchObject({ projectorSizeBytes: 2_048 })
     expect(fixture.run.mock.calls.some(([, args]) =>
-      args.includes('plan') && args.includes('262144') && args.includes('Q2_K'))).toBe(true)
+      args.includes('plan') && args.includes(selected.modelId) &&
+      args.includes('262144') && args.includes('Q8_0'))).toBe(true)
   })
 
-  it('skips conventional weights below Q4 even when llmfit recommends a lower baseline', async () => {
-    const lowerQuant = 'Ornith-1.5-9B-Q3_K_M.gguf'
+  it('skips weights below Q4 even when the repository offers them', async () => {
+    const ornithLowerQuant = 'Ornith-1.5-9B-Q3_K_M.gguf'
+    const qwenLowerQuant = 'UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS'
     const get = fixture.get.getMockImplementation()!
     fixture.get.mockImplementation(async (url: string, options?: { responseType?: string }) => {
       const result = await get(url, options)
-      if (options?.responseType !== 'arraybuffer' && url.includes('/ornith-ai/')) {
-        result.data.siblings.push({
-          rfilename: lowerQuant, size: 512, lfs: { sha256: 'b'.repeat(64) }
-        })
+      if (options?.responseType !== 'arraybuffer') {
+        const files = url.includes('/ornith-ai/')
+          ? [ornithLowerQuant]
+          : [`${qwenLowerQuant}-00001-of-00002.gguf`, `${qwenLowerQuant}-00002-of-00002.gguf`]
+        result.data.siblings.push(...files.map((rfilename) => ({
+          rfilename, size: 512, lfs: { sha256: 'b'.repeat(64) }
+        })))
       }
       return result
     })
-    const run = fixture.run.getMockImplementation()!
-    fixture.run.mockImplementation(async (binary: string, args: string[]) => {
-      const result = JSON.parse(await run(binary, args))
-      if (args.includes('diff')) {
-        for (const model of result.models) {
-          model.best_quant = 'Q3_K_M'
-        }
-      }
-      return JSON.stringify(result)
-    })
-
     await selectLocalLLM()
-    expect(fixture.get.mock.calls.some(([url]) => url.endsWith(lowerQuant))).toBe(false)
+    expect(fixture.get.mock.calls.some(([url]) =>
+      url.endsWith(ornithLowerQuant) || url.includes(qwenLowerQuant))).toBe(false)
   })
 
   it('estimates the native execution path at its fitted context with the same hardware budget', async () => {
@@ -282,9 +340,12 @@ describe('local model selection', () => {
       executionMode: LlamaCPPExecutionMode.CPUOffload, cpuOffloadedModelRatio: 0.5
     })
 
-    const selected = await selectLocalLLM()
-    expect(selected.estimatedTPS).toBeCloseTo(1 / (0.5 / 25 + 0.5 / 1))
-    expect(selected.contextPlan.contextTokens).toBe(131_072)
+    const plans = await planLocalLLMs()
+    const dense = plans.find(({ name }) => name === 'Ornith-1.5-9B')
+    const sparse = plans.find(({ name }) => name === 'Qwen4-35B-A3B')
+    expect(dense?.estimatedTPS).toBeCloseTo(1 / (0.5 / 25 + 0.5 / 1))
+    expect(dense?.contextPlan.contextTokens).toBe(131_072)
+    expect(sparse?.estimatedTPS).toBe(3)
   })
 
   it('uses conservative CPU throughput for unified-memory offload instead of hypothetical GPU speed', async () => {

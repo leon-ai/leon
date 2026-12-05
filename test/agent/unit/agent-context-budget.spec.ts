@@ -260,6 +260,9 @@ describe('agent context budget', () => {
         .toBeLessThanOrEqual(AGENT_IMAGE_BATCH_MAX_BYTES)
       expect(visible).toHaveLength(page === 0 ? 2 : 1)
       expect(projected.filter((message) => message.role === 'tool')).toHaveLength(1)
+      expect(projected.some((message) =>
+        message.role === 'user' && message.runtimeContext?.['visualInspectionBatch']
+      )).toBe(false)
       const observations = batch.entries.map((entry) => ({
         source_id: entry.source.id, findings: `Visual facts for ${entry.source.filename}`
       }))

@@ -11,7 +11,7 @@ import { CONFIG_MANAGER } from '@/config'
 import { FileHelper } from '@/helpers/file-helper'
 import { LogHelper } from '@/helpers/log-helper'
 import {
-  getInstalledLocalLLMProjector, getLocalLLMProjectorPath, readLLMManifest,
+  getInstalledLocalLLMProjector, getLocalLLMModelIdentifier, getLocalLLMProjectorPath, readLLMManifest,
   resolveConfiguredLLMTarget
 } from '@/core/llm-manager/llm-routing'
 import { LLMProviders } from '@/core/llm-manager/types'
@@ -89,19 +89,26 @@ async function restoreExistingModelVision(modelPath) {
  */
 export async function downloadLocalLLM(selected) {
   await fs.promises.mkdir(LLM_DIR_PATH, { recursive: true })
-  const { targetPath, verified } = await resolveLocalLLMInstallation(selected)
+  const installation = await resolveLocalLLMInstallation(selected)
+  const { targetPath } = installation
+  const files = installation.files ?? [{ targetPath, file: selected, verified: installation.verified }]
+  await fs.promises.mkdir(path.dirname(targetPath), { recursive: true })
 
-  if (!verified) {
-    const pendingPath = `${targetPath}.download`
+  for (const { targetPath: weightPath, file, verified } of files) {
+    if (verified) {
+      continue
+    }
+
+    const pendingPath = `${weightPath}.download`
     try {
-      await FileHelper.downloadFile(selected.downloadURL, pendingPath, {
+      await FileHelper.downloadFile(file.downloadURL, pendingPath, {
         skipExisting: false,
-        sha256: selected.checksum
+        sha256: file.checksum
       })
-      if (!await isLocalLLMFileVerified(pendingPath, selected)) {
-        throw new Error(`The downloaded ${selected.fileName} did not match its published checksum.`)
+      if (!await isLocalLLMFileVerified(pendingPath, file)) {
+        throw new Error(`The downloaded ${file.fileName} did not match its published checksum.`)
       }
-      await fs.promises.rename(pendingPath, targetPath)
+      await fs.promises.rename(pendingPath, weightPath)
     } finally {
       await fs.promises.rm(pendingPath, { force: true })
     }
@@ -116,6 +123,9 @@ export async function downloadLocalLLM(selected) {
     repository: selected.repository,
     revision: selected.revision,
     sha256: selected.checksum,
+    ...(selected.shards?.length ? {
+      shards: selected.shards.map(({ fileName, sizeBytes, checksum }) => ({ fileName, sizeBytes, checksum }))
+    } : {}),
     ...(projector ? { projector } : {}),
     kvCacheType: selected.kvCacheType,
     ...(selected.contextPlan ? {
@@ -200,7 +210,7 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
       status.start()
     }
 
-    const model = path.dirname(targetPath) === LLM_DIR_PATH ? path.basename(targetPath) : targetPath
+    const model = getLocalLLMModelIdentifier(targetPath, LLM_DIR_PATH)
     const bindDefault = LLM_TARGET_KEYS.every((key) => !config[key])
     for (const key of LLM_TARGET_KEYS) {
       if (config[key] === LLMProviders.LlamaCPP || (key === 'default' && bindDefault)) {

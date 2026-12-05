@@ -39,7 +39,7 @@ import {
 import { AgentAnswerStream } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-answer-stream'
 import { normalizeCompletionResultForOpenAICompatibleProvider } from '@/core/llm-manager/llm-provider/llm-provider-response'
 import { ProviderRequestActivity } from '@/core/llm-manager/llm-provider/provider-request-activity'
-import { describeLlamaCPPContextPlan, LlamaCPPExecutionMode, resolveLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp-context'
+import { describeLlamaCPPContextPlan, getLlamaCPPModelArguments, LlamaCPPExecutionMode, resolveLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp-context'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 import { CPUArchitectures } from '@/types'
@@ -308,8 +308,8 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
-  it('reports reasoning levels the managed model can use effectively', async () => {
-    const model = path.resolve(`Ternary-Bonsai-2.5-27B-Q2_0-${'a'.repeat(64)}.gguf`)
+  it('reports reasoning levels advertised by the managed model', async () => {
+    const model = path.resolve('Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf')
     const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
       writeServerLogLine(line: string): void
     }, 'writeServerLogLine').mockImplementation(() => undefined)
@@ -325,7 +325,7 @@ describe('AISDKRemoteLLMProvider', () => {
     try {
       await provider.boot()
 
-      expect(provider.nativeReasoningEffortLevels).toEqual(['medium', 'xhigh'])
+      expect(provider.nativeReasoningEffortLevels).toEqual(['low', 'medium', 'xhigh'])
     } finally {
       provider.dispose()
       get.mockRestore()
@@ -360,6 +360,33 @@ describe('AISDKRemoteLLMProvider', () => {
       get.mockRestore()
       post.mockRestore()
       log.mockRestore()
+    }
+  })
+
+  it('uses the Qwen4 sampling preset for the active thinking mode', async () => {
+    const model = path.resolve('Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf')
+    vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/props') ? { model_path: model } : { data: [{ id: model }] }
+    }))
+    const post = vi.spyOn(axios, 'post').mockResolvedValue(CHAT_RESPONSE)
+    const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model })
+
+    try {
+      await provider.boot()
+      await provider.runChatCompletion('Answer briefly.', createCompletionParams(null))
+      await provider.runChatCompletion('Answer briefly.', {
+        ...createCompletionParams(null), disableThinking: true
+      })
+
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        temperature: 1, top_p: 0.95, top_k: 20, min_p: 0
+      })
+      expect(post.mock.calls[1]?.[1]).toMatchObject({
+        temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5,
+        chat_template_kwargs: { enable_thinking: false }
+      })
+    } finally {
+      provider.dispose()
     }
   })
 
@@ -2883,6 +2910,31 @@ describe('managed llama.cpp memory budgets', () => {
     expect(run.mock.calls[1]![1]).toContain('1639')
     expect(run.mock.calls[1]![1]).not.toContain('--ctx-size')
     expect(run.mock.calls[2]![1]).toContain('blk.*.ffn_up_exps.weight=CPU')
+  })
+
+  it('fits the expert cache and leaves room for Qwen4 draft decoding', async () => {
+    const model = path.resolve('Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf')
+    const args = getLlamaCPPModelArguments(model)
+    const rows = [{ ...device, name: 'CUDA0' }, host]
+    const fitted = '-c 131072 -ngl 42 -ot "blk.*.ffn_up_exps.weight=CPU"'
+    const run = vi.spyOn(RuntimeHelper, 'runBinary')
+      .mockResolvedValueOnce(estimate(rows))
+      .mockResolvedValueOnce(fitted)
+      .mockResolvedValueOnce(estimate(rows))
+      .mockResolvedValueOnce(estimate(rows))
+      .mockResolvedValueOnce(fitted)
+      .mockResolvedValueOnce(estimate(rows))
+
+    const plan = await resolveLlamaCPPContextPlan(server, args)
+
+    expect(run.mock.calls[1]?.[1]).toContain('3687')
+    expect(run.mock.calls[1]?.[1]).not.toContain('per_layer_token_embd=CPU')
+    expect(run.mock.calls[5]?.[1]).toEqual(expect.arrayContaining([
+      '--moe-cache-mib', '1024', 'per_layer_token_embd=CPU'
+    ]))
+    expect(plan.arguments).toEqual(expect.arrayContaining([
+      '--moe-cache-mib', '1024', '--spec-type', 'draft-mtp', '--spec-draft-n-max', '1'
+    ]))
   })
 
   it('moves the projector to RAM when that keeps language decoding fully on the GPU', async () => {

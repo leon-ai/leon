@@ -1,5 +1,4 @@
 import type { FastifyPluginAsync } from 'fastify'
-import path from 'node:path'
 import { Type } from '@sinclair/typebox'
 import type { Static } from '@sinclair/typebox'
 
@@ -15,7 +14,7 @@ import { WEB_SESSION_RUNTIME } from '@/core/session-manager/web-session-runtime'
 import { runWithConversationSession } from '@/core/session-manager/session-context'
 import type { LLMModelSettings } from '@/core/config-states/model-settings-state'
 import { LLM_DIR_PATH } from '@/constants'
-import { listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
+import { getLocalLLMModelIdentifier, listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
 import { resolveOwnerAttachments } from '@/core/owner-attachments/stored-owner-attachments'
 import { OWNER_ATTACHMENT_MAX_COUNT } from '@/core/owner-attachments/owner-attachment-contract'
 import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER } from '@@/bridges/runtime/contracts/turn-client'
@@ -67,9 +66,7 @@ export function getSessionSelection(session?: ConversationSession, targetValue?:
 
     return {
       provider: target.provider,
-      model: target.isLocal && path.dirname(target.model) === LLM_DIR_PATH
-        ? path.basename(target.model)
-        : target.model,
+      model: target.isLocal ? getLocalLLMModelIdentifier(target.model, LLM_DIR_PATH) : target.model,
       target: target.label,
       settings: {
         ...CONFIG_STATE.getModelSettingsState().getSettings(target),
