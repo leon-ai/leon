@@ -400,10 +400,7 @@ export default class LLMProvider {
   }
 
   private getProviderNameForDuty(dutyType: LLMDuties | null): LLMProviders {
-    const modelState = CONFIG_STATE.getModelState()
-    const providerName = dutyType === LLMDuties.ReAct
-      ? modelState.getAgentProvider()
-      : modelState.getWorkflowProvider()
+    const providerName = this.getTargetForDuty(dutyType).provider
 
     if (!providerName) {
       throw new InferenceDiagnosticError(LLM_PROVIDER_NOT_READY_MESSAGE, 'provider_unavailable')

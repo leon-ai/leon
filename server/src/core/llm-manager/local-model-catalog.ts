@@ -1,3 +1,5 @@
+import type { LLMModelReasoning } from './llm-model-catalog'
+
 export const LLAMACPP_IMAGE_INPUTS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
 
 // Quality deductions follow the pinned llmfit quantization policy. BF16 remains
@@ -32,6 +34,9 @@ interface LocalLLMModel {
   projectorFileName: string
   precisions: readonly (typeof LOCAL_LLM_PRECISIONS)[number][]
   referenceQuality: number
+  reasoning: readonly LLMModelReasoning[]
+  defaultReasoning: Exclude<LLMModelReasoning, 'auto'>
+  defaultReasoningLabel: string
 }
 
 // BenchLM capability scores give setup a common full-precision reference for both model families.
@@ -43,7 +48,10 @@ export const LOCAL_LLM_MODELS: readonly LocalLLMModel[] = [
     repository: 'ornith-ai/Ornith-1.5-9B-GGUF',
     projectorFileName: 'mmproj-Ornith-1.5-9B-BF16.gguf',
     precisions: ORNITH_PRECISIONS,
-    referenceQuality: 35.5
+    referenceQuality: 35.5,
+    reasoning: ['auto', 'on', 'none'],
+    defaultReasoning: 'on',
+    defaultReasoningLabel: 'On'
   },
   {
     id: QWEN4_LOCAL_MODEL_ID,
@@ -51,7 +59,10 @@ export const LOCAL_LLM_MODELS: readonly LocalLLMModel[] = [
     repository: 'unsloth/Qwen4-35B-A3B-GGUF',
     projectorFileName: 'mmproj-BF16.gguf',
     precisions: QWEN4_PRECISIONS,
-    referenceQuality: 52.3
+    referenceQuality: 52.3,
+    reasoning: ['auto', 'low', 'high', 'xhigh', 'none'],
+    defaultReasoning: 'high',
+    defaultReasoningLabel: 'High'
   }
 ]
 

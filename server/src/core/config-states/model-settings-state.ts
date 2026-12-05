@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import { CONFIG_MANAGER } from '@/config'
 import { getActiveConversationModelSettings } from '@/core/session-manager/session-context'
 import type { ResolvedLLMTarget } from '@/core/llm-manager/llm-routing'
@@ -6,6 +8,8 @@ import {
   type LLMModelReasoning,
   type LLMModelSpeed
 } from '@/core/llm-manager/llm-model-catalog'
+import { getLocalLLMModelForFile } from '@/core/llm-manager/local-model-catalog'
+import { LLMProviders } from '@/core/llm-manager/types'
 
 const DEFAULT_REASONING: LLMModelReasoning = 'auto'
 const DEFAULT_SPEED: LLMModelSpeed = 'auto'
@@ -63,9 +67,11 @@ export class ModelSettingsState {
   public getAvailableReasoning(
     target: ResolvedLLMTarget
   ): readonly LLMModelReasoning[] {
-    return getLLMModelCatalogEntry(target.provider, target.model)?.reasoning || [
-      DEFAULT_REASONING
-    ]
+    const model = target.provider === LLMProviders.LlamaCPP
+      ? getLocalLLMModelForFile(path.basename(target.model))
+      : getLLMModelCatalogEntry(target.provider, target.model)
+
+    return model?.reasoning ?? [DEFAULT_REASONING]
   }
 
   public getAvailableSpeed(

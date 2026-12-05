@@ -18,7 +18,7 @@ export interface ModelOption {
   reasoning: readonly ModelReasoning[]
   speed: readonly ModelSpeed[]
   defaultReasoningLabel: string
-  defaultReasoningEffort?: Exclude<ModelReasoning, 'auto' | 'on'>
+  defaultReasoningEffort?: Exclude<ModelReasoning, 'auto'>
 }
 
 export interface ModelProvider {

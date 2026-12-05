@@ -429,6 +429,7 @@ describe('AISDKRemoteLLMProvider', () => {
   })
 
   it.each([
+    { shouldStream: false, disableThinking: false, levels: ['low', 'high'] },
     { shouldStream: false, disableThinking: true, levels: ['low', 'high'] },
     { shouldStream: true, disableThinking: true, levels: ['low', 'high'] },
     { shouldStream: true, disableThinking: true, levels: ['none', 'low', 'high'] },
@@ -478,9 +479,10 @@ describe('AISDKRemoteLLMProvider', () => {
       expect(body.response_format).toMatchObject({
         type: 'json_schema', json_schema: { schema: { required: ['safe'], additionalProperties: false } }
       })
-      expect(body.chat_template_kwargs.enable_thinking).toBe(!disableThinking)
-      const expectedEffort = disableThinking ? 'none' : 'low'
-      if (levels?.includes(expectedEffort)) {
+      const thinkingEnabled = shouldStream && !disableThinking
+      expect(body.chat_template_kwargs.enable_thinking).toBe(thinkingEnabled)
+      const expectedEffort = disableThinking ? 'none' : thinkingEnabled ? 'low' : undefined
+      if (expectedEffort && levels?.includes(expectedEffort)) {
         expect(body.reasoning_effort).toBe(expectedEffort)
       } else {
         expect(body).not.toHaveProperty('reasoning_effort')

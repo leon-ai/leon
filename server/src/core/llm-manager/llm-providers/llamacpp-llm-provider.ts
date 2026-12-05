@@ -156,15 +156,23 @@ function configureStructuredRequestThinking(
       ? (args['chat_template_kwargs'] as Record<string, unknown>)
       : {}
 
-  return {
-    ...args,
-    chat_template_kwargs: {
-      ...(args['stream'] === true
-        ? LLAMACPP_ENABLE_THINKING_CHAT_TEMPLATE_KWARGS
-        : LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS),
-      ...existingChatTemplateKwargs
-    }
+  const chatTemplateKwargs = {
+    ...(args['stream'] === true
+      ? LLAMACPP_ENABLE_THINKING_CHAT_TEMPLATE_KWARGS
+      : LLAMACPP_DISABLE_THINKING_CHAT_TEMPLATE_KWARGS),
+    ...existingChatTemplateKwargs
   }
+  const request: Record<string, unknown> = {
+    ...args,
+    chat_template_kwargs: chatTemplateKwargs
+  }
+
+  // A structured call that disables thinking must not ask the template for an active effort.
+  if (chatTemplateKwargs.enable_thinking === false && request['reasoning_effort'] !== 'none') {
+    delete request['reasoning_effort']
+  }
+
+  return request
 }
 
 function applyLocalModelSampling(

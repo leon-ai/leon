@@ -8,6 +8,7 @@ import {
 import type { LLMModelReasoning, LLMModelSpeed } from './llm-model-catalog'
 import type { LLMReasoningEffort } from './types'
 import { getLLMProviderAccountConfig } from './llm-provider-account-configs'
+import { getLocalLLMModelForFile } from './local-model-catalog'
 import { LLMProviders } from './types'
 
 const LOCAL_MODEL_PROVIDER_LABELS: Partial<Record<LLMProviders, string>> = {
@@ -25,7 +26,7 @@ interface PublicModelProvider {
     reasoning: readonly LLMModelReasoning[]
     speed: readonly LLMModelSpeed[]
     defaultReasoningLabel: string
-    defaultReasoningEffort?: LLMReasoningEffort
+    defaultReasoningEffort?: LLMReasoningEffort | 'on'
   }[]
 }
 
@@ -66,15 +67,20 @@ export function getPublicModelCatalog(localModels: readonly string[] = []): Publ
     providers.push({
       id: LLMProviders.LlamaCPP,
       label: modelProviderLabel(LLMProviders.LlamaCPP),
-      models: localModels.map((model) => ({
-        model,
-        label: path.parse(model).name,
-        recommended: false,
-        // Unknown GGUF templates retain their own reasoning defaults.
-        reasoning: ['auto'],
-        speed: ['auto'],
-        defaultReasoningLabel: 'Model default'
-      }))
+      models: localModels.map((model) => {
+        const localModel = getLocalLLMModelForFile(path.basename(model))
+
+        return {
+          model,
+          label: path.parse(model).name,
+          recommended: false,
+          // Unknown GGUF templates retain their own reasoning defaults.
+          reasoning: localModel?.reasoning ?? ['auto'],
+          speed: ['auto'],
+          defaultReasoningLabel: localModel?.defaultReasoningLabel ?? 'Model default',
+          ...(localModel ? { defaultReasoningEffort: localModel.defaultReasoning } : {})
+        }
+      })
     })
   }
 

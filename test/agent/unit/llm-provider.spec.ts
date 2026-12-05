@@ -174,6 +174,35 @@ describe('LLMProvider', () => {
     }
   })
 
+  it('reports the conversation provider for background inference', async () => {
+    const manager = new LLMProvider()
+    const modelState = CONFIG_STATE.getModelState()
+    const target = {
+      ...celerisTarget, provider: LLMProviders.LlamaCPP, model: 'local.gguf',
+      label: 'llamacpp/local.gguf', isLocal: true
+    }
+    const onAttempt = vi.fn()
+    vi.mocked(modelState.getWorkflowTarget).mockReturnValue(target)
+    Object.assign(manager, {
+      workflowLLMProviderTargetLabel: target.label,
+      workflowLLMProvider: {
+        modelName: target.model,
+        runChatCompletion: vi.fn().mockResolvedValue({
+          data: { choices: [{ message: { content: 'Ready' } }] }
+        })
+      }
+    })
+
+    await vi.mocked(CONFIG_STATE.getModelState).withImplementation(() => modelState, () =>
+      manager.prompt('Respond.', {
+        dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.Experience, onAttempt
+      }))
+
+    expect(onAttempt).toHaveBeenCalledWith(expect.objectContaining({
+      provider: LLMProviders.LlamaCPP, model: target.model, outcome: 'completed'
+    }))
+  })
+
   it('releases a local permit before retrying an empty response', async () => {
     vi.useFakeTimers()
     try {

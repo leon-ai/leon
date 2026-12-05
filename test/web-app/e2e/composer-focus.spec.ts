@@ -576,10 +576,12 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     ui.models.providers = [...ui.models.providers, {
       id: 'llamacpp', label: 'llama.cpp', models: [{
         model: 'fixture-9b.gguf', label: 'Fixture 9B', recommended: false,
-        reasoning: ['auto'], speed: ['auto'], defaultReasoningLabel: 'Model default'
+        reasoning: ['auto', 'low', 'high', 'xhigh', 'none'],
+        speed: ['auto'], defaultReasoningLabel: 'High', defaultReasoningEffort: 'high'
       }]
     }]
     await page.goto(SESSION_URL)
+    await setFixtureTheme(page, reducedMotion === 'reduce' ? 'light' : 'dark')
     await page.getByRole('button', { name: 'Choose model, current: OpenAI, GPT-6.1 Sol', exact: true }).click()
     const popup = page.getByRole('dialog', { name: 'Choose a model', exact: true })
     await popup.getByRole('option', { name: 'llama.cpp', exact: true }).click()
@@ -589,8 +591,28 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(trigger).toBeVisible()
     await expect.poll(() => ui.sessions.find((session) => session.id === SESSION_ID)?.modelTarget)
       .toBe('llamacpp/fixture-9b.gguf')
+
+    const settingsTrigger = page.getByRole('button', { name: /^Model settings,/ })
+    const settings = page.getByRole('dialog', { name: 'Model settings', exact: true })
+    const high = settings.getByRole('radio', { name: 'High', exact: true })
+    const extraHigh = settings.getByRole('radio', { name: 'Extra high', exact: true })
+    await expect(settingsTrigger).toHaveAccessibleName(/Reasoning: High,/)
+    await settingsTrigger.click()
+    await expect(high).toBeChecked()
+    await expect(settings.getByRole('radio')).toHaveText(['Low', 'High', 'Extra high', 'Off'])
+    await expect(settings.getByRole('radiogroup', { name: 'Service tier', exact: true })).toHaveCount(0)
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith('/model') &&
+        response.request().method() === 'PATCH' && response.ok()),
+      extraHigh.click()
+    ])
+
     await page.reload()
     await expect(trigger).toBeVisible()
+    await settingsTrigger.click()
+    await expect(extraHigh).toBeChecked()
+    await high.click()
+    await expect(settingsTrigger).toHaveAccessibleName(/Reasoning: High,/)
     await trigger.click()
     await popup.getByRole('combobox', { name: 'Search models', exact: true }).fill('fixture-9b')
     await expect(popup.getByRole('option', { name: 'Fixture 9B llama.cpp', exact: true })).toBeVisible()

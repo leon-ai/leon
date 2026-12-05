@@ -73,6 +73,17 @@ vi.mock('@/core/fyi', () => ({
 vi.mock('@/core/profile-runtime/initialize-profile-runtime', () => ({
   ensureActiveProfileRuntime: vi.fn(async () => undefined)
 }))
+vi.mock('@/constants', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/constants')>()
+  const { join } = await import('node:path')
+
+  return {
+    ...actual,
+    get LLM_DIR_PATH(): string {
+      return join(fixture.root, 'models')
+    }
+  }
+})
 vi.mock('@/core/profile-runtime/profile-paths', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/core/profile-runtime/profile-paths')>()
   const { getActiveProfileName: readProfile } = await import('@/core/profile-runtime/profile-context')
@@ -890,6 +901,50 @@ describe('web conversation runtime', () => {
       provider: unsupported.id, model: unsupportedModel.model, speed: 'fast'
     })).statusCode).toBe(400)
     expect((await request('GET', `/api/v1/sessions/${id}`)).json().selection.settings.speed).toBe('fast')
+  })
+
+  it('saves supported local reasoning settings for the next turn', async () => {
+    const modelDirectory = path.join(fixture.root, 'models')
+    const ornith = 'Ornith-1.5-9B-Q6_K.gguf'
+    const qwenDirectory = 'Qwen4-35B-A3B-UD-Q5_K_M'
+    const qwenShards = ['00001', '00002'].map((number) => `${qwenDirectory}-${number}-of-00002.gguf`)
+    const qwen = `${qwenDirectory}/${qwenShards[0]}`
+
+    await fs.mkdir(path.join(modelDirectory, qwenDirectory), { recursive: true })
+    await fs.writeFile(path.join(modelDirectory, ornith), 'weights')
+    for (const shard of qwenShards) {
+      await fs.writeFile(path.join(modelDirectory, qwenDirectory, shard), 'weights')
+    }
+    await fs.writeFile(path.join(modelDirectory, `${qwen}.manifest.json`), JSON.stringify({
+      shards: qwenShards.map((fileName) => ({ fileName, sizeBytes: Buffer.byteLength('weights') }))
+    }))
+
+    const catalog = (await request('GET', '/api/v1/sessions/models')).json()
+    const local = catalog.providers.find((provider: { id: string }) => provider.id === 'llamacpp')
+    expect(local.models).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        model: ornith, reasoning: ['auto', 'on', 'none'], defaultReasoningEffort: 'on', speed: ['auto']
+      }),
+      expect.objectContaining({
+        model: qwen, reasoning: ['auto', 'low', 'high', 'xhigh', 'none'], defaultReasoningEffort: 'high', speed: ['auto']
+      })
+    ]))
+
+    const id = await create()
+    const endpoint = `/api/v1/sessions/${id}/model`
+    const setModel = (model: string, reasoning: string, speed = 'auto'): ReturnType<typeof request> =>
+      request('PATCH', endpoint, { provider: 'llamacpp', model, reasoning, speed })
+
+    expect((await setModel(ornith, 'low')).statusCode).toBe(400)
+    expect((await setModel(ornith, 'none')).json().selection.settings.reasoning).toBe('none')
+    expect((await setModel(qwen, 'xhigh', 'fast')).statusCode).toBe(400)
+    expect((await setModel(qwen, 'xhigh')).statusCode).toBe(200)
+    await runWithProfileContext({ profileName: profile }, () =>
+      CONVERSATION_SESSION_MANAGER.runWithSession(id, () => {
+        const target = CONFIG_STATE.getModelState().getAgentTarget()
+        expect(CONFIG_STATE.getModelSettingsState().getSettings(target)).toEqual({ reasoning: 'xhigh', speed: 'auto' })
+      }))
+    expect((await setModel(qwen, 'auto')).json().selection.settings.reasoning).toBe('auto')
   })
 
   it('streams viewed-session details and offscreen status without leaking other answers', async () => {
