@@ -592,4 +592,97 @@ describe('NetworkHelper download integration', () => {
     fs.closeSync(fileHandle)
     expect(sample).toEqual(Buffer.from('bbb'))
   })
+
+  it('shares a slow range and resumes from the recorded offsets', async () => {
+    const blockSize = 1_024 * 1_024
+    const rangeSize = 70 * blockSize
+    const content = Buffer.alloc(3 * rangeSize)
+    for (let offset = 0; offset < content.length; offset += blockSize) {
+      content.fill(offset / blockSize, offset, offset + blockSize)
+    }
+
+    const controller = new AbortController()
+    const downloadRequests: Array<{ start: number, end: number }> = []
+    let receivedSlowSuffix = false
+    const server = http.createServer((request, response) => {
+      if (request.method === 'HEAD') {
+        response.writeHead(200, {
+          'accept-ranges': 'bytes',
+          'content-length': content.length
+        })
+        response.end()
+        return
+      }
+
+      const match = request.headers.range?.match(/^bytes=(\d+)-(\d+)$/)
+      if (!match) {
+        response.writeHead(400).end()
+        return
+      }
+
+      const start = Number(match[1])
+      const end = Number(match[2])
+      downloadRequests.push({ start, end })
+      response.writeHead(206, {
+        'content-range': `bytes ${start}-${end}/${content.length}`,
+        'content-length': end - start + 1
+      })
+      if (!controller.signal.aborted && start === rangeSize) {
+        response.write(content.subarray(start, start + blockSize))
+        return
+      }
+
+      if (!controller.signal.aborted && start > rangeSize && end === 2 * rangeSize - 1) {
+        receivedSlowSuffix = true
+      }
+      response.end(content.subarray(start, end + 1))
+    })
+    servers.push(server)
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve)
+    })
+
+    const address = server.address()
+    if (!address || typeof address === 'string') {
+      throw new Error('Failed to start the range rebalancing test server.')
+    }
+
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-rebalanced-download-'))
+    temporaryPaths.push(directory)
+    const destinationPath = path.join(directory, 'model.gguf')
+    const modelURL = `http://127.0.0.1:${address.port}/model.gguf`
+    const downloadOptions = {
+      cliProgress: false,
+      inactivityTimeoutMs: 2_000,
+      sha256: createHash('sha256').update(content).digest('hex')
+    }
+
+    await expect(NetworkHelper.downloadFile(modelURL, destinationPath, {
+      ...downloadOptions,
+      signal: controller.signal,
+      onProgress: ({ downloadedBytes }) => {
+        if (receivedSlowSuffix && downloadedBytes >= 2 * rangeSize + 2 * blockSize) {
+          controller.abort()
+        }
+      }
+    })).rejects.toThrow(/abort/i)
+
+    const statePath = `${destinationPath}.download.state.json`
+    const checkpoint = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+    const slowPrefix = checkpoint.ranges.find(({ start }: { start: number }) =>
+      start === rangeSize)
+    expect(slowPrefix.position).toBe(rangeSize + blockSize)
+    expect(slowPrefix.end).toBeLessThan(2 * rangeSize - 1)
+
+    downloadRequests.length = 0
+    await NetworkHelper.downloadFile(modelURL, destinationPath, downloadOptions)
+    expect(downloadRequests).toContainEqual(expect.objectContaining({
+      start: slowPrefix.position
+    }))
+    expect(downloadRequests).not.toContainEqual(expect.objectContaining({
+      start: rangeSize
+    }))
+    expect(fs.statSync(destinationPath).size).toBe(content.length)
+    expect(fs.existsSync(statePath)).toBe(false)
+  })
 })

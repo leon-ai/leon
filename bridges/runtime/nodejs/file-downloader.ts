@@ -12,6 +12,7 @@ import type { IncomingMessage } from 'node:http'
 
 const PARALLEL_DOWNLOAD_MIN_BYTES = 128 * 1_024 * 1_024
 const PARALLEL_DOWNLOAD_MIN_RANGE_BYTES = 16 * 1_024 * 1_024
+const PARALLEL_DOWNLOAD_MIN_REBALANCE_RANGE_BYTES = 32 * 1_024 * 1_024
 const DOWNLOAD_INACTIVITY_TIMEOUT_MS = 30_000
 const PARALLEL_DOWNLOAD_CHECKPOINT_BYTES = 64 * 1_024 * 1_024
 const PARALLEL_DOWNLOAD_STATE_VERSION = 1
@@ -986,108 +987,166 @@ export class FileDownloader {
 
     reporter.update(downloadedBytes)
 
-    const rangeTasks = ranges
-      .filter((range) => range.position <= range.end)
-      .map(async (range) => {
-        let writePosition = range.position
-        let nextCheckpointAt =
-          writePosition + PARALLEL_DOWNLOAD_CHECKPOINT_BYTES
-        let consecutiveNoProgressFailures = 0
+    // The next write offset includes bytes being written but not yet checkpointed.
+    const activeRanges = new Map<ParallelDownloadRange, number>()
+    const takeRange = (): ParallelDownloadRange | undefined => {
+      const pending = ranges.find((range) =>
+        range.position <= range.end && !activeRanges.has(range))
+      if (pending) {
+        return pending
+      }
 
-        while (writePosition <= range.end) {
-          const requestStartPosition = writePosition
-          const inactivityController = this.createInactivityController(
-            rangeAbortController.signal,
-            inactivityTimeoutMs
+      let longest: ParallelDownloadRange | undefined
+      let remainingBytes = 0
+      for (const [range, nextWriteOffset] of activeRanges) {
+        const bytes = range.end - nextWriteOffset + 1
+        if (bytes > remainingBytes) {
+          longest = range
+          remainingBytes = bytes
+        }
+      }
+      if (!longest || remainingBytes < 2 * PARALLEL_DOWNLOAD_MIN_REBALANCE_RANGE_BYTES) {
+        return undefined
+      }
+
+      // An idle worker can fetch the suffix while its original worker finishes
+      // the prefix of the same HTTP response. Record disjoint ranges for resume.
+      const start = longest.end + 1 - Math.floor(remainingBytes / 2)
+      const suffix = { start, end: longest.end, position: start }
+      longest.end = start - 1
+      ranges.push(suffix)
+      this.persistParallelDownloadState(statePath, state)
+
+      return suffix
+    }
+    const downloadRange = async (range: ParallelDownloadRange): Promise<void> => {
+      let writePosition = range.position
+      let nextCheckpointAt =
+        writePosition + PARALLEL_DOWNLOAD_CHECKPOINT_BYTES
+      let consecutiveNoProgressFailures = 0
+
+      while (writePosition <= range.end) {
+        const requestStartPosition = writePosition
+        const requestEnd = range.end
+        const inactivityController = this.createInactivityController(
+          rangeAbortController.signal,
+          inactivityTimeoutMs
+        )
+        let response: IncomingMessage | undefined
+
+        try {
+          this.throwIfAborted(rangeAbortController.signal)
+          response = await this.requestRemoteFile(
+            fileURL,
+            {
+              ...DOWNLOAD_REQUEST_HEADERS,
+              range: `bytes=${writePosition}-${requestEnd}`
+            },
+            inactivityController.signal
           )
-          let response: IncomingMessage | undefined
 
-          try {
-            this.throwIfAborted(rangeAbortController.signal)
-            response = await this.requestRemoteFile(
-              fileURL,
-              {
-                ...DOWNLOAD_REQUEST_HEADERS,
-                range: `bytes=${writePosition}-${range.end}`
-              },
-              inactivityController.signal
+          if (response.statusCode !== 206) {
+            throw new Error(
+              `Server does not support ranged download for "${fileURL}".`
             )
-
-            if (response.statusCode !== 206) {
-              throw new Error(
-                `Server does not support ranged download for "${fileURL}".`
-              )
-            }
-
-            for await (const chunk of response) {
-              this.throwIfAborted(rangeAbortController.signal)
-              await fileHandle.write(chunk, 0, chunk.length, writePosition)
-              inactivityController.refresh()
-              writePosition += chunk.length
-              range.position = writePosition
-              downloadedBytes += chunk.length
-              reporter.update(downloadedBytes)
-
-              if (writePosition >= nextCheckpointAt) {
-                this.persistParallelDownloadState(statePath, state)
-                nextCheckpointAt =
-                  writePosition + PARALLEL_DOWNLOAD_CHECKPOINT_BYTES
-              }
-            }
-
-            if (writePosition !== range.end + 1) {
-              throw new Error(
-                `Incomplete ranged download for "${fileURL}" on bytes ${range.start}-${range.end}.`
-              )
-            }
-
-            this.persistParallelDownloadState(statePath, state)
-            return
-          } catch (error) {
-            // Native request aborts wrap their reason; retain stall errors for retries.
-            const downloadError = inactivityController.signal.aborted
-              ? inactivityController.signal.reason
-              : error
-            range.position = writePosition
-            this.persistParallelDownloadState(statePath, state)
-
-            if (
-              this.isAbortError(downloadError) ||
-              rangeAbortController.signal.aborted
-            ) {
-              throw downloadError
-            }
-
-            const madeProgress = writePosition > requestStartPosition
-            consecutiveNoProgressFailures = madeProgress
-              ? 0
-              : consecutiveNoProgressFailures + 1
-
-            if (consecutiveNoProgressFailures > retryOptions.retries) {
-              throw downloadError
-            }
-
-            if (!madeProgress) {
-              this.warn(
-                `Download connection made no progress; retrying (${consecutiveNoProgressFailures}/${retryOptions.retries}): ${String(downloadError)}`
-              )
-            }
-            await this.sleep(
-              this.getRetryDelay(
-                Math.max(1, consecutiveNoProgressFailures),
-                retryOptions
-              )
-            )
-          } finally {
-            response?.destroy()
-            inactivityController.dispose()
           }
+
+          for await (const chunk of response) {
+            this.throwIfAborted(rangeAbortController.signal)
+            const length = Math.min(chunk.length, range.end + 1 - writePosition)
+            if (length < chunk.length && range.end === requestEnd) {
+              throw new Error(`Response exceeded download range ${requestStartPosition}-${requestEnd}.`)
+            }
+
+            activeRanges.set(range, writePosition + length)
+            await fileHandle.write(chunk, 0, length, writePosition)
+            inactivityController.refresh()
+            writePosition += length
+            range.position = writePosition
+            downloadedBytes += length
+            reporter.update(downloadedBytes)
+
+            if (writePosition >= nextCheckpointAt) {
+              this.persistParallelDownloadState(statePath, state)
+              nextCheckpointAt =
+                writePosition + PARALLEL_DOWNLOAD_CHECKPOINT_BYTES
+            }
+
+            if (range.end < requestEnd && writePosition > range.end) {
+              break
+            }
+          }
+
+          if (writePosition !== range.end + 1) {
+            throw new Error(
+              `Incomplete ranged download for "${fileURL}" on bytes ${range.start}-${range.end}.`
+            )
+          }
+
+          this.persistParallelDownloadState(statePath, state)
+          return
+        } catch (error) {
+          // Native request aborts wrap their reason; retain stall errors for retries.
+          const downloadError = inactivityController.signal.aborted
+            ? inactivityController.signal.reason
+            : error
+          range.position = writePosition
+          activeRanges.set(range, writePosition)
+          this.persistParallelDownloadState(statePath, state)
+
+          if (
+            this.isAbortError(downloadError) ||
+            rangeAbortController.signal.aborted
+          ) {
+            throw downloadError
+          }
+
+          const madeProgress = writePosition > requestStartPosition
+          consecutiveNoProgressFailures = madeProgress
+            ? 0
+            : consecutiveNoProgressFailures + 1
+
+          if (consecutiveNoProgressFailures > retryOptions.retries) {
+            throw downloadError
+          }
+
+          if (!madeProgress) {
+            this.warn(
+              `Download connection made no progress; retrying (${consecutiveNoProgressFailures}/${retryOptions.retries}): ${String(downloadError)}`
+            )
+          }
+          await this.sleep(
+            this.getRetryDelay(
+              Math.max(1, consecutiveNoProgressFailures),
+              retryOptions
+            )
+          )
+        } finally {
+          response?.destroy()
+          inactivityController.dispose()
+        }
+      }
+
+      throw new Error(
+        `Failed to download range ${range.start}-${range.end}.`
+      )
+    }
+    const workerCount = this.getParallelPartCount(totalRangeBytes, parallelStreams)
+    const rangeTasks = Array.from({ length: workerCount }, async () => {
+      while (!rangeAbortController.signal.aborted) {
+        const range = takeRange()
+        if (!range) {
+          return
         }
 
-        throw new Error(
-          `Failed to download range ${range.start}-${range.end}.`
-        )
-      })
+        activeRanges.set(range, range.position)
+        try {
+          await downloadRange(range)
+        } finally {
+          activeRanges.delete(range)
+        }
+      }
+    })
 
     try {
       await Promise.all(rangeTasks)
