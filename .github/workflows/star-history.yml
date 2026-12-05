@@ -68,18 +68,26 @@ jobs:
           skip-decompress: 'true'
       - name: Validate and install chart assets
         run: python3 scripts/ci/install-star-history.py "$RUNNER_TEMP/readme-star-history" .github/assets
-      - name: Commit changed charts
+      - name: Push changed charts to a review branch
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           git add -- .github/assets/star-history-light.svg .github/assets/star-history-dark.svg
           if git diff --cached --quiet; then
+            printf '%s\n' 'Star history charts are unchanged.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m 'docs: refresh star history chart'
+
+          branch="docs/star-history-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           export GIT_AUTH_HEADER="AUTHORIZATION: basic $auth"
-          git --config-env=http.https://github.com/.extraheader=GIT_AUTH_HEADER push origin "HEAD:$GITHUB_REF"
+          git --config-env=http.https://github.com/.extraheader=GIT_AUTH_HEADER \
+            push origin "HEAD:refs/heads/$branch"
+
+          printf '[Review the star history update](%s/%s/compare/%s...%s?expand=1)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$branch" >> "$GITHUB_STEP_SUMMARY"
