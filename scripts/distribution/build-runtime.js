@@ -82,8 +82,14 @@ export async function buildRuntime({ source = process.cwd(), output, home = proc
       ...(/^[a-f0-9]{40}$/.test(revision ?? '') ? { buildCommit: revision } : {}) }, null, 2))
     const name = `leon-core-${manifest.version}-${platform}.tar.gz`
     const archive = path.join(output, name)
-    await create({ file: archive, cwd: payload, gzip: true, portable: true, filter: (_name, info) => !info.isSymbolicLink() },
-      await fs.readdir(payload))
+    await create({
+      file: archive,
+      cwd: payload,
+      gzip: true,
+      portable: true,
+      strict: true,
+      filter: (_name, info) => 'isSymbolicLink' in info && !info.isSymbolicLink()
+    }, await fs.readdir(payload))
     const hash = createHash('sha256')
     for await (const chunk of createReadStream(archive)) {
       hash.update(chunk)

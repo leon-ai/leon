@@ -39,12 +39,14 @@ http.createServer((request,response) => {
     await fs.writeFile(file, content, { mode: 0o755 })
   }
   for (const file of ['scripts/distribution/runtime.js', 'scripts/run-runtime.js', 'scripts/update/paths.js',
-    'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js',
-    'server/dist/bridges/runtime/nodejs/file-downloader.js']) {
+    'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js']) {
     const target = path.join(root, file)
     await fs.mkdir(path.dirname(target), { recursive: true })
     await fs.copyFile(path.resolve(file), target)
   }
+  const hostRuntime = 'server/dist/bridges/runtime/nodejs'
+  await fs.cp(hostRuntime, path.join(root, hostRuntime), { recursive: true })
+
   const dependencies = path.join(directory, 'dependency-source')
   await fs.mkdir(dependencies, { recursive: true })
   await fs.writeFile(path.join(dependencies, 'package.json'), JSON.stringify({ dependencies: { tar: '*', semver: '*' } }))
@@ -62,7 +64,14 @@ http.createServer((request,response) => {
     platform: runtimePlatform(), links }))
   const name = `leon-core-${version}-${runtimePlatform()}.tar.gz`
   const archive = path.join(directory, name)
-  await create({ file: archive, cwd: root, gzip: true, portable: true, filter: (_name, info) => !info.isSymbolicLink() }, await fs.readdir(root))
+  await create({
+    file: archive,
+    cwd: root,
+    gzip: true,
+    portable: true,
+    strict: true,
+    filter: (_name, info) => 'isSymbolicLink' in info && !info.isSymbolicLink()
+  }, await fs.readdir(root))
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(archive)) {
     hash.update(chunk)

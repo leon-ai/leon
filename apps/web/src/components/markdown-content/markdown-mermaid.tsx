@@ -100,8 +100,8 @@ export default function MarkdownMermaid({ text, incomplete, active, onReady, act
           FORBID_ATTR: ['href', 'xlink:href', 'src', 'srcset'],
           RETURN_DOM_FRAGMENT: true
         })
-        const drawing = fragment.firstElementChild as SVGSVGElement | null
-        if (!drawing || drawing.localName !== 'svg') {
+        const drawing = fragment?.firstElementChild
+        if (!(drawing instanceof SVGSVGElement)) {
           throw new Error('I could not draw this diagram.')
         }
         // Resolve semantic tokens on the SVG itself so enlarged blob images

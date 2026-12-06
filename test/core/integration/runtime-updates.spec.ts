@@ -71,6 +71,26 @@ it('rejects checksum failures before selecting a runtime', async () => {
   await expect(fs.stat(path.join(installation, 'versions', versions[0]))).rejects.toThrow()
 })
 
+it('discards cancelled extraction and can install the same verified release again', async () => {
+  const controller = new AbortController()
+  archive.asset.url = `${origin}/${archive.asset.name}`
+
+  await expect(installRuntimeArchive({
+    installation,
+    asset: archive.asset,
+    download,
+    signal: controller.signal,
+    onStage(stage) {
+      if (stage === 'extracting') {
+        controller.abort()
+      }
+    }
+  })).rejects.toThrow(/abort/i)
+
+  expect(await fs.readdir(path.join(installation, 'versions'))).toEqual([])
+  expect((await install()).manifest.version).toBe(versions[0])
+})
+
 it('rejects dependency links outside a runtime without replacing profile data', async () => {
   const profile = path.join(home, 'profiles/owner/private')
   await fs.mkdir(path.dirname(profile), { recursive: true })

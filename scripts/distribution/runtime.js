@@ -3,7 +3,6 @@ import fs from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { pipeline } from 'node:stream/promises'
 
 import { extract } from 'tar'
 import semver from 'semver'
@@ -183,8 +182,12 @@ export async function installRuntimeArchive({ installation, asset, download, sig
     await onStage?.('extracting')
     let bytes = 0
     let entries = 0
-    let invalidEntry
-    const unpack = extract({ cwd: staging, strict: true, preservePaths: false, chmod: true,
+    await extract({
+      input: createReadStream(archive, { signal }),
+      cwd: staging,
+      strict: true,
+      preservePaths: false,
+      chmod: true,
       filter(name, entry) {
         bytes += entry.size
         entries += 1
@@ -192,16 +195,12 @@ export async function installRuntimeArchive({ installation, asset, download, sig
           !path.posix.isAbsolute(name) && !path.win32.isAbsolute(name) &&
           !name.split(/[\\/]/).includes('..') && ['File', 'Directory', 'Link', 'OldFile'].includes(entry.type)
         if (!valid) {
-          invalidEntry = new Error('The runtime archive contains an unsafe or oversized entry.')
-          return false
+          throw new Error('The runtime archive contains an unsafe or oversized entry.')
         }
         return true
-      } })
-    await pipeline(createReadStream(archive), unpack, { signal })
+      }
+    })
     signal?.throwIfAborted()
-    if (invalidEntry) {
-      throw invalidEntry
-    }
     const installed = await readInstalledRuntime(staging, { version: asset.version, platform: asset.platform })
     // No live version is overwritten, including an executable locked by Windows.
     await fs.rename(staging, destination)
