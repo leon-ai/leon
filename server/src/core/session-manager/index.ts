@@ -37,7 +37,9 @@ const TITLE_THINKING_TAG_NAMES = ['analysis', 'think', 'thinking', 'thought']
 const TITLE_LEADING_CHANNEL_PATTERN = /^<\|?channel\|?>\s*([a-z_]+)?\s*/i
 const TITLE_CHANNEL_END_TAG = '<channel|>'
 const SESSION_TITLE_SYSTEM_PROMPT =
-  'Create a concise conversation title. Use 2 to 6 words. Return only the title, without quotes or punctuation at the end.'
+  'Create a concise conversation title. ' +
+  'In the conversation, references to the assistant, such as “you” or “yourself,” refer to Leon. ' +
+  'Use 2 to 6 words. Return only the title, without quotes or punctuation at the end.'
 const TITLE_DISABLE_THINKING_PROVIDERS = [
   LLMProviders.LlamaCPP,
   LLMProviders.SGLang
