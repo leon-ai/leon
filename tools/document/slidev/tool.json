@@ -3,7 +3,7 @@
   "tool_id": "slidev",
   "toolkit_id": "document",
   "name": "Slidev",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Create and open animated browser presentations with icons, motion and speaker notes; inspect click states and export requested downloads.",
   "icon_name": "slideshow-line",
   "distribution": "built-in",
@@ -239,6 +239,12 @@
                 "type": "boolean",
                 "description": "Static exports can include a separate page per click state; defaults to false."
               },
+              "waitMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000,
+                "description": "Extra render time before static capture, in milliseconds. Defaults to 750. Use only with PDF, PNG or PPTX formats."
+              },
               "includeNotes": {
                 "type": "boolean",
                 "description": "Include speaker notes in the shared web deck; defaults to false. Requested source ZIPs always include notes."
@@ -257,7 +263,7 @@
         "additionalProperties": false
       },
       "deduplicate_calls": false,
-      "progressive_guidance": "Use present to open and play the deck; export creates downloads and starts no server. Run check and inspect previews first. Export only formats requested by the owner. includeSource defaults to false; request it only when an editable archive is wanted. Web ZIP includes a local viewer: extract, run node serve.mjs and open its printed URL. Source ZIP can be edited and reopened with present after extraction. Standalone projects include their dependency compatibility hook: keep .pnpmfile.mjs with package.json, run pnpm install, then pnpm dev. Do not promise native PowerPoint animation or claim the browser deck plays directly inside Leon.",
+      "progressive_guidance": "Use present to open and play the deck; export creates downloads and starts no server. Run check and inspect previews first. Export only formats requested by the owner. For static exports, adjust waitMs when content needs more time to reach the intended frame. includeSource defaults to false; request it only when an editable archive is wanted. Web ZIP includes a local viewer: extract, run node serve.mjs and open its printed URL. Source ZIP can be edited and reopened with present after extraction. Standalone projects include their dependency compatibility hook: keep .pnpmfile.mjs with package.json, run pnpm install, then pnpm dev. Do not promise native PowerPoint animation or claim the browser deck plays directly inside Leon.",
       "background": true
     }
   }

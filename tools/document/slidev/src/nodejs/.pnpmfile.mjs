@@ -1,18 +1,18 @@
+import { readFileSync } from 'node:fs'
+
+const MINIMUM_RELEASE_AGE_MINUTES = 2_160
+const PLAYWRIGHT_PACKAGE = 'playwright-chromium'
 const COMPATIBILITY_OVERRIDES = {
   'floating-vue': '5.2.2',
   '@unocss/vite>magic-string': '1.4.2'
 }
-const RELEASE_AGE_EXCLUSIONS = [
-  '@iconify-json/lucide@1.2.141',
-  'playwright-chromium@1.64.0',
-  'playwright-core@1.64.0'
-]
+const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const PLAYWRIGHT_BUILD = `${PLAYWRIGHT_PACKAGE}@${manifest.dependencies[PLAYWRIGHT_PACKAGE]}`
 
 export const hooks = {
   /**
-   * Keep Slidev's UI and source transforms compatible in managed and standalone
-   * projects. Chromium installation is approved only when no build policy exists.
-  */
+   * Preserve dependency policy in generated projects outside the Leon workspace.
+   */
   updateConfig(config) {
     const needsBuildPermission =
       !config.dangerouslyAllowAllBuilds &&
@@ -21,14 +21,10 @@ export const hooks = {
     return {
       ...config,
       overrides: { ...config.overrides, ...COMPATIBILITY_OVERRIDES },
-      minimumReleaseAgeExclude: [
-        ...new Set([
-          ...(config.minimumReleaseAgeExclude ?? []),
-          ...RELEASE_AGE_EXCLUSIONS
-        ])
-      ],
+      minimumReleaseAge: config.minimumReleaseAge ?? MINIMUM_RELEASE_AGE_MINUTES,
+      minimumReleaseAgeStrict: config.minimumReleaseAgeStrict ?? true,
       ...(needsBuildPermission
-        ? { allowBuilds: { 'playwright-chromium@1.64.0': true } }
+        ? { allowBuilds: { [PLAYWRIGHT_BUILD]: true } }
         : {})
     }
   }

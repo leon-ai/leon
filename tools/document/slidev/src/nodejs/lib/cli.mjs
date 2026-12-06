@@ -276,7 +276,7 @@ if (action === 'export') {
       'export', entry, '--format', parameters.format,
       '--output', path.join(outputPath, filename),
       '--with-clicks', String(parameters.withClicks),
-      '--wait', String(DEFAULT_WAIT_MS)
+      '--wait', String(parameters.waitMs ?? DEFAULT_WAIT_MS)
     ])
 
     if (parameters.format === 'png') {

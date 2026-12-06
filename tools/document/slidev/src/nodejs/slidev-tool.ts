@@ -63,6 +63,7 @@ export interface CheckOptions {
 export interface ExportOptions {
   format?: PresentationFormat
   withClicks?: boolean
+  waitMs?: number
   includeNotes?: boolean
   includeSource?: boolean
 }
@@ -272,9 +273,20 @@ export default class SlidevTool extends Tool {
     this.requireSession()
 
     const format = options.format ?? PresentationFormat.Web
+    const { waitMs } = options
 
     if (!Object.values(PresentationFormat).includes(format)) {
       throw new Error('Use web, pdf, png, pptx or pptx-editable for export format.')
+    }
+
+    if (waitMs !== undefined) {
+      if (format === PresentationFormat.Web) {
+        throw new Error('Use waitMs with a static export format.')
+      }
+
+      if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > MAX_WAIT_MS) {
+        throw new Error(`Use waitMs from 0 to ${MAX_WAIT_MS}.`)
+      }
     }
 
     const entry = await this.resolveEntry(projectPath)
@@ -283,6 +295,7 @@ export default class SlidevTool extends Tool {
       const result = await this.runCli('export', entry, directory, {
         format,
         withClicks: options.withClicks ?? false,
+        waitMs,
         includeNotes: options.includeNotes ?? false
       })
       const files = result['files'] as string[]
