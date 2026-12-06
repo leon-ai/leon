@@ -333,11 +333,11 @@ describe('local model selection', () => {
     expect(ranked[0].name).toBe('offloaded')
   })
 
-  it('bounds dense offload throughput by the native CPU and GPU weight shares', async () => {
+  it('estimates dense and expert offload using the weights each device serves', async () => {
     fixture.budget.unifiedMemory = false
     fixture.fit.mockResolvedValue({
       contextTokens: 131_072, headroomRatio: 0.3,
-      executionMode: LlamaCPPExecutionMode.CPUOffload, cpuOffloadedModelRatio: 0.5
+      executionMode: LlamaCPPExecutionMode.CPUOffload, cpuOffloadedModelRatio: 0.5, uncachedOffloadRatio: 0.25
     })
 
     const plans = await planLocalLLMs()
@@ -345,7 +345,7 @@ describe('local model selection', () => {
     const sparse = plans.find(({ name }) => name === 'Qwen4-35B-A3B')
     expect(dense?.estimatedTPS).toBeCloseTo(1 / (0.5 / 25 + 0.5 / 1))
     expect(dense?.contextPlan.contextTokens).toBe(131_072)
-    expect(sparse?.estimatedTPS).toBe(3)
+    expect(sparse?.estimatedTPS).toBeCloseTo(1 / (0.75 / 25 + 0.25 / 3))
   })
 
   it('uses conservative CPU throughput for unified-memory offload instead of hypothetical GPU speed', async () => {

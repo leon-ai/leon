@@ -24,6 +24,11 @@ const QWEN4_PRECISIONS = [
 ] as const
 
 export const LOCAL_LLM_PRECISIONS = [...ORNITH_PRECISIONS, ...QWEN4_PRECISIONS] as const
+export const GGUF_TOKENIZER_KEYS = [
+  'tokenizer.ggml.tokens', 'tokenizer.ggml.scores',
+  'tokenizer.ggml.token_type', 'tokenizer.ggml.merges'
+]
+export const QWEN4_GGUF_ARCHITECTURE = 'qwen4exp'
 export const QWEN4_LOCAL_MODEL_ID = 'Qwen/Qwen4-35B-A3B'
 const QWEN4_SHARD_SUFFIXES = ['00001-of-00002', '00002-of-00002']
 
@@ -89,7 +94,7 @@ export function getLocalLLMWeightFiles(model: LocalLLMModel, precision: string):
 }
 
 /**
- * Matches managed GGUF names, including copies with a checksum suffix.
+ * Recognizes published model families for template defaults, independently of setup precision choices.
  */
 export function getLocalLLMModelForFile(filename: string): LocalLLMModel | undefined {
   if (!filename.endsWith('.gguf')) {
@@ -98,10 +103,15 @@ export function getLocalLLMModelForFile(filename: string): LocalLLMModel | undef
 
   const stem = filename.slice(0, -'.gguf'.length)
 
-  return LOCAL_LLM_MODELS.find(({ name, precisions }) =>
-    precisions.some((precision) => {
+  return LOCAL_LLM_MODELS.find(({ id, name, precisions }) => {
+    if (id === QWEN4_LOCAL_MODEL_ID) {
+      return stem === name || stem.startsWith(`${name}-`)
+    }
+
+    return precisions.some((precision) => {
       const base = `${name}-${precision.name}`
 
       return stem === base || stem.startsWith(`${base}-`)
-    }))
+    })
+  })
 }

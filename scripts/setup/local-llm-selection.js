@@ -27,7 +27,7 @@ import {
 
 import {
   getLocalLLMModelForFile, getLocalLLMWeightFiles, LOCAL_LLM_MODELS,
-  QWEN4_LOCAL_MODEL_ID
+  GGUF_TOKENIZER_KEYS, QWEN4_LOCAL_MODEL_ID
 } from '@/core/llm-manager/local-model-catalog'
 import { getLocalLLMProjectorPath, readLLMManifest } from '@/core/llm-manager/llm-routing'
 
@@ -47,10 +47,6 @@ const ROI_WEIGHTS = { quality: 0.7, speed: 0.1, context: 0.15, headroom: 0.05 }
 // interactive, additional speed should not dominate model capability.
 const MINIMUM_INTERACTIVE_TPS = 10
 const TARGET_INTERACTIVE_TPS = 20
-const IGNORED_GGUF_KEYS = [
-  'tokenizer.ggml.tokens', 'tokenizer.ggml.scores',
-  'tokenizer.ggml.token_type', 'tokenizer.ggml.merges'
-]
 
 async function runLLMFit(args) {
   const binary = path.join(LLMFIT_INSTALL_PATH,
@@ -261,7 +257,7 @@ async function prepareCandidateHeaders(candidate, directory, endpoint, readGgufF
         readTensorInfo: true,
         logWarnings: false,
         spliceSplitFiles: false,
-        ignoreKeys: IGNORED_GGUF_KEYS,
+        ignoreKeys: GGUF_TOKENIZER_KEYS,
         signal: AbortSignal.any([signal, AbortSignal.timeout(INSPECTION_TIMEOUT_MS)])
       })
       if (!Number.isSafeInteger(info.infoEndOffset) || info.infoEndOffset > headerBytes) {
@@ -304,6 +300,10 @@ async function inspectCandidate(candidate, { modelPath, info }, binary, settings
     getLlamaCPPModelArguments(modelPath, kvCacheType),
     settings?.memory_reserve_mib, settings?.context_size,
     {
+      gguf: {
+        architecture: info.metadata.general.architecture,
+        draftLayers: modelMetadata.nextn_predict_layers ?? 0
+      },
       requireGPU: hardware.hasGPU,
       preserveContext: settings?.context_size !== undefined,
       projectorSizeBytes: candidate.projector?.sizeBytes
@@ -327,6 +327,17 @@ async function inspectCandidate(candidate, { modelPath, info }, binary, settings
   let estimatedTPS = speedEstimate?.estimated_tps
   const cpuShare = contextPlan.cpuOffloadedModelRatio
   const isMoE = modelMetadata.expert_count > 0
+  if (isMoE && !hardware.unifiedMemory && contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload) {
+    const gpuTPS = estimate.run_paths?.find((entry) => entry.path === LlamaCPPExecutionMode.GPU)?.estimated_tps
+    const hostShare = contextPlan.uncachedOffloadRatio
+
+    // llmfit models offload with RAM as the primary weight pool. Blend time
+    // per token using the native placement and cache coverage for this quant.
+    if (Number.isFinite(gpuTPS) && gpuTPS >= estimatedTPS && estimatedTPS > 0 &&
+        Number.isFinite(hostShare) && hostShare >= 0 && hostShare <= 1) {
+      estimatedTPS = 1 / ((1 - hostShare) / gpuTPS + hostShare / estimatedTPS)
+    }
+  }
   if (!isMoE && contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload && cpuShare > 0) {
     const gpuTPS = estimate.run_paths?.find((entry) =>
       entry.path === LlamaCPPExecutionMode.GPU && entry.feasible)?.estimated_tps

@@ -135,6 +135,9 @@ export async function downloadLocalLLM(selected) {
       executionMode: selected.contextPlan.executionMode,
       gpuLayers: selected.contextPlan.gpuLayers,
       cpuOffloadedModelRatio: selected.contextPlan.cpuOffloadedModelRatio,
+      expertCacheMiB: selected.contextPlan.expertCacheMiB,
+      prefillBatchTokens: selected.contextPlan.prefillBatchTokens,
+      uncachedOffloadRatio: selected.contextPlan.uncachedOffloadRatio,
       hostEstimatedMiB: selected.contextPlan.hostEstimatedMiB,
       unifiedMemory: selected.contextPlan.unifiedMemory,
       devices: selected.contextPlan.devices
