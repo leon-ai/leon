@@ -1,6 +1,6 @@
 import { Icon } from '@/components/icon'
 import { PackageIcon } from '@/components/package-icon/package-icon'
-import { useId, useMemo, useState, type CSSProperties, type Ref } from 'react'
+import { memo, useId, useMemo, useState, type CSSProperties, type Ref } from 'react'
 import { clsx } from 'clsx'
 
 import type { FeedToolCall } from '@/data/feed'
@@ -58,7 +58,13 @@ function formatFunctionName(functionName: string): string {
 /**
  * Shows a tool invocation, its execution state, and expandable input and output.
  */
-export function ToolCall({ toolCall, animateEntrance = true, measureRef, rowIndex, style }: ToolCallProps) {
+export const ToolCall = memo(function ToolCall({
+  toolCall,
+  animateEntrance = true,
+  measureRef,
+  rowIndex,
+  style
+}: ToolCallProps) {
   const shouldAnimate = useActivityNodeEntrance(`tool-call:${toolCall.id}`, animateEntrance)
   const [isExpanded, setIsExpanded] = useState(false)
   const disclosure = useToolCallContents(toolCall.id, isExpanded)
@@ -154,4 +160,4 @@ export function ToolCall({ toolCall, animateEntrance = true, measureRef, rowInde
       </Collapse>
     </section>
   )
-}
+})

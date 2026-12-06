@@ -2303,18 +2303,51 @@ for (const { withPlan, reducedMotion } of [
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
     await expect(firstTool).toBeVisible()
 
-    if (!withPlan) {
-      const request = { id: 'next-request', kind: 'inference', goal: TurnPhase.Request,
-        startedAt: startedAt + sequence + 1, durationMs: 0, outcome: 'started' }
-      await emit('inference_activity', { activity: request })
-      await expect(waiting.locator('time')).toHaveAttribute('datetime', new Date(request.startedAt).toISOString())
-      await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
-      await emit('inference_activity', { activity: { ...request, outcome: 'completed', durationMs: 50 } })
-    }
+    const firstDisclosure = group.getByRole('button', { name: /^Read the first source/ })
+    await firstDisclosure.click()
+    await finishFiniteAnimations(group)
+    const fades = await group.evaluateHandle((element) => {
+      const titles: string[] = []
+
+      element.addEventListener('animationstart', (event) => {
+        if (!(event instanceof AnimationEvent) || event.animationName !== 'activity-node-fade' ||
+          !(event.target instanceof Element)) {
+          return
+        }
+
+        const title = event.target.querySelector('.tool-call-title')?.textContent
+        if (title) {
+          titles.push(title)
+        }
+      })
+
+      return titles
+    })
+
+    const request = { id: 'next-request', kind: 'inference', goal: TurnPhase.Request,
+      startedAt: startedAt + sequence + 1, durationMs: 0, outcome: 'started', planStepId: null }
+    await emit('inference_activity', { activity: request })
+    await expect(waiting.locator('time')).toHaveAttribute('datetime', new Date(request.startedAt).toISOString())
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+
+    const prefill = { ...request, id: 'next-prefill', kind: 'phase', goal: TurnPhase.PromptProcessing }
+    await emit('inference_activity', { activity: prefill })
+    await expect(page.getByRole('region', { name: 'Leon’s prompt prefill' })).toBeVisible()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+    await emit('inference_activity', { activity: { ...prefill, outcome: 'completed', durationMs: 10 } })
+
+    const toolRequest = { ...request, goal: TurnPhase.ToolRequest }
+    await emit('inference_activity', { activity: toolRequest })
+    await expect(page.getByRole('region', { name: 'Leon’s inference' })).toBeVisible()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
 
     await emitTool('the second source', 'running')
     await expect(group.getByText('Read the second source', { exact: true })).toBeVisible()
-    await expect(firstTool).toBeVisible()
+    await expect(firstDisclosure).toHaveAttribute('aria-expanded', 'true')
+    await finishFiniteAnimations(group)
+    expect(await fades.jsonValue()).toEqual(reducedMotion === 'reduce' ? [] : ['Read the second source'])
+    await fades.dispose()
+    await emit('inference_activity', { activity: { ...toolRequest, outcome: 'completed', durationMs: 50 } })
     await emitTool('the second source', 'success')
     await expect(waiting).toBeVisible()
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true')

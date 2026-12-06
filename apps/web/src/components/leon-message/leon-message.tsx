@@ -145,12 +145,15 @@ function ActivitySummary({ animationId, children }: { animationId: string, child
 }
 
 /**
- * Treats the trailing working status as a pause in the current activity.
+ * Keeps the current tool disclosure mounted while Leon prepares the next call.
  */
 function renderActivities(activities: LeonFeedActivity[], isLive: boolean, waitingAfterScope = false) {
   const last = activities.at(-1)
-  const hasWorkingStatus = last?.type === 'working' || (last?.type === 'processing' &&
-    last.requests?.findLast((request) => request.isActive)?.isGeneric === true)
+  const activeRequest = last?.type === 'processing'
+    ? last.requests?.findLast((request) => request.isActive)
+    : undefined
+  const hasWorkingStatus = last?.type === 'working' || last?.type === 'prefill' ||
+    activeRequest?.retainsToolGroup === true
   const current = isLive ? activities.at(hasWorkingStatus ? -2 : -1) : undefined
 
   return activities.map((activity) => renderActivity(

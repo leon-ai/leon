@@ -11,6 +11,7 @@ import { PreparationStatus } from '../../../../aurora/src/v2/contracts/preparati
 import { BROWSER_USE_PERMISSION_WIDGET, COMPUTER_USE_PERMISSION_WIDGET } from '../../../../bridges/runtime/contracts/desktop-client'
 
 const entryCache = new WeakMap<ConversationRecord, { active: boolean, entry: FeedEntry }>()
+const toolCache = new WeakMap<ConversationTool, FeedToolCall>()
 const MINIMUM_PROCESSING_DURATION_MS = 1_000
 const LEGACY_PLAN_WIDGET = 'PlanWidget'
 const LEGACY_COMPACTION_LABEL = 'Compacting history...'
@@ -173,11 +174,20 @@ function getRetryCount(trace: ConversationTrace, metrics: ConversationMetrics): 
  * Maps persisted and streamed calls through the same display contract.
  */
 export function toFeedTool(call: ConversationTool, active = true): FeedToolCall {
+  const status = !active && !call.preparation?.executionId && (call.status === 'running' || call.status === 'preparing')
+    ? 'error' : call.status
+  const cached = toolCache.get(call)
+
+  // Stream events replace the changed call and retain its siblings by reference.
+  if (cached && cached.status === status) {
+    return cached
+  }
+
   const parts = call.name.split('.')
   const title = call.toolCallTitle?.trim()
   const toolLogo = readMaskedPackageLogo(call.toolLogo)
 
-  return {
+  const tool: FeedToolCall = {
     id: call.id,
     toolCallTitle: title && title !== call.name ? title : '',
     toolkitId: parts[0] ?? '',
@@ -186,7 +196,7 @@ export function toFeedTool(call: ConversationTool, active = true): FeedToolCall 
     toolIconName: call.toolIconName ?? 'tools-line',
     ...(toolLogo ? { toolLogo } : {}),
     ...(call.toolkitIconName ? { toolkitIconName: call.toolkitIconName } : {}),
-    status: !active && !call.preparation?.executionId && (call.status === 'running' || call.status === 'preparing') ? 'error' : call.status,
+    status,
     startedAt: call.startedAt,
     preparationStartedAt: call.preparationStartedAt,
     ...(call.durationMs === undefined ? {} : { durationMs: call.durationMs }),
@@ -196,6 +206,9 @@ export function toFeedTool(call: ConversationTool, active = true): FeedToolCall 
     ...(call.output === undefined && call.commandOutput === undefined && call.errorMessage === undefined
       ? {} : { output: call.output ?? call.commandOutput ?? call.errorMessage ?? null })
   }
+  toolCache.set(call, tool)
+
+  return tool
 }
 
 /**

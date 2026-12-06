@@ -5,19 +5,21 @@ interface ProcessingCategory {
   label: string
   iconName: string
   isGeneric?: boolean
+  retainsToolGroup?: boolean
 }
 
 const DEFAULT_CATEGORY: ProcessingCategory = {
   label: 'Processed request for',
   iconName: 'cpu-line',
-  isGeneric: true
+  isGeneric: true,
+  retainsToolGroup: true
 }
 
 const CATEGORIES: Readonly<Partial<Record<string, ProcessingCategory>>> = {
   // Older traces combine schema loading and execution under the same goal.
-  [TurnPhase.Tools]: { label: 'Processed tool request in', iconName: 'wrench-line' },
-  [TurnPhase.ToolSchemas]: { label: 'Loaded tool schemas in', iconName: 'stack-line' },
-  [TurnPhase.ToolRequest]: { label: 'Prepared tool calls in', iconName: 'wrench-line' },
+  [TurnPhase.Tools]: { label: 'Processed tool request in', iconName: 'wrench-line', retainsToolGroup: true },
+  [TurnPhase.ToolSchemas]: { label: 'Loaded tool schemas in', iconName: 'stack-line', retainsToolGroup: true },
+  [TurnPhase.ToolRequest]: { label: 'Prepared tool calls in', iconName: 'wrench-line', retainsToolGroup: true },
   [TurnPhase.Skill]: { label: 'Loaded skills in', iconName: 'book-open-line' },
   [TurnPhase.Plan]: { label: 'Updated plan in', iconName: 'list-check-3' },
   [TurnPhase.Clarification]: { label: 'Requested clarification in', iconName: 'question-mark' },
@@ -54,13 +56,15 @@ export function getProcessingCategory(goal: string, subject = 'MCP server', outc
   if (goal === TurnPhase.MCPConnection) {
     return {
       label: outcome === 'completed' ? `Connected to ${subject} in` : `Tried connecting to ${subject} for`,
-      iconName: 'plug-line'
+      iconName: 'plug-line',
+      retainsToolGroup: true
     }
   }
   if (goal === TurnPhase.MCPDiscovery) {
     return {
       label: outcome === 'completed' ? `Loaded ${subject} tools in` : `Tried loading ${subject} tools for`,
-      iconName: 'stack-line'
+      iconName: 'stack-line',
+      retainsToolGroup: true
     }
   }
   return Object.hasOwn(CATEGORIES, goal) ? CATEGORIES[goal]! : DEFAULT_CATEGORY
