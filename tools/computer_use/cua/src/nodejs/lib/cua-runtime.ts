@@ -69,7 +69,10 @@ import {
 } from './computer-use-settings'
 import { createCuaDriverAdapter } from './cua/cua-driver-adapter'
 import { CuaDesktopSetupPendingError, CuaDesktopSetupState } from './cua/cua-desktop-setup'
-import { asRecord, hasText, parseJsonRecord, hasCuaError, isComputerUseEffectUncertain } from './utils'
+import {
+  asRecord, getApplicationWindows, hasCuaError, hasText,
+  isComputerUseEffectUncertain, parseJsonRecord
+} from './utils'
 
 type SequenceStep = Record<string, unknown> & {
   action: string
@@ -832,7 +835,7 @@ export class CuaRuntime {
     if (hasCuaError(result) || result.degraded || !Array.isArray(state?.['windows'])) {
       throw new Error('Window identity could not be established. Use list_windows and inspect an explicit target.')
     }
-    return state['windows'].map(asRecord).filter((window): window is Record<string, unknown> => window !== null)
+    return getApplicationWindows(state['windows'])
   }
 
   /** Binds the observation to the window resolved by this call. */
@@ -1637,8 +1640,13 @@ export class CuaRuntime {
     if (action !== 'type_text') {
       return driver.callTool(action, JSON.stringify(parameters))
     }
-    const mode = parameters['mode'] ?? ComputerUseTextInputMode.Insert
-    const method = parameters['method'] ?? ComputerUseTextInputMethod.Type
+    // The companion click and hotkeys take only targeting options.
+    const {
+      mode: inputMode, method: inputMethod, text, literal, delay_ms, ...targetParameters
+    } = parameters
+    const mode = inputMode ?? ComputerUseTextInputMode.Insert
+    const method = inputMethod ?? ComputerUseTextInputMethod.Type
+
     if (!Object.values(ComputerUseTextInputMode).includes(mode as ComputerUseTextInputMode)) {
       throw new Error('type_text mode must be insert or replace.')
     }
@@ -1647,28 +1655,19 @@ export class CuaRuntime {
     }
     const hasPixelTarget = typeof parameters['x'] === 'number' && typeof parameters['y'] === 'number'
     const hasElementTarget = parameters['element_token'] != null
-    const typeParameters = { ...parameters }
-    delete typeParameters['mode']
-    delete typeParameters['method']
     if (hasPixelTarget || ((mode === ComputerUseTextInputMode.Replace || method === ComputerUseTextInputMethod.Paste) && hasElementTarget)) {
       // Focus once before selection. Clicking again after select-all would
       // collapse the selection and append instead of replacing the value.
-      const clickParameters = { ...typeParameters }
-      delete clickParameters['text']
-      // Typing pace must not leak into the focus click's native schema.
-      delete clickParameters['delay_ms']
-      const clickResult = await driver.callTool('click', JSON.stringify(clickParameters))
+      const clickResult = await driver.callTool('click', JSON.stringify(targetParameters))
       const clickOutput = parseJsonRecord(clickResult.structuredJson) || parseJsonRecord(clickResult.rawJson)
       if (hasCuaError(clickResult) || this.resultCompactor.getStructuredFailure(clickOutput)) return clickResult
       for (const key of ['x', 'y', 'element_token', 'from_zoom']) {
-        delete typeParameters[key]
+        delete targetParameters[key]
       }
     }
     if (mode === ComputerUseTextInputMode.Replace) {
       signal?.throwIfAborted()
-      const selectionParameters: Record<string, unknown> = { ...typeParameters, keys: COMPUTER_USE_SELECT_ALL_KEYS }
-      delete selectionParameters['text']
-      delete selectionParameters['delay_ms']
+      const selectionParameters = { ...targetParameters, keys: COMPUTER_USE_SELECT_ALL_KEYS }
       const selected = await driver.callTool('hotkey', JSON.stringify(selectionParameters))
       const selectionOutput = parseJsonRecord(selected.structuredJson) || parseJsonRecord(selected.rawJson)
       if (hasCuaError(selected) || this.resultCompactor.getStructuredFailure(selectionOutput)) return selected
@@ -1677,16 +1676,14 @@ export class CuaRuntime {
     if (method === ComputerUseTextInputMethod.Paste) {
       // Cua owns clipboard lifetime, including Wayland selection ownership.
       // Do not restore immediately: the app may consume the paste asynchronously.
-      const written = await driver.callTool('clipboard_write', JSON.stringify({ text: typeParameters['text'] }))
+      const written = await driver.callTool('clipboard_write', JSON.stringify({ text }))
       const writtenOutput = parseJsonRecord(written.structuredJson) || parseJsonRecord(written.rawJson)
       if (hasCuaError(written) || this.resultCompactor.getStructuredFailure(writtenOutput)) return written
       signal?.throwIfAborted()
-      const pasteParameters: Record<string, unknown> = { ...typeParameters, keys: [COMPUTER_USE_SELECT_ALL_KEYS[0], 'v'] }
-      delete pasteParameters['text']
-      delete pasteParameters['delay_ms']
+      const pasteParameters = { ...targetParameters, keys: [COMPUTER_USE_SELECT_ALL_KEYS[0], 'v'] }
       return driver.callTool('hotkey', JSON.stringify(pasteParameters))
     }
-    return driver.callTool('type_text', JSON.stringify(typeParameters))
+    return driver.callTool('type_text', JSON.stringify({ ...targetParameters, text, literal, delay_ms }))
   }
 
   private shouldRestoreSession(

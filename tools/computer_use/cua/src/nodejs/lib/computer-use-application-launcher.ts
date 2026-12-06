@@ -2,7 +2,7 @@ import type { CuaExecutionContext as ToolExecutionContext, ComputerUseDriver, Cu
 import path from 'node:path'
 
 import { COMPUTER_USE_LAUNCH_WINDOW_RETRY_DELAYS_MS } from './constants'
-import { asRecord, hasText, parseJsonRecord } from './utils'
+import { getApplicationWindows, hasText, parseJsonRecord } from './utils'
 
 const APPLICATION_WINDOW_UNAVAILABLE_CODE = 'application_window_unavailable'
 
@@ -116,7 +116,7 @@ export class ComputerUseApplicationLauncher {
       return []
     }
 
-    return this.getWindows(this.parseResult(result))
+    return getApplicationWindows(this.parseResult(result)['windows'])
   }
 
   private parseResult(result: CuaToolResult): Record<string, unknown> {
@@ -125,17 +125,6 @@ export class ComputerUseApplicationLauncher {
       parseJsonRecord(result.rawJson) ||
       {}
     )
-  }
-
-  private getWindows(
-    result: Record<string, unknown>
-  ): Array<Record<string, unknown>> {
-    const windows = result['windows']
-    return Array.isArray(windows)
-      ? windows
-          .map(asRecord)
-          .filter((window): window is Record<string, unknown> => window !== null)
-      : []
   }
 
   private findLaunchedWindow(

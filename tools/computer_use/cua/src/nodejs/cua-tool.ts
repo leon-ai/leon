@@ -8,7 +8,7 @@ import { CuaDesktopSetup } from './lib/cua/cua-desktop-setup'
 import { createCuaDriverAdapter } from './lib/cua/cua-driver-adapter'
 
 // Resource caches use filenames, so each helper revision needs a distinct key.
-const GNOME_RESOURCE = 'gnome_wayland_v12'
+const GNOME_RESOURCE = 'gnome_wayland_v13'
 
 /**
  * Owns desktop setup, native sessions and Cua actions inside the standard tool runtime.
@@ -306,7 +306,8 @@ export default class CuaTool extends Tool {
     settle_ms?: unknown,
     mode?: unknown,
     method?: unknown,
-    delay_ms?: unknown
+    delay_ms?: unknown,
+    literal?: unknown
   ): Promise<Record<string, unknown>> {
     return this.invoke('type_text', {
       capture_after,
@@ -322,7 +323,8 @@ export default class CuaTool extends Tool {
       settle_ms,
       mode,
       method,
-      delay_ms
+      delay_ms,
+      literal
     })
   }
 

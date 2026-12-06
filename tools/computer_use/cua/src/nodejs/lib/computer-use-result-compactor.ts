@@ -150,6 +150,7 @@ export class ComputerUseResultCompactor {
             window_id: window['window_id'],
             pid: window['pid'],
             app_name: window['app_name'],
+            kind: window['kind'],
             title: window['title'],
             is_on_screen: window['is_on_screen'],
             active: window['active'],
@@ -373,6 +374,7 @@ export class ComputerUseResultCompactor {
           .map((window) => ({
             window_id: window['window_id'],
             title: window['title'],
+            kind: window['kind'],
             is_on_screen: window['is_on_screen'],
             active: window['active']
           }))
