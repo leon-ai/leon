@@ -88,7 +88,7 @@ export function createAuroraLoaderTool(): OpenAITool {
     type: 'function',
     function: {
       name: AURORA_LOADER_NAME,
-      description: 'Load UI proactively for understanding: input for decisions/forms, native for charts including compact numerical comparisons, generated for bespoke visuals/interactions. Keep isolated figures and small reference tables in Markdown. No display permission needed.',
+      description: 'Load UI without asking when it helps the owner compare, find or explore information. Use native for charts, comparisons and searchable tables, generated for custom layouts or interactions, and input for decisions or forms.',
       parameters: {
         type: 'object',
         properties: { mode: { type: 'string', enum: MODE_ORDER } },
