@@ -69,6 +69,14 @@ export interface ExportOptions {
 }
 
 /**
+ * Selects local variable collections and their primary mode for design-token delivery.
+ */
+interface TokenOptions {
+  collections?: string[]
+  mode?: string
+}
+
+/**
  * A completed file ready for conversation artifact storage.
  */
 interface OutputFile {
@@ -233,7 +241,7 @@ export default class FigCraftTool extends Tool {
   public async export(
     inputPath: string,
     format = FigCraftFormat.Png,
-    options: ExportOptions = {}
+    options: ExportOptions & { strict?: boolean } = {}
   ): Promise<unknown> {
     if (!Object.values(FigCraftFormat).includes(format)) {
       throw new Error(`Use a supported FigCraft export format: ${Object.values(FigCraftFormat).join(', ')}.`)
@@ -253,6 +261,26 @@ export default class FigCraftTool extends Tool {
       )
 
       return { ...files, diagnostics: output.stderr }
+    })
+  }
+
+  /**
+   * Publishes DTCG design tokens and reports any variables the format could not represent.
+   */
+  public async exportTokens(inputPath: string, options: TokenOptions = {}): Promise<unknown> {
+    this.requireSession()
+    const source = await this.resolveSource(inputPath)
+
+    return this.withWorkspace(async (directory) => {
+      const target = path.join(directory, 'design.tokens.json')
+      const output = await this.runScript(directory, [{
+        command: 'variable.export',
+        params: { ...options, format: 'dtcg', path: target }
+      }], source)
+      const result = output.results[0]?.result as { warnings?: string[] } | undefined
+      const files = await this.publishFiles([{ path: target, mimeType: 'application/json' }])
+
+      return { ...files, warnings: result?.warnings ?? [], diagnostics: output.stderr }
     })
   }
 
@@ -321,11 +349,15 @@ export default class FigCraftTool extends Tool {
     source: string,
     target: string,
     format: FigCraftFormat,
-    options: ExportOptions
+    { strict, ...selectors }: ExportOptions & { strict?: boolean }
   ): Promise<{ stdout: string, stderr: string }> {
     const args = ['export', source, '-o', target, '--format', format]
 
-    for (const [name, value] of Object.entries(options)) {
+    if (strict) {
+      args.push('--strict')
+    }
+
+    for (const [name, value] of Object.entries(selectors)) {
       if (value !== undefined) {
         args.push(`--${name}=${value}`)
       }
@@ -397,8 +429,8 @@ export default class FigCraftTool extends Tool {
    */
   private async publishFiles(
     outputs: OutputFile[],
-    previewPath: string | undefined,
-    previewMimeType: string
+    previewPath?: string,
+    previewMimeType = MIME_TYPES[FigCraftFormat.Png]
   ): Promise<{
     artifacts: Awaited<ReturnType<Tool['createArtifact']>>[]
     modelPreviewAttached: boolean

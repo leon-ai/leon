@@ -3,7 +3,7 @@
   "tool_id": "lightcraft",
   "toolkit_id": "media_production",
   "name": "LightCraft",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Develop RAW and raster photos headlessly, discover adjustment controls, and operate on an explicitly selected photo library.",
   "icon_name": "color-filter-line",
   "distribution": "built-in",
@@ -30,12 +30,36 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/storytold/lightcraft/releases/download/v0.14.0/lightcraft-0.14.0-linux-x86_64.tar.gz",
-    "linux-aarch64": "https://github.com/storytold/lightcraft/releases/download/v0.14.0/lightcraft-0.14.0-linux-aarch64.tar.gz",
-    "macosx-x86_64": "https://github.com/storytold/lightcraft/releases/download/v0.14.0/lightcraft-cli-0.14.0-macos-universal.zip",
-    "macosx-arm64": "https://github.com/storytold/lightcraft/releases/download/v0.14.0/lightcraft-cli-0.14.0-macos-universal.zip",
-    "win-amd64": "https://github.com/storytold/lightcraft/releases/download/v0.14.0/lightcraft-0.14.0-windows-x64-portable.zip",
-    "win-arm64": "https://github.com/storytold/lightcraft/releases/download/v0.14.0/lightcraft-0.14.0-windows-arm64-portable.zip"
+    "linux-x86_64": {
+      "url": "https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-0.22.0-linux-x86_64.tar.gz",
+      "executable": "lightcraft-0.22.0-linux-x86_64/bin/lightcraft-cli",
+      "sha256": "103b3178047be768d29f88616308604a3474c305575bd42f922103939f15246c"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-0.22.0-linux-aarch64.tar.gz",
+      "executable": "lightcraft-0.22.0-linux-aarch64/bin/lightcraft-cli",
+      "sha256": "41a871f04f274eb06c215f91af01efc93b6246b03cf78df6bd5617d735250368"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-cli-0.22.0-macos-universal.zip",
+      "executable": "lightcraft-cli-0.22.0-macos-universal/lightcraft-cli",
+      "sha256": "ebe8f7f8f8e552d95cb46a5c698c4841e6028430882b5c30f2efed01ea4d6fb0"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-cli-0.22.0-macos-universal.zip",
+      "executable": "lightcraft-cli-0.22.0-macos-universal/lightcraft-cli",
+      "sha256": "ebe8f7f8f8e552d95cb46a5c698c4841e6028430882b5c30f2efed01ea4d6fb0"
+    },
+    "win-amd64": {
+      "url": "https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-0.22.0-windows-x64-portable.zip",
+      "executable": "lightcraft-0.22.0-windows-x64-portable/lightcraft-cli.exe",
+      "sha256": "7be5bb8028fc79345483e0312a9c9114e62a211e505d4b59bf09474a61032f19"
+    },
+    "win-arm64": {
+      "url": "https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-0.22.0-windows-arm64-portable.zip",
+      "executable": "lightcraft-0.22.0-windows-arm64-portable/lightcraft-cli.exe",
+      "sha256": "4da0eb4bd14138caa113fc3337b3740f5a6c7ed01afdcd7c4f2a69ac9595b0fc"
+    }
   },
   "progressive_guidance": "The CLI downloads automatically from the pinned release archives. Operations run headlessly without opening a window or requiring a generation-provider account. Discover command IDs and params before editing. Ordinary edits stage a source copy and publish new files. Engine commands with explicit paths can still access the local filesystem; use file, script, preference or destructive operations only when explicitly requested. Preserve originals and inspect diagnostics. A successful command is not proof of visual quality: inspect a rendered preview before delivering artwork or video.",
   "functions": {

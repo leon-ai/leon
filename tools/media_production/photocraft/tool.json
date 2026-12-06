@@ -3,7 +3,7 @@
   "tool_id": "photocraft",
   "toolkit_id": "media_production",
   "name": "PhotoCraft",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Edit local images and layered projects headlessly with the managed PhotoCraft CLI, or drive its authenticated desktop control API.",
   "icon_name": "image-edit-line",
   "concurrency": "serial",
@@ -32,19 +32,35 @@
   },
   "binaries": {
     "linux-x86_64": {
-      "url": "https://github.com/storytold/photocraft/releases/download/v0.16.0/photocraft-0.16.0-linux-x86_64.tar.gz",
-      "executable": "photocraft-0.16.0-linux-x86_64/bin/photocraft-cli",
-      "sha256": "7c17f3633ebf7dabf27628e2d2637d918c7c2a5b163b8b90347a78acddf63608"
+      "url": "https://github.com/storytold/photocraft/releases/download/v0.24.1/photocraft-0.24.1-linux-x86_64.tar.gz",
+      "executable": "photocraft-0.24.1-linux-x86_64/bin/photocraft-cli",
+      "sha256": "4fb3c548c8c1590252e174730659258c03ba31f1272a33ff146685d373720d4f"
     },
     "linux-aarch64": {
-      "url": "https://github.com/storytold/photocraft/releases/download/v0.16.0/photocraft-0.16.0-linux-aarch64.tar.gz",
-      "executable": "photocraft-0.16.0-linux-aarch64/bin/photocraft-cli",
-      "sha256": "9b998376a4876a620842f0456f79695b147950d6f173930ee4d5da751303e10b"
+      "url": "https://github.com/storytold/photocraft/releases/download/v0.24.1/photocraft-0.24.1-linux-aarch64.tar.gz",
+      "executable": "photocraft-0.24.1-linux-aarch64/bin/photocraft-cli",
+      "sha256": "fe3f0b7a70c440295edfb70ce073c928cb947e92203e36058a3009d8542030bc"
     },
-    "macosx-x86_64": "https://github.com/storytold/photocraft/releases/download/v0.16.0/photocraft-cli-0.16.0-macos-universal.zip",
-    "macosx-arm64": "https://github.com/storytold/photocraft/releases/download/v0.16.0/photocraft-cli-0.16.0-macos-universal.zip",
-    "win-amd64": "https://github.com/storytold/photocraft/releases/download/v0.16.0/photocraft-0.16.0-windows-x64-portable.zip",
-    "win-arm64": "https://github.com/storytold/photocraft/releases/download/v0.16.0/photocraft-0.16.0-windows-arm64-portable.zip"
+    "macosx-x86_64": {
+      "url": "https://github.com/storytold/photocraft/releases/download/v0.24.1/photocraft-cli-0.24.1-macos-universal.zip",
+      "executable": "photocraft-cli-0.24.1-macos-universal/photocraft-cli",
+      "sha256": "6bb23e6736f00d0afdac67db81ff234f5dc94a1da4ba537b642eb4faaacfebfe"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/storytold/photocraft/releases/download/v0.24.1/photocraft-cli-0.24.1-macos-universal.zip",
+      "executable": "photocraft-cli-0.24.1-macos-universal/photocraft-cli",
+      "sha256": "6bb23e6736f00d0afdac67db81ff234f5dc94a1da4ba537b642eb4faaacfebfe"
+    },
+    "win-amd64": {
+      "url": "https://github.com/storytold/photocraft/releases/download/v0.24.1/photocraft-0.24.1-windows-x64-portable.zip",
+      "executable": "photocraft-cli.exe",
+      "sha256": "816ab59bd9f198df85be8306c41793c3e15d642e443d302f77c93e05636408c7"
+    },
+    "win-arm64": {
+      "url": "https://github.com/storytold/photocraft/releases/download/v0.24.1/photocraft-0.24.1-windows-arm64-portable.zip",
+      "executable": "photocraft-cli.exe",
+      "sha256": "7b11750d0efab209e1e72c1ad98c4da7f90c7476f6fbbbb4b2a01bbcee6e1d60"
+    }
   },
   "progressive_guidance": "The PhotoCraft CLI downloads automatically from the declared release archives. File inspection, editing and previews run headlessly without opening a window. Use desktop control only when the owner wants to work in the live app. No generation account is required. For desktop control, start PhotoCraft with --control <control_port> --control-token-file <private-file> --automation-read-root <selected-input-directory> --automation-write-root <selected-output-directory>; configure control_port and control_token_file in this tool's profile settings. The app creates a missing token file; keep it user-only (0600 on Unix, private ACL on Windows). Never pass a token in tool arguments or proxy the unencrypted control port. Desktop methods share live state and are serialized. Discover actual command IDs and parameter schemas with commands; do not guess editing parameters. Prefer selections, masks and duplicate/adjustment layers for localized, reversible edits. edit copies the source and returns a new layered .pcraft plus PNG. control exposes the full trusted local API and may change files, app preferences or unsaved documents; it is not a sandbox. Preserve originals, explicitly name new save paths, and ask before overwriting or discarding owner work. Inspect state after errors/timeouts rather than blindly replaying an edit. Preview and visually verify before claiming the result looks correct. File conversion can flatten unsupported features; inspect warnings and retain the .pcraft artifact.",
   "functions": {
@@ -206,6 +222,15 @@
                   "lzw",
                   "zip"
                 ]
+              },
+              "metadata": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none",
+                  "scrub"
+                ],
+                "description": "Flat raster metadata policy. all (default) keeps supported metadata. none omits XMP and text but retains EXIF. scrub also removes EXIF, including EXIF resolution. ICC color profiles are handled separately."
               }
             },
             "required": [],

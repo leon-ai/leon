@@ -28,6 +28,7 @@ export interface CraftStep {
 export enum VectorFormat {
   Svg = 'svg',
   Pdf = 'pdf',
+  Illustrator = 'ai',
   Png = 'png'
 }
 
@@ -38,6 +39,7 @@ const MAX_INSPECT_ITEMS = 500
 const MIME_TYPES = {
   [VectorFormat.Svg]: 'image/svg+xml',
   [VectorFormat.Pdf]: 'application/pdf',
+  [VectorFormat.Illustrator]: 'application/illustrator',
   [VectorFormat.Png]: 'image/png'
 }
 
@@ -204,7 +206,7 @@ export default class VectorCraftTool extends Tool {
   }
 
   /**
-   * Exports a selected document to SVG, PDF or a raster image as an artifact.
+   * Exports a selected document to a vector or raster artifact.
    */
   public async export(
     inputPath: string,
@@ -212,7 +214,7 @@ export default class VectorCraftTool extends Tool {
     options: ExportOptions = {}
   ): Promise<unknown> {
     if (!Object.values(VectorFormat).includes(format)) {
-      throw new Error('Use svg, pdf or png for VectorCraft export.')
+      throw new Error(`Use a supported VectorCraft export format: ${Object.values(VectorFormat).join(', ')}.`)
     }
     if (options.artboard !== undefined &&
         (!Number.isSafeInteger(options.artboard) || options.artboard < 0)) {

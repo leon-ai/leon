@@ -32,6 +32,7 @@ const EXPORT_MIME_TYPES = {
   [PhotoFormat.Psd]: 'image/vnd.adobe.photoshop', [PhotoFormat.Psb]: 'application/octet-stream',
   [PhotoFormat.Exr]: 'image/x-exr', [PhotoFormat.OpenRaster]: 'image/openraster'
 }
+const LAYERED_FORMATS = new Set([PhotoFormat.Psd, PhotoFormat.Psb, PhotoFormat.OpenRaster])
 
 /**
  * Encoding options shared by PhotoCraft's conversion CLI.
@@ -40,6 +41,7 @@ export interface ExportOptions {
   quality?: number
   tiffLayers?: boolean
   tiffCompression?: string
+  metadata?: 'all' | 'none' | 'scrub'
 }
 
 /**
@@ -110,6 +112,7 @@ export default class PhotoCraftTool extends Tool {
       commands: commands.map((command) => {
         const capability = { ...command }
         delete capability['enabled']
+        delete capability['disabledReason']
         return capability
       }),
       diagnostics: output.stderr
@@ -231,6 +234,12 @@ export default class PhotoCraftTool extends Tool {
     if (!Object.values(PhotoFormat).includes(format)) {
       throw new Error('Select a supported PhotoCraft export format.')
     }
+    // Layered projects can retain their own XMP even when flat export metadata is omitted.
+    const layered = LAYERED_FORMATS.has(format) || (format === PhotoFormat.Tiff && options.tiffLayers)
+
+    if (layered && options.metadata && options.metadata !== 'all') {
+      throw new Error('Select a flat raster output to remove document metadata.')
+    }
     if (options.quality !== undefined &&
         (!Number.isInteger(options.quality) || options.quality < 1 || options.quality > 100)) {
       throw new Error('quality must be an integer from 1 to 100.')
@@ -252,6 +261,9 @@ export default class PhotoCraftTool extends Tool {
       }
       if (options.tiffCompression !== undefined) {
         args.push('--tiff-compression', options.tiffCompression)
+      }
+      if (options.metadata !== undefined) {
+        args.push('--metadata', options.metadata)
       }
 
       const output = await this.runCli(args)

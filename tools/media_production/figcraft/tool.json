@@ -3,7 +3,7 @@
   "tool_id": "figcraft",
   "toolkit_id": "media_production",
   "name": "FigCraft",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Create and edit interface designs, reusable components and prototypes headlessly; deliver editable FigCraft documents, previews and design exports.",
   "icon_name": "layout-4-line",
   "distribution": "built-in",
@@ -30,12 +30,36 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/storytold/figcraft/releases/download/v0.13.1/figcraft-0.13.1-linux-x86_64.tar.gz",
-    "linux-aarch64": "https://github.com/storytold/figcraft/releases/download/v0.13.1/figcraft-0.13.1-linux-aarch64.tar.gz",
-    "macosx-x86_64": "https://github.com/storytold/figcraft/releases/download/v0.13.1/figcraft-cli-0.13.1-macos-universal.zip",
-    "macosx-arm64": "https://github.com/storytold/figcraft/releases/download/v0.13.1/figcraft-cli-0.13.1-macos-universal.zip",
-    "win-amd64": "https://github.com/storytold/figcraft/releases/download/v0.13.1/figcraft-0.13.1-windows-x64-portable.zip",
-    "win-arm64": "https://github.com/storytold/figcraft/releases/download/v0.13.1/figcraft-0.13.1-windows-arm64-portable.zip"
+    "linux-x86_64": {
+      "url": "https://github.com/storytold/figcraft/releases/download/v0.19.0/figcraft-0.19.0-linux-x86_64.tar.gz",
+      "executable": "figcraft-0.19.0-linux-x86_64/bin/figcraft-cli",
+      "sha256": "fd640e7b3af81a5a8661c808f353ce4f0902d2e05af111f61af9e8d603433b60"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/storytold/figcraft/releases/download/v0.19.0/figcraft-0.19.0-linux-aarch64.tar.gz",
+      "executable": "figcraft-0.19.0-linux-aarch64/bin/figcraft-cli",
+      "sha256": "72bc333c62bfd53997e82a4e6ce01bbc309549b24c3da2345f48e6960eaac2e8"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/storytold/figcraft/releases/download/v0.19.0/figcraft-cli-0.19.0-macos-universal.zip",
+      "executable": "figcraft-cli-0.19.0-macos-universal/figcraft-cli",
+      "sha256": "435a282994cbcdb35d6dfbf9d52e303fce7b3ab47ed21b8759723704d1a546e7"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/storytold/figcraft/releases/download/v0.19.0/figcraft-cli-0.19.0-macos-universal.zip",
+      "executable": "figcraft-cli-0.19.0-macos-universal/figcraft-cli",
+      "sha256": "435a282994cbcdb35d6dfbf9d52e303fce7b3ab47ed21b8759723704d1a546e7"
+    },
+    "win-amd64": {
+      "url": "https://github.com/storytold/figcraft/releases/download/v0.19.0/figcraft-0.19.0-windows-x64-portable.zip",
+      "executable": "figcraft-0.19.0-windows-x64-portable/figcraft-cli.exe",
+      "sha256": "d7139c1cd72fc07aa48e703a0916ed89ec6df1a276e15ea034fcb45372e32e6c"
+    },
+    "win-arm64": {
+      "url": "https://github.com/storytold/figcraft/releases/download/v0.19.0/figcraft-0.19.0-windows-arm64-portable.zip",
+      "executable": "figcraft-0.19.0-windows-arm64-portable/figcraft-cli.exe",
+      "sha256": "73cbe2c07ec7eab8edfb77792e851184d051e3a4f86c15d2e543ad4050076271"
+    }
   },
   "progressive_guidance": "The pinned CLI downloads automatically and runs without a desktop window or provider account. For designs based on an existing app, first inspect its components, theme tokens, typography, spacing and representative screens with file/browser tools; use those observed details in the design. Discover command IDs and parameters before constructing edits. Edits stage a native source copy and deliver new conversation artifacts. Commands with explicit paths can still read or write local files: use file, plugin or destructive operations only when requested. Inspect diagnostics, missing fonts and import warnings. Visually inspect the returned preview before delivering the design; use export to check other pages or layers. The native artifact retains components, variables and prototype interactions.",
   "functions": {
@@ -209,6 +233,10 @@
                 "exclusiveMinimum": 0,
                 "maximum": 64,
                 "description": "Raster export scale; defaults to 1."
+              },
+              "strict": {
+                "type": "boolean",
+                "description": "For fig, penpot and xml, fail before writing if the exporter reports any omitted or changed content. Defaults to false."
               }
             },
             "additionalProperties": false
@@ -220,6 +248,45 @@
         "additionalProperties": false
       },
       "progressive_guidance": "Without options.node, raster/SVG exports composite the selected page and PDF puts its top-level frames on separate pages. Use observed page names or layer IDs/names. fig and penpot export the whole document and ignore page/layer selectors; inspect diagnostics for unsupported features. Native .figcraft output is available from edit.",
+      "deduplicate_calls": false,
+      "timeout": {
+        "idleMs": 120000
+      }
+    },
+    "exportTokens": {
+      "description": "Export local design variables as a downloadable DTCG design-token JSON file, including aliases and modes. Returns warnings for omitted content.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "inputPath": {
+            "type": "string",
+            "description": "Absolute source design document path."
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "collections": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Observed collection IDs or names. Defaults to all local collections."
+              },
+              "mode": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Primary mode name for token values. Each collection falls back to its default mode."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "inputPath"
+        ],
+        "additionalProperties": false
+      },
       "deduplicate_calls": false,
       "timeout": {
         "idleMs": 120000

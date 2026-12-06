@@ -3,8 +3,8 @@
   "tool_id": "vectorcraft",
   "toolkit_id": "media_production",
   "name": "VectorCraft",
-  "version": "1.0.0",
-  "description": "Create and edit vector artwork, artboards and typography headlessly; deliver native documents and SVG, PDF or PNG artifacts.",
+  "version": "1.1.0",
+  "description": "Create and edit vector artwork, artboards and typography headlessly; deliver native documents and SVG, Illustrator, PDF or PNG artifacts.",
   "icon_name": "brush-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -30,12 +30,36 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/storytold/vectorcraft/releases/download/v0.17.0/vectorcraft-0.17.0-linux-x86_64.tar.gz",
-    "linux-aarch64": "https://github.com/storytold/vectorcraft/releases/download/v0.17.0/vectorcraft-0.17.0-linux-aarch64.tar.gz",
-    "macosx-x86_64": "https://github.com/storytold/vectorcraft/releases/download/v0.17.0/vectorcraft-cli-0.17.0-macos-universal.zip",
-    "macosx-arm64": "https://github.com/storytold/vectorcraft/releases/download/v0.17.0/vectorcraft-cli-0.17.0-macos-universal.zip",
-    "win-amd64": "https://github.com/storytold/vectorcraft/releases/download/v0.17.0/vectorcraft-0.17.0-windows-x64-portable.zip",
-    "win-arm64": "https://github.com/storytold/vectorcraft/releases/download/v0.17.0/vectorcraft-0.17.0-windows-arm64-portable.zip"
+    "linux-x86_64": {
+      "url": "https://github.com/storytold/vectorcraft/releases/download/v0.25.2/vectorcraft-0.25.2-linux-x86_64.tar.gz",
+      "executable": "vectorcraft-0.25.2-linux-x86_64/bin/vectorcraft-cli",
+      "sha256": "41d607979bdbe012f8cd601ea23762123026a4db0ed4471aaee82d1146331037"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/storytold/vectorcraft/releases/download/v0.25.2/vectorcraft-0.25.2-linux-aarch64.tar.gz",
+      "executable": "vectorcraft-0.25.2-linux-aarch64/bin/vectorcraft-cli",
+      "sha256": "2abdb2e96884b3a0ff21716a652544b95e2b14ef6dff8b6e726b475ac3fb3c2a"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/storytold/vectorcraft/releases/download/v0.25.2/vectorcraft-cli-0.25.2-macos-universal.zip",
+      "executable": "vectorcraft-cli-0.25.2-macos-universal/vectorcraft-cli",
+      "sha256": "8961ff1b74fe508cd115a860e48d1697167eeb8e3b8e66e477c37d09837a5607"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/storytold/vectorcraft/releases/download/v0.25.2/vectorcraft-cli-0.25.2-macos-universal.zip",
+      "executable": "vectorcraft-cli-0.25.2-macos-universal/vectorcraft-cli",
+      "sha256": "8961ff1b74fe508cd115a860e48d1697167eeb8e3b8e66e477c37d09837a5607"
+    },
+    "win-amd64": {
+      "url": "https://github.com/storytold/vectorcraft/releases/download/v0.25.2/vectorcraft-0.25.2-windows-x64-portable.zip",
+      "executable": "vectorcraft-0.25.2-windows-x64-portable/vectorcraft-cli.exe",
+      "sha256": "f54a1d01ec29655173078e9632f239d7349ba5a1965531bb2ed06c0e414486fe"
+    },
+    "win-arm64": {
+      "url": "https://github.com/storytold/vectorcraft/releases/download/v0.25.2/vectorcraft-0.25.2-windows-arm64-portable.zip",
+      "executable": "vectorcraft-0.25.2-windows-arm64-portable/vectorcraft-cli.exe",
+      "sha256": "70b702d205cae659e25ca017956ce9b45a2f404b34fb2a0370c98974c86e6ecb"
+    }
   },
   "progressive_guidance": "The CLI downloads automatically from the pinned release archives. Operations run headlessly without opening a window or requiring a generation-provider account. Discover command IDs and params before editing. Ordinary edits stage a source copy and publish new files. Engine commands with explicit paths can still access the local filesystem; use file, script, preference or destructive operations only when explicitly requested. Preserve originals and inspect diagnostics. A successful command is not proof of visual quality: inspect a rendered preview before delivering artwork or video.",
   "functions": {
@@ -151,7 +175,7 @@
       "deduplicate_calls": false
     },
     "export": {
-      "description": "Export a local vector document as SVG, PDF or PNG. PNG is also attached as model evidence when bounded.",
+      "description": "Export a local vector document as SVG, Illustrator (.ai), PDF or PNG. PNG is also attached as model evidence when bounded.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -164,7 +188,8 @@
             "enum": [
               "svg",
               "pdf",
-              "png"
+              "png",
+              "ai"
             ],
             "description": "Defaults to svg. PDF includes all artboards; SVG/PNG use the first."
           },
@@ -195,7 +220,8 @@
           "inputPath"
         ]
       },
-      "deduplicate_calls": false
+      "deduplicate_calls": false,
+      "progressive_guidance": "Review warnings in the document.export result before delivery. Report omitted images and other content the exporter could not represent."
     },
     "findObjects": {
       "description": "Find document objects by observed name, text, kind, geometry or anchor-count filters without saving or changing selection. Returns bounded matches and the total count.",

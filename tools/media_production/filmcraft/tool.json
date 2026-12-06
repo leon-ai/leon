@@ -3,7 +3,7 @@
   "tool_id": "filmcraft",
   "toolkit_id": "media_production",
   "name": "FilmCraft",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Create and edit video timelines, titles, captions, colour and audio headlessly; export finished sequences and frame previews.",
   "icon_name": "movie-2-line",
   "distribution": "built-in",
@@ -30,12 +30,36 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/storytold/filmcraft/releases/download/v0.13.0/filmcraft-0.13.0-linux-x86_64.tar.gz",
-    "linux-aarch64": "https://github.com/storytold/filmcraft/releases/download/v0.13.0/filmcraft-0.13.0-linux-aarch64.tar.gz",
-    "macosx-x86_64": "https://github.com/storytold/filmcraft/releases/download/v0.13.0/filmcraft-cli-0.13.0-macos-universal.zip",
-    "macosx-arm64": "https://github.com/storytold/filmcraft/releases/download/v0.13.0/filmcraft-cli-0.13.0-macos-universal.zip",
-    "win-amd64": "https://github.com/storytold/filmcraft/releases/download/v0.13.0/filmcraft-0.13.0-windows-x64-portable.zip",
-    "win-arm64": "https://github.com/storytold/filmcraft/releases/download/v0.13.0/filmcraft-0.13.0-windows-arm64-portable.zip"
+    "linux-x86_64": {
+      "url": "https://github.com/storytold/filmcraft/releases/download/v0.21.0/filmcraft-0.21.0-linux-x86_64.tar.gz",
+      "executable": "filmcraft-0.21.0-linux-x86_64/bin/filmcraft-cli",
+      "sha256": "4023f8c864ee2bf9b66319cd5b6e719e66c5f49b892720ae78bf62253af8d39d"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/storytold/filmcraft/releases/download/v0.21.0/filmcraft-0.21.0-linux-aarch64.tar.gz",
+      "executable": "filmcraft-0.21.0-linux-aarch64/bin/filmcraft-cli",
+      "sha256": "4ecac95cf69162bcf1d6e1b4742ff971754255a2b4ead7754eac2228df20da7e"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/storytold/filmcraft/releases/download/v0.21.0/filmcraft-cli-0.21.0-macos-universal.zip",
+      "executable": "filmcraft-cli-0.21.0-macos-universal/filmcraft-cli",
+      "sha256": "edabb29c2e2ff310e34fde6507283d2f56bda784231ac487719c2f755bfe0085"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/storytold/filmcraft/releases/download/v0.21.0/filmcraft-cli-0.21.0-macos-universal.zip",
+      "executable": "filmcraft-cli-0.21.0-macos-universal/filmcraft-cli",
+      "sha256": "edabb29c2e2ff310e34fde6507283d2f56bda784231ac487719c2f755bfe0085"
+    },
+    "win-amd64": {
+      "url": "https://github.com/storytold/filmcraft/releases/download/v0.21.0/filmcraft-0.21.0-windows-x64-portable.zip",
+      "executable": "filmcraft-0.21.0-windows-x64-portable/filmcraft-cli.exe",
+      "sha256": "59aa7c7f8e4ad2bb14ce58622b4d22d7ed0142172c5597a6a3f81f6eb20862da"
+    },
+    "win-arm64": {
+      "url": "https://github.com/storytold/filmcraft/releases/download/v0.21.0/filmcraft-0.21.0-windows-arm64-portable.zip",
+      "executable": "filmcraft-0.21.0-windows-arm64-portable/filmcraft-cli.exe",
+      "sha256": "07317c0ea859993c3210efe5cd45de208f0511cb40505183d1d66bddf9b642c2"
+    }
   },
   "progressive_guidance": "The CLI downloads automatically from the pinned release archives. Operations run headlessly without opening a window or requiring a generation-provider account. Discover command IDs and params before editing. Ordinary edits stage a source copy and publish new files. Engine commands with explicit paths can still access the local filesystem; use file, script, preference or destructive operations only when explicitly requested. Preserve originals and inspect diagnostics. A successful command is not proof of visual quality: inspect a rendered preview before delivering artwork or video.",
   "functions": {
