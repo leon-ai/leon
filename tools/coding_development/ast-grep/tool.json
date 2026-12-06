@@ -3,7 +3,7 @@
   "tool_id": "ast-grep",
   "toolkit_id": "coding_development",
   "name": "ast-grep",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Search code by syntax structure and return source locations, matched text and metavariable captures.",
   "icon_name": "node-tree",
   "distribution": "built-in",
@@ -66,7 +66,8 @@
       }
     },
     "outline": {
-      "description": "Read source symbols, signatures, imports and exports using bundled language rules. Returns bounded files/items with zero-based native ranges.",
+      "description": "Outline source symbols, imports and exports with zero-based native ranges. Filter by item scope and symbol types. For complete headers of named TypeScript function exports, pass explicit files and set exactSignatures.",
+      "progressive_guidance": "For exported functions, use options.items exports and options.symbolTypes [function]. When exact declarations are requested, also set options.exactSignatures and use the declaration field when present. The signature field is a preview and may be abbreviated.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -84,6 +85,28 @@
             "type": "string",
             "minLength": 1,
             "description": "Optional native language name, e.g. TypeScript, JavaScript or Python. Omit to infer from file extensions."
+          },
+          "options": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "string",
+                "enum": ["all", "structure", "imports", "exports"],
+                "description": "Limit the top-level item scope. Defaults to all."
+              },
+              "symbolTypes": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "type": "string", "pattern": "^[a-z][a-zA-Z]*$" },
+                "description": "Native symbol types to include, such as function, class or interface."
+              },
+              "exactSignatures": {
+                "type": "boolean",
+                "description": "Include full declaration headers for supported named TypeScript function exports. Requires explicit files."
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -96,12 +119,30 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/ast-grep/ast-grep/releases/download/0.51.0/app-x86_64-unknown-linux-gnu.zip",
-    "linux-aarch64": "https://github.com/ast-grep/ast-grep/releases/download/0.51.0/app-aarch64-unknown-linux-gnu.zip",
-    "macosx-x86_64": "https://github.com/ast-grep/ast-grep/releases/download/0.51.0/app-x86_64-apple-darwin.zip",
-    "macosx-arm64": "https://github.com/ast-grep/ast-grep/releases/download/0.51.0/app-aarch64-apple-darwin.zip",
-    "win-amd64": "https://github.com/ast-grep/ast-grep/releases/download/0.51.0/app-x86_64-pc-windows-msvc.zip",
-    "win-arm64": "https://github.com/ast-grep/ast-grep/releases/download/0.51.0/app-aarch64-pc-windows-msvc.zip"
+    "linux-x86_64": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-unknown-linux-gnu.zip",
+      "sha256": "22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-unknown-linux-gnu.zip",
+      "sha256": "5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-apple-darwin.zip",
+      "sha256": "af04ed50179e51316a0139b8bb39502a3841d6c8e9fd9a4bac40987a8c7c3acd"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-apple-darwin.zip",
+      "sha256": "7954eab1e2803d1485f263377be7f359db6d3915312b5d773cd575eb009330b1"
+    },
+    "win-amd64": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-pc-windows-msvc.zip",
+      "sha256": "1f27ff60ee033bdfe5d7ea781a869e410b2d882d6c84a6afea8280fc4bbf0716"
+    },
+    "win-arm64": {
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-pc-windows-msvc.zip",
+      "sha256": "6a0f389cd8bbf15ff29231fedf728c08e1be414ffc88389d03732415c4110c5e"
+    }
   },
   "progressive_guidance": "Read-only, shell-free search. Respect hidden and ignore rules; do not follow recursive symlinks. Uses an empty configuration so workspace configuration cannot load custom grammars. Uses Leon-managed binaries with built-in execution and output limits. Large output fails explicitly rather than silently reporting an incomplete result as complete. Use file_system.ripgrep for filename discovery and literal text search."
 }
