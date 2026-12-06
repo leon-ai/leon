@@ -51,11 +51,12 @@ export enum ToolConcurrency {
 }
 
 /**
- * Review is required unless a function opts into the single-lookup fast path.
+ * Chooses the completion review required by a tool function.
  */
 export enum ToolCompletionReview {
   Required = 'required',
-  Optional = 'optional'
+  Optional = 'optional',
+  Visual = 'visual'
 }
 
 /**

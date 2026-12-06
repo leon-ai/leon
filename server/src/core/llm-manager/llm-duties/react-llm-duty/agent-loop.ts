@@ -19,6 +19,7 @@ import {
   redactConnectionSetupCall
 } from '@/core/connections/connection-tool'
 import { LogHelper } from '@/helpers/log-helper'
+import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 import { TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
 import { restoreCompactionSources } from '@/core/llm-manager/provider-compaction'
 import { recordTurnAttemptFailure, TurnPhase } from '@/core/turn-lifecycle/observability/timing'
@@ -26,6 +27,7 @@ import { waitForRetry } from '@/core/llm-manager/llm-provider/llm-provider-error
 import {
   CompletionFailureKind,
   ProviderRetryReason,
+  type AgentModelFile,
   type AgentToolTranscriptMessage,
   type ProviderReasoningItem,
   type ProviderMessageMetadata,
@@ -100,6 +102,7 @@ const AGENT_LIMIT_RECOVERY_OBSERVATION_MAX_CHARS = 1_000
 const AGENT_COMPLETION_REVIEW_ATTEMPTS = 2
 const AGENT_REVIEW_REFERENCE_BUDGET = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 2)
 const AGENT_REVIEW_OBSERVATION_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 4)
+const MAX_CREATIVE_REVIEW_IMAGES = 3
 const AGENT_PLAN_REMINDER_INTERVAL = 4
 const AGENT_REPEATED_REJECTION_LIMIT = 3
 const AGENT_STALL_RETRY_DELAY_MS = 5_000
@@ -161,6 +164,14 @@ function getPendingConnectionProviders(executions: ExecutionRecord[]): string[] 
   })
 }
 
+const CREATIVE_DIRECTION = `<creative_direction>
+- Follow the owner's brief, references, and brand. Default to calm composition, clear hierarchy, and room for the main idea. For original graphics, use a solid black or white canvas, contrasting text, and one accent. Use extra color or effects only to convey meaning.
+- Prefer the owner's palette, then creative_appearance where suitable. Save it in downloads and follow the host theme for live app visuals.
+- Choreograph each piece around what it explains. Favor small, precise motion, simple geometry where useful, staggered timing, gentle easing, and short holds. Accent meaningful changes. Keep content readable throughout, with a meaningful still for static exports and reduced motion.
+</creative_direction>`
+
+const CREATIVE_REVIEW_GUIDANCE = 'Apply the shared creative direction to this deliverable. Compare the supplied images with the owner\'s brief, then the applicable defaults and palette. Match previews to the relevant project and use them only while their source is current. A preview does not establish final playback or audio quality. Request a targeted correction for a concrete style mismatch even when technical checks passed. Keep supplied styling unless the brief calls for a redesign.'
+
 export const AGENT_SYSTEM_PROMPT = `You are an autonomous agent with tools.
 
 <agent_loop>
@@ -189,11 +200,7 @@ export const AGENT_SYSTEM_PROMPT = `You are an autonomous agent with tools.
 - Handle coding directly. Before repository edits, load the coding Agent Skill when enabled, read applicable repository rules and run their required baseline checks; an interactive reproduction does not replace a required failing test. Delegate only when the owner requests or prefers an external coding agent.
 </coding>
 
-<creative_direction>
-- Follow the owner's brief, references, and brand. Default to calm composition, clear hierarchy, and room for the main idea. Favor flat neutrals, contrasting text, and one accent in visuals. Add color only for distinct meaning.
-- Use the owner's palette first, then creative_appearance where suitable. Save the palette in downloads and follow the host theme for live app visuals.
-- Choreograph each piece around what it explains. Favor small, precise motion, simple geometry where useful, staggered timing, gentle easing, and short holds. Accent meaningful changes. Keep content readable throughout, with a meaningful still for static exports and reduced motion.
-</creative_direction>
+${CREATIVE_DIRECTION}
 
 <tool_policy>
 - Use only the provided tools.
@@ -1919,6 +1926,69 @@ function buildCompletionReviewEvidence(
 }
 
 /**
+ * Selects the latest creative preview from the current turn, including retained results.
+ */
+function selectCreativeReviewEvidence(
+  catalog: AgentToolCatalog,
+  turn: AgentToolTranscriptMessage[],
+  entries: Record<string, unknown>[]
+): { toolCallId: string, functionName: string, files: AgentModelFile[] } | undefined {
+  const previewFunctions = [...catalog.functionsByToolName].filter(([, callable]) =>
+    callable.functionConfig.completion_review === ToolCompletionReview.Visual
+  )
+  if (previewFunctions.length === 0) {
+    return undefined
+  }
+
+  const toolNames = new Map(previewFunctions.map(([name, callable]) => [name, callable.qualifiedName]))
+  const qualifiedNames = new Set(toolNames.values())
+  const visibleCalls = new Set(entries.map((entry) => entry['id']))
+
+  for (let index = turn.length - 1; index >= 0; index -= 1) {
+    const message = turn[index]!
+    if (message.role !== 'tool' || !visibleCalls.has(message.toolCallId)) {
+      continue
+    }
+
+    const observation = parseToolCallArguments(message.content)
+    if (observation?.['status'] !== 'success') {
+      continue
+    }
+
+    const execution = observation['execution'] as { state?: unknown } | undefined
+    if (execution?.state && execution.state !== ToolExecutionState.Completed) {
+      continue
+    }
+
+    const retained = (observation['data'] as {
+      output?: { result?: { execution?: { tool?: unknown, state?: unknown } } }
+    } | undefined)?.output?.result?.execution
+    const functionName = toolNames.get(message.toolName) ??
+      (retained?.state === ToolExecutionState.Completed &&
+        typeof retained.tool === 'string' && qualifiedNames.has(retained.tool)
+        ? retained.tool : undefined)
+    if (!functionName) {
+      continue
+    }
+
+    const preview = retainRecentToolImages([message])[0]
+    const images = preview?.role === 'tool' ? preview.files?.filter((file) =>
+      file.mediaType.startsWith('image/') && !file.inspectionPending
+    ) ?? [] : []
+    // A newer preview supersedes older frames even when its images were too large.
+    return {
+      toolCallId: message.toolCallId,
+      functionName,
+      files: images.length <= MAX_CREATIVE_REVIEW_IMAGES
+        ? images
+        : [images[0]!, images[Math.floor(images.length / 2)]!, images.at(-1)!]
+    }
+  }
+
+  return undefined
+}
+
+/**
  * Reviews proposed answers and owner-input pauses, including at the budget boundary.
  */
 async function reviewAgentCompletion(
@@ -1951,6 +2021,13 @@ async function reviewAgentCompletion(
         file.mediaType.startsWith('image/') && !file.inspectionPending
       )
     : undefined
+  const creativePreview = intent === 'answer' && lastOwnerMessage >= 0
+    ? selectCreativeReviewEvidence(params.catalog, source.slice(lastOwnerMessage + 1), entries)
+    : undefined
+  const reviewInstructions = intent === 'clarification'
+    ? AGENT_CLARIFICATION_REVIEW_SYSTEM_PROMPT
+    : AGENT_COMPLETION_REVIEW_SYSTEM_PROMPT
+  const reviewImages = [...(desktopImage ? [desktopImage] : []), ...(creativePreview?.files ?? [])]
   const messages: AgentToolTranscriptMessage[] = [
     ...source.flatMap((message): AgentToolTranscriptMessage[] => {
       if (message.role === 'user' && !message.runtimeContext) {
@@ -1966,9 +2043,9 @@ async function reviewAgentCompletion(
       content: JSON.stringify({
         completion_review: true,
         review_intent: intent,
-        review_instructions: intent === 'clarification'
-          ? AGENT_CLARIFICATION_REVIEW_SYSTEM_PROMPT
-          : AGENT_COMPLETION_REVIEW_SYSTEM_PROMPT,
+        review_instructions: creativePreview
+          ? [reviewInstructions, CREATIVE_DIRECTION, CREATIVE_REVIEW_GUIDANCE].join('\n\n')
+          : reviewInstructions,
         reported_plan: state.trackedSteps,
         available_toolkits: [...params.catalog.availableToolkitsById.keys()],
         loaded_functions: [...params.catalog.functionsByToolName.values()].map((tool) => tool.qualifiedName),
@@ -1977,9 +2054,17 @@ async function reviewAgentCompletion(
           ? { screenshot_evidence: { tool_call_id: desktopEvidence.toolCallId,
               instruction: 'Inspect the attached screenshot as evidence from this tool result.' } }
           : {}),
+        ...(creativePreview ? {
+          creative_appearance: getTurnAppearance(),
+          creative_preview: {
+            tool_call_id: creativePreview.toolCallId,
+            function: creativePreview.functionName,
+            image_count: creativePreview.files.length
+          }
+        } : {}),
         ...(omittedCount > 0 ? { omitted_tool_evidence_count: omittedCount } : {})
       }),
-      ...(desktopImage ? { files: [desktopImage] } : {})
+      ...(reviewImages.length ? { files: reviewImages } : {})
     },
     {
       role: 'user',

@@ -3,7 +3,7 @@
   "tool_id": "hyperframes",
   "toolkit_id": "media_production",
   "name": "Hyperframes",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Create motion graphics with animated text, shapes, SVG and images using HTML/CSS and seekable animation; discover reusable effects, inspect timing, verify layout and render local MP4 artifacts.",
   "icon_name": "video-line",
   "distribution": "built-in",
@@ -170,6 +170,7 @@
       "background": true
     },
     "preview": {
+      "completion_review": "visual",
       "description": "Capture exact-time PNG frames and attach a contact sheet for visual review.",
       "parameters": {
         "type": "object",

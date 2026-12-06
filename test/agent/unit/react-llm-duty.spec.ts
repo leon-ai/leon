@@ -15,6 +15,7 @@ import { LogHelper } from '@/helpers/log-helper'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { EXPERIENCE_PREFIX, ExperienceLoadLimit } from '@/core/experience-manager/experience-manager'
 import { runWithConversationSession } from '@/core/session-manager/session-context'
+import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { ConversationSessionManager } from '@/core/session-manager'
 import { ReActLLMDuty } from '@/core/llm-manager/llm-duties/react-llm-duty'
 import Persona from '@/core/llm-manager/persona'
@@ -2639,6 +2640,57 @@ describe('continuous agent loop', () => {
     })
 
     expect(result.answer).toBe('The About window shows version 2.3.')
+    expect(callModel).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['inline', 'retained', 'unavailable'])('reviews the current creative preview when images are %s', async (mode) => {
+    const catalog = createCatalog()
+    const preview = {
+      ...callable,
+      functionConfig: { ...callable.functionConfig, completion_review: ToolCompletionReview.Visual }
+    }
+    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, preview)
+    const frames = Array.from({ length: 5 }, (_, index) => ({
+      dataBase64: Buffer.from(String(index)).toString('base64'),
+      mediaType: 'image/png'
+    }))
+    const currentFiles = mode === 'unavailable' ? [] : frames
+    const observation = JSON.stringify(mode === 'retained' ? {
+      status: 'success',
+      data: { output: { result: { execution: { tool: preview.qualifiedName, state: 'completed' } } } }
+    } : { status: 'success' })
+    const transcript: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Inspect the earlier draft.' },
+      { role: 'tool', toolName: CALLABLE_TOOL_NAME, toolCallId: 'older',
+        content: '{"status":"success"}', files: [frames[1]!] },
+      { role: 'user', content: 'Deliver the revised graphic using the studio palette.' },
+      { role: 'tool', toolName: CALLABLE_TOOL_NAME, toolCallId: 'superseded',
+        content: '{"status":"success"}', files: [frames[3]!] },
+      { role: 'tool', toolName: mode === 'retained' ? 'system_utilities__tool_executions__wait' : CALLABLE_TOOL_NAME,
+        toolCallId: 'current', content: observation, files: currentFiles }
+    ]
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: 'The revised graphic is ready.' })
+      .mockImplementationOnce(async (messages: AgentToolTranscriptMessage[]) => {
+        const review = messages.at(-2)!
+        const evidence = JSON.parse(review.content)
+        expect(evidence.creative_preview).toMatchObject({ tool_call_id: 'current',
+          function: preview.qualifiedName, image_count: mode === 'unavailable' ? 0 : 3 })
+        expect(evidence.creative_appearance).toEqual({ colorScheme: 'dark', accentColor: '#1c75db' })
+        expect(evidence.review_instructions).toContain('<creative_direction>')
+        expect(review.role === 'user' ? review.files ?? [] : []).toEqual(
+          mode === 'unavailable' ? [] : [frames[0], frames[2], frames[4]]
+        )
+        return { textContent: JSON.stringify({ status: 'complete', reason: 'The draft is ready.' }) }
+      })
+
+    await runWithTurnClient('web', 'linux', () => runAgentLoopWithCompletionReview({
+      transcript, catalog, callModel, executeFunction: vi.fn(), loadAgentSkill: async () => null,
+      initialExecutionHistory: [{
+        function: preview.qualifiedName, toolCallId: 'current', status: 'success', observation
+      }]
+    }), { colorScheme: 'dark', accentColor: '#1c75db' })
+
     expect(callModel).toHaveBeenCalledTimes(2)
   })
 

@@ -3,7 +3,7 @@
   "tool_id": "slidev",
   "toolkit_id": "document",
   "name": "Slidev",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Create and open animated browser presentations with icons, motion and speaker notes; inspect click states and export requested downloads.",
   "icon_name": "slideshow-line",
   "distribution": "built-in",
@@ -123,6 +123,7 @@
     },
     "preview": {
       "description": "Capture selected slide/click states as PNG artifacts and attach bounded model previews.",
+      "completion_review": "visual",
       "parameters": {
         "type": "object",
         "properties": {
