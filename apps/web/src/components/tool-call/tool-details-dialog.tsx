@@ -4,7 +4,7 @@ import { ActivityDetailsDialog } from '@/components/activity-details/activity-de
 import { Button } from '@/components/button'
 import { useToolCallContents } from '@/data/conversation-details'
 import type { FeedToolCall } from '@/data/feed'
-import { getToolOutputFormat, getToolOutputProgress, toToolContent, toToolDisplayContent, toToolInput } from '@/utils/tool-content'
+import { getToolOutputFormat, getToolOutputProgress, toToolCommandContent, toToolContent, toToolDisplayContent, toToolInput } from '@/utils/tool-content'
 import { getToolChanges, hasToolChanges } from '@/utils/tool-changes'
 import { ToolChanges, ToolOutput } from './tool-output'
 import { getListNavigationIndex } from '@/utils/list-navigation'
@@ -33,11 +33,11 @@ export function ToolDetailsDialog({ open, toolCall, technicalTitle, onClose, onA
   const liveInput = useMemo(() => toToolInput(toolCall.input === null ? undefined : toolCall.input, true), [toolCall.input])
   const liveOutput = useMemo(() => toToolContent(toolCall.output, true), [toolCall.output])
   const format = getToolOutputFormat(toolCall.output)
-  const liveCommand = useMemo(() => toToolContent(toolCall.commandOutput, true, false, format), [toolCall.commandOutput, format])
+  const command = useMemo(() => toToolCommandContent(toolCall.commandOutput, contents.data?.commandOutput, true, format),
+    [toolCall.commandOutput, contents.data?.commandOutput, format])
   const display = useMemo(() => toToolDisplayContent(toolCall.output, true), [toolCall.output])
   const input = liveInput ?? contents.data?.input
   const result = liveOutput ?? contents.data?.output
-  const command = liveCommand ?? contents.data?.commandOutput
   const output = display ?? contents.data?.displayOutput ?? command ?? result
   const active = toolCall.status === 'preparing' || toolCall.status === 'running'
   const changesAvailable = toolCall.status === 'success' && (hasToolChanges(toolCall.output) || contents.data?.hasChanges === true)

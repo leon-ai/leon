@@ -106,6 +106,25 @@ test('explains completed empty tool output in both the preview and inspector', a
   await expect(dialog.getByText(message, { exact: true })).toHaveCount(0)
 })
 
+test('shows a structured tool result when command output is empty', async ({ page, ui }) => {
+  const answer = ui.history.get(SESSION_ID)!.at(-1)!
+  answer.agentResponseTrace = { id: answer.messageId, planSteps: [], toolCalls: [{
+    id: 'structured-output', name: 'fixture.actions.list', toolCallTitle: 'List source symbols',
+    status: 'success', input: {}, commandOutput: '',
+    output: { result: { symbols: ['describeSource'] } }, durationMs: 50
+  }] }
+
+  await page.goto(SESSION_URL)
+  await page.getByRole('button', { name: 'Worked for', exact: false }).click()
+  await page.getByRole('button', { name: 'Used 1 tool', exact: false }).click()
+  await page.getByRole('button', { name: 'List source symbols', exact: false }).click()
+  await expect(page.getByRole('region', { name: 'Tool output' })).toContainText('describeSource')
+
+  await page.getByRole('button', { name: 'View details', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'List source symbols', exact: true })
+  await expect(dialog.getByRole('region', { name: 'Output JSON' })).toContainText('describeSource')
+})
+
 test('replaces fallback artwork after favicon loading and shows complete URL tooltips within the viewport', async ({ page, ui }) => {
   const url = `https://example.com/guide?note=${'slow-craft-'.repeat(24)}`
   ui.history.get(SESSION_ID)!.at(-1)!.message = `A little guidance from [a warm guide](${url}) and [another page](https://missing.example/page).`
