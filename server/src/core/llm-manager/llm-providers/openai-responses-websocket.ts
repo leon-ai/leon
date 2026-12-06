@@ -389,7 +389,7 @@ export class OpenAIResponsesWebSocket {
 
               fail(Object.assign(
                 new Error(String(message)),
-                { code, statusCode, error }
+                { code, statusCode, error: error ?? event['message'] }
               ))
               return
             }

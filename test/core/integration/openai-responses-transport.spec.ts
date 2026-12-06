@@ -396,6 +396,7 @@ describe('Responses connection lifecycle', () => {
         failureKind: CompletionFailureKind.Unavailable,
         retryDecision: 'retry',
         retryReason: 'quick_transient_failure',
+        providerErrorReason: 'Temporarily unavailable.',
         requestAcceptedMs: expect.any(Number),
         providerCompleted: false
       }))

@@ -36,6 +36,7 @@ const STREAM_OUTPUT_INSTRUCTIONS =
 interface ClaudeResult {
   type: string
   subtype: string
+  errors?: string[]
   is_error?: boolean
   result?: string
   structured_output?: Record<string, unknown>
@@ -153,6 +154,7 @@ export default class AnthropicClaudeCodeAdapter {
       reject: false
     } as const
     let command: Subprocess<typeof commandOptions> | undefined
+    let completed: ClaudeResult | undefined
     let lines: ReturnType<typeof createInterface> | undefined
     const toolCallIds: string[] = []
     const closeStream = (): void => {
@@ -191,7 +193,6 @@ export default class AnthropicClaudeCodeAdapter {
       ], commandOptions)
       // Observe process failures while reading stdout, then await exit below.
       void command.catch(() => undefined)
-      let completed: ClaudeResult | undefined
       let streamedJSON = ''
       let streamedText = ''
 
@@ -347,7 +348,12 @@ export default class AnthropicClaudeCodeAdapter {
       } } as AxiosResponse
     } catch {
       params.signal?.throwIfAborted()
-      throw new Error('I could not use Claude Code. Check claude auth status and update Claude Code, then try again.')
+      // Only a failed CLI result carries a provider reason. Process errors can include the input.
+      const reason = completed?.is_error ? completed.errors?.[0] || completed.result : undefined
+
+      throw new Error('I could not use Claude Code. Check claude auth status and update Claude Code, then try again.', {
+        cause: reason
+      })
     } finally {
       // Stop the CLI before removing its prompt file after malformed output or abort.
       params.signal?.removeEventListener('abort', closeStream)

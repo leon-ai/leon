@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { APICallError } from '@ai-sdk/provider'
 import { saveConnection } from '@/core/connections/connection-service'
 import { ConnectionStatus } from '@/core/connections/connection-store'
 import { AuroraMode } from '@/core/aurora/agent-ui-contract'
@@ -1103,27 +1104,31 @@ describe('continuous agent loop', () => {
     expect(result.intent).toBe('answer')
   })
 
-  it('retains provider failure facts for the owner and the resumed agent', async () => {
-    const diagnostics = {
-      providerEventCount: 2, providerCompleted: false, elapsedMs: 20_000,
-      responseId: 'response-1', requestAcceptedMs: 100,
-      lastProviderEvent: 'tool.running', providerIdleMs: 10_000,
-      failureSummary: 'The provider accepted the request, but no completed response was confirmed.'
-    }
-    const result = await runAgentLoop({
-      transcript: [{ role: 'user', content: 'Finish the authorized task.' }],
-      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null,
-      callModel: vi.fn().mockRejectedValue(new AgentModelProviderError(
-        'Provider interrupted', false, CompletionFailureKind.Provider, diagnostics
-      ))
-    })
+  it.each([undefined, 'The account has no credits. Top up to continue.'])(
+    'retains provider failure facts for the owner and the resumed agent (reason: %s)', async (providerErrorReason) => {
+      const diagnostics = {
+        providerEventCount: 2, providerCompleted: false, elapsedMs: 20_000,
+        responseId: 'response-1', requestAcceptedMs: 100,
+        lastProviderEvent: 'tool.running', providerIdleMs: 10_000,
+        providerErrorReason,
+        failureSummary: 'The provider accepted the request, but no completed response was confirmed.'
+      }
+      const result = await runAgentLoop({
+        transcript: [{ role: 'user', content: 'Finish the authorized task.' }],
+        catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null,
+        callModel: vi.fn().mockRejectedValue(new AgentModelProviderError(
+          'Provider interrupted', false, CompletionFailureKind.Provider, diagnostics
+        ))
+      })
 
-    expect(result.intent).toBe('error')
-    expect(result.answer).toContain(diagnostics.failureSummary)
-    expect(result.transcript.at(-1)).toMatchObject({
-      role: 'user', runtimeContext: { providerFailure: diagnostics }
-    })
-  })
+      expect(result.intent).toBe('error')
+      expect(result.answer.split('\n\n')[0]).toBe(providerErrorReason ?? diagnostics.failureSummary)
+      expect(result.answer).toContain('progress is saved in this session')
+      expect(result.transcript.at(-1)).toMatchObject({
+        role: 'user', runtimeContext: { providerFailure: diagnostics }
+      })
+    }
+  )
 
   it.each([
     { recovers: true, retryReason: ProviderRetryReason.ReasoningTimeout, reasoningOnly: true },
@@ -1598,6 +1603,7 @@ describe('continuous agent loop', () => {
   })
 
   it('bounds completion review recovery and retains evidence when capacity remains insufficient', async () => {
+    const providerErrorReason = 'The review exceeds the context window.'
     const warning = vi.spyOn(LogHelper, 'warning').mockImplementation(() => {})
     let reviews = 0
     const result = await runAgentLoopWithCompletionReview({
@@ -1613,14 +1619,15 @@ describe('continuous agent loop', () => {
 
         reviews += 1
         throw new AgentModelProviderError(
-          'The request cannot fit.', !options.isContextRecoveryAttempt, CompletionFailureKind.Context
+          'The request cannot fit.', !options.isContextRecoveryAttempt, CompletionFailureKind.Context,
+          { providerErrorReason, elapsedMs: 10, providerEventCount: 0, providerCompleted: false }
         )
       }
     })
 
     expect(reviews).toBe(2)
     expect(result.intent).toBe('blocked')
-    expect(result.answer).toBe('Verified release-42.')
+    expect(result.answer).toBe(`Verified release-42.\n\n${providerErrorReason}`)
     expect(warning).toHaveBeenCalledWith('Agent completion review could not finish (context)')
     expect(result.executionHistory).toHaveLength(1)
   })
@@ -2907,11 +2914,20 @@ describe('continuous agent loop', () => {
   it.each([1, 2])('delivers partial findings when the final revision is unavailable after %i operational turns', async (maxIterations) => {
     const partialAnswer = 'Only one requested file is downloaded.'
     const remainingWork = 'The remaining requested files have not been downloaded.'
+    const providerErrorReason = 'The account has reached its spending limit.'
     const callModel = vi.fn()
       .mockResolvedValueOnce({ toolCalls: [toolCall('first', CALLABLE_TOOL_NAME, { query: 'first-item' })] })
       .mockResolvedValueOnce({ textContent: partialAnswer })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'continue', reason: remainingWork }) })
-      .mockResolvedValueOnce({ isTruncated: true, textContent: 'Only one' })
+    if (maxIterations === 1) {
+      callModel.mockRejectedValueOnce(new AgentModelProviderError(
+        'Request rejected', false, CompletionFailureKind.Provider,
+        { providerErrorReason, elapsedMs: 10, providerEventCount: 0, providerCompleted: false }
+      ))
+    } else {
+      callModel.mockResolvedValueOnce({ isTruncated: true, textContent: 'Only one' })
+    }
+
     const result = await runAgentLoopWithCompletionReview({
       transcript: [{ role: 'user', content: 'Download all requested files.' }], catalog: createCatalog(),
       maxIterations, callModel,
@@ -2922,6 +2938,9 @@ describe('continuous agent loop', () => {
     expect(result.intent).toBe('blocked')
     expect(result.answer).toContain(partialAnswer)
     expect(result.answer).toContain(remainingWork)
+    if (maxIterations === 1) {
+      expect(result.answer).toContain(providerErrorReason)
+    }
     expect(result.executionHistory).toHaveLength(1)
     expect(callModel).toHaveBeenCalledTimes(4)
     expect(JSON.parse(callModel.mock.calls[2]?.[0].at(-1).content)).toMatchObject({ remaining_operational_iterations: 0 })
@@ -6018,7 +6037,12 @@ describe('agent automatic compaction', () => {
 
       if (hasWritten && (!recovers || failures === 0)) {
         failures += 1
-        throw Object.assign(new Error('Provider is overloaded'), { statusCode: 503 })
+        throw new APICallError({
+          message: 'The model is at capacity. Try again later.',
+          statusCode: 503,
+          url: 'https://example.com',
+          requestBodyValues: {}
+        })
       }
 
       return { data: {
@@ -6032,8 +6056,7 @@ describe('agent automatic compaction', () => {
     coreMocks.prompt.mockImplementation((history, params) => runCompletionAttempt(
       { modelName: 'test-model', runChatCompletion }, LLMProviders.OpenAI, history,
       { ...params, data: null, remoteProviderErrorRetries: params.remoteProviderErrorRetries ?? 1 } as PreparedCompletionParams,
-      'overload-test', (retryParams) => coreMocks.prompt(history, retryParams),
-      () => coreMocks.consumeLastProviderErrorMessage.mockReturnValue('Provider is overloaded')
+      'overload-test', (retryParams) => coreMocks.prompt(history, retryParams), vi.fn()
     ))
     const duty = new ReActLLMDuty({ input: 'Append one audit row and report the count.' })
     Object.assign(duty, { writeAgentPromptLog: vi.fn() })
@@ -6069,7 +6092,7 @@ describe('agent automatic compaction', () => {
       expect(result.executionHistory).toHaveLength(1)
       expect(result.transcript.some((message) => message.role === 'tool')).toBe(true)
       expect(result.intent).toBe(recovers ? 'answer' : 'error')
-      expect(result.answer).toContain(recovers ? 'One audit row was saved.' : 'temporarily unavailable')
+      expect(result.answer).toContain(recovers ? 'One audit row was saved.' : 'The model is at capacity. Try again later.')
       expect(result.answer).not.toContain('task context')
       expect(result.answer).not.toContain('May I continue')
       expect(duty['automaticCompactionFailed']).toBe(false)

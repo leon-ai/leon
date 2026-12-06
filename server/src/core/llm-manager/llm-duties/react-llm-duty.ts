@@ -1975,7 +1975,9 @@ export class ReActLLMDuty extends LLMDuty {
           this.scheduleTraceSave()
           if (timing.outcome !== 'started') {
             lastAttemptFailureKind = timing.failureKind
-            lastAttemptDiagnostics = timing.failureSummary ? timing : undefined
+            lastAttemptDiagnostics = timing.failureSummary || timing.providerErrorReason
+              ? timing
+              : undefined
           }
           if (timing.outcome === 'started') {
             streamedGoals.clear()
@@ -2205,9 +2207,11 @@ export class ReActLLMDuty extends LLMDuty {
     if (!completionResult) {
       LogHelper.debug('callAgentModel: no completion result returned')
       const providerError = LLM_PROVIDER.consumeLastProviderErrorMessage()
-      if (providerError) {
+      const reason = lastAttemptDiagnostics?.providerErrorReason || providerError
+
+      if (reason) {
         throw new AgentModelProviderError(
-          providerError,
+          reason,
           !options.isContextRecoveryAttempt &&
             lastAttemptFailureKind === CompletionFailureKind.Context,
           lastAttemptFailureKind ?? CompletionFailureKind.Provider,

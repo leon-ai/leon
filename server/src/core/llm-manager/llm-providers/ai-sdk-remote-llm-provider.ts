@@ -2011,14 +2011,13 @@ export default class AISDKRemoteLLMProvider {
       return error
     }
 
-    const streamError = new Error(this.serializeStreamError(error))
+    const streamError = new Error(this.serializeStreamError(error), { cause: error })
 
     if (error && typeof error === 'object') {
       const errorObject = error as Record<string, unknown>
       const streamErrorWithMetadata = streamError as Error & {
         status?: number
         statusCode?: number
-        cause?: unknown
       }
 
       if (typeof errorObject['name'] === 'string') {
@@ -2030,7 +2029,6 @@ export default class AISDKRemoteLLMProvider {
       if (typeof errorObject['status'] === 'number') {
         streamErrorWithMetadata.status = errorObject['status'] as number
       }
-      streamErrorWithMetadata.cause = error
     }
 
     return streamError

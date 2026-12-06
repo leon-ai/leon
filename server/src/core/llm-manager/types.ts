@@ -301,6 +301,7 @@ export interface ProviderActivitySnapshot {
   providerEventCount: number
   providerCompleted: boolean
   failureSummary?: string | undefined
+  providerErrorReason?: string | undefined
   firstOutputMs?: number | undefined
   outputPreliminary?: boolean | undefined
   firstCompactionMs?: number | undefined

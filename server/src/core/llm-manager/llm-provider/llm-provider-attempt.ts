@@ -15,6 +15,7 @@ import {
   formatPromptErrorForLog,
   getConnectionErrorCode,
   getCompletionFailureKind,
+  getProviderFailureReason,
   isPromptAbortReason,
   prepareCompletionRetry,
   safeSerialize,
@@ -168,6 +169,9 @@ export async function runCompletionAttempt(
       ...(diagnosticCode ? { diagnosticCode } : {}),
       connectionErrorCode,
       connectionRetryAttempt: completionParams.connectionRetryAttempt,
+      providerErrorReason: error && !callerAbortSignal?.aborted
+        ? getProviderFailureReason(error)
+        : undefined,
       failureSummary: error instanceof Error
         ? (error as Error & { failureSummary?: string }).failureSummary
         : undefined,

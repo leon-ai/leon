@@ -1,8 +1,11 @@
+import path from 'node:path'
 import { Readable } from 'node:stream'
 
+import { APICallError } from '@ai-sdk/provider'
 import type { AxiosResponse } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CONFIG_MANAGER } from '@/config'
 import { LogHelper } from '@/helpers/log-helper'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { prepareCompletionRequest } from '@/core/llm-manager/llm-provider/llm-provider-request'
@@ -12,7 +15,7 @@ import { getModelAccountCredentials } from '@/core/llm-manager/llm-accounts'
 import LLMProvider from '@/core/llm-manager/llm-provider'
 import LlamaCPPLLMProvider from '@/core/llm-manager/llm-providers/llamacpp-llm-provider'
 import { normalizeStreamingCompletionResult } from '@/core/llm-manager/llm-provider/llm-provider-stream'
-import { attachProviderFailureDiagnostics, formatPromptErrorForLog } from '@/core/llm-manager/llm-provider/llm-provider-errors'
+import { attachProviderFailureDiagnostics, formatPromptErrorForLog, getProviderFailureReason } from '@/core/llm-manager/llm-provider/llm-provider-errors'
 import { ProviderRequestActivity } from '@/core/llm-manager/llm-provider/provider-request-activity'
 import { CompletionFailureKind, InferencePurpose, LLMDuties, LLMProviders, ProviderConnectionErrorCode, type CompletionParams } from '@/core/llm-manager/types'
 import { appendInferenceUsage } from '@/core/llm-manager/llm-usage/usage-ledger'
@@ -398,6 +401,72 @@ describe('LLMProvider', () => {
     expect(output).toContain('[truncated]')
     expect(formatPromptErrorForLog(new Error('x'.repeat(8_000))).length)
       .toBeLessThan(4_100)
+  })
+
+  it('limits owner-facing diagnostics to a bounded, redacted provider message', () => {
+    const message = `Access denied for Bearer private-credential. ${'x'.repeat(2_000)}`
+    const error = new APICallError({
+      message: 'Bad Request',
+      statusCode: 400,
+      url: 'https://example.com',
+      requestBodyValues: { input: 'private prompt' },
+      responseBody: JSON.stringify({ error: { message }, metadata: 'private metadata' })
+    })
+    const reason = getProviderFailureReason(error)
+
+    expect(reason).toMatch(/^Access denied for Bearer \[REDACTED_SECRET\]/)
+    expect(reason!.length).toBeLessThan(message.length)
+    expect(reason).not.toContain('private')
+    expect(getProviderFailureReason(new Error('Invalid model output: private prompt'))).toBeUndefined()
+  })
+
+  it.each([
+    ...Object.values(LLMProviders).map((provider) => ({ provider, streamedError: false })),
+    { provider: LLMProviders.Celeris, streamedError: true }
+  ])('retains the reason for a rejected $provider agent request (stream error: $streamedError)', async ({
+    provider, streamedError
+  }) => {
+    const manager = new LLMProvider()
+    const onAttempt = vi.fn()
+    const message = 'Your credit balance is too low. Purchase credits to continue.'
+    const error = { type: 'invalid_request_error', message, code: 'payment_required', param: '' }
+    const body = provider === LLMProviders.Cerebras ? error : { type: 'error', error }
+    const response = streamedError
+      ? new Response(`data: ${JSON.stringify({ error })}\n\n`, {
+          headers: { 'content-type': 'text/event-stream' }
+        })
+      : Response.json(body, { status: 400 })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response)
+
+    celerisTarget.provider = provider
+    vi.mocked(getModelAccountCredentials).mockResolvedValueOnce({ api_key: 'fixture' })
+    vi.spyOn(CONFIG_MANAGER, 'getProviderAPIKey').mockReturnValue('fixture')
+    vi.spyOn(CONFIG_MANAGER, 'getProviderBaseURL').mockReturnValue('')
+    // Load the configured adapter from source, with the local model already running.
+    vi.spyOn(FileHelper, 'dynamicImportFromFile').mockImplementation((file) =>
+      import(`../../../server/src/core/llm-manager/llm-providers/${path.basename(file, '.js')}.ts`)
+    )
+    vi.spyOn(LlamaCPPLLMProvider.prototype as unknown as {
+      ensureServerReady(): Promise<void>
+    }, 'ensureServerReady').mockResolvedValue()
+
+    try {
+      const result = await manager.prompt([{ role: 'user', content: 'Continue.' }], {
+        dutyType: LLMDuties.ReAct,
+        shouldStream: true,
+        responseTransport: 'http',
+        tools: [],
+        maxRetries: 0,
+        remoteProviderErrorRetries: 0,
+        onAttempt
+      })
+
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(result).toBeNull()
+      expect(onAttempt.mock.calls.at(-1)?.[0]).toMatchObject({ provider, providerErrorReason: message })
+    } finally {
+      manager.dispose()
+    }
   })
 
   it.each(['http', 'websocket'] as const)(

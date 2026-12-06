@@ -64,6 +64,24 @@ describe('Anthropic Claude Code adapter', () => {
     expect(await fs.stat(temporaryDirectory).catch(() => null)).toBeNull()
   })
 
+  it('retains a rejected subscription request’s reason without forwarding CLI output', async () => {
+    const reason = 'Your subscription has reached its usage limit.'
+    cli.mockReturnValueOnce(Object.assign(Promise.resolve({ exitCode: 1 }), {
+      stdout: Readable.from([JSON.stringify({
+        type: 'result', subtype: 'success', is_error: true, result: reason
+      })]),
+      kill: vi.fn()
+    }))
+    const provider = new AnthropicClaudeCodeAdapter({
+      provider: LLMProviders.Anthropic, model: 'sonnet', label: 'anthropic/sonnet',
+      isLocal: false, isEnabled: true, isResolved: true
+    }, { config_directory: '/example/claude' })
+
+    await expect(provider.runChatCompletion('Continue.', {
+      dutyType: LLMDuties.ReAct, systemPrompt: '', data: null
+    })).rejects.toMatchObject({ cause: reason })
+  })
+
   it('retains capability definitions when tool decisions are disabled', async () => {
     const tools = [{ type: 'function' as const, function: {
       name: 'read_note', description: 'Read a note',

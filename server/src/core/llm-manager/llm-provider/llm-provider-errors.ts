@@ -1,5 +1,6 @@
 import { inspect } from 'node:util'
 
+import { APICallError } from '@ai-sdk/provider'
 import axios from 'axios'
 
 import { BRAIN } from '@/core'
@@ -25,6 +26,8 @@ export { getConnectionErrorCode, attachProviderFailureDiagnostics } from './prov
 
 const MAX_LOG_SERIALIZED_LENGTH = 4_000
 const MAX_ERROR_CAUSE_DEPTH = 5
+const MAX_PROVIDER_REASON_CHARS = 1_024
+const MAX_ERROR_BODY_CHARS = 16_384
 const ERROR_DIAGNOSTIC_FIELDS = [
   'name', 'message', 'code', 'type', 'param', 'status', 'statusCode',
   'closeCode', 'closeReason', 'transportPhase', 'handshakeDurationMs',
@@ -118,6 +121,73 @@ export function getCompletionFailureKind(error: unknown): CompletionFailureKind 
   }
 
   return CompletionFailureKind.Provider
+}
+
+function readErrorMessage(payload: unknown): string | undefined {
+  const envelope = payload as { error?: unknown, message?: unknown } | null
+  const detail = envelope?.error ?? payload
+  const message = typeof detail === 'string'
+    ? detail
+    : (detail as { message?: unknown } | null)?.message
+  const text = typeof message === 'string' ? message.trim() : ''
+
+  // SDK diagnostics and proxy pages can contain whole requests or responses.
+  if (!text || text.startsWith('{') || text.startsWith('[') || text.startsWith('<')) {
+    return undefined
+  }
+
+  return StringHelper.redactSecrets(text).slice(0, MAX_PROVIDER_REASON_CHARS)
+}
+
+/**
+ * Reads only the provider's error message for the owner, including failures
+ * wrapped by the SDK while consuming an already-open response stream.
+ */
+export function getProviderFailureReason(error: unknown): string | undefined {
+  let current = error
+
+  for (let depth = 0; current && depth < MAX_ERROR_CAUSE_DEPTH; depth += 1) {
+    if (!(current instanceof Error)) {
+      return readErrorMessage(current)
+    }
+
+    if (APICallError.isInstance(current)) {
+      const reason = readErrorMessage(current.data)
+      if (reason) {
+        return reason
+      }
+
+      // An endpoint can return a useful JSON error outside its adapter's schema.
+      const body = current.responseBody
+      if (current.statusCode && current.statusCode >= 400) {
+        if (!body) {
+          return readErrorMessage(current.message)
+        }
+        if (body.length > MAX_ERROR_BODY_CHARS) {
+          return undefined
+        }
+
+        try {
+          return readErrorMessage(JSON.parse(body))
+        } catch {
+          if (current.responseHeaders?.['content-type']?.startsWith('text/plain')) {
+            return readErrorMessage(body)
+          }
+        }
+      }
+    } else if (axios.isAxiosError(current)) {
+      return readErrorMessage(current.response?.data)
+    } else if ('error' in current) {
+      const reason = readErrorMessage(current.error)
+      if (reason) {
+        return reason
+      }
+    }
+
+    current = current.cause
+  }
+
+  return undefined
 }
 
 /**

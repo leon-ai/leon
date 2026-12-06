@@ -465,6 +465,7 @@ interface AgentCompletionReview {
   status: AgentCompletionStatus | null
   reason: string
   timedOut?: true
+  diagnostics?: ProviderActivitySnapshot | undefined
 }
 
 type AgentFunctionExecutionResult = ToolExecutionResult
@@ -2088,13 +2089,19 @@ async function reviewAgentCompletion(
     }, AGENT_COMPLETION_REVIEW_TIMEOUT_MS)
   })
 
-  const blockOnReviewFailure = (failure: CompletionFailureKind | 'deadline'): AgentCompletionReview => {
+  const blockOnReviewFailure = (
+    failure: CompletionFailureKind | 'deadline',
+    diagnostics?: ProviderActivitySnapshot
+  ): AgentCompletionReview => {
     LogHelper.warning(`Agent completion review could not finish (${failure})`)
 
     return {
       status: AgentCompletionStatus.Blocked,
-      // A review failure does not change the answer we already have.
-      reason: intent === 'answer' ? '' : buildResumableAgentAnswer(failure, state.trackedSteps, true)
+      diagnostics,
+      // Keep the drafted answer available alongside the reason its review stopped.
+      reason: intent === 'answer'
+        ? diagnostics?.providerErrorReason ?? ''
+        : buildResumableAgentAnswer(failure, state.trackedSteps, true, diagnostics)
     }
   }
 
@@ -2170,7 +2177,7 @@ async function reviewAgentCompletion(
         }
 
         if (error instanceof AgentModelResponseTimeoutError) {
-          return blockOnReviewFailure(CompletionFailureKind.Timeout)
+          return blockOnReviewFailure(CompletionFailureKind.Timeout, error.diagnostics)
         }
         if (error instanceof AgentModelProviderError && error.canRetryWithCompaction &&
             !isContextRecoveryAttempt && attempt < AGENT_COMPLETION_REVIEW_ATTEMPTS - 1) {
@@ -2183,7 +2190,7 @@ async function reviewAgentCompletion(
           error.failureKind === CompletionFailureKind.Unavailable ||
           attempt === AGENT_COMPLETION_REVIEW_ATTEMPTS - 1
         )) {
-          return blockOnReviewFailure(error.failureKind)
+          return blockOnReviewFailure(error.failureKind, error.diagnostics)
         }
         LogHelper.warning(`Agent completion review failed (attempt ${attempt + 1})`)
       }
@@ -2240,8 +2247,13 @@ async function finalizeUnverifiedAgentAnswer(
         isFinalizationAttempt: true
       }, state)
       params.runBudget?.throwIfExpired()
-    } catch {
+    } catch (error) {
       params.signal?.throwIfAborted()
+      if ((error instanceof AgentModelProviderError || error instanceof AgentModelResponseTimeoutError) &&
+        error.diagnostics?.providerErrorReason) {
+        answerMessage.content += `\n\n${error.diagnostics.providerErrorReason}`
+      }
+
       revision = null
     }
     if (await appendPendingOwnerMessages(params, transcript)) {
@@ -2330,7 +2342,7 @@ async function finalizeAgentLoopAtLimit(
           review.status !== AgentCompletionStatus.Complete)) {
         // A rejected pause cannot restart execution beyond the owner's cap.
         return createResumableAgentResult(
-          review ? 'synthesis' : 'review', transcript, executionHistory, trackedSteps
+          review ? 'synthesis' : 'review', transcript, executionHistory, trackedSteps, false, review?.diagnostics
         )
       }
       if (!isClarification && review.status !== AgentCompletionStatus.Complete) {
@@ -2508,7 +2520,7 @@ async function attemptAgentLimitFinalization(
       if (error instanceof AgentModelResponseTimeoutError) {
         return {
           answer: buildResumableAgentAnswer(
-            CompletionFailureKind.Timeout, trackedSteps
+            CompletionFailureKind.Timeout, trackedSteps, false, error.diagnostics
           ),
           intent: 'error',
           messages: []
@@ -2516,7 +2528,7 @@ async function attemptAgentLimitFinalization(
       }
       if (error instanceof AgentModelProviderError && !error.canRetryWithCompaction) {
         return {
-          answer: buildResumableAgentAnswer(error.failureKind, trackedSteps),
+          answer: buildResumableAgentAnswer(error.failureKind, trackedSteps, false, error.diagnostics),
           intent: 'error',
           messages: []
         }
@@ -2621,7 +2633,7 @@ function createResumableAgentResult(
     answerDrafted,
     diagnostics
   )
-  if (diagnostics?.failureSummary) {
+  if (diagnostics?.failureSummary || diagnostics?.providerErrorReason) {
     transcript.push({
       role: 'user',
       content: JSON.stringify({ provider_failure: diagnostics }),
@@ -2630,9 +2642,7 @@ function createResumableAgentResult(
   }
 
   return {
-    answer: diagnostics?.failureSummary && failureKind !== CompletionFailureKind.Connection
-      ? `${diagnostics.failureSummary}\n\n${answer}`
-      : answer,
+    answer,
     intent: 'error',
     transcript,
     executionHistory,
@@ -2675,8 +2685,12 @@ function buildResumableAgentAnswer(
       ? 'All recorded plan steps are complete, but the final response and completion check could not finish; progress is saved in this session.'
       : 'The task is incomplete; progress is saved in this session.'
 
+  const reason = diagnostics?.providerErrorReason
+  const summary = reason || (failureKind !== CompletionFailureKind.Connection && diagnostics?.failureSummary)
+
   return [
-    `${explanations[failureKind]} ${taskState}`,
+    ...(summary ? [summary] : []),
+    reason ? taskState : `${explanations[failureKind]} ${taskState}`,
     ...(trackedSteps.length > 0
       ? [`Reported progress: ${completedSteps.length}/${trackedSteps.length} steps completed.`]
       : []),
