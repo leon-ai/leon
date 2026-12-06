@@ -3,7 +3,7 @@
   "tool_id": "ripgrep",
   "toolkit_id": "file_system",
   "name": "ripgrep",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Fast, bounded, read-only local content search and file discovery with ripgrep. Prefer over shell rg/grep/find for filesystem search.",
   "icon_name": "file-search-line",
   "distribution": "built-in",
@@ -32,8 +32,8 @@
   "functions": {
     "search": {
       "read_only": true,
-      "description": "Search local file contents using ripgrep; return matching lines, 1-based line numbers, paths and byte-offset submatches.",
-      "progressive_guidance": "Choose files when only filenames are needed; rg stops after the first match in each file. Choose count for totals without collecting lines. Match records contain path, lines, line_number, absolute_offset and submatches. Check preview.truncated and query the retained matches with tool_executions.read before repeating a search. Use line_number with file.read startLine/endLine for surrounding text; absolute_offset is a byte offset, not a character offset. No multiline matching; recursively encountered binary content is skipped.",
+      "description": "Search local file contents using ripgrep and return matching text with 1-based starting lines, paths and byte offsets.",
+      "progressive_guidance": "Choose files for filenames only; rg stops at the first match in each file. Choose count for totals without collecting lines. Match records contain path, lines, line_number, absolute_offset and submatches. Use line_number with file.read for surrounding text. Offsets are in bytes. Enable multiline for patterns spanning line breaks. Use maxBytesPerFile only for prefix searches such as file headers. A complete result with summary.maxBytesPerFile covers only the requested prefixes, and the last line can be partial. Recursively encountered binary content is skipped. Check preview.truncated and query retained matches with tool_executions.read before repeating a search.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -78,6 +78,16 @@
                 "type": "boolean",
                 "description": "Interpret pattern as a Rust regex. Default false (literal text)."
               },
+              "multiline": {
+                "type": "boolean",
+                "description": "Allow a literal or regex match to span lines. Default false. In regex mode use (?s) for dot to match newlines."
+              },
+              "maxBytesPerFile": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "Search only the first N bytes of each file. Omit to search whole files."
+              },
               "resultMode": {
                 "type": "string",
                 "enum": [
@@ -85,7 +95,7 @@
                   "files",
                   "count"
                 ],
-                "description": "Default matches: lines with locations. files: each matching file once. count: total matching lines, not occurrences."
+                "description": "matches (default) returns text and locations. files returns each matching file once. count returns matching lines, or individual occurrences when multiline is true."
               }
             },
             "additionalProperties": false
@@ -152,12 +162,30 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz",
-    "linux-aarch64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-unknown-linux-musl.tar.gz",
-    "macosx-x86_64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-apple-darwin.tar.gz",
-    "macosx-arm64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",
-    "win-amd64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
-    "win-arm64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-pc-windows-msvc.zip"
+    "linux-x86_64": {
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-apple-darwin.tar.gz",
+      "sha256": "aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-apple-darwin.tar.gz",
+      "sha256": "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1"
+    },
+    "win-amd64": {
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+      "sha256": "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931"
+    },
+    "win-arm64": {
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-pc-windows-msvc.zip",
+      "sha256": "3302ede09745d33ca2b287bf3c6434c54cb35c3b408a7d3a265939961add5a1a"
+    }
   },
-  "progressive_guidance": "Uses Leon-managed upstream rg. Searches are read-only and shell-free, skip recursive symlinks, and respect hidden/ignore rules unless requested otherwise. Report skipped cloud or remote paths as partial search coverage. Include globs override ignore rules. Literal content matching is the default; set regex for Rust regex syntax. Filename discovery ignores case by default. Uses automatic threading without sorting. File and match inventories stream to session storage; files/matches contain only a small inline preview. preview.truncated means more saved records are available through system_utilities.tool_executions.read with the same .result.files/.result.matches jq paths; do not rescan for counts or groups. A storage/record limit or timeout sets truncated=true and summary.complete=false; counts are exact only when complete. Text uses {text} or base64 {bytes} for non-UTF-8 data."
+  "progressive_guidance": "Uses Leon-managed upstream rg. Searches are read-only and shell-free, skip recursive symlinks, and respect hidden/ignore rules unless requested otherwise. Report skipped cloud or remote paths as partial search coverage. Include globs override ignore rules. Literal content matching is the default; set regex for Rust regex syntax. Filename discovery ignores case by default. Searches are unsorted. RIPGREP_THREADS can set the host thread limit; otherwise rg selects it automatically. File and match inventories stream to session storage; files/matches contain only a small inline preview. preview.truncated means more saved records are available through system_utilities.tool_executions.read with the same .result.files/.result.matches jq paths; do not rescan for counts or groups. A storage/record limit or timeout sets truncated=true and summary.complete=false; counts are exact only when complete. Text uses {text} or base64 {bytes} for non-UTF-8 data."
 }

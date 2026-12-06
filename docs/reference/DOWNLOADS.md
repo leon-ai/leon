@@ -12,11 +12,11 @@ Automatic detection uses a bounded, cached request to `https://ipapi.co/country/
 | Managed uv's Python dependencies | Tsinghua PyPI, then original PyPI when eligible mirror artifacts or upload timestamps are unavailable. |
 | Playwright browsers and its FFmpeg, Electron, Node.js/headers | npmmirror binaries through each installer's native configuration. |
 | Standalone Python | npmmirror's exact upstream release asset, verified against upstream SHA-256. |
-| pnpm, uv, jq, llama.cpp, llmfit, Leon binaries and server archives | GH-Proxy for allowlisted repositories with trusted release checksums. |
+| Tagged public GitHub release assets | GH-Proxy when GitHub's public release metadata lists the exact file and either GitHub or the caller supplies its SHA-256. |
 | Public Hugging Face weights | `hf-mirror.com`, verified against original LFS SHA-256 metadata; authenticated/custom endpoints stay unchanged. |
 | Desktop icon converter | Verified npmmirror artifact, preserving the converter's pinned integrity checks. |
 
-Leon-owned transfers use the [shared downloader](../../bridges/runtime/nodejs/file-downloader.ts), retry the original source on mirror failure/checksum mismatch, and isolate partial files by source. There is no blanket GitHub rewrite: unlisted origins and URLs with credentials, queries or fragments stay unchanged.
+Setup and on-demand tool downloads use the shared downloader. It checks mirror downloads against the expected SHA-256 and retries the original URL if the mirror fails. If GitHub cannot confirm the asset or its digest conflicts with a caller's pin, Leon uses the original URL and preserves the pin. URLs with credentials, queries or fragments go directly to the original source. [Shared downloader](../../bridges/runtime/nodejs/file-downloader.ts)
 
 Managed uv retries an automatically selected mirror installation once against original PyPI; missing timestamps never bypass the cooldown. Owner-defined indexes/strategies retain their own behavior. Other external installers select verified native mirror settings and keep their retry behavior; availability checks cannot guarantee every artifact or network connection.
 

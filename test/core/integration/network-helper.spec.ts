@@ -111,14 +111,15 @@ describe('NetworkHelper download integration', () => {
     expect(strategy.UV_INDEX_STRATEGY).toBe('first-index')
   })
 
-  it('leaves signed, authenticated and unlisted release sources untouched', async () => {
+  it('keeps signed, authenticated and non-release URLs on their original source', async () => {
     vi.stubEnv('LEON_DOWNLOAD_REGION', 'cn')
     const fetch = vi.spyOn(globalThis, 'fetch')
 
     for (const url of [
       'https://nodejs.org/dist/v1/archive.tar.gz?token=private',
       'https://user:secret@nodejs.org/dist/v1/archive.tar.gz',
-      'https://github.com/private/project/releases/download/v1/archive.tar.gz',
+      'https://github.com/example/tool/releases/download/v1/archive.tar.gz?token=private',
+      'https://github.com/example/tool/archive/refs/tags/v1.tar.gz',
       'https://nodejs.org.attacker.example/dist/archive.tar.gz'
     ]) {
       expect(await DownloadSources.getDownloadSources(url)).toEqual([{ url }])
@@ -127,34 +128,71 @@ describe('NetworkHelper download integration', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('requires trusted upstream release or public model metadata before selecting artifact mirrors', async () => {
+  it('mirrors only exact public release assets with a trusted checksum', async () => {
+    vi.stubEnv('LEON_DOWNLOAD_REGION', 'cn')
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-upstream-digests-'))
+    temporaryPaths.push(directory)
+    vi.stubEnv('XDG_CACHE_HOME', directory)
+
+    const release = 'https://github.com/example/tool/releases/download/v1'
+    const url = `${release}/asset+build.tar.gz`
+    const publicURL = url.replace('+', '%2B')
+    const undigestedURL = `${release}/archive.zip`
+    const missingURL = `${release}/unpublished.zip`
+    const privateURL = 'https://github.com/private/project/releases/download/v1/archive.zip'
+    const digest = createHash('sha256').update('upstream artifact').digest('hex')
+    const otherPin = createHash('sha256').update('different artifact').digest('hex')
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({
+        assets: [
+          { browser_download_url: publicURL, digest: `sha256:${digest}` },
+          { browser_download_url: undigestedURL, digest: null }
+        ]
+      }))
+
+    expect(await DownloadSources.getDownloadSources(url)).toEqual([
+      { url: `https://gh-proxy.com/${publicURL}`, sha256: digest },
+      { url, sha256: digest }
+    ])
+    expect(await DownloadSources.getDownloadSources(url, otherPin)).toEqual([{ url, sha256: otherPin }])
+    expect(await DownloadSources.getDownloadSources(undigestedURL)).toEqual([{ url: undigestedURL }])
+    expect(await DownloadSources.getDownloadSources(undigestedURL, digest)).toEqual([
+      { url: `https://gh-proxy.com/${undigestedURL}`, sha256: digest },
+      { url: undigestedURL, sha256: digest }
+    ])
+    expect(await DownloadSources.getDownloadSources(missingURL, digest)).toEqual([
+      { url: missingURL, sha256: digest }
+    ])
+
+    expect(await DownloadSources.getDownloadSources(privateURL, digest)).toEqual([
+      { url: privateURL, sha256: digest }
+    ])
+
+    vi.stubEnv('LEON_DOWNLOAD_REGION', 'global')
+    expect(await DownloadSources.getDownloadSources(url, digest)).toEqual([{ url, sha256: digest }])
+  })
+
+  it('requires public model metadata before selecting a model mirror', async () => {
     vi.stubEnv('LEON_DOWNLOAD_REGION', 'cn')
     vi.stubEnv('HF_ENDPOINT', '')
     vi.stubEnv('HF_TOKEN', '')
     vi.stubEnv('HUGGING_FACE_HUB_TOKEN', '')
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-upstream-digests-'))
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-model-digests-'))
     temporaryPaths.push(directory)
     vi.stubEnv('XDG_CACHE_HOME', directory)
-    const releaseURL = 'https://github.com/pnpm/pnpm/releases/download/v1.2.3/asset+build.tar.gz'
-    const modelURL = 'https://huggingface.co/public/weights/resolve/revision/weights.gguf'
-    const digest = createHash('sha256').update('upstream artifact').digest('hex')
-    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => new Response(JSON.stringify(
-      String(url).startsWith('https://api.github.com/')
-        ? { assets: [{ browser_download_url: releaseURL.replace('+', '%2B'), digest: `sha256:${digest}` }] }
-        : { private: false, siblings: [{ rfilename: 'weights.gguf', lfs: { sha256: digest } }] }
-    )))
 
-    expect(await DownloadSources.getDownloadSources(releaseURL)).toEqual([
-      { url: `https://gh-proxy.com/${releaseURL}`, sha256: digest },
-      { url: releaseURL, sha256: digest }
-    ])
+    const digest = createHash('sha256').update('upstream model').digest('hex')
+    const modelURL = 'https://huggingface.co/public/weights/resolve/revision/weights.gguf'
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      private: false,
+      siblings: [{ rfilename: 'weights.gguf', lfs: { sha256: digest } }]
+    }))
+
     expect(await DownloadSources.getDownloadSources(modelURL)).toEqual([
       { url: modelURL.replace('https://huggingface.co', 'https://hf-mirror.com'), sha256: digest },
       { url: modelURL, sha256: digest }
     ])
-    fetch.mockResolvedValue(new Response(null, { status: 503 }))
-    const unavailable = 'https://github.com/pnpm/pnpm/releases/download/v2.3.4/missing.tar.gz'
-    expect(await DownloadSources.getDownloadSources(unavailable)).toEqual([{ url: unavailable }])
     fetch.mockResolvedValue(new Response(JSON.stringify({ private: true, siblings: [] })))
     const privateModel = 'https://huggingface.co/private/weights/resolve/revision/weights.gguf'
     expect(await DownloadSources.getDownloadSources(privateModel)).toEqual([{ url: privateModel }])

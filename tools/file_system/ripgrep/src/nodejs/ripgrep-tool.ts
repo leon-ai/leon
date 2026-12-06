@@ -22,7 +22,6 @@ const MAX_MATCH_PREVIEW_RECORDS = 24
 const MAX_MATCH_PREVIEW_BYTES = 8_000
 const WRITE_BUFFER_BYTES = 64 * 1_024
 const SEARCH_TIMEOUT_MS = 120_000
-const THREADS = 0
 const FILENAME_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export enum SearchResultMode {
@@ -40,6 +39,8 @@ interface FileOptions {
 
 interface SearchOptions extends FileOptions {
   regex?: boolean
+  multiline?: boolean
+  maxBytesPerFile?: number
   resultMode?: SearchResultMode
 }
 
@@ -60,11 +61,12 @@ interface SearchResult {
   matches?: MatchData[]
   files?: TextData[]
   count?: number
+  countUnit?: 'lines' | 'matches'
   paths: string[]
   skippedPaths?: string[]
   truncated: boolean
   reason: string | null
-  summary: { returnedRecords: number, complete: boolean }
+  summary: { returnedRecords: number, complete: boolean, maxBytesPerFile?: number }
   preview?: { returnedRecords: number, truncated: boolean }
   retainedOutput?: { path: string }
 }
@@ -108,13 +110,28 @@ export default class RipgrepTool extends Tool {
     if (!Object.values(SearchResultMode).includes(mode)) {
       throw new Error('resultMode must be matches, files or count')
     }
-    if (options.regex !== undefined && typeof options.regex !== 'boolean') {
-      throw new Error('regex must be a boolean')
+    for (const key of ['regex', 'multiline'] as const) {
+      if (options[key] !== undefined && typeof options[key] !== 'boolean') {
+        throw new Error(`${key} must be a boolean`)
+      }
     }
 
     let count = 0
     const args = [...prepared.args]
     let separator = 10
+    const { maxBytesPerFile, multiline } = options
+
+    if (maxBytesPerFile !== undefined) {
+      if (!Number.isSafeInteger(maxBytesPerFile) || maxBytesPerFile < 1) {
+        throw new Error('maxBytesPerFile must be a positive safe integer')
+      }
+
+      args.push('--max-bytes', String(maxBytesPerFile))
+    }
+
+    if (multiline) {
+      args.push('--multiline')
+    }
 
     if (mode === SearchResultMode.Matches) {
       args.push('--json')
@@ -122,9 +139,9 @@ export default class RipgrepTool extends Tool {
       args.push('--files-with-matches', '--null')
       separator = 0
     } else {
-      // Without filenames, each complete record is a matching-line count for
-      // one file. This stays small even when files contain millions of hits.
-      args.push('--count', '--no-filename')
+      // Count occurrences consistently in multiline mode, even for patterns
+      // that ripgrep can optimize into a single-line search.
+      args.push(multiline ? '--count-matches' : '--count', '--no-filename')
     }
     if (options.ignoreCase) {
       args.push('--ignore-case')
@@ -146,9 +163,14 @@ export default class RipgrepTool extends Tool {
 
       return {
         count,
+        countUnit: multiline ? 'matches' : 'lines',
         paths: prepared.paths,
         ...(prepared.skippedPaths.length ? { skippedPaths: prepared.skippedPaths } : {}),
-        summary: { returnedRecords: count, complete: !outcome.truncated },
+        summary: {
+          returnedRecords: count,
+          complete: !outcome.truncated,
+          ...(maxBytesPerFile !== undefined && { maxBytesPerFile })
+        },
         ...outcome
       }
     }
@@ -166,7 +188,8 @@ export default class RipgrepTool extends Tool {
         const event = JSON.parse(record.toString('utf8')) as { type: string, data: MatchData }
 
         return event.type === 'match' ? event.data : null
-      }
+      },
+      maxBytesPerFile
     )
   }
 
@@ -192,7 +215,8 @@ export default class RipgrepTool extends Tool {
     separator: number,
     prepared: PreparedSearch,
     field: 'files' | 'matches',
-    decode: (record: Buffer) => TextData | MatchData | null
+    decode: (record: Buffer) => TextData | MatchData | null,
+    maxBytesPerFile?: number
   ): Promise<SearchResult> {
     const sessionId = this.executionContext?.conversationSessionId
 
@@ -264,7 +288,11 @@ export default class RipgrepTool extends Tool {
       const metadata = {
         paths: prepared.paths,
         ...(prepared.skippedPaths.length ? { skippedPaths: prepared.skippedPaths } : {}),
-        summary: { returnedRecords: records, complete: !outcome.truncated },
+        summary: {
+          returnedRecords: records,
+          complete: !outcome.truncated,
+          ...(maxBytesPerFile !== undefined && { maxBytesPerFile })
+        },
         ...outcome
       }
 
@@ -314,7 +342,7 @@ export default class RipgrepTool extends Tool {
     })
 
     // Disable ambient configuration, including arbitrary preprocessors.
-    const args = ['--no-config', '--color', 'never', '--threads', String(THREADS)]
+    const args = ['--no-config', '--color', 'never']
     if (options.hidden) {
       args.push('--hidden')
     }

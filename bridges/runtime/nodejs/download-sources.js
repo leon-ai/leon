@@ -10,20 +10,11 @@ import {
 const METADATA_TIMEOUT_MS = 2_000
 const RELEASE_CACHE_MS = 24 * 60 * 60 * 1_000
 const METADATA_RECHECK_MS = 5 * 60 * 1_000
+const MAX_RELEASE_REQUESTS = 128
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i
 const GITHUB_ASSET_PATTERN = /^\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/
 const PUBLIC_HF_PATH_PATTERN = /^\/([^/]+\/[^/]+)\/resolve\/([^/]+)\/(.+)/
 const GITHUB_PROXY_BASE = 'https://gh-proxy.com/'
-const RELEASE_REPOSITORIES = new Set([
-  'pnpm/pnpm',
-  'astral-sh/uv',
-  'astral-sh/python-build-standalone',
-  'leon-ai/leon-binaries',
-  'leon-ai/leon',
-  'AlexsJones/llmfit',
-  'jqlang/jq',
-  'ggml-org/llama.cpp'
-])
 const releaseRequests = new Map()
 
 async function getReleaseAssets(repository, tag) {
@@ -60,13 +51,22 @@ async function getReleaseAssets(repository, tag) {
   }
 }
 
-async function getReleaseDigest(url, match) {
-  const [, repository, tag] = match
-  const key = `${repository}/${tag}`
+/**
+ * Confirm the exact asset through GitHub's anonymous release metadata before
+ * sharing its path with a mirror, even when the caller supplies a checksum.
+ */
+async function getPublicReleaseAsset(match) {
+  const [, repository, tag, filename] = match
+  const key = `${repository.toLowerCase()}/${tag}`
 
   const existing = releaseRequests.get(key)
 
   if (!existing || existing.expiresAt <= Date.now()) {
+    releaseRequests.delete(key)
+    if (releaseRequests.size >= MAX_RELEASE_REQUESTS) {
+      releaseRequests.delete(releaseRequests.keys().next().value)
+    }
+
     releaseRequests.set(key, {
       promise: getReleaseAssets(repository, tag),
       expiresAt: Date.now() + METADATA_RECHECK_MS
@@ -74,18 +74,19 @@ async function getReleaseDigest(url, match) {
   }
 
   const assets = await releaseRequests.get(key).promise
-  const digest = assets.find((asset) => {
+  return assets.find((asset) => {
     try {
-      return typeof asset.url === 'string' &&
-        decodeURIComponent(asset.url) === decodeURIComponent(url)
+      const url = new URL(asset.url)
+      const published = url.pathname.match(GITHUB_ASSET_PATTERN)
+
+      return asset.url === `https://github.com${url.pathname}` && published &&
+        published[1].toLowerCase() === repository.toLowerCase() &&
+        decodeURIComponent(published[2]) === decodeURIComponent(tag) &&
+        decodeURIComponent(published[3]) === decodeURIComponent(filename)
     } catch {
       return false
     }
-  })?.digest
-  const checksum = typeof digest === 'string' && digest.startsWith('sha256:')
-    ? digest.slice('sha256:'.length) : ''
-
-  return SHA256_PATTERN.test(checksum) ? checksum : undefined
+  })
 }
 
 /**
@@ -129,8 +130,7 @@ async function getModelDigest(url, match) {
 }
 
 /**
- * Select exact public artifacts only. Release proxies require an independently
- * obtained upstream digest; private, signed and arbitrary URLs stay untouched.
+ * Select mirrors for public artifacts with an upstream or caller-pinned digest.
  */
 export async function getDownloadSources(fileURL, checksum) {
   const original = { url: fileURL, ...(checksum ? { sha256: checksum } : {}) }
@@ -171,19 +171,30 @@ export async function getDownloadSources(fileURL, checksum) {
   const match = github.origin === 'https://github.com'
     ? github.pathname.match(GITHUB_ASSET_PATTERN) : null
 
-  if (!match || !RELEASE_REPOSITORIES.has(match[1])) {
+  if (!match) {
     return [original]
   }
 
-  const sha256 = checksum || await getReleaseDigest(githubURL, match)
+  const asset = await getPublicReleaseAsset(match)
 
-  if (!sha256 || !SHA256_PATTERN.test(sha256)) {
+  if (!asset) {
     return [original]
   }
 
-  const mirror = match[1] === 'astral-sh/python-build-standalone'
+  const published = typeof asset.digest === 'string' && asset.digest.startsWith('sha256:')
+    ? asset.digest.slice('sha256:'.length) : undefined
+  const sha256 = checksum ?? published
+
+  if (
+    !SHA256_PATTERN.test(sha256) ||
+    (published !== undefined && sha256.toLowerCase() !== published.toLowerCase())
+  ) {
+    return [original]
+  }
+
+  const mirror = match[1].toLowerCase() === 'astral-sh/python-build-standalone'
     ? `${CHINA_BINARY_BASE}/python-build-standalone/${match[2]}/${match[3]}`
-    : `${GITHUB_PROXY_BASE}${githubURL}`
+    : `${GITHUB_PROXY_BASE}${asset.url}`
 
   return [{ url: mirror, sha256 }, { url: fileURL, sha256 }]
 }
