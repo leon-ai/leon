@@ -190,7 +190,7 @@
     "sass": "1.100.0",
     "shx": "0.4.0",
     "svgo": "4.1.0",
-    "tsrs": "0.25.0-ts7.1.0-beta",
+    "tsrs": "7.1.0-beta.tsrs9",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vite": "8.3.5",
     "vitest": "5.0.5"
