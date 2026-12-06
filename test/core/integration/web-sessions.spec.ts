@@ -41,6 +41,8 @@ import {
   TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_COLOR_SCHEME_HEADER, TURN_CLIENT_OS_HEADER,
   TURN_CLIENT_TYPE_HEADER, type TurnAppearance
 } from '../../../bridges/runtime/contracts/turn-client'
+import { getSelectedDevice } from '@/core/satellite/device-context'
+import { CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
 import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 
 interface FixtureAnswer {
@@ -59,6 +61,7 @@ const fixture = vi.hoisted(() => ({
     target: string
     files: ReactLLMDutyParams['files']
     appearance: TurnAppearance
+    device: string | undefined
     release: (answer?: FixtureAnswer) => void
   }[]
 }))
@@ -142,6 +145,7 @@ vi.mock('@/core/llm-manager/llm-duties/react-llm-duty', () => ({
           signal.addEventListener('abort', abort, { once: true })
           fixture.executions.push({ profile: getActiveProfileName(), session, query, files: this.params.files,
             appearance: getTurnAppearance(),
+            device: getSelectedDevice(),
             target: CONFIG_STATE.getModelState().getAgentTarget().label, release: (result) => {
             signal.removeEventListener('abort', abort)
               resolve(result)
@@ -812,6 +816,36 @@ describe('web conversation runtime', () => {
     }
     expect((await request('GET', '/api/v1/sessions/missing/queries')).statusCode).toBe(404)
     expect(fixture.executions).toHaveLength(0)
+  })
+
+  it('uses the server desktop only for web commands from its own direct local origin', async () => {
+    vi.stubEnv('DISPLAY', ':1')
+    const headers = { 'x-test-profile': profile, [TURN_CLIENT_TYPE_HEADER]: 'web',
+      host: 'localhost:5366', origin: 'http://localhost:5366' }
+    const cases = [
+      { remoteAddress: '127.0.0.1', headers, expected: CORE_DEVICE_SELECTION },
+      { remoteAddress: '127.0.0.1', headers: { ...headers, 'x-forwarded-for': '192.0.2.1' } },
+      { remoteAddress: '127.0.0.1', headers: { ...headers, origin: 'http://localhost:8444' } },
+      { remoteAddress: '192.0.2.1', headers },
+      { remoteAddress: '127.0.0.1', headers: { ...headers, [TURN_CLIENT_TYPE_HEADER]: 'desktop' } }
+    ]
+    try {
+      for (const source of cases) {
+        const session = await create()
+        const response = await app.inject({
+          method: 'POST', url: `/api/v1/sessions/${session}/messages`,
+          headers: source.headers, remoteAddress: source.remoteAddress,
+          payload: { id: randomUUID(), query: 'Use the computer.' }
+        })
+        expect(response.statusCode).toBe(202)
+        await vi.waitFor(() => expect(fixture.executions.some((turn) => turn.session === session)).toBe(true))
+        const turn = fixture.executions.find((entry) => entry.session === session)!
+        expect(turn.device).toBe(source.expected)
+        turn.release()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('keeps platform and artifact appearance with the originating client across concurrent turns', async () => {

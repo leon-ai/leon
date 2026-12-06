@@ -24,7 +24,7 @@ import { isCatalogInstalled } from '@/core/catalog/activation'
 import { CatalogDistribution, CatalogMaintenance } from '@/schemas/catalog-metadata-schemas'
 import type { CapabilityUsage } from '@/core/telemetry/report-contract'
 import type { LogoMaskMode, MaskedPackageLogo } from '@@/aurora/src/contracts/package-logo'
-import { CORE_DEVICE_SELECTION, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
+import { COMPUTER_USE_DEVICE_TOOL, CORE_DEVICE_SELECTION, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
 import { getConversationDevice, getSelectedDevice, isSatelliteWorker } from '@/core/satellite/device-context'
 
 const HOSTED_SEARCH_TOOLKIT_ID = 'search_web'
@@ -602,7 +602,18 @@ export default class ToolkitRegistry {
 
     const configured = CONFIG_MANAGER.getConfig(this.profilePaths.name).satellite?.tools[qualifiedId]
     if (executionTarget === ToolExecutionTarget.Device) {
-      return configured || getSelectedDevice() || getConversationDevice()
+      const selected = getSelectedDevice()
+      if (configured || (selected && selected !== CORE_DEVICE_SELECTION)) {
+        return configured || selected
+      }
+
+      // The conversation pins the target. Only a local web command can supply
+      // implicit host access, and only for Cua.
+      const bound = getConversationDevice()
+      if (bound && bound !== CORE_DEVICE_SELECTION) {
+        return bound
+      }
+      return qualifiedId === COMPUTER_USE_DEVICE_TOOL ? selected : undefined
     }
 
     return configured || this.satelliteToolTargets.get(qualifiedId)

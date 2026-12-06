@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from 'fastify'
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import { Type } from '@sinclair/typebox'
 import type { Static } from '@sinclair/typebox'
 
@@ -18,8 +18,10 @@ import { getLocalLLMModelIdentifier, listInstalledLLMModels } from '@/core/llm-m
 import { resolveOwnerAttachments } from '@/core/owner-attachments/stored-owner-attachments'
 import { OWNER_ATTACHMENT_MAX_COUNT } from '@/core/owner-attachments/owner-attachment-contract'
 import {
-  TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_COLOR_SCHEME_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
+  TurnClientType, TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_COLOR_SCHEME_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
 } from '@@/bridges/runtime/contracts/turn-client'
+import { NetworkHelper } from '@/helpers/network-helper'
+import { CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
 import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { readDeviceSelection, runWithSelectedDevice } from '@/core/satellite/device-context'
 
@@ -50,6 +52,30 @@ const uiBody = Type.Object({
   values: Type.Union([Type.Boolean(), Type.Array(Type.String({ maxLength: 80 }), { maxItems: 24 }),
     Type.Record(Type.String(), Type.String({ maxLength: 4_096 }), { maxProperties: 24 })])
 }, { additionalProperties: false })
+
+/**
+ * A web command sent directly from the server's own loopback origin can use
+ * its graphical desktop. A remote or proxied browser needs a paired computer.
+ */
+function webCommandDevice(request: FastifyRequest): string | undefined {
+  const selected = readDeviceSelection(request.headers)
+  if (selected || request.headers[TURN_CLIENT_TYPE_HEADER] !== TurnClientType.Web) {
+    return selected
+  }
+
+  const { hostname, headers } = request
+  if (!NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '') ||
+      !(hostname === 'localhost' || hostname === '[::1]' || NetworkHelper.isLoopbackAddress(hostname)) ||
+      headers.forwarded || headers['x-forwarded-for'] || headers['x-forwarded-host'] || headers['x-forwarded-proto'] ||
+      headers.origin !== `${request.protocol}://${request.host}`) {
+    return undefined
+  }
+  if (process.platform === 'linux' && !process.env['DISPLAY'] && !process.env['WAYLAND_DISPLAY']) {
+    return undefined
+  }
+
+  return CORE_DEVICE_SELECTION
+}
 
 /**
  * Resolves the same session/profile/catalog precedence used at turn dispatch.
@@ -96,7 +122,7 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
         return reply.code(202).send(runWithTurnClient(
           request.headers[TURN_CLIENT_TYPE_HEADER],
           request.headers[TURN_CLIENT_OS_HEADER],
-          () => runWithSelectedDevice(readDeviceSelection(request.headers), () =>
+          () => runWithSelectedDevice(webCommandDevice(request), () =>
             WEB_SESSION_RUNTIME.submitUI(request.params.session_id, request.params.message_id, request.body)
           ),
           {
@@ -185,7 +211,7 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
         const command = runWithTurnClient(
           request.headers[TURN_CLIENT_TYPE_HEADER],
           request.headers[TURN_CLIENT_OS_HEADER],
-          () => runWithSelectedDevice(readDeviceSelection(request.headers), () =>
+          () => runWithSelectedDevice(webCommandDevice(request), () =>
             WEB_SESSION_RUNTIME.submit(sessionId, request.body.id, query, attachments)
           ),
           {

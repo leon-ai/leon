@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { CONFIG_MANAGER } from '@/config'
+import * as deviceContext from '@/core/satellite/device-context'
 import ToolkitRegistry from '@/core/tool-manager/toolkit-registry'
 import type { SatelliteToolkitDefinition } from '@/core/satellite/types'
 import { runWithSelectedDevice } from '@/core/satellite/device-context'
-import { ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
+import { CORE_DEVICE_SELECTION, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
 import { ToolConcurrency } from '@/types'
 
 vi.mock('@/constants', () => ({ TOOLS_PATH: '/unused' }))
@@ -24,6 +26,30 @@ const TOOLKIT: SatelliteToolkitDefinition = {
 }
 
 describe('Satellite tool ownership', () => {
+  it('limits a conversation’s server desktop choice to Cua and honors explicit tool routes', () => {
+    const registry = new ToolkitRegistry()
+    vi.spyOn(registry, 'getToolExecutionTarget').mockReturnValue(ToolExecutionTarget.Device)
+    const bound = vi.spyOn(deviceContext, 'getConversationDevice').mockReturnValue(CORE_DEVICE_SELECTION)
+    const config = vi.spyOn(CONFIG_MANAGER, 'getConfig')
+    try {
+      const settings = CONFIG_MANAGER.getConfig()
+      config.mockReturnValue({ ...settings, satellite: { tools: {} } })
+      expect(registry.getToolDeviceSelection('computer_use', 'cua')).toBeUndefined()
+
+      runWithSelectedDevice(CORE_DEVICE_SELECTION, () => {
+        expect(registry.getToolDeviceSelection('computer_use', 'cua')).toBe(CORE_DEVICE_SELECTION)
+        expect(registry.getToolDeviceSelection('browser_use', 'browser-use')).toBeUndefined()
+        bound.mockReturnValue('paired-computer')
+        expect(registry.getToolDeviceSelection('computer_use', 'cua')).toBe('paired-computer')
+        config.mockReturnValue(settings)
+        expect(registry.getToolDeviceSelection('computer_use', 'cua')).toBe('owner-device')
+      })
+    } finally {
+      bound.mockRestore()
+      config.mockRestore()
+    }
+  })
+
   it('keeps paired devices scoped to the selected command and reports an offline device', () => {
     const registry = new ToolkitRegistry()
     vi.spyOn(registry, 'getToolExecutionTarget').mockReturnValue(ToolExecutionTarget.Device)
