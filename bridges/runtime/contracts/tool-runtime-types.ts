@@ -64,6 +64,10 @@ export interface ToolExecutionContext {
   profileName: string
   conversationSessionId: string | null
   /**
+   * Resolved owner accent for artifacts that render outside Leon's client.
+   */
+  accentColor?: string
+  /**
    * Profile-scoped secrets declared by this tool's connection requirements.
    */
   connections?: Record<string, Record<string, unknown>>

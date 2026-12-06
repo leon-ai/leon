@@ -1,5 +1,7 @@
 import { DESKTOP_META_NAME } from '../../../../bridges/runtime/contracts/desktop-client'
 import {
+  normalizeTurnAccentColor,
+  TURN_CLIENT_ACCENT_HEADER,
   TURN_CLIENT_OS_HEADER,
   TURN_CLIENT_TYPE_HEADER,
   TurnClientOS,
@@ -33,12 +35,17 @@ export function isDesktopClient(): boolean {
 }
 
 /**
- * Attaches the selected device only to the owner command it belongs to.
+ * Captures the originating client's platform and resolved accent for this command.
  */
 export function turnClientHeaders(): Record<string, string> {
   const desktop = isDesktopClient()
+  const accentColor = normalizeTurnAccentColor(
+    getComputedStyle(document.documentElement).getPropertyValue('--color-accent').trim()
+  )
+
   return {
     [TURN_CLIENT_TYPE_HEADER]: desktop ? TurnClientType.Desktop : TurnClientType.Web,
-    [TURN_CLIENT_OS_HEADER]: platformOS(navigator)
+    [TURN_CLIENT_OS_HEADER]: platformOS(navigator),
+    ...(accentColor ? { [TURN_CLIENT_ACCENT_HEADER]: accentColor } : {})
   }
 }

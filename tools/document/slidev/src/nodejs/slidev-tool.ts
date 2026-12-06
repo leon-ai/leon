@@ -9,6 +9,7 @@ import { Tool } from '@sdk/base-tool'
 import { createZipArchive } from '@sdk/utils/archive'
 import { ToolkitConfig } from '@sdk/toolkit-config'
 import { ToolRuntimeLifetime } from '@bridge/tool-runtime-types'
+import { normalizeTurnAccentColor } from '@@/bridges/runtime/contracts/turn-client'
 
 import { PresentationSessions, PresentationView } from './lib/presentation-sessions'
 
@@ -23,6 +24,7 @@ const MAX_PREVIEW_STATES = 6
 const MAX_PREVIEW_BYTES = 8_388_608
 const MAX_WAIT_MS = 10_000
 const MAX_DIAGNOSTIC_CHARACTERS = 20_000
+const DEFAULT_DECK_ACCENT = '#1c75db'
 const MIME_TYPES: Record<string, string> = {
   '.zip': 'application/zip',
   '.pdf': 'application/pdf',
@@ -39,6 +41,21 @@ export enum PresentationFormat {
   Png = 'png',
   Pptx = 'pptx',
   EditablePptx = 'pptx-editable'
+}
+
+/**
+ * Selects the base canvas for a new presentation.
+ */
+export enum PresentationColorScheme {
+  Light = 'light',
+  Dark = 'dark'
+}
+
+/**
+ * Optional appearance for a new presentation.
+ */
+export interface CreateOptions {
+  colorScheme?: PresentationColorScheme
 }
 
 /**
@@ -110,12 +127,25 @@ export default class SlidevTool extends Tool {
   /**
    * Claims a new project and supplies styled layouts, local icons and editable source.
    */
-  public async create(projectPath: string, title: string): Promise<unknown> {
+  public async create(
+    projectPath: string,
+    title: string,
+    options: CreateOptions = {}
+  ): Promise<unknown> {
     this.validateProjectPath(projectPath)
 
     if (!title.trim()) {
       throw new Error('Provide a non-empty presentation title.')
     }
+
+    const colorScheme = options.colorScheme ?? PresentationColorScheme.Light
+
+    if (!Object.values(PresentationColorScheme).includes(colorScheme)) {
+      throw new Error('Use light or dark for the presentation color scheme.')
+    }
+
+    const accentColor = normalizeTurnAccentColor(this.executionContext?.accentColor) ??
+      DEFAULT_DECK_ACCENT
 
     await fs.mkdir(path.dirname(projectPath), { recursive: true })
     await fs.mkdir(projectPath)
@@ -125,15 +155,18 @@ export default class SlidevTool extends Tool {
     }
     const dependencies = { ...manifest.dependencies }
 
-    const template = await fs.readFile(path.join(TEMPLATE_PATH, 'slides.md'), 'utf8')
+    const [slides, style] = await Promise.all([
+      fs.readFile(path.join(TEMPLATE_PATH, 'slides.md'), 'utf8'),
+      fs.readFile(path.join(TEMPLATE_PATH, 'style.css'), 'utf8')
+    ])
     const entryPath = path.join(projectPath, 'slides.md')
 
     await fs.mkdir(path.join(projectPath, 'public'))
-    await fs.writeFile(entryPath, template.replace('__TITLE__', JSON.stringify(title)))
-    await fs.copyFile(
-      path.join(TEMPLATE_PATH, 'style.css'),
-      path.join(projectPath, 'style.css')
-    )
+    await fs.writeFile(entryPath, slides
+      .replace('__COLOR_SCHEME__', colorScheme)
+      .replace('__TITLE__', () => JSON.stringify(title)))
+    // Save the resolved accent in the editable source so exports are portable.
+    await fs.writeFile(path.join(projectPath, 'style.css'), style.replace('__ACCENT_COLOR__', accentColor))
     await fs.copyFile(PNPM_HOOK_PATH, path.join(projectPath, PNPM_HOOK_FILE_NAME))
     await fs.writeFile(path.join(projectPath, 'package.json'), JSON.stringify({
       name: 'leon-presentation',
@@ -147,6 +180,8 @@ export default class SlidevTool extends Tool {
       projectPath,
       entryPath,
       assetsPath: path.join(projectPath, 'public'),
+      colorScheme,
+      accentColor,
       layouts: ['cover', 'section', 'default', 'two-cols'],
       iconCollection: 'lucide'
     }

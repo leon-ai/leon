@@ -37,7 +37,10 @@ import { prepareStoredOwnerAttachments } from '@/core/owner-attachments/stored-o
 import { prepareOwnerAttachments } from '@/core/owner-attachments/owner-attachments'
 import { presentAurora } from '@/core/aurora/answer-presentation'
 import { onCompletedOwnerTurn, type CompletedOwnerTurn } from '@/core/turn-lifecycle/observability/timing'
-import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER } from '../../../bridges/runtime/contracts/turn-client'
+import {
+  TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
+} from '../../../bridges/runtime/contracts/turn-client'
+import { getTurnAccentColor } from '@/core/leon-interface/turn-client'
 
 interface FixtureAnswer {
   output: string
@@ -48,7 +51,15 @@ const fixture = vi.hoisted(() => ({
   root: '',
   logger: null as ConversationLogger | null,
   getNativeCapabilities: vi.fn(),
-  executions: [] as { profile: string, session: string, query: string, target: string, files: ReactLLMDutyParams['files'], release: (answer?: FixtureAnswer) => void }[]
+  executions: [] as {
+    profile: string
+    session: string
+    query: string
+    target: string
+    files: ReactLLMDutyParams['files']
+    accentColor: string | undefined
+    release: (answer?: FixtureAnswer) => void
+  }[]
 }))
 
 vi.mock('@/core', () => ({
@@ -129,6 +140,7 @@ vi.mock('@/core/llm-manager/llm-duties/react-llm-duty', () => ({
           const abort = (): void => reject(signal.reason)
           signal.addEventListener('abort', abort, { once: true })
           fixture.executions.push({ profile: getActiveProfileName(), session, query, files: this.params.files,
+            accentColor: getTurnAccentColor(),
             target: CONFIG_STATE.getModelState().getAgentTarget().label, release: (result) => {
             signal.removeEventListener('abort', abort)
               resolve(result)
@@ -801,13 +813,14 @@ describe('web conversation runtime', () => {
     expect(fixture.executions).toHaveLength(0)
   })
 
-  it('keeps client labels with the originating turn across concurrent sessions in one profile', async () => {
+  it('keeps platform and artifact appearance with the originating client across concurrent turns', async () => {
     const sessions = [await create(), await create(), await create()]
     const sources = [
       { type: 'web', os: 'android' },
       { type: 'desktop', os: 'macos' },
       { type: 'custom device name', os: 'macOS 26.0' }
     ]
+    const accents = ['#17A7B8', '#C62067', 'red; background: yellow']
     const completed: CompletedOwnerTurn[] = []
     const stop = onCompletedOwnerTurn((turn) => {
       completed.push(turn)
@@ -820,12 +833,15 @@ describe('web conversation runtime', () => {
         headers: {
           'x-test-profile': profile,
           [TURN_CLIENT_TYPE_HEADER]: sources[index]!.type,
-          [TURN_CLIENT_OS_HEADER]: sources[index]!.os
+          [TURN_CLIENT_OS_HEADER]: sources[index]!.os,
+          [TURN_CLIENT_ACCENT_HEADER]: accents[index]!
         },
         payload: { id: ids[index], query: `Message from client ${index}` }
       })))
       expect(responses.map(({ statusCode }) => statusCode)).toEqual([202, 202, 202])
       await vi.waitFor(() => expect(fixture.executions).toHaveLength(3))
+      expect(sessions.map((session) => fixture.executions.find((turn) => turn.session === session)?.accentColor))
+        .toEqual(['#17a7b8', '#c62067', undefined])
       for (const execution of fixture.executions) {
         execution.release()
       }
