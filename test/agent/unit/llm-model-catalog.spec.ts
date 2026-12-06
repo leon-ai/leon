@@ -16,11 +16,14 @@ describe('LLM model catalog', () => {
   it('exposes installed local filenames without assuming model-specific inference controls', () => {
     expect(getPublicModelCatalog().some((provider) => provider.id === 'llamacpp')).toBe(false)
     expect(getPublicModelProviderLabels()[LLMProviders.LlamaCPP]).toBe('llama.cpp')
-    const local = getPublicModelCatalog(['example.gguf']).find((provider) => provider.id === 'llamacpp')
+    const local = getPublicModelCatalog(['example.gguf', 'Qwen4-35B-A3B-UD-IQ3_XXS.gguf'])
+      .find((provider) => provider.id === 'llamacpp')
 
     expect(local).toMatchObject({
       label: 'llama.cpp', models: [{
         model: 'example.gguf', label: 'example', reasoning: ['auto'], speed: ['auto']
+      }, {
+        model: 'Qwen4-35B-A3B-UD-IQ3_XXS.gguf', defaultReasoningEffort: 'high'
       }]
     })
   })

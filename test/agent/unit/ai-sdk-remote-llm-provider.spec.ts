@@ -3082,29 +3082,105 @@ describe('managed llama.cpp memory budgets', () => {
     expect(run.mock.calls[2]![1]).toContain('blk.*.ffn_up_exps.weight=CPU')
   })
 
-  it('fits the expert cache and leaves room for Qwen4 draft decoding', async () => {
-    const model = path.resolve('Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf')
-    const args = getLlamaCPPModelArguments(model)
-    const rows = [{ ...device, name: 'CUDA0' }, host]
-    const fitted = '-c 131072 -ngl 42 -ot "blk.*.ffn_up_exps.weight=CPU"'
-    const run = vi.spyOn(RuntimeHelper, 'runBinary')
-      .mockResolvedValueOnce(estimate(rows))
-      .mockResolvedValueOnce(fitted)
-      .mockResolvedValueOnce(estimate(rows))
-      .mockResolvedValueOnce(estimate(rows))
-      .mockResolvedValueOnce(fitted)
-      .mockResolvedValueOnce(estimate(rows))
+  it.each([
+    { availableHostMiB: 12_000, fits: true },
+    { availableHostMiB: 12_000, fits: false },
+    { availableHostMiB: 1_024, fits: true },
+    { availableHostMiB: 512, fits: true }
+  ])('fits routed experts without reducing context or consuming reserved RAM ($availableHostMiB MiB, $fits)',
+    async ({ availableHostMiB, fits }) => {
+      const args = getLlamaCPPModelArguments(path.resolve('local-quant.gguf'))
+      const cuda = { ...device, name: 'CUDA0' }
+      const fitted = '-c 131072 -ngl 42 -ot "blk.*.ffn_up_exps.weight=CPU"'
+      const hostBudget = 15_155 - 2_048
+      vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+        if (!flags.includes('--fit-print')) {
+          return fitted
+        }
 
-    const plan = await resolveLlamaCPPContextPlan(server, args)
+        const cache = flags.includes('--moe-cache-mib') ? Number(flags[flags.indexOf('--moe-cache-mib') + 1]) : 0
+        const allocated = flags.includes('-ot')
+        const hostMiB = hostBudget - availableHostMiB + (allocated ? cache : 0)
+        const model = allocated ? 4_096 - cache : 8_192
+        const self = allocated && !fits && cache > 1_024 ? cuda.free : cuda.self
 
-    expect(run.mock.calls[1]?.[1]).toContain('3687')
-    expect(run.mock.calls[1]?.[1]).not.toContain('per_layer_token_embd=CPU')
-    expect(run.mock.calls[5]?.[1]).toEqual(expect.arrayContaining([
-      '--moe-cache-mib', '1024', 'per_layer_token_embd=CPU'
-    ]))
-    expect(plan.arguments).toEqual(expect.arrayContaining([
-      '--moe-cache-mib', '1024', '--spec-type', 'draft-mtp', '--spec-draft-n-max', '1'
-    ]))
+        return estimate([{ ...cuda, model, self }, { ...host, self: hostMiB }])
+      })
+
+      const plan = await resolveLlamaCPPContextPlan(server, args, undefined, undefined, {
+        gguf: { architecture: 'qwen4exp', draftLayers: 1 }
+      })
+
+      expect(plan.contextTokens).toBe(131_072)
+      if (availableHostMiB < 1_024) {
+        expect(plan.expertCacheMiB).toBe(0)
+        expect(plan.arguments).not.toContain('--moe-cache-mib')
+      } else {
+        expect(plan.expertCacheMiB).toBe(fits && availableHostMiB > 1_024 ? 2_048 : 1_024)
+        expect(plan.arguments).toContain(String(plan.expertCacheMiB))
+      }
+      expect(plan.hostEstimatedMiB).toBeLessThanOrEqual(plan.hostBudgetMiB)
+      expect(plan.arguments).toEqual(expect.arrayContaining([
+        '--spec-type', 'draft-mtp',
+        '--load-mode', 'mmap', '--lazy-mode', 'on', 'per_layer_token_embd=CPU'
+      ]))
+    })
+
+  it.each([
+    { devices: ['CUDA0'], batchContext: 131_072, batchWorkspaceMiB: 2_000, largerBatch: true },
+    { devices: ['CUDA0'], batchContext: 131_072, batchWorkspaceMiB: 10_000, largerBatch: false },
+    { devices: ['CUDA0'], batchContext: 65_536, batchWorkspaceMiB: 2_000, largerBatch: false },
+    { devices: ['CUDA0', 'CUDA1'], batchContext: 131_072, batchWorkspaceMiB: 2_000, largerBatch: false }
+  ])('fits prefill within the existing context, projector and device budgets ($devices, $batchContext tokens, $batchWorkspaceMiB MiB)',
+    async ({ devices, batchContext, batchWorkspaceMiB, largerBatch }) => {
+      const run = vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+        const wide = flags.includes('--ubatch-size')
+        if (!flags.includes('--fit-print')) {
+          return `-c ${wide ? batchContext : 131_072} -ngl 42 -ot "blk.*.ffn_up_exps.weight=CPU"`
+        }
+
+        const compute = wide ? batchWorkspaceMiB : device.compute
+        const model = flags.includes('-ot') ? 2_000 : device.model
+        const rows = devices.map((name) => ({
+          ...device, name, model, compute, self: model + device.context + compute
+        }))
+
+        return estimate([...rows, host])
+      })
+
+      const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, undefined, {
+        gguf: { architecture: 'qwen4exp', draftLayers: 0 },
+        requireGPU: true, projectorSizeBytes: 600 * 1_024 ** 2
+      })
+
+      expect(plan.contextTokens).toBe(131_072)
+      expect(plan.projectorOnGPU).toBe(true)
+      expect(plan.expertCacheMiB).toBe(1_024)
+      expect(plan.prefillBatchTokens).toBe(largerBatch ? 2_048 : undefined)
+      const batchFlags = ['--batch-size', '2048', '--ubatch-size', '2048']
+      if (largerBatch) {
+        expect(plan.arguments).toEqual(expect.arrayContaining(batchFlags))
+        expect(run.mock.calls.at(-1)?.[1]).toEqual(expect.arrayContaining(batchFlags))
+      } else {
+        expect(plan.arguments).not.toContain('--ubatch-size')
+      }
+      if (devices.length > 1) {
+        expect(run.mock.calls.every(([, flags]) => !flags.includes('--ubatch-size'))).toBe(true)
+      }
+    })
+
+  it('loads a Qwen4 without a draft head using its native weight placement', async () => {
+    vi.spyOn(RuntimeHelper, 'runBinary')
+      .mockResolvedValueOnce(estimate([device, host]))
+      .mockResolvedValueOnce('-c 131072 -ngl -1')
+      .mockResolvedValueOnce(estimate([device, host]))
+
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, undefined, {
+      gguf: { architecture: 'qwen4exp', draftLayers: 0 }
+    })
+
+    expect(plan.arguments).toContain('per_layer_token_embd=CPU')
+    expect(plan.arguments).not.toContain('draft-mtp')
   })
 
   it('moves the projector to RAM when that keeps language decoding fully on the GPU', async () => {

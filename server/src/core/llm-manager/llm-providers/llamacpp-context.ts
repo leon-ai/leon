@@ -11,7 +11,7 @@ import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 import { CPUArchitectures } from '@/types'
 import type { LeonConfigSchema } from '@/schemas/config-schema'
-import { getLocalLLMModelForFile, QWEN4_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
+import { getLocalLLMModelForFile, GGUF_TOKENIZER_KEYS, QWEN4_GGUF_ARCHITECTURE, QWEN4_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
 
 /**
  * Owner-selected precision shared by KV memory estimates and inference.
@@ -40,7 +40,9 @@ const MINIMUM_DEVICE_RESERVE_MIB = MIB_PER_GIB
 // llama-fit-params only counts language allocations. Leave room for the image
 // encoder's working buffers in addition to its projector weights.
 const PROJECTOR_WORKSPACE_MIB = 512
-const QWEN4_EXPERT_CACHE_MIB = 1_024
+const MINIMUM_EXPERT_CACHE_MIB = 1_024
+const EXPERT_CACHE_ALIGNMENT_MIB = 128
+const QWEN4_PREFILL_BATCH_TOKENS = 2_048
 const QWEN4_DRAFT_DEPTH = 2
 const QWEN4_CACHED_EXPERT_DRAFT_DEPTH = 1
 const QWEN4_MINIMUM_RUNTIME_BUILD = 13_002
@@ -163,11 +165,8 @@ export function getLlamaCPPModelArguments(
   modelPath: string,
   kvCacheType: LlamaCPPKVCacheType = LLAMACPP_DEFAULT_KV_CACHE_TYPE
 ): string[] {
-  const isQwen4 = getLocalLLMModelForFile(path.basename(modelPath))?.id === QWEN4_LOCAL_MODEL_ID
-
   return ['--model', modelPath, '--flash-attn', 'on',
-    '--cache-type-k', kvCacheType, '--cache-type-v', kvCacheType,
-    ...(isQwen4 ? ['--load-mode', 'mmap', '--lazy-mode', 'on'] : [])]
+    '--cache-type-k', kvCacheType, '--cache-type-v', kvCacheType]
 }
 
 /**
@@ -234,6 +233,9 @@ export interface LlamaCPPContextPlan {
   gpuLayers: number
   projectorOnGPU?: boolean
   cpuOffloadedModelRatio: number
+  uncachedOffloadRatio: number
+  expertCacheMiB: number
+  prefillBatchTokens?: number
   headroomRatio: number
   unifiedMemory: boolean
 }
@@ -252,7 +254,12 @@ export function describeLlamaCPPContextPlan(plan: LlamaCPPContextPlan): string {
   const projector = plan.projectorOnGPU === undefined ? '' :
     ` · vision projector on ${plan.projectorOnGPU ? 'GPU' : 'CPU'}`
 
-  return `${EXECUTION_LABELS[plan.executionMode]} execution${projector}; ${allocations.join('; ')}`
+  const expertCache = plan.expertCacheMiB
+    ? ` · expert cache ${gib(plan.expertCacheMiB)} GiB`
+    : ''
+  const prefill = plan.prefillBatchTokens ? ` · prefill batch ${plan.prefillBatchTokens} tokens` : ''
+
+  return `${EXECUTION_LABELS[plan.executionMode]} execution${projector}${expertCache}${prefill}; ${allocations.join('; ')}`
 }
 
 async function estimateMemory(binary: string, args: string[]): Promise<MemoryRow[]> {
@@ -340,55 +347,109 @@ export async function resolveLlamaCPPContextPlan(
   modelArguments: string[],
   reserveMiB?: number,
   maximumContextTokens?: number,
-  options: { requireGPU?: boolean, preserveContext?: boolean, projectorSizeBytes?: number } = {}
+  options: {
+    requireGPU?: boolean
+    preserveContext?: boolean
+    projectorSizeBytes?: number
+    gguf?: { architecture: string, draftLayers: number }
+  } = {}
 ): Promise<LlamaCPPContextPlan> {
   const modelPath = modelArguments[modelArguments.indexOf('--model') + 1] ?? ''
-  const isQwen4 = getLocalLLMModelForFile(path.basename(modelPath))?.id === QWEN4_LOCAL_MODEL_ID
+  const gguf = options.gguf ?? await readModelArchitecture(modelPath)
+  const isQwen4 = gguf === undefined
+    ? getLocalLLMModelForFile(path.basename(modelPath))?.id === QWEN4_LOCAL_MODEL_ID
+    : gguf.architecture === QWEN4_GGUF_ARCHITECTURE
+  const useDraft = isQwen4 && (gguf === undefined || gguf.draftLayers > 0)
   const projectorMiB = options.projectorSizeBytes
     ? Math.ceil(options.projectorSizeBytes / BYTES_PER_MIB) + PROJECTOR_WORKSPACE_MIB
     : 0
-  const fit = async (projectorOnGPU?: boolean): Promise<LlamaCPPContextPlan> => {
-    const fitOptions = {
-      ...options, isQwen4,
+  const fit = (
+    projectorOnGPU?: boolean,
+    expertCacheMiB?: number,
+    contextTokens = maximumContextTokens,
+    prefillBatchTokens?: number
+  ): Promise<LlamaCPPContextPlan> => {
+    return fitLlamaCPPContext(serverBinary, modelArguments, reserveMiB, contextTokens, {
+      ...options, isQwen4, useDraft,
+      ...(expertCacheMiB === undefined ? {} : { expertCacheMiB, preserveContext: true }),
+      ...(prefillBatchTokens ? { prefillBatchTokens } : {}),
       ...(projectorOnGPU === undefined ? {} : { projectorMiB, projectorOnGPU })
-    }
-    const plan = await fitLlamaCPPContext(
-      serverBinary, modelArguments, reserveMiB, maximumContextTokens, fitOptions
-    )
-    if (!isQwen4 || !plan.arguments.includes('-ot') ||
-        !plan.devices.some(({ name }) => name.startsWith('CUDA'))) {
-      return plan
-    }
-
-    const cachedPlan = await fitLlamaCPPContext(
-      serverBinary, modelArguments, reserveMiB, maximumContextTokens,
-      { ...fitOptions, expertCacheMiB: QWEN4_EXPERT_CACHE_MIB }
-    ).catch(allowCapacityFallback)
-
-    return cachedPlan ?? plan
+    })
   }
 
+  let plan: LlamaCPPContextPlan | undefined
   if (projectorMiB) {
-    let gpuPlan: LlamaCPPContextPlan | undefined
-
     if (options.requireGPU) {
-      gpuPlan = await fit(true).catch(allowCapacityFallback)
-      if (gpuPlan?.executionMode === LlamaCPPExecutionMode.GPU) {
-        return gpuPlan
+      plan = await fit(true).catch(allowCapacityFallback)
+      if (plan?.executionMode === LlamaCPPExecutionMode.GPU) {
+        return plan
       }
     }
 
     // Moving only the projector to CPU can keep language decoding on the GPU.
     const cpuPlan = await fit(false).catch(allowCapacityFallback)
-    if (cpuPlan && (!gpuPlan || cpuPlan.cpuOffloadedModelRatio < gpuPlan.cpuOffloadedModelRatio)) {
-      return cpuPlan
-    }
-    if (gpuPlan) {
-      return gpuPlan
+    if (cpuPlan && (!plan || cpuPlan.cpuOffloadedModelRatio < plan.cpuOffloadedModelRatio)) {
+      plan = cpuPlan
     }
   }
+  plan ??= await fit()
+  if (!isQwen4 || !plan.arguments.includes('-ot') ||
+      !plan.devices.some(({ name }) => name.startsWith('CUDA'))) {
+    return plan
+  }
 
-  return fit()
+  // Trade permanent GPU weights for routed experts in proportion to the
+  // spilled weights. Every displaced weight also needs room in host RAM.
+  let cacheMiB = MINIMUM_EXPERT_CACHE_MIB
+  const singleDiscreteGPU = plan.devices.length === 1 && !plan.unifiedMemory
+  if (singleDiscreteGPU) {
+    const available = Math.min(
+      plan.devices[0]!.modelMiB * plan.cpuOffloadedModelRatio,
+      plan.hostBudgetMiB - plan.hostEstimatedMiB
+    )
+    cacheMiB = Math.max(cacheMiB,
+      Math.floor(available / EXPERT_CACHE_ALIGNMENT_MIB) * EXPERT_CACHE_ALIGNMENT_MIB)
+  }
+
+  // Fit the larger prefill workspace at the selected context and projector placement.
+  // Give up the extra workspace before reducing the expert cache used during decoding.
+  const largerBatches = singleDiscreteGPU ? [QWEN4_PREFILL_BATCH_TOKENS] : []
+  for (const size of new Set([cacheMiB, MINIMUM_EXPERT_CACHE_MIB, 0])) {
+    // The uncached plan already covers the native default batch.
+    for (const batch of size ? [...largerBatches, undefined] : largerBatches) {
+      const candidate = await fit(plan.projectorOnGPU, size, plan.contextTokens, batch)
+        .catch(allowCapacityFallback)
+      if (candidate && candidate.contextTokens === plan.contextTokens &&
+          candidate.executionMode === LlamaCPPExecutionMode.CPUOffload && candidate.arguments.includes('-ot')) {
+        return candidate
+      }
+    }
+  }
+  return plan
+}
+
+/**
+ * Read the language architecture from the local entry shard, including renamed
+ * GGUFs. llama.cpp still owns format validation for files its JS reader cannot parse.
+ */
+async function readModelArchitecture(modelPath: string): Promise<{
+  architecture: string
+  draftLayers: number
+} | undefined> {
+  try {
+    const { readGgufFileInfo } = await import('node-llama-cpp')
+    const { metadata, architectureMetadata } = await readGgufFileInfo(modelPath, {
+      sourceType: 'filesystem', readTensorInfo: false, spliceSplitFiles: false,
+      ignoreKeys: GGUF_TOKENIZER_KEYS, logWarnings: false,
+      signal: AbortSignal.timeout(ESTIMATION_TIMEOUT_MS)
+    })
+    return {
+      architecture: metadata.general.architecture,
+      draftLayers: architectureMetadata?.nextn_predict_layers ?? 0
+    }
+  } catch {
+    return undefined
+  }
 }
 
 function allowCapacityFallback(error: unknown): undefined {
@@ -409,8 +470,10 @@ async function fitLlamaCPPContext(
     preserveContext?: boolean
     projectorMiB?: number
     projectorOnGPU?: boolean
-    isQwen4?: boolean
+    useDraft: boolean
+    isQwen4: boolean
     expertCacheMiB?: number
+    prefillBatchTokens?: number
   }
 ): Promise<LlamaCPPContextPlan> {
   const binary = path.join(path.dirname(serverBinary),
@@ -419,7 +482,7 @@ async function fitLlamaCPPContext(
   const hostBudget = getLlamaCPPHostMemoryBudget(reserveMiB)
   const { cacheMiB, unifiedMemory } = hostBudget
   const projectorMiB = options.projectorMiB ?? 0
-  const draftMiB = options.isQwen4 ? QWEN4_DRAFT_RESERVE_MIB : 0
+  const draftMiB = options.useDraft ? QWEN4_DRAFT_RESERVE_MIB : 0
   const expertCacheArguments = options.expertCacheMiB
     ? ['--moe-cache-mib', String(options.expertCacheMiB)] : []
   const hostBudgetMiB = hostBudget.hostBudgetMiB -
@@ -429,7 +492,11 @@ async function fitLlamaCPPContext(
     throw new LlamaCPPCapacityError('Not enough available RAM for the local model and its inference buffers.')
   }
 
-  const fitModelArguments = [...modelArguments, ...expertCacheArguments]
+  const loadArguments = options.isQwen4 ? ['--load-mode', 'mmap', '--lazy-mode', 'on'] : []
+  const batchArguments = options.prefillBatchTokens
+    ? ['--batch-size', String(options.prefillBatchTokens), '--ubatch-size', String(options.prefillBatchTokens)]
+    : []
+  const fitModelArguments = [...modelArguments, ...loadArguments, ...expertCacheArguments, ...batchArguments]
   const initial = await estimateMemory(binary, fitModelArguments)
   const devices = initial.filter((row) => row.kind === MemoryKind.Device)
   if (options.requireGPU && devices.length === 0) {
@@ -510,9 +577,11 @@ async function fitLlamaCPPContext(
 
       return {
         arguments: [
+          ...loadArguments,
           ...allocationArguments,
           ...expertCacheArguments,
-          ...(options.isQwen4
+          ...batchArguments,
+          ...(options.useDraft
             // Shorter drafts limit the extra expert work when some weights
             // remain on the host and verified tokens use the device cache.
             ? ['--spec-type', 'draft-mtp', '--spec-draft-n-max',
@@ -533,6 +602,13 @@ async function fitLlamaCPPContext(
         // embeddings are not mistaken for layers executing on the CPU.
         cpuOffloadedModelRatio: fullGPUModelMiB > 0
           ? Math.max(0, Math.min(1, 1 - residentGPUModelMiB / fullGPUModelMiB))
+          : 0,
+        expertCacheMiB: options.expertCacheMiB ?? 0,
+        ...(options.prefillBatchTokens ? { prefillBatchTokens: options.prefillBatchTokens } : {}),
+        // Cache capacity approximates how much of the spilled model can be
+        // reused on device. Actual misses depend on routing for each prompt.
+        uncachedOffloadRatio: fullGPUModelMiB > 0
+          ? Math.max(0, 1 - (residentGPUModelMiB + (options.expertCacheMiB ?? 0)) / fullGPUModelMiB)
           : 0,
         unifiedMemory,
         // Free system RAM cannot hide a nearly full discrete GPU.
