@@ -3,8 +3,8 @@
   "tool_id": "ast-grep",
   "toolkit_id": "coding_development",
   "name": "ast-grep",
-  "version": "1.0.0",
-  "description": "Search code by syntax structure and return source locations, matched text and metavariable captures.",
+  "version": "1.0.1",
+  "description": "Search code by syntax structure and return source locations, matched text and metavariable captures. Outline source symbols, signatures, imports and exports.",
   "icon_name": "node-tree",
   "distribution": "built-in",
   "maintenance": "official",
@@ -66,7 +66,7 @@
       }
     },
     "outline": {
-      "description": "Read source symbols, signatures, imports and exports using bundled language rules. Returns bounded files/items with zero-based native ranges.",
+      "description": "Read source symbols, signatures, imports and exports using bundled language rules. Returns bounded files/items with zero-based native ranges. Multiline signatures can be abbreviated. Read the source at the returned locations for full declarations.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -103,5 +103,5 @@
     "win-amd64": "https://github.com/ast-grep/ast-grep/releases/download/0.51.0/app-x86_64-pc-windows-msvc.zip",
     "win-arm64": "https://github.com/ast-grep/ast-grep/releases/download/0.51.0/app-aarch64-pc-windows-msvc.zip"
   },
-  "progressive_guidance": "Read-only, shell-free search. Respect hidden and ignore rules; do not follow recursive symlinks. Uses an empty configuration so workspace configuration cannot load custom grammars. Uses Leon-managed binaries with built-in execution and output limits. Large output fails explicitly rather than silently reporting an incomplete result as complete. Use file_system.ripgrep for filename discovery and literal text search."
+  "progressive_guidance": "Read-only, shell-free search. Respect hidden and ignore rules; do not follow recursive symlinks. Uses an empty configuration so workspace configuration cannot load custom grammars. Uses Leon-managed binaries with built-in execution and output limits. Large output fails explicitly rather than silently reporting an incomplete result as complete."
 }

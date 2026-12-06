@@ -1,7 +1,7 @@
 {
   "$schema": "../../schemas/toolkit-schemas/toolkit.json",
   "name": "Coding & Development",
-  "description": "Tools for code generation, development, and automation.",
+  "description": "Tools for code exploration, development and automation, including source outlines and syntax-aware search.",
   "icon_name": "code-s-slash-line",
   "context_files": [
     "ARCHITECTURE.md",
