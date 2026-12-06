@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { TurnStage } from '@/core/turn-lifecycle/observability/timing-contract'
 import type { InferenceUsageRecord } from '@/core/llm-manager/llm-usage/usage-ledger'
-import { compareQuickEval, evaluateQuickEvalCase, summarizeQuickEvalUsage, type Evaluation } from '../../../scripts/ci/quick-evals'
+import { calibrateQuickEval, compareQuickEval, evaluateQuickEvalCase, summarizeQuickEvalUsage, type Evaluation } from '../../../scripts/ci/quick-evals'
 
 function record(inputTokens: number, cachedInputTokens: number, stage = TurnStage.AgentLoop): InferenceUsageRecord {
   return {
@@ -60,23 +60,37 @@ describe('Quick Evals release budgets', () => {
     expect(result).toMatchObject({ actual: baseline, failures: [], warnings: [] })
   })
 
-  it.each([
-    { cachedTokens: [35, 55, 50], median: 50, breaches: 1, warnings: [] },
-    { cachedTokens: [35, 55, 40], median: 60, breaches: 2,
-      warnings: ['Uncached input growth persisted across samples'] }
-  ])('summarizes uncached input after $breaches outlying samples', async ({ cachedTokens, median, breaches, warnings }) => {
-    const run = vi.fn()
-    for (const cached of cachedTokens) {
-      run.mockResolvedValueOnce(sample(100, cached))
-    }
+  it('warns on a cold cache after one successful attempt', async () => {
+    const run = vi.fn().mockResolvedValue(sample(100, 35))
     const result = await evaluateQuickEvalCase(run, 15, 0, sample(100, 50).evaluation.metrics)
 
-    expect(run).toHaveBeenCalledTimes(3)
+    expect(run).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({
-      actual: { uncachedInputTokens: median }, failures: [], warnings,
-      notes: [`Uncached input median ${median} tokens, range 45–65 (${breaches}/3 above +15%)`]
+      actual: { uncachedInputTokens: 65 }, failures: [],
+      warnings: ['uncachedInputTokens grew from 50 to 65']
     })
-    expect(result.samples.map(({ metrics }) => metrics.uncachedInputTokens)).toEqual(cachedTokens.map((cached) => 100 - cached))
+  })
+
+  it('calibrates each budget independently and retains the input breakdown of an observed run', () => {
+    const observations = [
+      sample(100, 10),
+      sample(60, 20, record(60, 30)),
+      sample(110, 10, record(10, 5), record(10, 5)),
+      sample(70, 40, record(70, 30)),
+      sample(150, 20)
+    ].map(({ evaluation }) => evaluation)
+    const baseline = calibrateQuickEval(observations, 'reference')
+
+    expect(baseline).toMatchObject({
+      inputTokens: 130, peakInputTokens: 100, modelCalls: 2,
+      cachedInputTokens: 20, uncachedInputTokens: 110,
+      calibration: {
+        sha: 'reference', samples: 5, ranges: {
+          inputTokens: { min: 100, max: 150 }, peakInputTokens: { min: 60, max: 150 },
+          modelCalls: { min: 1, max: 3 }
+        }
+      }
+    })
   })
 
   it('reports an isolated hard budget breach after two samples stay within budget', async () => {
@@ -90,10 +104,10 @@ describe('Quick Evals release budgets', () => {
     })
   })
 
-  it('blocks when a budget breach found during uncached resampling repeats in the confirmation batch', async () => {
+  it('blocks when the same budget repeatedly exceeds its limit in both batches', async () => {
     const run = vi.fn()
-      .mockResolvedValueOnce(sample(100, 35))
       .mockResolvedValueOnce(sample(120, 80))
+      .mockResolvedValueOnce(sample(100, 50))
       .mockResolvedValueOnce(sample(120, 80))
       .mockResolvedValueOnce(sample(100, 50))
       .mockResolvedValueOnce(sample(121, 80))
@@ -101,7 +115,7 @@ describe('Quick Evals release budgets', () => {
     const result = await evaluateQuickEvalCase(run, 15, 0, sample(100, 50).evaluation.metrics)
 
     expect(run).toHaveBeenCalledTimes(6)
-    expect(result.samples.map(({ metrics }) => metrics.inputTokens)).toEqual([100, 120, 120, 100, 121, 121])
+    expect(result.samples.map(({ metrics }) => metrics.inputTokens)).toEqual([120, 100, 120, 100, 121, 121])
     expect(result.failures).toEqual([
       'inputTokens grew from 100 to 121 (limit +15%)',
       'peakInputTokens grew from 100 to 121 (limit +15%)'
@@ -124,7 +138,11 @@ describe('Quick Evals release budgets', () => {
     expect(result).toMatchObject({
       failures: [],
       warnings: ['peakInputTokens budget breach was inconclusive'],
-      notes: ['peakInputTokens exceeded its budget in 2/3 initial samples and 1/3 confirmation samples']
+      notes: [
+        'Resampling triggered by peakInputTokens',
+        'Confirmation batch triggered by peakInputTokens',
+        'peakInputTokens exceeded its budget in 2/3 initial samples and 1/3 confirmation samples'
+      ]
     })
   })
 
@@ -143,6 +161,13 @@ describe('Quick Evals release budgets', () => {
 
       expect(run).toHaveBeenCalledTimes(successfulSamples + 1)
       expect(result.samples).toHaveLength(successfulSamples)
-      expect(result).toMatchObject({ failures: [failedSample.reason], warnings: [], failedSample })
+      expect(result).toMatchObject({
+        failures: [failedSample.reason], warnings: [], failedSample, failedAttempt: successfulSamples + 1,
+        actual: successfulSamples ? { inputTokens: 120 } : undefined,
+        notes: successfulSamples ? [
+          'Resampling triggered by inputTokens, peakInputTokens',
+          'Confirmation batch triggered by inputTokens, peakInputTokens'
+        ] : []
+      })
     })
 })

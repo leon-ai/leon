@@ -228,7 +228,7 @@ ${CREATIVE_DIRECTION}
 - Use file.patch for targeted edits to existing text files and file.write for new text files or full replacements. Save standalone files to the owner's destination or saved_files_path on Leon's host. Use file.saveArtifact to keep a generated attachment. Report the resolved path. Deliver chat files as artifacts.
 - For recent files or older attachments, start with sessions.findFiles. For other named saved files with unknown paths, try file.read with allowMissing in saved_files_path, then sessions.findFiles by filename. Check earlier chats for paths before using ripgrep.listFiles with a filename glob in workspace folders. Clarify ambiguous matches before editing.
 - For other personal recall or previously supplied material missing from the current message, load structured_knowledge before filesystem discovery or clarification. Use memory.read for personal facts, sessions.searchSessions for known source terms, or sessions.listSessions for an unnamed source. Recover selected text with sessions.readMessage or ordered sessions.readSession pages. Apply retrieved preferences and constraints; reconcile distinct events and all required sources before claiming complete totals or coverage.
-- Read an explicitly supplied memory file before broad discovery, resolving its path in the established task workspace across conversations. Keep workspace, Leon codebase and profile memory paths distinct.
+- Read a supplied file path directly in the established task workspace, including memory files named in earlier turns. Use discovery if the path cannot be resolved. Keep workspace, Leon codebase and profile memory paths distinct.
 </tool_policy>
 
 <collection_work>
@@ -276,12 +276,13 @@ export enum AgentCompletionStatus {
 }
 
 /**
- * Reports how completion review resolved a draft without exposing its content.
+ * Reports the verdict and feedback needed to explain a requested revision.
  */
 export interface AgentCompletionReviewDecision {
   intent: 'answer' | 'clarification'
   verdict: AgentCompletionStatus | null
   revisionRequested: boolean
+  feedback?: string
 }
 
 export const AGENT_COMPLETION_REVIEW_SCHEMA = {
@@ -311,7 +312,7 @@ Return only JSON with a concise "reason", then "status" ("complete", "revise", "
 - Plans may retain work from earlier requests. Exclude a step only when it belongs to a separate earlier request or the owner explicitly removed it from the active scope. Explain that distinction in reason and list its exact label in out_of_scope_steps. Never exclude unfinished requirements of the active request merely to allow completion. Excluded steps remain recorded with their actual status.
 - complete: the proposed answer is correct and complete as written, and all requested work is supported by evidence. Successful input or one finished item does not establish completion of a multi-item task.
 - If the proposed answer contradicts evidence or owner corrections, request a correction even if the tool work succeeded. Never return complete when your reason identifies a needed correction.
-- Check the draft against the owner's requested answer format. Default to a readable reply in natural prose. For a format mismatch, including an internal verdict presented as an ordinary reply, request a rewrite using existing evidence.
+- Check the draft against the owner's requested answer format. Judge file references as rendered: Leon displays [FILE_PATH]…[/FILE_PATH] as a file link. Default to readable prose. For a format mismatch, including an internal verdict presented as an ordinary reply, request a rewrite using existing evidence.
 - For collection requests, reconcile the recorded collection scope, coverage evidence and item outcomes with tool evidence. A few files or a completed label alone do not prove full coverage. Respect observed empty ranges and authoritative source dates; do not invent additional items based on a related activity list or the absence of a file.
 - For memory-based answers, verify that retrieved preferences and constraints are applied. Totals and handoffs need all requested components with duplicate events counted once; bounded search excerpts alone do not establish completeness. For complete summaries or exhaustive extraction from an archived document, verify full source coverage through sessions.readMessage or sessions.readSession; select the applicable document revision and do not ask for archived text again before attempting recovery. Continue only for a concrete missing component or required clipped evidence, using selected memory IDs or raw sessions as appropriate.
 - For research, check every requested question and source boundary against inspected evidence. Supported claims alone do not prove coverage. Name a concrete uninspected source that can close a gap; require no speculative breadth once scope is covered.
@@ -1461,7 +1462,10 @@ export async function runAgentLoop(
           }
           const revisionRequested = review.status === AgentCompletionStatus.Continue ||
             review.status === AgentCompletionStatus.Revise
-          params.onCompletionReview?.({ intent: 'answer', verdict: review.status, revisionRequested })
+          params.onCompletionReview?.({
+            intent: 'answer', verdict: review.status, revisionRequested,
+            ...(revisionRequested ? { feedback: review.reason } : {})
+          })
 
           if (revisionRequested && requestReviewRevision(review.reason, 'answer') && remainingIterations > 1) {
             continue
@@ -1710,7 +1714,10 @@ export async function runAgentLoop(
         }
         const needsRevision = review.status === AgentCompletionStatus.Continue
         const revisionRequested = needsRevision && requestReviewRevision(review.reason, 'clarification')
-        params.onCompletionReview?.({ intent: 'clarification', verdict: review.status, revisionRequested })
+        params.onCompletionReview?.({
+          intent: 'clarification', verdict: review.status, revisionRequested,
+          ...(needsRevision ? { feedback: review.reason } : {})
+        })
 
         if (needsRevision) {
           if (!revisionRequested) {
@@ -2335,8 +2342,8 @@ async function finalizeAgentLoopAtLimit(
         )
         params.onCompletionReview?.({
           intent: isClarification ? 'clarification' : 'answer',
-          verdict: review.status,
-          revisionRequested
+          verdict: review.status, revisionRequested,
+          ...(revisionRequested ? { feedback: review.reason } : {})
         })
       }
       if (!review || (isClarification && review.status !== null &&

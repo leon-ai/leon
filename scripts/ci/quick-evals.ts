@@ -30,7 +30,7 @@ const CASES = [
 ] as const
 const MAX_CONCURRENT_CASES = 3
 const DEFAULT_MAX_GROWTH = 15
-const CALIBRATION_SAMPLES = 3
+const CALIBRATION_SAMPLES = 5
 const MAX_BUDGET_SAMPLES = 3
 const BUDGET_VOTES_REQUIRED = 2
 const INPUT_BUDGET_METRICS = ['inputTokens', 'peakInputTokens'] as const
@@ -58,6 +58,14 @@ interface Metrics {
   foregroundInputTokens: number
   maintenanceInputTokens: number
   turnLatencyMs: number
+}
+
+interface CalibratedMetrics extends Metrics {
+  calibration: {
+    sha: string
+    samples: number
+    ranges: Record<string, { min: number, max: number }>
+  }
 }
 
 export interface Evaluation {
@@ -104,7 +112,8 @@ interface EvaluationResult {
   actual?: Metrics
   failures: string[]
   warnings: string[]
-  notes?: string[]
+  notes: string[]
+  failedAttempt?: number
   failedSample?: FailedSample
 }
 
@@ -165,7 +174,6 @@ export function compareQuickEval(
   failures: string[]
   budgetFailures: Partial<Record<BudgetMetric, string>>
   warnings: string[]
-  uncachedWarning?: string
 } {
   const budgetFailures: Partial<Record<BudgetMetric, string>> = {}
   const warnings: string[] = []
@@ -184,16 +192,15 @@ export function compareQuickEval(
   if (observed.failedCalls) {
     warnings.push(`${observed.failedCalls} provider call(s) did not complete`)
   }
-  const uncachedWarning = observed.uncachedInputTokens * 100 > baseline.uncachedInputTokens * (100 + maxGrowth)
-    ? `uncachedInputTokens grew from ${baseline.uncachedInputTokens} to ${observed.uncachedInputTokens}`
-    : undefined
+  if (observed.uncachedInputTokens * 100 > baseline.uncachedInputTokens * (100 + maxGrowth)) {
+    warnings.push(`uncachedInputTokens grew from ${baseline.uncachedInputTokens} to ${observed.uncachedInputTokens}`)
+  }
   if (observed.turnLatencyMs > baseline.turnLatencyMs * (1 + maxGrowth / 100)) {
     warnings.push(`turnLatencyMs grew from ${baseline.turnLatencyMs} to ${observed.turnLatencyMs}`)
   }
 
   return {
-    failures: Object.values(budgetFailures), budgetFailures, warnings,
-    ...(uncachedWarning ? { uncachedWarning } : {})
+    failures: Object.values(budgetFailures), budgetFailures, warnings
   }
 }
 
@@ -213,9 +220,12 @@ function scenarioDiagnostics(lines: string[], rows: InferenceUsageRecord[]): Sce
       return []
     }
 
-    const { intent, verdict, revisionRequested } = data.review
+    const { intent, verdict, revisionRequested, feedback } = data.review
 
-    return [{ turn, intent, verdict, revisionRequested }]
+    return [{
+      turn, intent, verdict, revisionRequested,
+      ...(feedback ? { feedback: redactDiagnostic(feedback).slice(0, MAXIMUM_DIAGNOSTIC_LENGTH) } : {})
+    }]
   })
   const calls = rows.map(({ purpose, stage, outcome, usage: { inputTokens, cachedInputTokens, outputTokens } }) => ({
     purpose, stage, outcome, inputTokens, cachedInputTokens, outputTokens
@@ -324,6 +334,29 @@ async function runCase(scenario: QuickEvalCase, jqPath: string): Promise<Scenari
 }
 
 /**
+ * Calibrate each gate on the same fixed batch. Use the middle total-input
+ * sample for descriptive counters so its cache and stage breakdowns still add up.
+ */
+export function calibrateQuickEval(samples: Evaluation[], sha: string): CalibratedMetrics {
+  assert.equal(samples.length, CALIBRATION_SAMPLES, 'Calibration needs a complete batch')
+
+  const middle = Math.floor(samples.length / 2)
+  const byInput = samples.toSorted((left, right) => left.metrics.inputTokens - right.metrics.inputTokens)
+  const metrics = { ...byInput[middle]!.metrics }
+  const ranges = BUDGET_METRICS.map((key) => {
+    const values = samples.map(({ metrics }) => metrics[key]).sort((left, right) => left - right)
+    metrics[key] = values[middle]!
+
+    return [key, { min: values[0]!, max: values.at(-1)! }] as const
+  })
+
+  return {
+    ...metrics,
+    calibration: { sha, samples: samples.length, ranges: Object.fromEntries(ranges) }
+  }
+}
+
+/**
  * Uses a fresh batch to confirm repeated usage breaches in the affected scenario.
  * Scenario failures stop sampling immediately because every attempt must satisfy its assertions.
  */
@@ -334,6 +367,13 @@ export async function evaluateQuickEvalCase(
   baseline?: Metrics
 ): Promise<EvaluationResult> {
   const samples: EvaluationSample[] = []
+  const notes: string[] = []
+  const attemptFailure = (reason: string, failedSample?: FailedSample): EvaluationResult => {
+    return {
+      samples, actual: samples[0]?.metrics, warnings: samples[0]?.warnings ?? [], notes,
+      failures: [reason], failedAttempt: samples.length + 1, failedSample
+    }
+  }
 
   try {
     let sampleLimit = baseline ? 1 : CALIBRATION_SAMPLES
@@ -343,7 +383,7 @@ export async function evaluateQuickEvalCase(
       const attempt = await runSample()
       if ('failedSample' in attempt) {
         const { failedSample } = attempt
-        return { samples, failures: [failedSample.reason], warnings: [], failedSample }
+        return attemptFailure(failedSample.reason, failedSample)
       }
 
       const sample = attempt.evaluation
@@ -352,7 +392,8 @@ export async function evaluateQuickEvalCase(
         : { failures: [], budgetFailures: {}, warnings: [] }
       samples.push({ ...sample, ...comparison })
 
-      if (baseline && samples.length === 1 && (comparison.failures.length || comparison.uncachedWarning)) {
+      if (baseline && samples.length === 1 && comparison.failures.length) {
+        notes.push(`Resampling triggered by ${Object.keys(comparison.budgetFailures).join(', ')}`)
         sampleLimit = MAX_BUDGET_SAMPLES
       }
       if (baseline && samples.length === MAX_BUDGET_SAMPLES) {
@@ -361,31 +402,18 @@ export async function evaluateQuickEvalCase(
           samples.filter(({ budgetFailures }) => budgetFailures[metric]).length >= BUDGET_VOTES_REQUIRED
         )
         if (budgetsToConfirm.length) {
+          notes.push(`Confirmation batch triggered by ${budgetsToConfirm.join(', ')}`)
           sampleLimit += MAX_BUDGET_SAMPLES
         }
       }
     }
 
-    // Keep the original batch as the summary measurement and retain both batches in the report.
-    const initialSamples = baseline ? samples.slice(0, MAX_BUDGET_SAMPLES) : samples
-    const confirmationSamples = samples.slice(initialSamples.length)
-    const uncachedBreaches = initialSamples.filter(({ uncachedWarning }) => uncachedWarning).length
-    const notes: string[] = []
-    let representative = initialSamples.at(-1)!
-
-    if (!baseline || uncachedBreaches) {
-      const key = baseline ? 'uncachedInputTokens' : 'inputTokens'
-      const ranked = initialSamples.toSorted((left, right) => left.metrics[key] - right.metrics[key])
-      representative = ranked[Math.floor(ranked.length / 2)]!
-      if (uncachedBreaches) {
-        const [first] = ranked
-        const last = ranked.at(-1)!
-        notes.push(`Uncached input median ${representative.metrics[key]} tokens, range ${first!.metrics[key]}–${last.metrics[key]} (${uncachedBreaches}/${initialSamples.length} above +${maxGrowth}%)`)
-      }
-    }
-
+    // The first attempt is comparable across cases regardless of how often a budget needs confirmation.
+    const first = samples[0]!
+    const initialSamples = samples.slice(0, MAX_BUDGET_SAMPLES)
+    const confirmationSamples = samples.slice(MAX_BUDGET_SAMPLES)
     const failures: string[] = []
-    const warnings = [...representative.warnings]
+    const warnings = [...first.warnings]
 
     for (const metric of budgetsToConfirm) {
       const initialVotes = initialSamples.filter(({ budgetFailures }) => budgetFailures[metric]).length
@@ -401,15 +429,11 @@ export async function evaluateQuickEvalCase(
     if (!budgetsToConfirm.length && initialSamples.some(({ failures }) => failures.length)) {
       warnings.push('Initial samples showed isolated budget breaches')
     }
-    if (uncachedBreaches >= BUDGET_VOTES_REQUIRED) {
-      warnings.push('Uncached input growth persisted across samples')
-    }
-
-    return { samples, actual: representative.metrics, failures, warnings, ...(notes.length ? { notes } : {}) }
+    return { samples, actual: first.metrics, failures, warnings, notes }
   } catch (error) {
     const reason = error instanceof Error ? redactDiagnostic(error.message) : 'Scenario failed'
 
-    return { samples, failures: [reason], warnings: [] }
+    return attemptFailure(reason)
   }
 }
 
@@ -437,7 +461,7 @@ async function main(): Promise<void> {
       assert(baseline.cases[name], `Missing baseline for ${name}`)
     }
   }
-  const collected: Baseline = { target: MODEL_TARGET, reasoning: REASONING, cases: {} }
+  const collected: Record<string, CalibratedMetrics> = {}
   const results: Array<Record<string, unknown>> = []
   const findings: string[] = []
   const summary = [
@@ -445,8 +469,8 @@ async function main(): Promise<void> {
     '',
     `Model \`${MODEL_TARGET}\` · reasoning ${REASONING} · input threshold +${maxGrowth}%`,
     '',
-    '| Scenario | Input | Cached | Uncached | Peak input | Calls | Turn latency | Result |',
-    '|---|---:|---:|---:|---:|---:|---:|---|'
+    '| Scenario | Input | Cached | Uncached | Peak input | Calls | Turn latency | First attempt | Result |',
+    '|---|---:|---:|---:|---:|---:|---:|---|---|'
   ]
   const pending = CASES.entries()
   const evaluated: Array<EvaluationResult & {
@@ -463,26 +487,34 @@ async function main(): Promise<void> {
     }
   }))
 
-  for (const { scenario, expected, actual, samples, failures, warnings, notes, failedSample } of evaluated) {
+  for (const { scenario, expected, actual, samples, failures, warnings, notes, failedAttempt, failedSample } of evaluated) {
     if (failures.length) {
       process.exitCode = 1
     }
-    if (calibrate && actual) {
-      collected.cases[scenario] = actual
+    if (calibrate && !failures.length) {
+      collected[scenario] = calibrateQuickEval(samples, sha)
     }
     const status = failures.length ? 'Failed' : warnings.length ? 'Warning' : 'Passed'
+    const firstAttempt = samples.length ? 'Passed' : 'Failed'
+    if (failedAttempt) {
+      const phase = calibrate ? 'Calibration' : failedAttempt === 1 ? 'First attempt' : 'Budget resampling'
+      findings.push(`- ${scenario} · ${phase} failed on attempt ${failedAttempt}`)
+    }
     const metricText = (key: keyof Metrics): string => {
       if (!actual) {
         return '—'
       }
       return expected ? `${expected[key]} → ${actual[key]}` : String(actual[key])
     }
-    summary.push(`| ${scenario} | ${metricText('inputTokens')} | ${metricText('cachedInputTokens')} | ${metricText('uncachedInputTokens')} | ${metricText('peakInputTokens')} | ${metricText('modelCalls')} | ${actual ? `${metricText('turnLatencyMs')} ms` : '—'} | ${status} |`)
-    for (const finding of [...failures, ...warnings, ...(notes ?? [])]) {
+    summary.push(`| ${scenario} | ${metricText('inputTokens')} | ${metricText('cachedInputTokens')} | ${metricText('uncachedInputTokens')} | ${metricText('peakInputTokens')} | ${metricText('modelCalls')} | ${actual ? `${metricText('turnLatencyMs')} ms` : '—'} | ${firstAttempt} | ${status} |`)
+    for (const finding of [...failures, ...warnings, ...notes]) {
       findings.push(`- ${scenario} · ${finding.split('\n', 1)[0]}`)
     }
-    results.push({ scenario, status, baseline: expected, measured: actual, samples, failures, warnings,
-      ...(notes ? { notes } : {}), ...(failedSample ? { failedSample } : {}) })
+    results.push({
+      scenario, status, firstAttempt, baseline: expected, measured: actual, samples, failures, warnings,
+      ...(notes.length ? { notes } : {}), ...(failedAttempt ? { failedAttempt } : {}),
+      ...(failedSample ? { failedSample } : {})
+    })
   }
   const durationMs = Math.round(performance.now() - startedAt)
   const report = process.env['LEON_EVAL_REPORT'] || DEFAULT_REPORT_PATH
@@ -490,7 +522,7 @@ async function main(): Promise<void> {
   await fs.writeFile(report, JSON.stringify({
     sha, version, recordedAt, committedAt, suiteRevision: suite.digest('hex'),
     model: MODEL_TARGET, reasoning: REASONING, maxGrowth, durationMs, results,
-    ...(calibrate && !process.exitCode ? { proposedBaseline: collected } : {})
+    ...(calibrate && !process.exitCode ? { proposedBaseline: { target: MODEL_TARGET, reasoning: REASONING, cases: collected } } : {})
   }, null, 2) + '\n')
   const markdown = [...summary, '', `Suite wall time ${(durationMs / 1_000).toFixed(1)} s`,
     ...(findings.length ? ['', ...findings] : [])].join('\n') + '\n'

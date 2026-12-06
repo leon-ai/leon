@@ -2754,8 +2754,8 @@ describe('continuous agent loop', () => {
     })
 
     expect(onCompletionReview.mock.calls).toEqual([
-      [{ intent: 'answer', verdict: status, revisionRequested: true }],
-      [{ intent: 'answer', verdict: status, revisionRequested: true }]
+      [{ intent: 'answer', verdict: status, revisionRequested: true, feedback: firstReason }],
+      [{ intent: 'answer', verdict: status, revisionRequested: true, feedback: reason }]
     ])
     expect(result.intent).toBe(intent)
     expect(result.answer).toBe(finalAnswer)

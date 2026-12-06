@@ -34,7 +34,11 @@ Once the batch, version bump and notes are ready on `develop`, cut and push `rel
 
 Publication requires build, lint, tests, Desktop builds, cold installs, Quick Evals and source/archive OTA checks for profile preservation, restart and live inference. Verify server archives and Desktop builds natively on `darwin-arm64`, `linux-x64`, `linux-arm64` and `win32-x64`. Windows ARM64 is unverified. macOS Intel is outside the matrix. Public upgrade verification requires a predecessor. Otherwise CI records a bootstrap baseline. [Release CI](../../.github/workflows/release.yml) · [Quick Evals](../../.github/workflows/quick-evals.yml)
 
-CI matches receipts and hashes to the exact commit and run, uploads assets to a draft and publishes notes, `leon-release.json`, `leon-runtime-assets.json`, `leon-quick-evals.json` and `leon-core-<version>-<platform>.tar.gz`. Only stable releases can be marked latest. Failed or skipped gates block publication. Retry failed jobs with the original tag. Quick Evals keeps history in `eval-history` and calibration and budgets in source. [Calibration and budgets](../../scripts/ci/quick-evals.ts)
+CI matches receipts and hashes to the exact commit and run, uploads assets to a draft and publishes notes, `leon-release.json`, `leon-runtime-assets.json`, `leon-quick-evals.json` and `leon-core-<version>-<platform>.tar.gz`. Only stable releases can be marked latest. Failed or skipped gates block publication. Retry failed jobs with the original tag. Quick Evals keeps run history in `eval-history`.
+
+Quick Evals reports each scenario’s first attempt. A total-input, peak-input or model-call overrun starts budget resampling. The same metric must exceed its budget in at least two of three attempts in each of two batches to block release. A scenario assertion failure on any attempt also blocks release. Cache misses and latency can produce warnings.
+
+To review budgets, run `pnpm exec tsx scripts/ci/quick-evals.ts --calibrate` on a reviewed reference commit with `LEON_DEEPSEEK_API_KEY` configured. The detailed report contains a proposed baseline with the median and range of each gated metric across five attempts. Compare the proposal with archived first attempts and confirmed overruns before updating the checked-in budget. [Runner](../../scripts/ci/quick-evals.ts) · [Release budgets](../../scripts/ci/quick-evals-baseline.json)
 
 ## Updates
 
