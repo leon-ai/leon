@@ -835,7 +835,7 @@ describe('AISDKRemoteLLMProvider', () => {
     }), { headers: { 'content-type': 'text/event-stream' } }))
     vi.stubGlobal('fetch', fetch)
     const provider = new ZAILLMProvider({
-      provider: LLMProviders.ZAI, model: 'glm-5.3', label: 'Z.ai',
+      provider: LLMProviders.ZAI, model: 'glm-5.4', label: 'Z.ai',
       isEnabled: true, isLocal: false, isResolved: true
     })
     const onToken = vi.fn()
@@ -871,16 +871,23 @@ describe('AISDKRemoteLLMProvider', () => {
       'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
     ))
     await provider.runChatCompletion([
-      { role: 'user', content: 'Check.' },
+      {
+        role: 'user', content: 'Check.',
+        files: [{ mediaType: 'image/png', dataBase64: 'AA==' }]
+      },
       { role: 'assistant', content: '', reasoningItems,
         toolCalls: [{ id: 'call_1', type: 'function', function: { name: 'check', arguments: '{}' } }] },
       { role: 'tool', toolCallId: 'call_1', toolName: 'check', content: 'Checked.' }
-    ], params)
+    ], { ...params, reasoningMode: 'off' })
     const body = JSON.parse(fetch.mock.calls[1]![1].body)
     expect(body).toMatchObject({
+      model: 'glm-5.4',
       stream: true,
+      reasoning_effort: 'low',
       thinking: { type: 'enabled', clear_thinking: false }
     })
+    expect(body.messages.find((message: { role: string }) => message.role === 'user').content)
+      .toContainEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } })
     expect(body.messages).toContainEqual(expect.objectContaining({
       role: 'assistant', reasoning_content: '  check check \n'
     }))
@@ -1003,7 +1010,9 @@ describe('AISDKRemoteLLMProvider', () => {
     [LLMProviders.Groq, 'groq', 'qwen/qwen3.8-27b', 'none'],
     [LLMProviders.Cerebras, 'cerebras', 'qwen-3.8-27b', 'none'],
     [LLMProviders.OpenAI, 'openai-responses', 'gpt-6.2-astra', 'low'],
-    [LLMProviders.OpenRouter, 'openrouter', 'openai/gpt-6.2-sol', 'low']
+    [LLMProviders.OpenRouter, 'openrouter', 'openai/gpt-6.2-sol', 'low'],
+    [LLMProviders.OpenRouter, 'openrouter', 'z-ai/glm-5.4', 'low'],
+    [LLMProviders.OpenRouter, 'openrouter', 'minimax/minimax-m4', 'low']
   ] as const)('honors explicit reasoning controls within the limits of %s/%s', async (providerName, flavor, model, minimum) => {
     if (providerName === LLMProviders.OpenRouter) {
       const actual = await vi.importActual<typeof import('@openrouter/ai-sdk-provider')>('@openrouter/ai-sdk-provider')
@@ -1060,8 +1069,11 @@ describe('AISDKRemoteLLMProvider', () => {
     { protocol: 'anthropic', model: 'MiniMax-M3' },
     { protocol: 'openai', model: 'MiniMax-M3' },
     { protocol: 'anthropic', model: 'MiniMax-M3.1-Flash' },
-    { protocol: 'openai', model: 'MiniMax-M3.1-Flash' }
+    { protocol: 'openai', model: 'MiniMax-M3.1-Flash' },
+    { protocol: 'anthropic', model: 'MiniMax-M4' },
+    { protocol: 'openai', model: 'MiniMax-M4' }
   ])('preserves MiniMax connection media, reasoning controls and cache usage (%j)', async ({ protocol, model }) => {
+    const mandatoryThinking = model !== 'MiniMax-M3'
     const baseURL = protocol === 'anthropic'
       ? 'https://example.invalid/anthropic'
       : 'https://example.invalid/v1'
@@ -1074,7 +1086,7 @@ describe('AISDKRemoteLLMProvider', () => {
           }
         : {
             id: 'chat_minimax', created: 1, model,
-            choices: [{ index: 0, message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }],
+            choices: [{ index: 0, message: { role: 'assistant', content: 'Done.', reasoning_content: 'Check.' }, finish_reason: 'stop' }],
             usage: { prompt_tokens: 100, completion_tokens: 2,
               prompt_tokens_details: { cached_tokens: 80, cache_write_tokens: 10 } }
           }
@@ -1090,7 +1102,7 @@ describe('AISDKRemoteLLMProvider', () => {
     }]
     const params: CompletionParams = {
       ...createCompletionParams(null), shouldStream: false, reasoningMode: 'on',
-      ...(model === 'MiniMax-M3.1-Flash' ? { reasoningEffort: 'xhigh' } : {})
+      ...(mandatoryThinking ? { reasoningEffort: 'xhigh' } : {})
     }
     const normalized = normalizeCompletionResultForOpenAICompatibleProvider(
       await provider.runChatCompletion(prompt, params)
@@ -1103,7 +1115,7 @@ describe('AISDKRemoteLLMProvider', () => {
       accounting: { cachedInputTokens: 80, cacheWriteInputTokens: 10 }
     })
     expect(body.thinking).toEqual({ type: 'adaptive' })
-    if (model === 'MiniMax-M3.1-Flash') {
+    if (mandatoryThinking) {
       expect(protocol === 'anthropic' ? body.output_config.effort : body.reasoning_effort)
         .toBe('xhigh')
     }
@@ -1119,12 +1131,24 @@ describe('AISDKRemoteLLMProvider', () => {
       expect(content).toContainEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } })
     }
 
-    await provider.runChatCompletion(prompt, { ...params, reasoningMode: 'off', disableThinking: true })
+    await provider.runChatCompletion([
+      ...prompt,
+      {
+        role: 'assistant', content: '', reasoningItems: normalized.reasoningItems,
+        toolCalls: [{ id: 'call_1', type: 'function', function: { name: 'check', arguments: '{}' } }]
+      },
+      { role: 'tool', toolCallId: 'call_1', toolName: 'check', content: 'Checked.' }
+    ], { ...params, reasoningMode: 'off', disableThinking: true })
     const guardedBody = JSON.parse(fetch.mock.calls[1]![1].body)
+    if (protocol === 'openai') {
+      expect(guardedBody.messages).toContainEqual(expect.objectContaining({
+        role: 'assistant', reasoning_content: 'Check.'
+      }))
+    }
     expect(guardedBody.thinking).toEqual({
-      type: model === 'MiniMax-M3.1-Flash' ? 'adaptive' : 'disabled'
+      type: mandatoryThinking ? 'adaptive' : 'disabled'
     })
-    if (model === 'MiniMax-M3.1-Flash') {
+    if (mandatoryThinking) {
       expect(protocol === 'anthropic' ? guardedBody.output_config.effort : guardedBody.reasoning_effort)
         .toBe('low')
     }
@@ -1527,7 +1551,7 @@ describe('AISDKRemoteLLMProvider', () => {
     [LLMProviders.Anthropic, 'claude-fable-5-2'],
     [LLMProviders.Anthropic, 'claude-mythos-5-2'],
     [LLMProviders.Anthropic, 'claude-sonnet-5-5'],
-    [LLMProviders.MiniMax, 'MiniMax-M3.1-Flash']
+    [LLMProviders.MiniMax, 'MiniMax-M4']
   ] as const)('preserves %s/%s cache accounting and signed thinking through streamed tool turns', async (providerName, model) => {
     const message = { id: 'msg_claude', type: 'message', role: 'assistant', model,
       content: [], stop_reason: null, stop_sequence: null,
@@ -2938,7 +2962,7 @@ describe('AISDKRemoteLLMProvider', () => {
       }
     }), { headers: { 'content-type': 'text/event-stream' } }))
     vi.stubGlobal('fetch', fetch)
-    const provider = new ZAILLMProvider({ ...TARGET, provider: LLMProviders.ZAI, model: 'glm-5.3' })
+    const provider = new ZAILLMProvider({ ...TARGET, provider: LLMProviders.ZAI, model: 'glm-5.4' })
     const calls: OpenAIToolCall[] = []
     const completion = provider.runChatCompletion('Read README.md', {
       ...PARAMS,
@@ -2949,7 +2973,7 @@ describe('AISDKRemoteLLMProvider', () => {
     })
     const send = (delta: Record<string, unknown>, finishReason: string | null = null): void => {
       controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
-        id: 'response-1', model: 'glm-5.3', created: 1,
+        id: 'response-1', model: 'glm-5.4', created: 1,
         choices: [{ index: 0, delta, finish_reason: finishReason }]
       })}\n\n`))
     }

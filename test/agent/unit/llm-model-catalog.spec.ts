@@ -45,6 +45,19 @@ describe('LLM model catalog', () => {
       .toBeUndefined()
   })
 
+  it.each([
+    [LLMProviders.MiniMax, 'MiniMax-M4'],
+    [LLMProviders.ZAI, 'glm-5.4'],
+    [LLMProviders.OpenRouter, 'minimax/minimax-m4'],
+    [LLMProviders.OpenRouter, 'z-ai/glm-5.4']
+  ] as const)('offers adjustable reasoning without an off switch for %s/%s', (provider, model) => {
+    const selection = getPublicModelCatalog()
+      .find((entry) => entry.id === provider)?.models.find((entry) => entry.model === model)
+
+    expect(selection?.reasoning).toEqual(expect.arrayContaining(['low', 'high', 'max']))
+    expect(selection?.reasoning).not.toContain('none')
+  })
+
   it('exposes every cataloged provider with unique models and supported controls', () => {
     const targetKeys = LLM_MODEL_CATALOG.map(
       (entry) => `${entry.provider}/${entry.model}`

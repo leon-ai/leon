@@ -12,10 +12,15 @@ import type {
 
 const PROVIDER_CONFIG = getRequiredLLMProviderAccountConfig(LLMProviders.ZAI)
 
+const MANDATORY_THINKING_MODELS = new Set([
+  'glm-5.4',
+  'glm-5.3',
+  'glm-5.3-flash'
+])
+
 // Z.ai requires a separate opt-in on models verified to stream tool arguments.
 const TOOL_STREAM_MODELS = new Set([
-  'glm-5.3',
-  'glm-5.3-flash',
+  ...MANDATORY_THINKING_MODELS,
   'glm-5.2',
   'glm-5.1',
   'glm-5-turbo',
@@ -30,7 +35,7 @@ function buildZAIProviderOptions(
   completionParams: CompletionParams,
   reasoningMode: LLMReasoningMode | null
 ): Record<string, unknown> {
-  if (model === 'glm-5.3' || model === 'glm-5.3-flash') {
+  if (MANDATORY_THINKING_MODELS.has(model)) {
     const requestedEffort = completionParams.reasoningEffort
     const lowEffort = completionParams.disableThinking === true ||
       reasoningMode === 'off' || reasoningMode === 'guarded' ||

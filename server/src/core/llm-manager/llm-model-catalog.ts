@@ -162,7 +162,7 @@ const MOONSHOT_KIMI_K3_REASONING = [
   'max'
 ] as const satisfies readonly LLMModelReasoning[]
 const AUTO_SPEED = ['auto'] as const satisfies readonly LLMModelSpeed[]
-const GLM_53_REASONING = ['auto', 'low', 'high', 'max'] as const satisfies readonly LLMModelReasoning[]
+const GLM_MANDATORY_REASONING = ['auto', 'low', 'high', 'max'] as const satisfies readonly LLMModelReasoning[]
 const MAGNUS_REASONING = ['auto', 'none', 'low', 'medium', 'xhigh'] as const satisfies readonly LLMModelReasoning[]
 const GEMINI_REASONING = ['auto', 'low', 'medium', 'high'] as const satisfies readonly LLMModelReasoning[]
 const GEMINI_HYDROGEN_REASONING = [...GEMINI_REASONING, 'xhigh'] as const satisfies readonly LLMModelReasoning[]
@@ -741,6 +741,18 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     inputMediaTypes: AUDIO_VIDEO_INPUTS
   },
   /**
+   * @see https://openrouter.ai/z-ai/glm-5.4
+   */
+  {
+    provider: LLMProviders.OpenRouter,
+    model: 'z-ai/glm-5.4',
+    contextWindowTokens: 1_048_576,
+    label: 'z-ai/glm-5.4',
+    reasoning: GLM_MANDATORY_REASONING,
+    speed: ROUTABLE_SPEED,
+    inputMediaTypes: VIDEO_INPUTS
+  },
+  /**
    * @see https://openrouter.ai/z-ai/glm-5.3
    */
   {
@@ -748,7 +760,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     model: 'z-ai/glm-5.3',
     contextWindowTokens: 1_048_576,
     label: 'z-ai/glm-5.3',
-    reasoning: GLM_53_REASONING,
+    reasoning: GLM_MANDATORY_REASONING,
     speed: ROUTABLE_SPEED,
     inputMediaTypes: []
   },
@@ -761,7 +773,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     contextWindowTokens: 1_048_576,
     label: 'z-ai/glm-5.3-flashx',
     defaultReasoningEffort: 'max',
-    reasoning: GLM_53_REASONING,
+    reasoning: GLM_MANDATORY_REASONING,
     speed: ROUTABLE_SPEED,
     inputMediaTypes: VIDEO_INPUTS
   },
@@ -773,7 +785,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     model: 'z-ai/glm-5.3-flash',
     contextWindowTokens: 1_048_576,
     label: 'z-ai/glm-5.3-flash',
-    reasoning: GLM_53_REASONING,
+    reasoning: GLM_MANDATORY_REASONING,
     speed: ROUTABLE_SPEED,
     inputMediaTypes: VIDEO_INPUTS
   },
@@ -857,6 +869,18 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     reasoning: DEEPSEEK_REASONING,
     speed: ROUTABLE_SPEED,
     inputMediaTypes: IMAGE_INPUTS
+  },
+  /**
+   * @see https://openrouter.ai/minimax/minimax-m4
+   */
+  {
+    provider: LLMProviders.OpenRouter,
+    model: 'minimax/minimax-m4',
+    contextWindowTokens: 1_000_000,
+    label: 'minimax/minimax-m4',
+    reasoning: MANDATORY_XHIGH_REASONING,
+    speed: ROUTABLE_SPEED,
+    inputMediaTypes: VIDEO_INPUTS
   },
   /**
    * @see https://openrouter.ai/minimax/minimax-m3.1-flash:free
@@ -1307,6 +1331,20 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
   },
 
   /**
+   * @see https://docs.z.ai/guides/llm/glm-5.4
+   */
+  {
+    provider: LLMProviders.ZAI,
+    model: 'glm-5.4',
+    contextWindowTokens: 1_048_576,
+    label: 'GLM-5.4',
+    recommended: true,
+    defaultReasoningEffort: 'max',
+    reasoning: GLM_MANDATORY_REASONING,
+    speed: AUTO_SPEED,
+    inputMediaTypes: IMAGE_INPUTS
+  },
+  /**
    * @see https://docs.z.ai/guides/llm/glm-5.3
    */
   {
@@ -1314,9 +1352,8 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     model: 'glm-5.3',
     contextWindowTokens: 1_048_576,
     label: 'GLM-5.3',
-    recommended: true,
     defaultReasoningEffort: 'max',
-    reasoning: GLM_53_REASONING,
+    reasoning: GLM_MANDATORY_REASONING,
     speed: AUTO_SPEED,
     inputMediaTypes: []
   },
@@ -1329,7 +1366,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     contextWindowTokens: 1_048_576,
     label: 'GLM-5.3-FlashX',
     defaultReasoningEffort: 'max',
-    reasoning: GLM_53_REASONING,
+    reasoning: GLM_MANDATORY_REASONING,
     speed: AUTO_SPEED,
     inputMediaTypes: IMAGE_INPUTS
   },
@@ -1342,7 +1379,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     contextWindowTokens: 1_048_576,
     label: 'GLM-5.3-Flash',
     defaultReasoningEffort: 'max',
-    reasoning: GLM_53_REASONING,
+    reasoning: GLM_MANDATORY_REASONING,
     speed: AUTO_SPEED,
     inputMediaTypes: IMAGE_INPUTS
   },
@@ -1402,10 +1439,24 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
    */
   {
     provider: LLMProviders.MiniMax,
+    model: 'MiniMax-M4',
+    contextWindowTokens: 1_000_000,
+    label: 'MiniMax-M4',
+    recommended: true,
+    defaultReasoningEffort: 'max',
+    supportsTemperature: false,
+    reasoning: MANDATORY_XHIGH_REASONING,
+    speed: AUTO_SPEED,
+    inputMediaTypes: IMAGE_INPUTS
+  },
+  /**
+   * @see https://platform.minimax.io/docs/guides/text-generation
+   */
+  {
+    provider: LLMProviders.MiniMax,
     model: 'MiniMax-M3.1-Flash',
     contextWindowTokens: 1_000_000,
     label: 'MiniMax-M3.1-Flash',
-    recommended: true,
     defaultReasoningEffort: 'max',
     reasoning: MANDATORY_XHIGH_REASONING,
     speed: AUTO_SPEED,

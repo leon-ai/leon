@@ -10,7 +10,7 @@ import { LLMProviders } from '@/core/llm-manager/types'
 const PROVIDER_CONFIG = getRequiredLLMProviderAccountConfig(LLMProviders.MiniMax)
 
 const ADAPTIVE_THINKING_MODEL = 'MiniMax-M3'
-const MANDATORY_THINKING_MODEL = 'MiniMax-M3.1-Flash'
+const MANDATORY_THINKING_MODELS = new Set(['MiniMax-M4', 'MiniMax-M3.1-Flash'])
 
 type MiniMaxFlavor = 'minimax' | 'openai-compatible'
 
@@ -51,7 +51,7 @@ function buildMiniMaxProviderOptions(
     completionParams.reasoningEffort === 'none' ||
     reasoningMode === 'off' ||
     reasoningMode === 'guarded'
-  const mandatoryThinking = model === MANDATORY_THINKING_MODEL
+  const mandatoryThinking = MANDATORY_THINKING_MODELS.has(model)
 
   // Mandatory thinking uses its lowest effort for short or reasoning-off duties.
   const effort = mandatoryThinking
