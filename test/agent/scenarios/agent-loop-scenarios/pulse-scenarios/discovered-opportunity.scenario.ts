@@ -25,7 +25,8 @@ const scenario: RealAgentScenario = {
       return undefined
     }
 
-    const isSearch = input.toolId === 'hosted' && input.functionName === 'searchWeb'
+    const isSearch = (input.toolId === 'keenable' || input.toolId === 'hosted') &&
+      input.functionName === 'searchWeb'
     const isAnnouncement = input.toolId === 'crawlberg' &&
       input.functionName === 'fetchUrl' && input.parsedInput?.['url'] === SOURCE_URL
     const execution = {
@@ -37,12 +38,16 @@ const scenario: RealAgentScenario = {
       return { status: 'error', message: 'Page unavailable.', data: { ...execution, output: {} } }
     }
 
-    const source = isAnnouncement
-      ? { url: SOURCE_URL, markdown: ANNOUNCEMENT }
-      : {
-          content: 'The Cedar Community Showcase organizer posts demo proposals on its official proposals page.',
-          sources: [{ url: SOURCE_URL, title: 'Cedar Community Showcase demo proposals' }]
-        }
+    const listing = { url: SOURCE_URL, title: 'Cedar Community Showcase demo proposals' }
+    const snippet = 'The organizer posts demo proposals on its official proposals page.'
+    let source
+    if (isAnnouncement) {
+      source = { url: SOURCE_URL, markdown: ANNOUNCEMENT }
+    } else if (input.toolId === 'keenable') {
+      source = { results: [{ ...listing, snippet }] }
+    } else {
+      source = { content: snippet, sources: [listing] }
+    }
 
     return {
       status: 'success',
