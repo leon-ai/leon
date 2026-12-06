@@ -11,7 +11,10 @@ import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 import { CPUArchitectures } from '@/types'
 import type { LeonConfigSchema } from '@/schemas/config-schema'
-import { getLocalLLMModelForFile, GGUF_TOKENIZER_KEYS, QWEN4_GGUF_ARCHITECTURE, QWEN4_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
+import {
+  getLocalLLMModelForFile, GGUF_TOKENIZER_KEYS, ORNITH_GGUF_ARCHITECTURE,
+  ORNITH_LOCAL_MODEL_NAME, QWEN4_GGUF_ARCHITECTURE, QWEN4_LOCAL_MODEL_ID
+} from '@/core/llm-manager/local-model-catalog'
 
 /**
  * Owner-selected precision shared by KV memory estimates and inference.
@@ -42,13 +45,13 @@ const MINIMUM_DEVICE_RESERVE_MIB = MIB_PER_GIB
 const PROJECTOR_WORKSPACE_MIB = 512
 const MINIMUM_EXPERT_CACHE_MIB = 1_024
 const EXPERT_CACHE_ALIGNMENT_MIB = 128
-const QWEN4_PREFILL_BATCH_TOKENS = 2_048
-const QWEN4_DRAFT_DEPTH = 2
+const CUDA_PREFILL_BATCH_TOKENS = 2_048
+const NATIVE_DRAFT_DEPTH = 2
 const QWEN4_CACHED_EXPERT_DRAFT_DEPTH = 1
 const QWEN4_MINIMUM_RUNTIME_BUILD = 13_002
 // The fit executable measures the main context only. MTP shares the model
 // weights but still needs a second context and working buffers.
-const QWEN4_DRAFT_RESERVE_MIB = 2_048
+const NATIVE_DRAFT_RESERVE_MIB = 2_048
 const QWEN4_ENGRAM_OVERRIDE = 'per_layer_token_embd=CPU'
 const MAXIMUM_PROMPT_CACHE_MIB = 8 * MIB_PER_GIB
 const CONTEXT_ALIGNMENT = 256
@@ -206,6 +209,12 @@ interface MemoryRow {
   free?: number
 }
 
+interface GGUFModelArchitecture {
+  name?: string
+  architecture: string
+  draftLayers: number
+}
+
 /**
  * Native allocation and reserved capacity for one inference device, in MiB.
  */
@@ -351,28 +360,35 @@ export async function resolveLlamaCPPContextPlan(
     requireGPU?: boolean
     preserveContext?: boolean
     projectorSizeBytes?: number
-    gguf?: { architecture: string, draftLayers: number }
+    gguf?: GGUFModelArchitecture
   } = {}
 ): Promise<LlamaCPPContextPlan> {
   const modelPath = modelArguments[modelArguments.indexOf('--model') + 1] ?? ''
   const gguf = options.gguf ?? await readModelArchitecture(modelPath)
+  const catalogModel = getLocalLLMModelForFile(path.basename(modelPath))
   const isQwen4 = gguf === undefined
-    ? getLocalLLMModelForFile(path.basename(modelPath))?.id === QWEN4_LOCAL_MODEL_ID
+    ? catalogModel?.id === QWEN4_LOCAL_MODEL_ID
     : gguf.architecture === QWEN4_GGUF_ARCHITECTURE
+  const isOrnith = gguf?.architecture === ORNITH_GGUF_ARCHITECTURE &&
+    (gguf.name ?? catalogModel?.name) === ORNITH_LOCAL_MODEL_NAME
   const useDraft = isQwen4 && (gguf === undefined || gguf.draftLayers > 0)
   const projectorMiB = options.projectorSizeBytes
     ? Math.ceil(options.projectorSizeBytes / BYTES_PER_MIB) + PROJECTOR_WORKSPACE_MIB
     : 0
   const fit = (
     projectorOnGPU?: boolean,
-    expertCacheMiB?: number,
-    contextTokens = maximumContextTokens,
-    prefillBatchTokens?: number
+    tuning?: {
+      contextTokens: number
+      expertCacheMiB?: number
+      prefillBatchTokens?: number
+      useDraft?: boolean
+    }
   ): Promise<LlamaCPPContextPlan> => {
+    const contextTokens = tuning?.contextTokens ?? maximumContextTokens
+
     return fitLlamaCPPContext(serverBinary, modelArguments, reserveMiB, contextTokens, {
       ...options, isQwen4, useDraft,
-      ...(expertCacheMiB === undefined ? {} : { expertCacheMiB, preserveContext: true }),
-      ...(prefillBatchTokens ? { prefillBatchTokens } : {}),
+      ...(tuning ? { ...tuning, preserveContext: true } : {}),
       ...(projectorOnGPU === undefined ? {} : { projectorMiB, projectorOnGPU })
     })
   }
@@ -381,18 +397,37 @@ export async function resolveLlamaCPPContextPlan(
   if (projectorMiB) {
     if (options.requireGPU) {
       plan = await fit(true).catch(allowCapacityFallback)
-      if (plan?.executionMode === LlamaCPPExecutionMode.GPU) {
-        return plan
-      }
     }
 
     // Moving only the projector to CPU can keep language decoding on the GPU.
-    const cpuPlan = await fit(false).catch(allowCapacityFallback)
-    if (cpuPlan && (!plan || cpuPlan.cpuOffloadedModelRatio < plan.cpuOffloadedModelRatio)) {
-      plan = cpuPlan
+    if (plan?.executionMode !== LlamaCPPExecutionMode.GPU) {
+      const cpuPlan = await fit(false).catch(allowCapacityFallback)
+      if (cpuPlan && (!plan || cpuPlan.cpuOffloadedModelRatio < plan.cpuOffloadedModelRatio)) {
+        plan = cpuPlan
+      }
     }
   }
   plan ??= await fit()
+  const singleCUDA = !plan.unifiedMemory && plan.devices.length === 1 &&
+    plan.devices[0]!.name.startsWith('CUDA')
+
+  if (isOrnith && singleCUDA && plan.executionMode === LlamaCPPExecutionMode.GPU) {
+    // Prefer native drafts for generation. Keep language weights on the GPU
+    // even when the second context or a larger prefill workspace cannot fit.
+    const wide = { prefillBatchTokens: CUDA_PREFILL_BATCH_TOKENS }
+    const candidates = gguf.draftLayers > 0
+      ? [{ ...wide, useDraft: true }, { useDraft: true }, wide]
+      : [wide]
+
+    for (const candidate of candidates) {
+      const tuned = await fit(plan.projectorOnGPU, { ...candidate, contextTokens: plan.contextTokens })
+        .catch(allowCapacityFallback)
+      if (tuned?.executionMode === LlamaCPPExecutionMode.GPU && tuned.contextTokens === plan.contextTokens) {
+        return tuned
+      }
+    }
+    return plan
+  }
   if (!isQwen4 || !plan.arguments.includes('-ot') ||
       !plan.devices.some(({ name }) => name.startsWith('CUDA'))) {
     return plan
@@ -401,8 +436,7 @@ export async function resolveLlamaCPPContextPlan(
   // Trade permanent GPU weights for routed experts in proportion to the
   // spilled weights. Every displaced weight also needs room in host RAM.
   let cacheMiB = MINIMUM_EXPERT_CACHE_MIB
-  const singleDiscreteGPU = plan.devices.length === 1 && !plan.unifiedMemory
-  if (singleDiscreteGPU) {
+  if (singleCUDA) {
     const available = Math.min(
       plan.devices[0]!.modelMiB * plan.cpuOffloadedModelRatio,
       plan.hostBudgetMiB - plan.hostEstimatedMiB
@@ -413,12 +447,15 @@ export async function resolveLlamaCPPContextPlan(
 
   // Fit the larger prefill workspace at the selected context and projector placement.
   // Give up the extra workspace before reducing the expert cache used during decoding.
-  const largerBatches = singleDiscreteGPU ? [QWEN4_PREFILL_BATCH_TOKENS] : []
+  const largerBatches = singleCUDA ? [CUDA_PREFILL_BATCH_TOKENS] : []
   for (const size of new Set([cacheMiB, MINIMUM_EXPERT_CACHE_MIB, 0])) {
     // The uncached plan already covers the native default batch.
     for (const batch of size ? [...largerBatches, undefined] : largerBatches) {
-      const candidate = await fit(plan.projectorOnGPU, size, plan.contextTokens, batch)
-        .catch(allowCapacityFallback)
+      const candidate = await fit(plan.projectorOnGPU, {
+        contextTokens: plan.contextTokens,
+        expertCacheMiB: size,
+        ...(batch ? { prefillBatchTokens: batch } : {})
+      }).catch(allowCapacityFallback)
       if (candidate && candidate.contextTokens === plan.contextTokens &&
           candidate.executionMode === LlamaCPPExecutionMode.CPUOffload && candidate.arguments.includes('-ot')) {
         return candidate
@@ -432,10 +469,7 @@ export async function resolveLlamaCPPContextPlan(
  * Read the language architecture from the local entry shard, including renamed
  * GGUFs. llama.cpp still owns format validation for files its JS reader cannot parse.
  */
-async function readModelArchitecture(modelPath: string): Promise<{
-  architecture: string
-  draftLayers: number
-} | undefined> {
+async function readModelArchitecture(modelPath: string): Promise<GGUFModelArchitecture | undefined> {
   try {
     const { readGgufFileInfo } = await import('node-llama-cpp')
     const { metadata, architectureMetadata } = await readGgufFileInfo(modelPath, {
@@ -444,6 +478,7 @@ async function readModelArchitecture(modelPath: string): Promise<{
       signal: AbortSignal.timeout(ESTIMATION_TIMEOUT_MS)
     })
     return {
+      ...(metadata.general.name ? { name: metadata.general.name } : {}),
       architecture: metadata.general.architecture,
       draftLayers: architectureMetadata?.nextn_predict_layers ?? 0
     }
@@ -482,7 +517,7 @@ async function fitLlamaCPPContext(
   const hostBudget = getLlamaCPPHostMemoryBudget(reserveMiB)
   const { cacheMiB, unifiedMemory } = hostBudget
   const projectorMiB = options.projectorMiB ?? 0
-  const draftMiB = options.useDraft ? QWEN4_DRAFT_RESERVE_MIB : 0
+  const draftMiB = options.useDraft ? NATIVE_DRAFT_RESERVE_MIB : 0
   const expertCacheArguments = options.expertCacheMiB
     ? ['--moe-cache-mib', String(options.expertCacheMiB)] : []
   const hostBudgetMiB = hostBudget.hostBudgetMiB -
@@ -506,6 +541,9 @@ async function fitLlamaCPPContext(
   const deviceReserve = (row: MemoryRow): number => (reserveMiB ??
     Math.max(MINIMUM_DEVICE_RESERVE_MIB, Math.ceil(row.total! * MEMORY_RESERVE_RATIO))) +
     (!unifiedMemory ? draftMiB : 0) +
+    // Ornith's dense draft head needs a second compute workspace comparable
+    // to the main context's. Its size depends on the physical prefill batch.
+    (options.useDraft && !options.isQwen4 ? row.compute : 0) +
     (options.projectorOnGPU && row.name === devices[0]?.name ? projectorMiB : 0)
   const hostAllocation = initial.find((row) => row.kind === MemoryKind.Host)!.self
   const margins = devices.length > 0
@@ -585,7 +623,7 @@ async function fitLlamaCPPContext(
             // Shorter drafts limit the extra expert work when some weights
             // remain on the host and verified tokens use the device cache.
             ? ['--spec-type', 'draft-mtp', '--spec-draft-n-max',
-                String(options.expertCacheMiB ? QWEN4_CACHED_EXPERT_DRAFT_DEPTH : QWEN4_DRAFT_DEPTH),
+                String(options.expertCacheMiB ? QWEN4_CACHED_EXPERT_DRAFT_DEPTH : NATIVE_DRAFT_DEPTH),
                 '--spec-draft-type-k', modelArguments[modelArguments.indexOf('--cache-type-k') + 1]!,
                 '--spec-draft-type-v', modelArguments[modelArguments.indexOf('--cache-type-v') + 1]!]
             : []),

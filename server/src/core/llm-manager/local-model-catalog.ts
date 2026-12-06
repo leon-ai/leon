@@ -29,6 +29,8 @@ export const GGUF_TOKENIZER_KEYS = [
   'tokenizer.ggml.token_type', 'tokenizer.ggml.merges'
 ]
 export const QWEN4_GGUF_ARCHITECTURE = 'qwen4exp'
+export const ORNITH_GGUF_ARCHITECTURE = 'qwen35'
+export const ORNITH_LOCAL_MODEL_NAME = 'Ornith-1.5-9B'
 export const QWEN4_LOCAL_MODEL_ID = 'Qwen/Qwen4-35B-A3B'
 const QWEN4_SHARD_SUFFIXES = ['00001-of-00002', '00002-of-00002']
 
@@ -49,7 +51,7 @@ interface LocalLLMModel {
 export const LOCAL_LLM_MODELS: readonly LocalLLMModel[] = [
   {
     id: 'ornith-ai/Ornith-1.5-9B',
-    name: 'Ornith-1.5-9B',
+    name: ORNITH_LOCAL_MODEL_NAME,
     repository: 'ornith-ai/Ornith-1.5-9B-GGUF',
     projectorFileName: 'mmproj-Ornith-1.5-9B-BF16.gguf',
     precisions: ORNITH_PRECISIONS,

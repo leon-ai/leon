@@ -3183,6 +3183,38 @@ describe('managed llama.cpp memory budgets', () => {
     expect(plan.arguments).not.toContain('draft-mtp')
   })
 
+  it.each([
+    { free: 15_000, layers: 1, wide: true, draft: true },
+    { free: 12_000, layers: 1, wide: false, draft: true },
+    { free: 10_100, layers: 1, wide: true, draft: false },
+    { free: 9_000, layers: 1, wide: false, draft: false },
+    { free: 15_000, layers: 0, wide: true, draft: false }
+  ])('keeps Ornith on the GPU with its projector while fitting the available draft head and prefill workspace ($free MiB, $layers draft layers)',
+    async ({ free, layers, wide, draft }) => {
+      const args = getLlamaCPPModelArguments(path.resolve('local-quant.gguf'))
+      vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+        if (!flags.includes('--fit-print')) {
+          return '-c 262144 -ngl -1'
+        }
+
+        const compute = flags.includes('--ubatch-size') ? 2_000 : 500
+        const self = device.model + device.context + compute
+        return estimate([{ ...device, name: 'CUDA0', free, compute, self }, host])
+      })
+
+      const plan = await resolveLlamaCPPContextPlan(server, args, undefined, undefined, {
+        gguf: { name: 'Ornith-1.5-9B', architecture: 'qwen35', draftLayers: layers },
+        requireGPU: true, projectorSizeBytes: 512 * 1_024 ** 2
+      })
+
+      expect(plan.executionMode).toBe(LlamaCPPExecutionMode.GPU)
+      expect(plan.contextTokens).toBe(262_144)
+      expect(plan.projectorOnGPU).toBe(true)
+      expect(plan.prefillBatchTokens).toBe(wide ? 2_048 : undefined)
+      expect(plan.arguments.includes('draft-mtp')).toBe(draft)
+      expect(plan.arguments).not.toContain('--moe-cache-mib')
+    })
+
   it('moves the projector to RAM when that keeps language decoding fully on the GPU', async () => {
     const run = vi.spyOn(RuntimeHelper, 'runBinary')
       .mockResolvedValueOnce(estimate([device, host]))

@@ -301,6 +301,7 @@ async function inspectCandidate(candidate, { modelPath, info }, binary, settings
     settings?.memory_reserve_mib, settings?.context_size,
     {
       gguf: {
+        name: info.metadata.general.name,
         architecture: info.metadata.general.architecture,
         draftLayers: modelMetadata.nextn_predict_layers ?? 0
       },
