@@ -5,7 +5,7 @@ export const COMPLETION_SOUND = {
   label: 'Turn complete', file: 'sounds/turn-complete.wav'
 } as const
 
-const VOLUME = 0.45
+const VOLUME = 1.5
 const MAXIMUM_SOUND_DELAY_MS = 250
 const SOUND_STORAGE_PREFIX = 'leon.web-app.sound-receipts.'
 let sample: Promise<AudioBuffer | undefined> | undefined
