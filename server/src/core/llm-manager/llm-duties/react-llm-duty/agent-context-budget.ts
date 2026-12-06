@@ -339,7 +339,15 @@ function readRecord(value: unknown): Record<string, unknown> | null {
  * Keeps the first implicit text page small while preserving its exact
  * continuation offset and the source metadata. Call only for saved results.
  */
-export function projectImplicitSourcePage(output: Record<string, unknown>): Record<string, unknown> {
+export function projectImplicitSourcePage(
+  output: Record<string, unknown>,
+  options: Record<string, unknown> | null = null
+): Record<string, unknown> {
+  // allowMissing controls absence. Preserve any other requested read options.
+  if (options && Object.keys(options).some((key) => key !== 'allowMissing')) {
+    return output
+  }
+
   const result = readRecord(output['result'])
   const data = readRecord(result?.['data'])
   const offset = data?.['offsetChars']

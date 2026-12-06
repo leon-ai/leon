@@ -793,8 +793,8 @@ export async function runToolExecution(
     const hasRequestedRange = requestedOptions?.['maxChars'] !== undefined ||
       requestedOptions?.['offsetChars'] !== undefined
     observationData.output = projectCommandOutput(toolOutput, hasRequestedRange)
-    if (effectiveStatus === 'success' && (!requestedOptions || !Object.keys(requestedOptions).length)) {
-      observationData.output = projectImplicitSourcePage(observationData.output)
+    if (effectiveStatus === 'success') {
+      observationData.output = projectImplicitSourcePage(observationData.output, requestedOptions)
     }
   }
 

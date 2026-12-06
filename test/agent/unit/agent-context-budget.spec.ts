@@ -165,7 +165,7 @@ describe('agent context budget', () => {
     expect(projectCommandOutput(original, true)).toBe(original)
   })
 
-  it('previews the first source page with an exact continuation and preserves repository instructions', () => {
+  it('bounds implicit source reads while preserving explicit ranges, continuation and repository instructions', () => {
     const content = 'Source evidence. '.repeat(1_400)
     const original = { result: { success: true, data: {
       content, offsetChars: 0, totalChars: content.length, nextOffsetChars: null,
@@ -182,6 +182,9 @@ describe('agent context budget', () => {
     expect(page.repositoryInstructions).toEqual(original.result.data.repositoryInstructions)
     expect(page).not.toHaveProperty('modelContextId')
     expect(original.result.data.content).toBe(content)
+    expect(projectImplicitSourcePage(original, { allowMissing: true })).toEqual(output)
+    expect(projectImplicitSourcePage(original, { allowMissing: true, maxChars: content.length })).toBe(original)
+    expect(projectImplicitSourcePage(original, { startLine: 1, endLine: 2 })).toBe(original)
   })
 
   it('bounds archived tool results without losing their source or touching the latest exchange', () => {
