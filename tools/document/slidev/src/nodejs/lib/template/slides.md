@@ -2,7 +2,7 @@
 theme: default
 title: __TITLE__
 layout: cover
-colorSchema: dark
+colorSchema: __COLOR_SCHEME__
 aspectRatio: 16/9
 canvasWidth: 1280
 transition: fade
@@ -16,69 +16,69 @@ mdc: true
 mcp: false
 ---
 
-<div class="eyebrow"><lucide-presentation /> A story worth sharing</div>
+<div class="deck-cover">
+  <div>
+    <h1>{{ $slidev.configs.title }}</h1>
+    <p>What should the audience understand or be able to do by the end?</p>
+  </div>
+  <div class="deck-constellation" aria-hidden="true">
+    <span class="link link-a"></span><span class="link link-b"></span>
+    <span class="link link-c"></span><span class="link link-d"></span>
+    <span class="node node-in"></span><span class="node node-upper"></span>
+    <span class="node node-lower"></span><span class="node node-out"></span>
+  </div>
+</div>
 
-# {{ $slidev.configs.title }}
-
-Replace this introduction with the outcome your audience cares about.
-
-<div class="signature">Prepared with Leon</div>
-
-<!-- Introduce the audience, the problem and the desired outcome. -->
+<!-- Open with the outcome that matters to the audience. -->
 
 ---
 layout: section
 ---
 
-<div class="eyebrow">01 / The opportunity</div>
-
 # Start with the problem
 
-One clear idea, supported by a concrete example.
+<div class="deck-section-copy">Describe the change that makes this worth discussing.</div>
 
 ---
 
-<div class="eyebrow">How it works</div>
-
 # Follow the evidence
 
-<div class="cards">
-  <div class="card"><lucide-search /><h3>Understand</h3><p>Ground the task in relevant evidence.</p></div>
-  <div class="card"><lucide-workflow /><h3>Act</h3><p>Use the right tools to produce the result.</p></div>
-  <div class="card"><lucide-circle-check /><h3>Verify</h3><p>Inspect the outcome before delivery.</p></div>
+<p>Show how an observation leads to a decision.</p>
+
+<div class="deck-flow" :class="{ 'is-active': $slidev.nav.currentSlideNo === 3 && !$slidev.nav.isPrintMode }" aria-hidden="true">
+  <span class="deck-flow-node deck-flow-start"></span>
+  <span class="deck-flow-node deck-flow-middle"></span>
+  <span class="deck-flow-node deck-flow-end"></span>
+  <span class="deck-flow-node deck-flow-signal"></span>
 </div>
 
-<div class="handoff" :class="{ 'is-active': $slidev.nav.currentSlideNo === 3 }" role="img" aria-label="Evidence moves from understanding through action to verification"><span class="handoff-packet"></span></div>
+<div class="deck-steps">
+  <div><h2>Understand</h2><p>Gather what is known.</p></div>
+  <div><h2>Act</h2><p>Apply the evidence.</p></div>
+  <div><h2>Verify</h2><p>Review the outcome.</p></div>
+</div>
 
-<!-- The moving packet represents the evidence handed between stages. All stages remain visible while explaining the flow. -->
+<!-- The route stays visible throughout the animation. -->
 
 ---
 layout: two-cols
 ---
 
-<div class="eyebrow">Evidence and impact</div>
-
 # Make it concrete
 
-Explain a real example in a few short sentences. Use grounded data and clearly label illustrative values.
+A grounded example can show where a decision changed or where a limitation mattered.
 
 ::right::
 
-<div class="spotlight">
-  <lucide-chart-no-axes-combined />
-  <h2>Show the outcome</h2>
-  <p>Replace this illustrative result with grounded evidence.</p>
-  <pre v-pre><code>const result = {
-  status: 'verified'
-}</code></pre>
+<div class="deck-example">
+  <h2>What changed?</h2>
+  <p>Use a real observation, comparison, or source that supports the conclusion.</p>
 </div>
 
 ---
 layout: section
 ---
 
-<div class="eyebrow">Next steps</div>
+# Leave one takeaway
 
-# Leave one clear takeaway
-
-Tell the audience what to remember or do next.
+<div class="deck-section-copy">State what the audience should remember or do next.</div>

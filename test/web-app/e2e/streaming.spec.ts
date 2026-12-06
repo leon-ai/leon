@@ -8,18 +8,22 @@ import { setFixtureTheme, test, expect, SESSION_ID, SESSION_URL, toolContentsFix
 import { CODE_PREVIEW_LINES } from '../../../apps/web/src/components/code-view/code-highlight-types'
 import { FyiKind } from '../../../server/src/core/fyi/fyi-contract'
 import { LogoMaskMode } from '../../../aurora/src/contracts/package-logo'
-import { DESKTOP_META_NAME } from '../../../bridges/runtime/contracts/desktop-client'
-import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER } from '../../../bridges/runtime/contracts/turn-client'
+import { DESKTOP_META_NAME, WebPreferenceKey } from '../../../bridges/runtime/contracts/desktop-client'
+import {
+  TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
+} from '../../../bridges/runtime/contracts/turn-client'
 
-for (const { desktop, platform, type, os } of [
-  { desktop: false, platform: 'Android', type: 'web', os: 'android' },
-  { desktop: true, platform: 'macOS', type: 'desktop', os: 'macos' }
+for (const { desktop, platform, type, os, theme, accent, accentColor } of [
+  { desktop: false, platform: 'Android', type: 'web', os: 'android', theme: 'light', accent: 'violet', accentColor: '#7842bd' },
+  { desktop: true, platform: 'macOS', type: 'desktop', os: 'macos', theme: 'dark', accent: 'pink', accentColor: '#ed297a' }
 ]) {
-  test(`sends the ${type} client and ${os} OS family with an owner message`, async ({ page, ui }) => {
-    await page.addInitScript((platform) => {
+  test(`sends the ${type} client platform and active accent with an owner message`, async ({ page, ui }) => {
+    await page.addInitScript(({ platform, themeKey, theme, accentKey, accent }) => {
       Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform }) })
       Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 0 })
-    }, platform)
+      window.localStorage.setItem(themeKey, theme)
+      window.localStorage.setItem(accentKey, accent)
+    }, { platform, themeKey: WebPreferenceKey.Theme, theme, accentKey: WebPreferenceKey.Accent, accent })
     await page.goto(SESSION_URL)
     if (desktop) {
       await page.evaluate((name) => {
@@ -38,6 +42,7 @@ for (const { desktop, platform, type, os } of [
     const headers = (await request).headers()
     expect(headers[TURN_CLIENT_TYPE_HEADER]).toBe(type)
     expect(headers[TURN_CLIENT_OS_HEADER]).toBe(os)
+    expect(headers[TURN_CLIENT_ACCENT_HEADER]).toBe(accentColor)
   })
 }
 

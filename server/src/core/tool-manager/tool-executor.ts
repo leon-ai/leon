@@ -27,6 +27,7 @@ import { getToolCredentials } from '@/core/connections/connection-catalog'
 import { CONNECTION_STORE } from '@/core/connections/connection-store'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
+import { getTurnAccentColor } from '@/core/leon-interface/turn-client'
 import { SATELLITE_REGISTRY } from '@/core/satellite/satellite-registry'
 import { bindConversationDevice, isSatelliteWorker } from '@/core/satellite/device-context'
 import { BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
@@ -37,6 +38,7 @@ import type {
   ToolRuntimeProgress
 } from '@@/bridges/runtime/contracts/tool-runtime-types'
 import { ToolRuntimePhase } from '@@/bridges/runtime/contracts/tool-runtime-types'
+import { normalizeTurnAccentColor } from '@@/bridges/runtime/contracts/turn-client'
 
 const ABSOLUTE_OR_HOME_PATH_PATTERN = /^(~($|[\\/])|\/|[A-Za-z]:[\\/])/
 const EXPLICIT_RELATIVE_PATH_PATTERN = /^\.\.?([\\/]|$)/
@@ -52,6 +54,7 @@ export interface ToolExecutionInput {
   toolInput?: string
   parsedInput?: Record<string, unknown>
   executionTarget?: 'any' | 'satellite'
+  accentColor?: string
   deferArtifactDelivery?: boolean
   leonService?: { baseURL: string, token: string }
   signal?: AbortSignal
@@ -639,6 +642,8 @@ export default class ToolExecutor {
       })
     }
 
+    const accentColor = getTurnAccentColor() ?? normalizeTurnAccentColor(input.accentColor)
+
     if (satelliteDeviceId) {
       if (!TOOLKIT_REGISTRY.getToolFunctions(resolvedTool.toolkitId, resolvedTool.toolId)?.[functionName]) {
         return this.buildResult({
@@ -660,6 +665,7 @@ export default class ToolExecutor {
           conversationSessionId: getActiveConversationSessionId(),
           toolInput: {
             ...serializableInput,
+            ...(accentColor ? { accentColor } : {}),
             executionTarget: 'any'
           },
           ...(onProgress ? { onProgress } : {}),
@@ -824,6 +830,7 @@ export default class ToolExecutor {
           parameters: parsedInput,
           profileName: getActiveProfileName(),
           conversationSessionId: getActiveConversationSessionId(),
+          ...(accentColor ? { accentColor } : {}),
           leonService: input.leonService || {
             baseURL: `${CONFIG_MANAGER.getConfig().server.host}:${CONFIG_MANAGER.getConfig().server.port}/api/${API_VERSION}`,
             token: `${getActiveProfileName()}:${readStoredProfileToken(getActiveProfileName())}`
