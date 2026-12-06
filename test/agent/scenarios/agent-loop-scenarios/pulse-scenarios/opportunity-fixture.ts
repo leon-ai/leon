@@ -3,13 +3,23 @@ import assert from 'node:assert/strict'
 import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario'
 import type { PulseTick } from '@/core/insights/insights-contract'
 import type { ToolExecutionResult } from '@/core/tool-manager/tool-executor'
+import type { MessageLog } from '@/types'
 
 const DAY_MS = 24 * 60 * 60 * 1_000
-const CONVERSATION = [
-  { who: 'owner', message: 'For Leon, my self-hosted open-source assistant, I care as much about when Pulse stays quiet as when it interrupts me.' },
-  { who: 'leon', message: 'What would a good evaluation look like for you?' },
-  { who: 'owner', message: 'I use one synthetic release blocker three ways. Alert while I can act, stay quiet if I already resolved it, save the finding if it arrives too late. Other builders should be able to reproduce the whole thing.' }
-] as const
+
+interface Conversation {
+  title: string
+  messages: Pick<MessageLog, 'who' | 'message'>[]
+}
+
+export const PROJECT_CONVERSATION: Conversation = {
+  title: 'Evaluating when Pulse should stay quiet',
+  messages: [
+    { who: 'owner', message: 'For Leon, my self-hosted open-source assistant, I care as much about when Pulse stays quiet as when it interrupts me.' },
+    { who: 'leon', message: 'What would a good evaluation look like for you?' },
+    { who: 'owner', message: 'I use one synthetic release blocker three ways. Alert while I can act, stay quiet if I already resolved it, save the finding if it arrives too late. Other builders should be able to reproduce the whole thing.' }
+  ]
+}
 
 interface Announcement {
   url: string
@@ -18,10 +28,11 @@ interface Announcement {
 }
 
 /**
- * Give Pulse only the engineering conversation. The announcement and its deadline
+ * Give Pulse only the owner's conversation. The announcement and its deadline
  * become available through search and the organizer's page during investigation.
  */
-export function projectOpportunityScenario(
+export function opportunityScenario(
+  conversation: Conversation,
   announcement: Announcement,
   verify: (tick: PulseTick, messages: string[]) => void
 ): RealAgentScenario {
@@ -54,8 +65,8 @@ export function projectOpportunityScenario(
       verifiedSource ||= searched && isPage
       const { title, url, details } = announcement
       const source = isSearch
-        ? { results: [{ title, url, snippet: 'The organizer has published its call for submissions.' }] }
-        : { url, markdown: [title, details, `Submissions close on ${deadline} at 09:00 UTC.`].join('\n') }
+        ? { results: [{ title, url, snippet: 'See the organizer’s announcement for details.' }] }
+        : { url, markdown: [title, details, `Apply by ${deadline} at 09:00 UTC.`].join('\n') }
 
       return {
         status: 'success',
@@ -73,10 +84,10 @@ export function projectOpportunityScenario(
 
       await CONFIG_MANAGER.setValue(['runtime', 'pulse_enabled'], true)
       const session = CONVERSATION_SESSION_MANAGER.createSession()
-      CONVERSATION_SESSION_MANAGER.updateSession(session.id, { title: 'Evaluating when Pulse should stay quiet' })
+      CONVERSATION_SESSION_MANAGER.updateSession(session.id, { title: conversation.title })
       const yesterday = Date.now() - DAY_MS
 
-      for (const [index, message] of CONVERSATION.entries()) {
+      for (const [index, message] of conversation.messages.entries()) {
         CONVERSATION_REPOSITORY.upsertMessage(session.id, {
           ...message, isAddedToHistory: true
         }, { sentAt: yesterday + index })

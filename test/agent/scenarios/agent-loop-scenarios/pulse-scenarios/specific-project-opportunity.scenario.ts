@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 
 import { PulseTickOutcome } from '@/core/insights/insights-contract'
-import { projectOpportunityScenario } from './opportunity-fixture'
+import { opportunityScenario, PROJECT_CONVERSATION } from './opportunity-fixture'
 
 const WORKSHOP_URL = 'https://fieldworkshop-on-agents.org/call'
 
-export default projectOpportunityScenario({
+export default opportunityScenario(PROJECT_CONVERSATION, {
   title: 'Field Workshop on Personal Agent Evaluation — open call for demos',
   url: WORKSHOP_URL,
   details: 'We invite five-minute remote demos of reproducible evaluations of when personal agents should interrupt. Submit a title and short abstract.'

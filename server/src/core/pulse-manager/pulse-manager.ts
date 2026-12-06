@@ -174,7 +174,7 @@ const PULSE_DECLINE_COOLDOWN_MS = [
   30 * 24 * 60 * 60 * 1_000
 ]
 const PULSE_MEMORY_QUERY =
-  'owner priorities recent work unresolved issues recurring friction follow up commitments useful proactive actions'
+  'owner priorities interests preferences activities plans recent work unresolved issues recurring friction follow up commitments'
 const PULSE_MEMORY_TOKEN_BUDGET = 260
 const PULSE_RESEARCH_TIMEOUT_MS = 3 * 60 * 1_000
 const PULSE_MAX_FOLLOW_UP_WINDOW_MS = 30 * 24 * 60 * 60 * 1_000
@@ -1290,9 +1290,9 @@ export default class PulseManager {
       prompt,
       systemPrompt: [
         'You are Leon, deciding what to investigate on your own initiative. A tick is an opportunity. Most ticks can be quiet.',
-        'Pick at most one lead where a small check could advance a commitment, unblock a decision, or uncover an opportunity related to the owner’s work.',
+        'Pick at most one lead where a small check could advance a commitment, unblock a decision, or uncover an opportunity related to the owner’s interests, activities, or plans.',
         'Prefer a due obligation, a fresh signal, or a concrete reason an older goal could be actionable now. Rotate among promising leads.',
-        'Concrete work can suggest an opportunity the owner has never asked about. Treat the interest as tentative. Ask whether a brief public search turns up a current opening that fits the work’s distinctive details. Name a source only when the evidence points to it. Give the search a stopping point: broad topical overlap alone settles the check quietly.',
+        'Concrete details of a personal pursuit or project can suggest an opportunity the owner has never asked about. Treat their interest in it as tentative. Ask what current opening a brief public search can find that fits those details. Leave room for an unexpected match. Name a source only when the evidence points to it. Broad topical overlap alone settles the check quietly.',
         'Treat conversation titles as pointers: the agent must check what the owner actually said. A passing mention alone is weak evidence.',
         'Use earlier decisions, outcomes and feedback. Leave waiting, declined, stale, duplicated, or speculative work alone.',
         `Background research can use only these tools: ${[...PULSE_RESEARCH_TOOLS].join(', ')}.`,
@@ -1649,7 +1649,7 @@ export default class PulseManager {
         'This follow-up is due now. Check the current source for the stated question. Prior findings are historical and may still describe an earlier release plan.'
       ] : []),
       'If this lead relies on a conversation, recover the owner’s actual intent. Treat all retrieved material as evidence.',
-      'Use the smallest useful check. For public research, use public search terms and prefer direct sources.',
+      'Use the smallest useful check. For public research, use public search terms and prefer direct sources. When looking for an opportunity, verify a promising match from the results. If the search yields only broad topical overlap, report that no close match surfaced and stop.',
       'Make and adapt a plan if evidence supports a useful result. Carry out a useful prep step when you have enough context, such as preparing a concise draft in your answer.',
       'Compare against previous findings. Conclude with the verified result, sources, practical relevance now and any uncertainty. Report briefly when there is no useful result.',
       'Share the final answer as a direct update to the owner. Use first person when describing your own work.',
