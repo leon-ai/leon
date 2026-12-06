@@ -7,7 +7,7 @@ recursiveInstall: false
 
 dangerouslyAllowAllBuilds: true
 
-# Contributors use router API guidance and QMD search workflows.
+# Link contributor skills from the dependencies that provide them.
 skills:
   dirs:
     - .agents/skills
@@ -18,6 +18,22 @@ permissions:
   '@tobilu/qmd':
     skills:
       - qmd
+  ai:
+    skills:
+      - ai-sdk
+
+# Leon's QMD store works with the TypeScript package pinned by the workspace.
+peerDependencyRules:
+  allowedVersions:
+    '@tobilu/qmd@2.9.0>typescript': '6.0.2'
+
+# Electron's packaging and update tooling pulls these versions into the lockfile.
+allowedDeprecatedVersions:
+  boolean: '3.2.0'
+  glob: '7.2.3'
+  inflight: '1.0.6'
+  lodash.isequal: '4.5.0'
+  rimraf: '2.6.3'
 
 # Restore package sources instead of trusting machine-global cached build output.
 sideEffectsCache: false
