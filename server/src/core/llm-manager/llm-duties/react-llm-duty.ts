@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto'
 import { presentAurora, finishAuroraAnswer } from '@/core/aurora/answer-presentation'
 import { AsyncResource } from 'node:async_hooks'
 import { ModelResponseState, type ModelResponseStatus } from '@/core/leon-interface/types'
+import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 import type { AgentSkillSnapshot } from '@/core/llm-manager/agent-progress-contract'
 import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID  } from '@@/bridges/runtime/contracts/device-execution'
 
@@ -1195,8 +1196,10 @@ export class ReActLLMDuty extends LLMDuty {
    */
   private async buildAgentGrounding(caller: LLMCaller, query: string): Promise<Record<string, unknown>> {
     const profilePaths = getProfilePaths()
+    const { accentColor, colorScheme } = getTurnAppearance()
     const grounding: Record<string, unknown> = {
       workspace_context: getWorkspaceGrounding(CONVERSATION_SESSION_MANAGER.getCurrentSessionId()),
+      creative_appearance: { accentColor: accentColor ?? null, colorScheme: colorScheme ?? null },
       active_profile_path: profilePaths.root,
       saved_files_path: profilePaths.files,
       local_workspace: [

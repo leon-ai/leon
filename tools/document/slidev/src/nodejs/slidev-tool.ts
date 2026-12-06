@@ -9,7 +9,10 @@ import { Tool } from '@sdk/base-tool'
 import { createZipArchive } from '@sdk/utils/archive'
 import { ToolkitConfig } from '@sdk/toolkit-config'
 import { ToolRuntimeLifetime } from '@bridge/tool-runtime-types'
-import { normalizeTurnAccentColor } from '@@/bridges/runtime/contracts/turn-client'
+import type { WebTheme } from '@@/bridges/runtime/contracts/desktop-client'
+import {
+  DEFAULT_ARTIFACT_ACCENT_COLOR, normalizeTurnAppearance, normalizeTurnColorScheme
+} from '@@/bridges/runtime/contracts/turn-client'
 
 import { PresentationSessions, PresentationView } from './lib/presentation-sessions'
 
@@ -24,7 +27,6 @@ const MAX_PREVIEW_STATES = 6
 const MAX_PREVIEW_BYTES = 8_388_608
 const MAX_WAIT_MS = 10_000
 const MAX_DIAGNOSTIC_CHARACTERS = 20_000
-const DEFAULT_DECK_ACCENT = '#1c75db'
 const MIME_TYPES: Record<string, string> = {
   '.zip': 'application/zip',
   '.pdf': 'application/pdf',
@@ -44,18 +46,10 @@ export enum PresentationFormat {
 }
 
 /**
- * Selects the base canvas for a new presentation.
- */
-export enum PresentationColorScheme {
-  Light = 'light',
-  Dark = 'dark'
-}
-
-/**
  * Optional appearance for a new presentation.
  */
 export interface CreateOptions {
-  colorScheme?: PresentationColorScheme
+  colorScheme?: WebTheme
 }
 
 /**
@@ -138,14 +132,13 @@ export default class SlidevTool extends Tool {
       throw new Error('Provide a non-empty presentation title.')
     }
 
-    const colorScheme = options.colorScheme ?? PresentationColorScheme.Light
+    const { accentColor = DEFAULT_ARTIFACT_ACCENT_COLOR, colorScheme: clientScheme } =
+      normalizeTurnAppearance(this.executionContext)
+    const colorScheme = normalizeTurnColorScheme(options.colorScheme ?? clientScheme ?? 'light')
 
-    if (!Object.values(PresentationColorScheme).includes(colorScheme)) {
+    if (!colorScheme) {
       throw new Error('Use light or dark for the presentation color scheme.')
     }
-
-    const accentColor = normalizeTurnAccentColor(this.executionContext?.accentColor) ??
-      DEFAULT_DECK_ACCENT
 
     await fs.mkdir(path.dirname(projectPath), { recursive: true })
     await fs.mkdir(projectPath)

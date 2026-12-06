@@ -1,3 +1,5 @@
+import type { TurnAppearance } from './turn-client.js'
+
 /**
  * A tool-produced attachment made available to the agent model.
  */
@@ -56,17 +58,13 @@ export interface ToolRuntimeProgress {
 /**
  * Host-supplied context; model arguments cannot change the owning profile or session.
  */
-export interface ToolExecutionContext {
+export interface ToolExecutionContext extends TurnAppearance {
   toolkitId: string
   toolId: string
   functionName: string
   parameters: Record<string, unknown>
   profileName: string
   conversationSessionId: string | null
-  /**
-   * Resolved owner accent for artifacts that render outside Leon's client.
-   */
-  accentColor?: string
   /**
    * Profile-scoped secrets declared by this tool's connection requirements.
    */

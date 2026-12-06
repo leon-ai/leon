@@ -8,6 +8,10 @@ import { RuntimeHelper } from '@/helpers/runtime-helper'
 
 import { Tool } from '@sdk/base-tool'
 import { ToolkitConfig } from '@sdk/toolkit-config'
+import type { WebTheme } from '@@/bridges/runtime/contracts/desktop-client'
+import {
+  DEFAULT_ARTIFACT_ACCENT_COLOR, normalizeTurnAppearance, normalizeTurnColorScheme
+} from '@@/bridges/runtime/contracts/turn-client'
 
 const MAX_MODEL_PREVIEW_BYTES = 8_388_608
 const CLI_PATH = fileURLToPath(new URL('./lib/cli.mjs', import.meta.url))
@@ -113,12 +117,23 @@ export default class HyperframesTool extends Tool {
    */
   public async create(
     projectPath: string,
-    resolution: Resolution = Resolution.Portrait
+    resolution?: Resolution,
+    colorScheme?: WebTheme
   ): Promise<unknown> {
     this.validateProjectPath(projectPath)
 
-    if (!Object.values(Resolution).includes(resolution)) {
+    const canvasPreset = resolution ?? Resolution.Portrait
+
+    if (!Object.values(Resolution).includes(canvasPreset)) {
       throw new Error('Use portrait, landscape or square for the canvas preset.')
+    }
+
+    const { accentColor = DEFAULT_ARTIFACT_ACCENT_COLOR, colorScheme: clientScheme } =
+      normalizeTurnAppearance(this.executionContext)
+    const resolvedScheme = normalizeTurnColorScheme(colorScheme ?? clientScheme ?? 'light')
+
+    if (!resolvedScheme) {
+      throw new Error('Use light or dark for the composition color scheme.')
     }
 
     // Claim a new directory before scaffolding so existing owner files cannot
@@ -127,7 +142,7 @@ export default class HyperframesTool extends Tool {
     await fs.mkdir(projectPath)
 
     const output = await this.runCli([
-      'init', projectPath, '--resolution', resolution, '--non-interactive'
+      'init', projectPath, '--resolution', canvasPreset, '--non-interactive'
     ], projectPath)
     const assets = path.join(projectPath, 'assets')
     const gsapPath = path.join(assets, 'gsap.min.js')
@@ -135,14 +150,15 @@ export default class HyperframesTool extends Tool {
     await fs.mkdir(assets, { recursive: true })
     await fs.copyFile(require.resolve('gsap/dist/gsap.min.js'), gsapPath)
 
-    const canvas = CANVAS_SIZES[resolution]
+    const canvas = CANVAS_SIZES[canvasPreset]
 
     await fs.cp(TEMPLATE_PATH, projectPath, { recursive: true })
 
     const templateFiles = [
       'index.html',
       'compositions/understand.html',
-      'compositions/verify.html'
+      'compositions/verify.html',
+      'assets/theme.css'
     ]
 
     for (const filename of templateFiles) {
@@ -154,12 +170,16 @@ export default class HyperframesTool extends Tool {
         template
           .replaceAll('__WIDTH__', String(canvas.width))
           .replaceAll('__HEIGHT__', String(canvas.height))
+          .replaceAll('__COLOR_SCHEME__', resolvedScheme)
+          .replaceAll('__ACCENT_COLOR__', accentColor)
       )
     }
 
     return {
       projectPath,
       entryPath: path.join(projectPath, 'index.html'),
+      colorScheme: resolvedScheme,
+      accentColor,
       gsapPath,
       scenePaths: ['understand.html', 'verify.html'].map((filename) =>
         path.join(projectPath, 'compositions', filename)

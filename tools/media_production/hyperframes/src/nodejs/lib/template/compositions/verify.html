@@ -2,24 +2,29 @@
   <link rel="stylesheet" href="assets/theme.css">
   <section id="verify-content" data-composition-id="verify" data-width="__WIDTH__" data-height="__HEIGHT__" data-duration="3">
     <div class="scene-content">
-      <div class="eyebrow">02 / VERIFY</div>
-      <h1>Evidence supports the result.</h1>
-      <p>Show the observed outcome before making a claim.</p>
-      <div class="verification-track"><div class="verification-progress"></div></div>
+      <div class="evidence-routes" aria-hidden="true">
+        <div class="evidence-route"><span class="route-marker"></span></div>
+        <div class="evidence-route"><span class="route-marker" data-focus></span></div>
+        <div class="evidence-route"><span class="route-marker"></span></div>
+      </div>
+      <h1>Put it to the test.</h1>
+      <p>Compare the evidence against the same question.</p>
     </div>
   </section>
   <script>
     window.__timelines = window.__timelines || {};
-    document.fonts.ready.then(() => {
-      const timeline = gsap.timeline({ paused: true });
+    const timeline = gsap.timeline({ paused: true });
+    timeline.to({}, { duration: 3 }, 0);
 
-      timeline.fromTo('.verification-progress', { scaleX: 0 }, {
-        scaleX: 1,
-        duration: 1.4,
-        ease: 'power1.inOut'
-      }, 0.6);
-      timeline.to({}, { duration: 1 }, 2);
-      window.__timelines.verify = timeline;
-    });
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      timeline.from('#verify-content .route-marker', {
+        x: '-22vmin',
+        duration: 1.25,
+        ease: 'power2.inOut',
+        stagger: 0.18
+      }, 0.45);
+    }
+
+    window.__timelines.verify = timeline;
   </script>
 </template>

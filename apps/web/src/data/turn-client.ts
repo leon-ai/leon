@@ -1,7 +1,9 @@
+import { getCurrentTheme } from '@/theme'
 import { DESKTOP_META_NAME } from '../../../../bridges/runtime/contracts/desktop-client'
 import {
   normalizeTurnAccentColor,
   TURN_CLIENT_ACCENT_HEADER,
+  TURN_CLIENT_COLOR_SCHEME_HEADER,
   TURN_CLIENT_OS_HEADER,
   TURN_CLIENT_TYPE_HEADER,
   TurnClientOS,
@@ -35,7 +37,7 @@ export function isDesktopClient(): boolean {
 }
 
 /**
- * Captures the originating client's platform and resolved accent for this command.
+ * Captures the originating client's platform and rendered palette for this command.
  */
 export function turnClientHeaders(): Record<string, string> {
   const desktop = isDesktopClient()
@@ -46,6 +48,7 @@ export function turnClientHeaders(): Record<string, string> {
   return {
     [TURN_CLIENT_TYPE_HEADER]: desktop ? TurnClientType.Desktop : TurnClientType.Web,
     [TURN_CLIENT_OS_HEADER]: platformOS(navigator),
+    [TURN_CLIENT_COLOR_SCHEME_HEADER]: getCurrentTheme(),
     ...(accentColor ? { [TURN_CLIENT_ACCENT_HEADER]: accentColor } : {})
   }
 }

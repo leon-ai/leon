@@ -18,7 +18,7 @@ import { getLocalLLMModelIdentifier, listInstalledLLMModels } from '@/core/llm-m
 import { resolveOwnerAttachments } from '@/core/owner-attachments/stored-owner-attachments'
 import { OWNER_ATTACHMENT_MAX_COUNT } from '@/core/owner-attachments/owner-attachment-contract'
 import {
-  TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
+  TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_COLOR_SCHEME_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
 } from '@@/bridges/runtime/contracts/turn-client'
 import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { readDeviceSelection, runWithSelectedDevice } from '@/core/satellite/device-context'
@@ -99,7 +99,10 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
           () => runWithSelectedDevice(readDeviceSelection(request.headers), () =>
             WEB_SESSION_RUNTIME.submitUI(request.params.session_id, request.params.message_id, request.body)
           ),
-          request.headers[TURN_CLIENT_ACCENT_HEADER]
+          {
+            accentColor: request.headers[TURN_CLIENT_ACCENT_HEADER],
+            colorScheme: request.headers[TURN_CLIENT_COLOR_SCHEME_HEADER]
+          }
         ))
       } catch (error) {
         return reply.code(409).send({ message: error instanceof Error ? error.message : 'I could not save this answer. Please try again.' })
@@ -185,7 +188,10 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
           () => runWithSelectedDevice(readDeviceSelection(request.headers), () =>
             WEB_SESSION_RUNTIME.submit(sessionId, request.body.id, query, attachments)
           ),
-          request.headers[TURN_CLIENT_ACCENT_HEADER]
+          {
+            accentColor: request.headers[TURN_CLIENT_ACCENT_HEADER],
+            colorScheme: request.headers[TURN_CLIENT_COLOR_SCHEME_HEADER]
+          }
         )
 
         return reply.code(202).send({ command })

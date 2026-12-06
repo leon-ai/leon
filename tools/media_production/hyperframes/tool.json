@@ -3,7 +3,7 @@
   "tool_id": "hyperframes",
   "toolkit_id": "media_production",
   "name": "Hyperframes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Create motion graphics with animated text, shapes, SVG and images using HTML/CSS and seekable animation; discover reusable effects, inspect timing, verify layout and render local MP4 artifacts.",
   "icon_name": "video-line",
   "distribution": "built-in",
@@ -66,6 +66,14 @@
               "square"
             ],
             "description": "Defaults to portrait (1080x1920)."
+          },
+          "colorScheme": {
+            "type": "string",
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "description": "Override the active client mode with a white or black canvas. Uses light when no active mode is available."
           }
         },
         "additionalProperties": false,
@@ -74,7 +82,7 @@
         ]
       },
       "deduplicate_calls": false,
-      "progressive_guidance": "Read the returned entryPath, scenePaths and assets/theme.css together. The scaffold supplies example styling and two template-wrapped scenes with matching host IDs, root-relative assets and paused timelines. Adapt or replace the examples, including scene count and duration, while preserving the composition contract. Keep fonts and media local."
+      "progressive_guidance": "Read the returned entryPath, scenePaths and assets/theme.css together. The scaffold saves the active client palette and two template-wrapped scenes with matching host IDs, root-relative assets and paused timelines. Design your own imagery and choreography for the brief. Adapt scene count and duration while preserving the composition contract. Keep fonts and media local."
     },
     "add": {
       "description": "Install a discovered catalog component or scene into the working project.",

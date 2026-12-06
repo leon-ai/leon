@@ -38,9 +38,10 @@ import { prepareOwnerAttachments } from '@/core/owner-attachments/owner-attachme
 import { presentAurora } from '@/core/aurora/answer-presentation'
 import { onCompletedOwnerTurn, type CompletedOwnerTurn } from '@/core/turn-lifecycle/observability/timing'
 import {
-  TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
+  TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_COLOR_SCHEME_HEADER, TURN_CLIENT_OS_HEADER,
+  TURN_CLIENT_TYPE_HEADER, type TurnAppearance
 } from '../../../bridges/runtime/contracts/turn-client'
-import { getTurnAccentColor } from '@/core/leon-interface/turn-client'
+import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 
 interface FixtureAnswer {
   output: string
@@ -57,7 +58,7 @@ const fixture = vi.hoisted(() => ({
     query: string
     target: string
     files: ReactLLMDutyParams['files']
-    accentColor: string | undefined
+    appearance: TurnAppearance
     release: (answer?: FixtureAnswer) => void
   }[]
 }))
@@ -140,7 +141,7 @@ vi.mock('@/core/llm-manager/llm-duties/react-llm-duty', () => ({
           const abort = (): void => reject(signal.reason)
           signal.addEventListener('abort', abort, { once: true })
           fixture.executions.push({ profile: getActiveProfileName(), session, query, files: this.params.files,
-            accentColor: getTurnAccentColor(),
+            appearance: getTurnAppearance(),
             target: CONFIG_STATE.getModelState().getAgentTarget().label, release: (result) => {
             signal.removeEventListener('abort', abort)
               resolve(result)
@@ -821,6 +822,7 @@ describe('web conversation runtime', () => {
       { type: 'custom device name', os: 'macOS 26.0' }
     ]
     const accents = ['#17A7B8', '#C62067', 'red; background: yellow']
+    const modes = ['light', 'dark', 'system']
     const completed: CompletedOwnerTurn[] = []
     const stop = onCompletedOwnerTurn((turn) => {
       completed.push(turn)
@@ -834,14 +836,15 @@ describe('web conversation runtime', () => {
           'x-test-profile': profile,
           [TURN_CLIENT_TYPE_HEADER]: sources[index]!.type,
           [TURN_CLIENT_OS_HEADER]: sources[index]!.os,
-          [TURN_CLIENT_ACCENT_HEADER]: accents[index]!
+          [TURN_CLIENT_ACCENT_HEADER]: accents[index]!,
+          [TURN_CLIENT_COLOR_SCHEME_HEADER]: modes[index]!
         },
         payload: { id: ids[index], query: `Message from client ${index}` }
       })))
       expect(responses.map(({ statusCode }) => statusCode)).toEqual([202, 202, 202])
       await vi.waitFor(() => expect(fixture.executions).toHaveLength(3))
-      expect(sessions.map((session) => fixture.executions.find((turn) => turn.session === session)?.accentColor))
-        .toEqual(['#17a7b8', '#c62067', undefined])
+      expect(sessions.map((session) => fixture.executions.find((turn) => turn.session === session)?.appearance))
+        .toEqual([{ accentColor: '#17a7b8', colorScheme: 'light' }, { accentColor: '#c62067', colorScheme: 'dark' }, {}])
       for (const execution of fixture.executions) {
         execution.release()
       }
