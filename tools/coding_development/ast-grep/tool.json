@@ -4,7 +4,7 @@
   "toolkit_id": "coding_development",
   "name": "ast-grep",
   "version": "1.1.0",
-  "description": "Search code by syntax structure and return source locations, matched text and metavariable captures.",
+  "description": "Search code by syntax structure and return source locations, matched text and metavariable captures. Outline source symbols, signatures, imports and exports.",
   "icon_name": "node-tree",
   "distribution": "built-in",
   "maintenance": "official",
@@ -67,7 +67,7 @@
     },
     "outline": {
       "description": "Outline source symbols, imports and exports with zero-based native ranges. Filter by item scope and symbol types. For complete headers of named TypeScript function exports, pass explicit files and set exactSignatures.",
-      "progressive_guidance": "For exported functions, use options.items exports and options.symbolTypes [function]. When exact declarations are requested, also set options.exactSignatures and use the declaration field when present. The signature field is a preview and may be abbreviated.",
+      "progressive_guidance": "For exported functions, use options.items exports and options.symbolTypes [function]. For exact declarations, set options.exactSignatures and use the declaration field when present. Read the source at the returned range if only an abbreviated signature is available.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -144,5 +144,5 @@
       "sha256": "6a0f389cd8bbf15ff29231fedf728c08e1be414ffc88389d03732415c4110c5e"
     }
   },
-  "progressive_guidance": "Read-only, shell-free search. Respect hidden and ignore rules; do not follow recursive symlinks. Uses an empty configuration so workspace configuration cannot load custom grammars. Uses Leon-managed binaries with built-in execution and output limits. Large output fails explicitly rather than silently reporting an incomplete result as complete. Use file_system.ripgrep for filename discovery and literal text search."
+  "progressive_guidance": "Read-only, shell-free search. Respect hidden and ignore rules; do not follow recursive symlinks. Uses an empty configuration so workspace configuration cannot load custom grammars. Uses Leon-managed binaries with built-in execution and output limits. Large output fails explicitly rather than silently reporting an incomplete result as complete."
 }
