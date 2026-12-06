@@ -10,7 +10,7 @@ import { Collapse } from '@/components/collapse'
 import { useToolCallContents } from '@/data/conversation-details'
 import { ActivityTimestamp, forwardTimestampClickToDisclosure } from '@/components/activity-timestamp'
 import { ActivityDetails } from '@/components/activity-details/activity-details'
-import { getToolOutputFormat, getToolOutputProgress, toToolContent, toToolDisplayContent, toToolInput } from '@/utils/tool-content'
+import { getToolOutputFormat, getToolOutputProgress, toToolCommandContent, toToolContent, toToolDisplayContent, toToolInput } from '@/utils/tool-content'
 import { getToolChanges, hasToolChanges } from '@/utils/tool-changes'
 import { prefetchToolDiff, ToolChanges, ToolOutput } from './tool-output'
 import { useOpenToolDetails } from '@/components/activity-details/activity-details-provider'
@@ -64,9 +64,9 @@ export function ToolCall({ toolCall, animateEntrance = true, measureRef, rowInde
   const disclosure = useToolCallContents(toolCall.id, isExpanded)
   const liveOutput = useMemo(() => toToolContent(toolCall.output), [toolCall.output])
   const format = getToolOutputFormat(toolCall.output)
-  const liveCommand = useMemo(() => toToolContent(toolCall.commandOutput, false, format !== 'markdown', format), [toolCall.commandOutput, format])
   const display = useMemo(() => toToolDisplayContent(toolCall.output), [toolCall.output])
-  const command = liveCommand ?? disclosure.data?.commandOutput
+  const command = useMemo(() => toToolCommandContent(toolCall.commandOutput, disclosure.data?.commandOutput, false, format),
+    [toolCall.commandOutput, disclosure.data?.commandOutput, format])
   const output = display ?? disclosure.data?.displayOutput ?? command ?? liveOutput ?? disclosure.data?.output
   const liveInput = useMemo(() => toToolInput(toolCall.input === null ? undefined : toolCall.input), [toolCall.input])
   const changesAvailable = toolCall.status === 'success' && (hasToolChanges(toolCall.output) || disclosure.data?.hasChanges === true)
@@ -148,7 +148,7 @@ export function ToolCall({ toolCall, animateEntrance = true, measureRef, rowInde
               {...(disclosure.isError || disclosure.fetchStatus === 'paused' ? { emptyMessage: null } : {})}
               animationId={`${toolCall.id}:output`}
               loading={disclosure.isFetching} preview
-              previewTail={liveCommand !== undefined || disclosure.data?.commandOutput !== undefined} />
+              previewTail={command !== undefined} />
           )}
         </ActivityDetails>
       </Collapse>

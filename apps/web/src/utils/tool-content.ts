@@ -83,6 +83,21 @@ export function toToolInput(value: JsonValue | undefined, complete = false): Too
 }
 
 /**
+ * Shows streamed text when it exists and leaves structured results visible when the stream is empty.
+ */
+export function toToolCommandContent(
+  value: string | undefined, saved: ToolContentPart | undefined, complete: boolean, format: 'markdown' | 'text'
+): ToolContentPart | undefined {
+  const live = toToolContent(value, complete, !complete && format !== 'markdown', format)
+
+  if (live?.text.trim()) {
+    return live
+  }
+
+  return saved?.text.trim() ? saved : undefined
+}
+
+/**
  * Gives live and mock values the same bounded text contract as saved tool bodies.
  * Terminal previews retain the tail so incoming lines do not disappear at the cap.
  */
