@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { execa } from 'execa'
 import ffmpegStatic from 'ffmpeg-static'
-import { path as ffprobePath } from '@ffprobe-installer/ffprobe'
+import { parseFile } from 'music-metadata'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ASR from '@/core/asr/asr'
@@ -80,16 +80,14 @@ describe('Voice media processing', () => {
     await asr.encode(webm)
 
     expect(ASR_ENGINE.transcribe).toHaveBeenCalledExactlyOnceWith(asr.audioPaths.wav)
-    const { stdout } = await execa(ffprobePath, [
-      '-v', 'error', '-show_streams', '-of', 'json', asr.audioPaths.wav
-    ])
-    const metadata = JSON.parse(stdout)
+    const { format } = await parseFile(asr.audioPaths.wav)
 
-    expect(metadata.streams).toHaveLength(1)
-    expect(metadata.streams[0]).toMatchObject({
-      codec_name: 'pcm_s16le',
-      sample_rate: '16000',
-      channels: 1
+    expect(format).toMatchObject({
+      container: 'WAVE',
+      codec: 'PCM',
+      bitsPerSample: 16,
+      sampleRate: 16_000,
+      numberOfChannels: 1
     })
   })
 

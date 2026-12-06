@@ -1,7 +1,3 @@
-declare module '@ffprobe-installer/ffprobe' {
-  export const path: string
-}
-
 declare module 'better-sqlite3' {
   export interface RunResult {
     changes?: number

@@ -1,5 +1,4 @@
-import { execa } from 'execa'
-import { path as ffprobePath } from '@ffprobe-installer/ffprobe'
+import { parseFile } from 'music-metadata'
 
 import type { LongLanguageCode } from '@/types'
 import type { SynthesizeResult } from '@/core/tts/types'
@@ -15,16 +14,12 @@ export abstract class TTSSynthesizerBase {
 
   protected async getAudioDuration(audioFilePath: string): Promise<number> {
     try {
-      const { stdout } = await execa(ffprobePath, [
-        '-v', 'error',
-        '-show_entries', 'format=duration',
-        '-of', 'json',
-        '-i', audioFilePath
-      ])
-      const metadata = JSON.parse(stdout) as {
-        format?: { duration?: string | number }
-      }
-      const duration = Number(metadata.format?.duration)
+      // Compressed audio without a duration header is measured over the full file
+      const { format } = await parseFile(audioFilePath, {
+        duration: true,
+        skipCovers: true
+      })
+      const duration = Number(format.duration)
 
       if (!Number.isFinite(duration) || duration <= 0) {
         throw new Error('Audio duration is undefined or invalid')
