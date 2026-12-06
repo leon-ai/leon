@@ -106,14 +106,15 @@ export default class AstGrepTool extends Tool {
   /**
    * Read bundled symbol outlines before opening complete source files.
    */
-  async outline(paths: string[], language?: string, options: OutlineOptions = {}): Promise<Record<string, unknown>> {
+  async outline(paths: string[], language?: string | null, options: OutlineOptions = {}): Promise<Record<string, unknown>> {
     const command = ['outline', '--items', options.items ?? OutlineItems.All, '--view', 'signatures']
 
     if (options.symbolTypes?.length) {
       command.push('--type', options.symbolTypes.join(','))
     }
 
-    return this.run(command, paths, language, options.exactSignatures)
+    // A skipped positional argument arrives as null over the tool worker's JSON channel.
+    return this.run(command, paths, language ?? undefined, options.exactSignatures)
   }
 
   /**
