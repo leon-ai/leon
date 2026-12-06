@@ -188,7 +188,7 @@ async function runProviderScenario(
       'node',
       [
         '--import',
-        'tsx',
+        '@oxc-node/core/register',
         'test/agent/e2e/run-agent-provider-scenario.ts',
         provider,
         scenarioId,

@@ -17,7 +17,7 @@ const LEON_RESTART_EXIT_CODE = 77
 
 /**
  * This launcher must stay plain-Node compatible because it is invoked before
- * tsx/path aliases are available.
+ * TypeScript path aliases are available.
  */
 function resolveLeonHomePath() {
   const configuredLeonHome = String(process.env['LEON_HOME'] || '').trim()

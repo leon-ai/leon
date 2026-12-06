@@ -38,7 +38,7 @@ CI matches receipts and hashes to the exact commit and run, uploads assets to a 
 
 Quick Evals reports each scenario’s first attempt. A total-input, peak-input or model-call overrun starts budget resampling. The same metric must exceed its budget in at least two of three attempts in each of two batches to block release. A scenario assertion failure on any attempt also blocks release. Cache misses and latency can produce warnings.
 
-To review budgets, run `pnpm exec tsx scripts/ci/quick-evals.ts --calibrate` on a reviewed reference commit with `LEON_DEEPSEEK_API_KEY` configured. The detailed report contains a proposed baseline with the median and range of each gated metric across five attempts. Compare the proposal with archived first attempts and confirmed overruns before updating the checked-in budget. [Runner](../../scripts/ci/quick-evals.ts) · [Release budgets](../../scripts/ci/quick-evals-baseline.json)
+To review budgets, run `pnpm exec oxnode scripts/ci/quick-evals.ts --calibrate` on a reviewed reference commit with `LEON_DEEPSEEK_API_KEY` configured. The detailed report contains a proposed baseline with the median and range of each gated metric across five attempts. Compare the proposal with archived first attempts and confirmed overruns before updating the checked-in budget. [Runner](../../scripts/ci/quick-evals.ts) · [Release budgets](../../scripts/ci/quick-evals-baseline.json)
 
 ## Updates
 
@@ -51,6 +51,8 @@ The server checks GitHub at startup and every six hours with up to 15 minutes of
 | Desktop | The shared dialog updates the server first. After success, `electron-updater` handles native app replacement separately. |
 
 Updates can interrupt active turns. Closing the update view asks for confirmation where supported. Accepted installs run in the background. Code rollback preserves applied profile migrations. [Desktop mechanisms](DESKTOP.md) · [Download policy](DOWNLOADS.md)
+
+If a Git update restores the previous revision and reports that recovery needs attention, run `pnpm install --frozen-lockfile` in the restored checkout. This reinstalls the dependencies and runs setup for that revision before restarting with `pnpm start`.
 
 ## Desktop delivery
 

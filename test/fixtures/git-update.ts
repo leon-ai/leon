@@ -63,9 +63,9 @@ export async function prepareInstallerFixture(fixture: Pick<GitUpdateFixture, 'c
   const job = JSON.parse(await fs.readFile(statePath, 'utf8')) as GitUpdateJob
   job.pnpm = process.execPath
   await fs.writeFile(statePath, JSON.stringify(job))
-  const cli = path.join(checkout, 'node_modules', 'tsx', 'dist', 'cli.mjs')
-  await fs.mkdir(path.dirname(cli), { recursive: true })
-  await fs.writeFile(cli, 'import {pathToFileURL} from "node:url"; await import(pathToFileURL(process.argv[2]).href)')
+  const loader = path.join(checkout, 'node_modules', '@oxc-node', 'core')
+  await fs.mkdir(path.dirname(loader), { recursive: true })
+  await fs.symlink(path.resolve('node_modules/@oxc-node/core'), loader, 'junction')
   for (const [filename, step] of [['scripts/update/setup-runtimes.js', 'runtimes'], ['install', 'install'], ['scripts/setup/setup.js', 'setup']]) {
     const destination = path.join(checkout, filename!)
     await fs.mkdir(path.dirname(destination), { recursive: true })

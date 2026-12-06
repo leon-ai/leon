@@ -8,5 +8,5 @@
     "server/src/tmp",
     "server/dist"
   ],
-  "exec": "node scripts/run-with-managed-node.js node_modules/tsx/dist/cli.mjs server/src/index.ts"
+  "exec": "node scripts/run-with-managed-node.js --import @oxc-node/core/register server/src/index.ts"
 }

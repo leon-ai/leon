@@ -9,7 +9,7 @@ import {
   CODEBASE_CONTEXT_PATH,
   CODEBASE_PATH,
   NODE_RUNTIME_BIN_PATH,
-  TSX_CLI_PATH
+  OXC_NODE_REGISTER
 } from '@/constants'
 import { TOOLKIT_REGISTRY, LLM_PROVIDER } from '@/core'
 import { LogHelper } from '@/helpers/log-helper'
@@ -534,9 +534,8 @@ export default class ContextManager {
     }
 
     return [
-      TSX_CLI_PATH,
-      '--tsconfig',
-      path.join(CODEBASE_PATH, 'tsconfig.json'),
+      '--import',
+      import.meta.resolve(OXC_NODE_REGISTER),
       CONTEXT_REFRESH_WORKER_SRC_PATH
     ]
   }
@@ -571,6 +570,7 @@ export default class ContextManager {
         cwd: CODEBASE_PATH,
         env: {
           ...process.env,
+          OXC_TSCONFIG_PATH: path.join(CODEBASE_PATH, 'tsconfig.json'),
           LEON_WORKSPACE_PATH: process.cwd(),
           LEON_PROFILE: this.profilePaths.name
         },

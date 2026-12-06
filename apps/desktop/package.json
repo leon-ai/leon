@@ -18,7 +18,7 @@
     "build": "pnpm --dir ../.. build:web-app && node scripts/build.mjs",
     "start": "node scripts/start.mjs",
     "build:diagnostics": "node scripts/build.mjs --diagnostics",
-    "test": "tsx --tsconfig ../../tsconfig.json scripts/build-contracts.ts && node scripts/build-runtime.mjs && node scripts/build-host.mjs && node scripts/test.mjs",
+    "test": "cross-env OXC_TSCONFIG_PATH=../../tsconfig.json oxnode scripts/build-contracts.ts && node scripts/build-runtime.mjs && node scripts/build-host.mjs && node scripts/test.mjs",
     "check": "node scripts/check-native.mjs",
     "bench": "node scripts/check-performance.mjs"
   }

@@ -254,7 +254,7 @@ async function runCase(scenario: QuickEvalCase, jqPath: string): Promise<Scenari
     await fs.writeFile(configPath, String(config), { mode: 0o600 })
 
     const child = execa(process.execPath, [
-      '--import', 'tsx', 'test/agent/e2e/run-agent-provider-scenario.ts',
+      '--import', '@oxc-node/core/register', 'test/agent/e2e/run-agent-provider-scenario.ts',
       PROVIDER, `${scenario.suite}/${scenario.name}`, '--real-scenario', '--runtime', 'tool'
     ], {
       all: true, reject: false, timeout: CASE_TIMEOUT_MS, detached: process.platform !== 'win32',

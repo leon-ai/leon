@@ -94,7 +94,7 @@ jobs:
           LEON_RELEASE_OUTPUT: ${{ runner.temp }}/leon-release
           pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
           UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
-        run: pnpm exec tsx scripts/ci/test-release-ota.ts
+        run: pnpm exec oxnode scripts/ci/test-release-ota.ts
 
       - name: Retain verified release content
         if: inputs.verify-ota

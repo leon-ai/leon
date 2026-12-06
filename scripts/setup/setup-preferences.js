@@ -29,7 +29,7 @@ export default async function setupPreferences(
       return { ...defaultPreferences, setupLocalAI: existingLLMChoice.setupLocalAI || localAISetupState.isInstalled }
     }
     if (process.env.IS_DOCKER !== 'true' && process.env.CI !== 'true') {
-      SetupUI.info('I cannot ask setup questions without interactive input and output. To choose Local AI and connections, run node node_modules/tsx/dist/cli.mjs scripts/setup/setup.js directly in an interactive terminal.')
+      SetupUI.info('I cannot ask setup questions without interactive input and output. To choose Local AI and connections, run node scripts/setup/run-setup.js directly in an interactive terminal.')
     }
     if (!localAICapability.canInstallLocalAI) {
       SetupUI.info(

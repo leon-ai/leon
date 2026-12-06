@@ -216,10 +216,9 @@ async function main() {
   const require = createRequire(packagePath)
   const bridgePath = path.join(path.dirname(packagePath), 'bridges', 'nodejs')
   // Standalone Node scripts load the same TypeScript SDK used by tool workers.
-  const { tsImport } = await import(pathToFileURL(require.resolve('tsx/esm/api')).href)
-  const { default: ToolManager } = await tsImport(
-    path.join(bridgePath, 'src', 'sdk', 'tool-manager.ts'),
-    { parentURL: import.meta.url, tsconfig: path.join(bridgePath, 'tsconfig.json') }
+  const { createImporter } = await import(pathToFileURL(require.resolve('@oxc-node/core/importer')).href)
+  const { default: ToolManager } = await createImporter(packagePath).import(
+    pathToFileURL(path.join(bridgePath, 'src', 'sdk', 'tool-manager.ts'))
   )
   const binary = await ToolManager.getToolBinaryPath('video_streaming', 'ffmpeg')
   const root = path.join(process.env.LEON_HOME || path.join(os.homedir(), '.leon'),

@@ -106,8 +106,8 @@ export async function verifyRuntimeOTA(directory) {
     await execute(initial.node, [initial.setup], initial.root, { ...env, LEON_PROFILE: other.profile })
     if (process.env.LEON_FRESH_INSTALL_API_KEY) {
       // Reuse the existing provider/profile configuration used by fresh-install gates.
-      const tsx = fileURLToPath(import.meta.resolve('tsx/cli'))
-      await execute(process.execPath, [tsx, 'scripts/ci/fresh-install-inferences.ts', 'configure'], source)
+      const loader = import.meta.resolve('@oxc-node/core/register')
+      await execute(process.execPath, ['--import', loader, 'scripts/ci/fresh-install-inferences.ts', 'configure'], source)
     } else {
       assert(process.env.CI !== 'true', 'A release runtime needs the live inference gate secret')
     }

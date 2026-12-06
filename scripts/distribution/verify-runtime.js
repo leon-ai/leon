@@ -3,7 +3,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import http from 'node:http'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -13,6 +14,7 @@ import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-do
 import { RUNTIME_RELEASE_ASSET, installRuntimeArchive, activateRuntime, runtimeEnvironment } from './runtime.js'
 
 const READY_TIMEOUT_MS = 120_000
+const execute = promisify(execFile)
 
 /**
  * Boots the exact release archive in a private home without source dependencies,
@@ -55,6 +57,21 @@ export async function verifyRuntime(directory) {
       preparation.once('error', reject)
       preparation.once('close', (code) => code === 0 ? resolve() : reject(new Error(diagnostics)))
     })
+    // Source tools must resolve the SDK and server modules inside the archive.
+    const manifestPath = path.join(runtime.root, 'package.json')
+    const { stdout } = await execute(runtime.node, [
+      '--import', '@oxc-node/core/register', 'bridges/nodejs/src/tool-runtime.ts',
+      '--runtime', 'tool', '--toolkit', 'file_system', '--tool', 'file',
+      '--function', 'read', '--args', JSON.stringify([manifestPath])
+    ], {
+      cwd: runtime.root,
+      env: { ...env, OXC_TSCONFIG_PATH: path.join(runtime.root, 'bridges/nodejs/tsconfig.json') },
+      timeout: READY_TIMEOUT_MS
+    })
+    const read = JSON.parse(stdout)
+    assert(read.success, read.message)
+    assert.equal(JSON.parse(read.output.result.data.content).version, metadata.version)
+
     await activateRuntime(installation, metadata.version)
     child = spawn(runtime.node, [path.join(runtime.root, 'scripts/run-runtime.js')], {
       cwd: runtime.root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']

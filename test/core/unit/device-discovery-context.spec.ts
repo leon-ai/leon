@@ -23,7 +23,7 @@ vi.mock('@/core/profile-runtime/profile-paths', () => ({
   }))
 }))
 vi.mock('@/constants', () => ({
-  CODEBASE_CONTEXT_PATH: '', CODEBASE_PATH: '', NODE_RUNTIME_BIN_PATH: '', TSX_CLI_PATH: '',
+  CODEBASE_CONTEXT_PATH: '', CODEBASE_PATH: '', NODE_RUNTIME_BIN_PATH: '', OXC_NODE_REGISTER: '',
   BIN_PATH: '/managed', LEON_VERSION: 'fixture', NODEJS_BRIDGE_VERSION: 'fixture',
   PYTHON_BRIDGE_VERSION: 'fixture', PYTHON_TCP_SERVER_VERSION: 'fixture',
   get TOOLS_PATH(): string {

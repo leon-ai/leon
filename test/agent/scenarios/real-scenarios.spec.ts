@@ -64,7 +64,7 @@ it.skipIf(!SELECTION).concurrent.each(SCENARIOS)('%s', async (scenario) => {
     await fs.mkdir(directory, { recursive: true })
     const evidencePath = path.join(directory, `${scenario.split('/').join('--')}-${Date.now()}.log`)
     const child = execa(process.execPath, [
-      '--import', 'tsx',
+      '--import', '@oxc-node/core/register',
       'test/agent/e2e/run-agent-provider-scenario.ts',
       target.provider!, scenario,
       '--real-scenario', '--runtime', 'tool'

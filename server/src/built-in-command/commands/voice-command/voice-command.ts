@@ -13,6 +13,7 @@ import {
   type BuiltInCommandRenderListItem
 } from '@/built-in-command/built-in-command'
 import { createListResult } from '@/built-in-command/built-in-command-renderer'
+import { OXC_NODE_REGISTER } from '@/constants'
 import { CONFIG_MANAGER } from '@/config'
 import { TTSProviders } from '@/core/tts/types'
 import { ASRProviders } from '@/core/asr/types'
@@ -32,13 +33,6 @@ const VOICE_SETUP_LOADING_MESSAGE =
   'Voice setup in progress... Check the terminal logs to review progress details.'
 const RESTART_REQUIRED_MESSAGE =
   'Restart me using /restart for voice runtime changes to take effect.'
-const TSX_ENTRY_PATH = path.join(
-  CODEBASE_PATH,
-  'node_modules',
-  'tsx',
-  'dist',
-  'cli.mjs'
-)
 const VOICE_SETUP_ENTRY_PATH = path.join(
   CODEBASE_PATH,
   'scripts',
@@ -390,15 +384,11 @@ export class VoiceCommand extends BuiltInCommand {
   }
 
   private async runVoiceResourceSetup(): Promise<void> {
-    if (!fs.existsSync(TSX_ENTRY_PATH)) {
-      throw new Error('tsx is missing. Run pnpm install before running /voice setup.')
-    }
-
     if (!fs.existsSync(VOICE_SETUP_ENTRY_PATH)) {
       throw new Error(`Voice setup entry not found at "${VOICE_SETUP_ENTRY_PATH}".`)
     }
 
-    await execa(process.execPath, [TSX_ENTRY_PATH, VOICE_SETUP_ENTRY_PATH], {
+    await execa(process.execPath, ['--import', import.meta.resolve(OXC_NODE_REGISTER), VOICE_SETUP_ENTRY_PATH], {
       cwd: CODEBASE_PATH,
       env: {
         ...process.env,

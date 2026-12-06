@@ -428,13 +428,7 @@ export const PYTHON_TCP_SERVER_ENTRY_PATH = path.join(
   PYTHON_TCP_SERVER_SRC_PATH,
   'main.py'
 )
-export const TSX_CLI_PATH = path.join(
-  CODEBASE_PATH,
-  'node_modules',
-  'tsx',
-  'dist',
-  'cli.mjs'
-)
+export const OXC_NODE_REGISTER = '@oxc-node/core/register'
 export const NODE_RUNTIME_BIN_PATH = RuntimeHelper.getNodeBinPath()
 export const PNPM_RUNTIME_BIN_PATH = RuntimeHelper.getPNPMBinPath()
 export const PYTHON_RUNTIME_BIN_PATH = RuntimeHelper.getPythonBinPath()

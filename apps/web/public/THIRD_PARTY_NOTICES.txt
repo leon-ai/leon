@@ -12,7 +12,7 @@ Revision: 2196346f2b52a9f5367c6f710f22b1ad2c108d27
 Artwork and dark variants are minified with SVGO; per-file license comments are
 preserved. Filename associations derive from icon_associations.json, excluding
 IDE-specific packs. Synchronize
-with pnpm exec tsx scripts/generate/sync-file-icons.ts. Assets are local and
+with pnpm exec oxnode scripts/generate/sync-file-icons.ts. Assets are local and
 loaded individually, not fetched from upstream at runtime or during builds.
 These are file-type identifiers, not Leon's interface action icons.
 Brand marks identify their respective owners and do not imply endorsement.

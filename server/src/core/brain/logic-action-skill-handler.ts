@@ -15,7 +15,7 @@ import {
   NODE_RUNTIME_BIN_PATH,
   PYTHON_BRIDGE_ENTRY_PATH,
   PYTHON_BRIDGE_RUNTIME_BIN_PATH,
-  TSX_CLI_PATH
+  OXC_NODE_REGISTER
 } from '@/constants'
 import {
   BRAIN,
@@ -465,7 +465,8 @@ export class LogicActionSkillHandler {
           )
         } else if (skillBridge === SkillBridges.NodeJS) {
           const nodejsBridgeCommandArgs = [
-            TSX_CLI_PATH,
+            '--import',
+            import.meta.resolve(OXC_NODE_REGISTER),
             NODEJS_BRIDGE_ENTRY_PATH,
             '--runtime',
             'skill',

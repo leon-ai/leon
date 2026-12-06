@@ -136,7 +136,7 @@ export async function verifyReleaseOTA(): Promise<void> {
     }
     const installedVersion = (JSON.parse(fs.readFileSync(path.join(installed, 'package.json'), 'utf8')) as { version: string }).version
     await run('pnpm', ['install', '--frozen-lockfile'])
-    await run('pnpm', ['exec', 'tsx', 'scripts/ci/fresh-install-inferences.ts', 'configure'])
+    await run(process.execPath, ['--import', import.meta.resolve('@oxc-node/core/register'), 'scripts/ci/fresh-install-inferences.ts', 'configure'])
     const profile = getProfilePaths(LEON_PROFILE_NAME)
     const config = parse(fs.readFileSync(profile.config, 'utf8'))
     config.client_interface.auth.enabled = true

@@ -108,16 +108,25 @@ describe('Git-clone updates', () => {
   it('restores the previous revision and rebuilds it after setup fails', async () => {
     await service.check()
     await service.prepare(TAG)
-    const versions: string[] = []
-    await expect(runUpdate(statePath, async (): Promise<void> => {
-      versions.push(JSON.parse(await fs.readFile(path.join(checkout, 'package.json'), 'utf8')).version)
-      if (versions.length === 1) {
-        throw new Error('The build could not finish')
+    await prepareInstallerFixture({ checkout, statePath })
+    const installer = path.join(checkout, 'install')
+    const normalInstall = await fs.readFile(installer, 'utf8')
+    await fs.writeFile(installer, `
+      const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+      if (version === ${JSON.stringify(RELEASE_VERSION)}) {
+        fs.renameSync('node_modules', 'node_modules.displaced');
+        process.exit(1);
       }
-    })).rejects.toThrow('The build could not finish')
-    expect(versions).toEqual([RELEASE_VERSION, CURRENT_VERSION])
+      if (process.argv.includes('--ignore-scripts')) {
+        fs.renameSync('node_modules.displaced', 'node_modules');
+        process.exit(0);
+      }
+      ${normalInstall}`)
+
+    await expect(runUpdate(statePath)).rejects.toThrow('Setup exited with code 1')
     expect(await git(checkout, 'rev-parse', 'HEAD')).toBe(before)
-    expect((await service.snapshot()).state).toMatchObject({ phase: UpdatePhase.Failed, error: 'The build could not finish' })
+    expect(await fs.readFile(path.join(checkout, 'step-log.json'), 'utf8')).toBe('runtimes\nruntimes\ninstall\nsetup\n')
+    expect((await service.snapshot()).state).toMatchObject({ phase: UpdatePhase.Failed, error: 'Setup exited with code 1.' })
   })
 
   it('runs the real worker with noninteractive setup and recorded runtime/install/build ordering', async () => {

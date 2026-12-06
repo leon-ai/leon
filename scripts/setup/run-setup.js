@@ -3,13 +3,6 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 
 const SETUP_ENTRY_PATH = path.join('scripts', 'setup', 'setup.js')
-const TSX_ENTRY_PATH = path.join(
-  process.cwd(),
-  'node_modules',
-  'tsx',
-  'dist',
-  'cli.mjs'
-)
 const TTY_PATH = '/dev/tty'
 const WINDOWS_CONSOLE_IN_PATH = 'CONIN$'
 const WINDOWS_CONSOLE_OUT_PATH = 'CONOUT$'
@@ -81,7 +74,7 @@ async function runSetup() {
 
   try {
     await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [TSX_ENTRY_PATH, SETUP_ENTRY_PATH], {
+      const child = spawn(process.execPath, ['--import', '@oxc-node/core/register', SETUP_ENTRY_PATH], {
         cwd: process.cwd(),
         env: process.env,
         stdio: ttyStdio || 'inherit',

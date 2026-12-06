@@ -26,7 +26,7 @@ it.each([
 
     // Each child sets its environment before the server loads. Intercept outbound
     // requests to exercise the reporter without writing to the fleet.
-    await execute(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', `
+    await execute(process.execPath, ['--import', import.meta.resolve('@oxc-node/core/register'), '--input-type=module', '-e', `
       import assert from 'node:assert/strict'
       import { randomUUID } from 'node:crypto'
       import { setTimeout as delay } from 'node:timers/promises'

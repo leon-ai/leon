@@ -62,7 +62,7 @@ interface IconRegistry {
 
 /**
  * Synchronizes pinned Atom artwork and its filename rules for offline rendering.
- * Run explicitly with pnpm exec tsx scripts/generate/sync-file-icons.ts; ordinary
+ * Run explicitly with pnpm exec oxnode scripts/generate/sync-file-icons.ts; ordinary
  * builds use the checked-in assets and never contact the upstream repository.
  */
 async function syncFileIcons(): Promise<void> {

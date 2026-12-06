@@ -65,6 +65,24 @@ export async function buildRuntime({ source = process.cwd(), output, home = proc
       await fs.copyFile(path.join(source, 'scripts', file), path.join(payload, 'scripts', file))
     }
     await fs.cp(path.join(source, 'bridges/runtime/contracts'), path.join(payload, 'bridges/runtime/contracts'), { recursive: true })
+    // Source skills and tools run against the shipped server JavaScript. Keep
+    // their aliases available without the development-only tsconfig presets.
+    const { compilerOptions } = JSON.parse(await fs.readFile(path.join(source, 'tsconfig.json'), 'utf8'))
+    const serverModules = ['./server/dist/*']
+    await fs.writeFile(path.join(payload, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: {
+        ...compilerOptions,
+        paths: {
+          ...compilerOptions.paths,
+          '@/*': serverModules,
+          '@server/*': serverModules,
+          '@@/server/src/*': serverModules
+        }
+      }
+    }, null, 2))
+    await fs.writeFile(path.join(payload, 'bridges/nodejs/tsconfig.json'), JSON.stringify({
+      extends: '../../tsconfig.json'
+    }, null, 2))
     // Source workers keep their bridge-owned dependencies, apart from the server's.
     await copyRuntimeDependencies(path.join(source, 'bridges/nodejs'), path.join(payload, 'bridges/nodejs/node_modules'))
     for (const name of ['node', 'pnpm', 'python', 'uv', 'jq']) {

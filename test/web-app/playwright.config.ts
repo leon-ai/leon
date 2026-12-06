@@ -24,7 +24,7 @@ export default defineConfig({
     screenshot: 'only-on-failure'
   },
   webServer: {
-    command: 'pnpm exec tsx test/web-app/e2e/serve.ts',
+    command: 'pnpm exec oxnode test/web-app/e2e/serve.ts',
     cwd: fileURLToPath(new URL('../..', import.meta.url)),
     url: `http://127.0.0.1:${PORT}/web-app/`,
     timeout: 60_000,

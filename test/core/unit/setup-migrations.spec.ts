@@ -389,7 +389,7 @@ it('prevents concurrent processes from migrating the same profile', async () => 
     const { runProfileMigrations } = await import(${JSON.stringify(runner)})
     await runProfileMigrations(${JSON.stringify(profile)}, ${JSON.stringify(migrationsPath)})
   `
-  const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', program], {
+  const child = spawn(process.execPath, ['--import', import.meta.resolve('@oxc-node/core/register'), '--input-type=module', '-e', program], {
     cwd: process.cwd(),
     stdio: ['ignore', 'pipe', 'pipe']
   })

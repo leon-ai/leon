@@ -92,7 +92,8 @@ export class SystemHelper {
       const workerArgs = fs.existsSync(workerPath)
         ? [workerPath]
         : [
-            fileURLToPath(import.meta.resolve('tsx/cli')),
+            '--import',
+            import.meta.resolve('@oxc-node/core/register'),
             fileURLToPath(
               new URL('./hardware-inspection-worker.ts', import.meta.url)
             )

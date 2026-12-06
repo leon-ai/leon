@@ -9,6 +9,7 @@ import {
   CODEBASE_PATH,
   COMPILED_NODEJS_TOOL_RUNTIME_PATH,
   NODE_RUNTIME_BIN_PATH,
+  OXC_NODE_REGISTER,
   NODEJS_BRIDGE_ROOT_PATH,
   NODEJS_BRIDGE_TOOL_RUNTIME_SRC_PATH
 } from '@/constants'
@@ -32,7 +33,6 @@ import {
 const SHUTDOWN_TIMEOUT_MS = 10_000
 const WORKER_IDLE_TIMEOUT_MS = 60_000
 const DIAGNOSTIC_LIMIT = 16_000
-const TSX_LOADER_URL = import.meta.resolve('tsx')
 
 interface Worker {
   process: ChildProcess
@@ -113,7 +113,7 @@ export class ToolWorkerManager {
     // Source tools load through the same child process so even large IPC results
     // reach the host before the worker shuts down.
     const workerArgs = compiled ? [COMPILED_NODEJS_TOOL_RUNTIME_PATH]
-      : ['--import', TSX_LOADER_URL, NODEJS_BRIDGE_TOOL_RUNTIME_SRC_PATH]
+      : ['--import', import.meta.resolve(OXC_NODE_REGISTER), NODEJS_BRIDGE_TOOL_RUNTIME_SRC_PATH]
     const child = spawn(NODE_RUNTIME_BIN_PATH, [
       ...workerArgs,
       '--runtime', 'tool',
@@ -123,7 +123,7 @@ export class ToolWorkerManager {
       cwd: NODEJS_BRIDGE_ROOT_PATH,
       env: {
         ...RuntimeHelper.getManagedNodeEnvironment(),
-        TSX_TSCONFIG_PATH: path.join(NODEJS_BRIDGE_ROOT_PATH, 'tsconfig.json'),
+        OXC_TSCONFIG_PATH: path.join(NODEJS_BRIDGE_ROOT_PATH, 'tsconfig.json'),
         LEON_CODEBASE_PATH: CODEBASE_PATH,
         // Tool assets belong to the codebase; relative task files belong to
         // the caller's workspace, including across fresh conversations.

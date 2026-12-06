@@ -30,7 +30,7 @@ const START_TIMEOUT = 2 * 60 * 1_000
 const PROCESS_STOP_TIMEOUT = 5_000
 const OUTPUT_BUFFER_LIMIT = 32_000
 const INFERENCE_TIMEOUT = 22 * 60 * 1_000
-const INFERENCE_SCRIPT = 'scripts/ci/fresh-install-inferences.ts'
+const INFERENCE_ARGS = ['--import', '@oxc-node/core/register', 'scripts/ci/fresh-install-inferences.ts']
 const DEFAULT_LOG_PATH = path.join(os.tmpdir(), 'leon-fresh-install.log')
 const MODULES_STATE_PATH = path.join('node_modules', '.modules.yaml')
 const SERVER_READY_MESSAGE = 'Server is available at '
@@ -191,8 +191,8 @@ export function forwardSafeOutput(source, destination, logStream) {
 function getPromptResponse(prompt, apiKey) {
   if (prompt.name === 'remote provider') {
     const result = spawnSync(
-      PNPM_COMMAND,
-      [...PNPM_ARGUMENTS_PREFIX, 'exec', 'tsx', INFERENCE_SCRIPT, 'provider-selection'],
+      process.execPath,
+      [...INFERENCE_ARGS, 'provider-selection'],
       {
         encoding: 'utf8',
         timeout: START_TIMEOUT
@@ -479,8 +479,8 @@ function smokeTestStart(environment, logPath) {
         isReady = true
         clearTimeout(startTimeout)
         inferenceChild = spawn(
-          PNPM_COMMAND,
-          [...PNPM_ARGUMENTS_PREFIX, 'exec', 'tsx', INFERENCE_SCRIPT, 'run'],
+          process.execPath,
+          [...INFERENCE_ARGS, 'run'],
           {
             ...PNPM_PROCESS_OPTIONS,
             env: environment,
@@ -554,8 +554,8 @@ async function main() {
     // Headless installation has already completed; use the same server checks
     // without automating a second, interactive installation on this platform.
     await runCommand(
-      PNPM_COMMAND,
-      [...PNPM_ARGUMENTS_PREFIX, 'exec', 'tsx', INFERENCE_SCRIPT, 'configure'],
+      process.execPath,
+      [...INFERENCE_ARGS, 'configure'],
       environment,
       START_TIMEOUT
     )

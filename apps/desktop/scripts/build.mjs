@@ -33,10 +33,6 @@ const buildPath = path.join(artifacts, diagnostics ? 'diagnostics-build.json' : 
 // A Windows signing certificate can change outside the checkout's build inputs.
 const windowsSigning = process.platform === 'win32' && (process.env.WIN_CSC_LINK ?? process.env.CSC_LINK)
 const cacheBundle = !diagnostics && !release && process.env.CI !== 'true' && !windowsSigning
-const run = (filename, args = []) => execFileSync(process.execPath, [filename, ...args], {
-  cwd: REPOSITORY,
-  stdio: 'inherit'
-})
 let iconCompiler = null
 
 if (process.platform === 'darwin') {
@@ -70,7 +66,9 @@ await mkdir(artifacts, { recursive: true })
 const unlock = await acquireRuntimeLock(path.join(artifacts, 'build.lock'))
 try {
   process.chdir(REPOSITORY)
-  run(require.resolve('tsx/cli'), [path.join(ROOT, 'scripts/build-contracts.ts')])
+  execFileSync(process.execPath, [
+    '--import', '@oxc-node/core/register', path.join(ROOT, 'scripts/build-contracts.ts')
+  ], { cwd: REPOSITORY, stdio: 'inherit' })
   await import('./build-runtime.mjs')
   await import('./build-updater.mjs')
   await import('./build-host.mjs')

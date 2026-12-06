@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { defineConfig, normalizePath, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { tsImport } from 'tsx/esm/api'
+import { createImporter } from '@oxc-node/core/importer'
 import YAML from 'yaml'
 
 import { PROFILE_CONFIG_PATH } from '../../server/src/leon-roots.ts'
@@ -75,14 +75,9 @@ interface ModelCatalogModule {
 
 async function readModelCatalog(): Promise<{ providers: ModelProvider[], providerLabels: Record<string, string> }> {
   // Resolve the server's aliases in the build process and serialize public model metadata.
-  const options = {
-    parentURL: import.meta.url,
-    tsconfig: fileURLToPath(new URL('../../tsconfig.json', import.meta.url))
-  }
-  const catalog = await tsImport(
-    '../../server/src/core/llm-manager/public-model-catalog.ts',
-    options
-  ) as ModelCatalogModule
+  const catalog = await createImporter(import.meta.url).import<ModelCatalogModule>(
+    '../../server/src/core/llm-manager/public-model-catalog.ts'
+  )
 
   return { providers: catalog.getPublicModelCatalog(), providerLabels: catalog.getPublicModelProviderLabels() }
 }

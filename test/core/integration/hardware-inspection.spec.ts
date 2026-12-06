@@ -23,7 +23,8 @@ describe('hardware inspection worker', () => {
     // Compare with the worker directly so a broken launcher cannot silently
     // pass this check by returning the CPU fallback on GPU-capable machines.
     const { stdout } = await execFileAsync(RuntimeHelper.getNodeBinPath(), [
-      fileURLToPath(import.meta.resolve('tsx/cli')),
+      '--import',
+      import.meta.resolve('@oxc-node/core/register'),
       fileURLToPath(
         new URL('../../../server/src/helpers/hardware-inspection-worker.ts', import.meta.url)
       )

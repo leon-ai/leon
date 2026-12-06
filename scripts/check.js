@@ -39,7 +39,7 @@ import {
   PYTHON_TCP_SERVER_ASR_MODEL_DIR_PATH,
   AUDIO_MODELS_PATH,
   PROFILE_DOT_ENV_PATH,
-  TSX_CLI_PATH,
+  OXC_NODE_REGISTER,
   LANG,
   HAS_ASR,
   HAS_TTS,
@@ -217,7 +217,8 @@ async function createPythonBridgeIntentObject() {
 
 async function runNodejsBridgeCheck(intentObjectPath) {
   return execa(NODE_RUNTIME_BIN_PATH, [
-      TSX_CLI_PATH,
+      '--import',
+      import.meta.resolve(OXC_NODE_REGISTER),
       NODEJS_BRIDGE_ENTRY_PATH,
       '--runtime',
       'skill',
@@ -635,13 +636,6 @@ function printCheckResult(result) {
     } catch (error) {
       addFailure(result, String(error))
     }
-  }
-
-  if (!fs.existsSync(TSX_CLI_PATH)) {
-    addFailure(
-      checks.nodeJSBridge,
-      `Missing tsx CLI at ${TSX_CLI_PATH}`
-    )
   }
 
   validateLocalLLMTarget(WORKFLOW_LLM_TARGET, 'Workflow', checks.llmTargets)

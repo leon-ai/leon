@@ -16,7 +16,7 @@ const SETUP_TIMEOUT_MS = 30 * 60_000
  * Runs the installer with closed stdin so existing setup preferences are reused
  * instead of opening an interactive prompt in a background server update.
  */
-async function install(job) {
+async function install(job, { restoring = false } = {}) {
   const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') || 'PATH'
   const env = {
     ...process.env,
@@ -59,10 +59,20 @@ async function install(job) {
     })
   })
 
-  await run(process.execPath, [path.join(job.root, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
-    path.join(job.root, 'scripts', 'update', 'setup-runtimes.js')])
+  const installArgs = ['install', '--frozen-lockfile']
+  if (restoring) {
+    // A failed candidate install may already have removed dependencies needed
+    // to load the previous revision's runtime setup.
+    await run(job.pnpm, [...installArgs, '--ignore-scripts'])
+  }
+
+  await run(process.execPath, [
+    '--import',
+    '@oxc-node/core/register',
+    path.join(job.root, 'scripts', 'update', 'setup-runtimes.js')
+  ])
   // Normal lifecycle scripts build native dependencies and invoke Leon setup.
-  await run(job.pnpm, ['install', '--frozen-lockfile'])
+  await run(job.pnpm, installArgs)
 }
 
 /**
@@ -131,7 +141,7 @@ export async function runUpdate(statePath, installer = install) {
       try {
         // --keep refuses to overwrite edits made externally during installation.
         await git('reset', '--keep', job.expectedHead)
-        await installer(job)
+        await installer(job, { restoring: true })
       } catch (recoveryError) {
         message += ` Recovery also needs attention: ${String(recoveryError)}`
       }
