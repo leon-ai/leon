@@ -3,7 +3,7 @@
   "tool_id": "hyperframes",
   "toolkit_id": "media_production",
   "name": "Hyperframes",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Create motion graphics with animated text, shapes, SVG and images using HTML/CSS and seekable animation; discover reusable effects, inspect timing, verify layout and render local MP4 artifacts.",
   "icon_name": "video-line",
   "distribution": "built-in",
@@ -200,7 +200,7 @@
       "background": true
     },
     "render": {
-      "description": "Render a completed local composition to MP4 and attach the finished video.",
+      "description": "Render a local composition or a selected time interval to an MP4 artifact with its matching audio.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -216,6 +216,23 @@
               "delivery"
             ],
             "description": "Defaults to delivery. Use draft only for an explicitly useful iteration preview."
+          },
+          "range": {
+            "type": "object",
+            "description": "Optional clip interval in absolute composition seconds. Omit to render the full film.",
+            "properties": {
+              "startSeconds": {
+                "type": "number",
+                "minimum": 0
+              },
+              "endSeconds": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "End of the interval, after startSeconds and within the composition."
+              }
+            },
+            "required": ["startSeconds", "endSeconds"],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false,
@@ -224,7 +241,7 @@
         ]
       },
       "deduplicate_calls": false,
-      "progressive_guidance": "Run a complete full check and inspect relevant preview frames on the final source first. Render delivery quality once, then review that exact MP4 for motion, pacing and sound before sharing it. Use a separate draft only when it helps resolve an animation uncertainty; a successful reviewed delivery render need not be rendered again. durationMs measures rendering command execution. Retained execution handles are pending work: wait without resubmitting.",
+      "progressive_guidance": "Use a draft with range to review motion and sound around a specific cut. Choose absolute times from inspect. For the full film, omit range, run a full check on the final source and inspect relevant preview frames. Render delivery quality once and review that exact MP4 before sharing it. durationMs measures rendering command execution. Retained execution handles are pending work: wait without resubmitting.",
       "background": true
     }
   }

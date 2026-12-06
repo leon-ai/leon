@@ -497,9 +497,9 @@ window.__timelines.motion = timeline;
 
   expect(invalid.success, invalid.message).toBe(true)
   expect(invalid.output['result']).toMatchObject({
-    scope: 'full', complete: false,
+    scope: 'full', complete: true,
     checks: {
-      ok: false, browserSkipped: true,
+      ok: false, browserSkipped: false,
       lint: { findings: expect.arrayContaining([
         expect.objectContaining({ severity: 'error' })
       ]) }

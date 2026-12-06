@@ -71,6 +71,14 @@ export enum Quality {
 }
 
 /**
+ * Absolute composition times for exporting a clip with its matching audio.
+ */
+interface RenderRange {
+  startSeconds: number
+  endSeconds: number
+}
+
+/**
  * Authors and verifies HTML motion graphics using the tool-owned local renderer.
  */
 export default class HyperframesTool extends Tool {
@@ -332,14 +340,29 @@ export default class HyperframesTool extends Tool {
   }
 
   /**
-   * Renders a completed MP4 and publishes it through conversation artifacts.
+   * Publishes the full composition or a time interval as an MP4 artifact.
    */
   public async render(
     projectPath: string,
-    quality: Quality = Quality.Delivery
+    quality?: Quality,
+    range?: RenderRange
   ): Promise<unknown> {
-    if (!Object.values(Quality).includes(quality)) {
+    const renderQuality = quality ?? Quality.Delivery
+    const rangeArgs: string[] = []
+
+    if (!Object.values(Quality).includes(renderQuality)) {
       throw new Error('Use draft, looks or delivery for render quality.')
+    }
+
+    if (range !== undefined) {
+      this.validateTime(range.startSeconds)
+      this.validateTime(range.endSeconds)
+
+      if (range.endSeconds <= range.startSeconds) {
+        throw new Error('endSeconds must be greater than startSeconds.')
+      }
+
+      rangeArgs.push('--start', String(range.startSeconds), '--end', String(range.endSeconds))
     }
 
     const workers = this.settings['workers']
@@ -356,13 +379,14 @@ export default class HyperframesTool extends Tool {
     const project = await this.resolveProject(projectPath)
 
     return this.withWorkspace(async (directory) => {
-      const target = path.join(directory, 'composition.mp4')
+      const filename = range ? 'composition-clip.mp4' : 'composition.mp4'
+      const target = path.join(directory, filename)
       const output = await this.runCli([
-        'render', '--output', target, '--quality', quality,
-        '--workers', String(workers)
+        'render', '--output', target, '--quality', renderQuality,
+        '--workers', String(workers), ...rangeArgs
       ], project)
       const files = await this.publishFiles([
-        { path: target, filename: 'composition.mp4', mimeType: 'video/mp4' }
+        { path: target, filename, mimeType: 'video/mp4' }
       ])
 
       return { ...files, durationMs: output.durationMs, renderSummary: output.stdout, diagnostics: output.stderr }
