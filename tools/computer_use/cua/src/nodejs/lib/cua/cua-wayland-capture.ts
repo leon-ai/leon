@@ -10,6 +10,7 @@ const DISPLAY_PATH = '/org/gnome/Mutter/DisplayConfig'
 const COMMAND_TIMEOUT_MS = 5_000
 const IMAGE_BUFFER_LIMIT = 32 * 1_024 * 1_024
 const LOGICAL_LAYOUT_MODE = 1
+const X11_WINDOWS_ONLY = 'x11_windows_only'
 const PNG_HEADER = Buffer.from('89504e470d0a1a0a', 'hex')
 // Matches Cua's zoom crop, whose origin also drives from_zoom input.
 const ZOOM_PADDING = 0.2
@@ -242,7 +243,16 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
 
       if (needsDesktopCrop) {
         desktop = await this.driver.callTool('get_desktop_state', JSON.stringify({ session: args['session'] }))
-        if (hasCuaError(desktop)) return desktop
+        if (hasCuaError(desktop)) {
+          return desktop
+        }
+
+        // A composite of X11 windows can show another app under the requested
+        // Wayland window at precisely the bounds we would otherwise crop.
+        const desktopState = parseJsonRecord(desktop.structuredJson) ?? parseJsonRecord(desktop.rawJson)
+        if (desktopState?.['capture_coverage'] === X11_WINDOWS_ONLY) {
+          throw new Error('I can only see X11 windows in this desktop capture. Inspect the target with include_screenshot=false.')
+        }
       }
 
       const windowsResult = await this.driver.callTool('list_windows', JSON.stringify({ session: args['session'] }))

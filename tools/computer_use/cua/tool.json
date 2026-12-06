@@ -3,7 +3,7 @@
   "tool_id": "cua",
   "toolkit_id": "computer_use",
   "name": "Cua Driver",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
   "progressive_guidance": "Extract exact text in this order: accessibility text, the source app's Copy action with copy_text, then OCR only if neither works. After locating the source, inspect accessibility or its context menu before transcribing links. Empty accessibility is not a failed Copy attempt; zoom can help target Copy but is not the first text-extraction step.\nUse current observations: window images establish window pixels; desktop/menu images establish desktop pixels. Pass attached-image pixels directly, including zoom crops; Leon maps them. Use only element_token from the latest matching window snapshot; a newer read replaces its tokens. Application menu-bar entries may appear in a window tree but are outside that window; use invoke_menu with an exact observed menu path rather than clicking their window tokens.\nRespect the configured interaction mode. Visible mode forces foreground input; background support depends on the target. Remember background_unavailable and retry foreground only when permitted. Input returns a final observation by default: reuse it, and inspect uncertain delivery before retrying. Dispatch success is not proof of the intended effect. Resolve a modal using its own target before returning to the parent.\nResolve item identity before changing a collection; do not add/remove candidates merely to inspect them. Preserve verified outcomes and update the existing plan at verified milestones. Identify field meaning before editing and verify resulting values; ask about unresolved choices and preserve no-submit constraints. Playback controls must be verified against actual playback state, not a title or stationary progress position.\nUse act for predictable inputs on one observed target and verify its final state. Put the only pixel click in focus; steps use semantic controls or keys. Every input shares the explicit target: kind=window with pid/window_id or kind=desktop with display_id. A new pixel target needs a new call grounded in the returned observation.",
@@ -40,7 +40,7 @@
         "additionalProperties": false,
         "properties": {
           "query": {
-            "description": "Optional native accessibility filter for a missing control or exact text in the current window.",
+            "description": "Case-insensitive search for a control or text in the current window. The accessibility walk counts matching rows toward its element limit.",
             "type": "string",
             "minLength": 1
           },
@@ -120,7 +120,7 @@
       }
     },
     "list_windows": {
-      "description": "List a compact set of native desktop windows. Use this before launching when the request may continue in an existing workspace. Filter by pid when the destination process is already known, and use on_screen_only when only visible windows matter.",
+      "description": "List a compact set of native desktop windows. Use this before launching when the request may continue in an existing workspace. Filter by pid when the destination process is already known, and use on_screen_only when only visible windows matter. Skip windows marked window_sharing_indicator when choosing an app window.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -232,12 +232,12 @@
             "type": "boolean"
           },
           "max_depth": {
-            "description": "Optional traversal-depth override. Omit for Leon's bounded default: modern applications can nest useful controls dozens of levels deep. Use a smaller limit only for a deliberately shallow inspection.",
+            "description": "Optional depth limit for the accessibility walk. Anonymous layout wrappers can be traversed without spending a level. Omit for Leon's bounded default.",
             "minimum": 1,
             "type": "integer"
           },
           "max_elements": {
-            "description": "Optional override for the cap on accessibility nodes walked. Omit for Leon's bounded default. Increase only when a needed control is omitted; query filters results without reducing traversal cost.",
+            "description": "Optional accessibility walk limit. With a query, it caps matching rows. Without a query, it caps visited nodes. Omit for Leon's bounded default.",
             "minimum": 1,
             "type": "integer"
           },
@@ -263,7 +263,7 @@
             "type": "boolean"
           },
           "timeout_ms": {
-            "description": "Wall-clock budget for the accessibility walk. Omit to let the driver give cold Linux windows a larger initial budget. Increase only for a missing control when truncation_reason indicates a timeout; query filters results without reducing traversal cost.",
+            "description": "Wall-clock budget for the accessibility walk, including time spent searching nonmatching rows. Omit for the platform default. Increase if a needed control is missing and truncation_reason reports a timeout.",
             "type": "integer",
             "minimum": 100,
             "maximum": 120000
@@ -591,7 +591,7 @@
     },
     "get_desktop_state": {
       "description": "Capture the visible desktop without an accessibility-tree walk. Use for current context, controls outside one window, or recovery after ineffective window actions.",
-      "progressive_guidance": "Use for visible context and controls outside one window, or recovery after ineffective window capture/input. For exact text or URLs, next inspect accessibility or the source's Copy action rather than transcribing the screenshot. A desktop capture establishes desktop coordinates, not window coordinates.",
+      "progressive_guidance": "Use for visible context and controls outside one window, or recovery after ineffective window capture/input. For exact text or URLs, next inspect accessibility or the source's Copy action rather than transcribing the screenshot. Use desktop coordinates for this capture. If capture_coverage is x11_windows_only, native Wayland windows are missing from the image.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -1875,6 +1875,10 @@
             "minimum": 0,
             "maximum": 200,
             "description": "Typing pace in milliseconds per character for type_text with method=type. Omit or use 0 for batched typing; use a positive value only when the app drops rapid input or needs paced updates. Ignored for method=paste."
+          },
+          "literal": {
+            "type": "boolean",
+            "description": "For type_text with method=type, preserve trailing closing tags exactly as supplied. Use for literal markup or source code. Clipboard paste already preserves the full text."
           }
         },
         "required": [
@@ -2719,6 +2723,10 @@
                       "minimum": 0,
                       "maximum": 200,
                       "description": "Typing pace in milliseconds per character for type_text with method=type. Omit or use 0 for batched typing; use a positive value only when the app drops rapid input or needs paced updates. Ignored for method=paste."
+                    },
+                    "literal": {
+                      "type": "boolean",
+                      "description": "For type_text with method=type, preserve trailing closing tags exactly as supplied. Use for literal markup or source code. Clipboard paste already preserves the full text."
                     }
                   }
                 },
@@ -2937,6 +2945,10 @@
                       "minimum": 0,
                       "maximum": 200,
                       "description": "Typing pace in milliseconds per character for type_text with method=type. Omit or use 0 for batched typing; use a positive value only when the app drops rapid input or needs paced updates. Ignored for method=paste."
+                    },
+                    "literal": {
+                      "type": "boolean",
+                      "description": "For type_text with method=type, preserve trailing closing tags exactly as supplied. Use for literal markup or source code. Clipboard paste already preserves the full text."
                     }
                   }
                 },
@@ -3460,9 +3472,9 @@
     }
   },
   "resources": {
-    "gnome_wayland_v12": [
-      "https://raw.githubusercontent.com/trycua/cua/93c9b500a0d4f9daa56063d3d3e3fb3c9e6070ee/libs/cua-driver/wayland-helper/winrects@cua/metadata.json",
-      "https://raw.githubusercontent.com/trycua/cua/93c9b500a0d4f9daa56063d3d3e3fb3c9e6070ee/libs/cua-driver/wayland-helper/winrects@cua/extension.js"
+    "gnome_wayland_v13": [
+      "https://raw.githubusercontent.com/trycua/cua/cd0e16f3d16a3c7dfd43bdbb1f549439cd01c67e/libs/cua-driver/wayland-helper/winrects@cua/metadata.json",
+      "https://raw.githubusercontent.com/trycua/cua/cd0e16f3d16a3c7dfd43bdbb1f549439cd01c67e/libs/cua-driver/wayland-helper/winrects@cua/extension.js"
     ]
   },
   "concurrency": "serial"

@@ -2,6 +2,22 @@ import type { CuaToolResult } from './types'
 
 export { isComputerUseEffectUncertain } from './action-contract'
 
+const WINDOW_SHARING_INDICATOR_KIND = 'window_sharing_indicator'
+
+/**
+ * Returns candidates for app window selection. macOS also lists capture
+ * indicators owned by the app, which have their own window IDs.
+ */
+export function getApplicationWindows(windows: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(windows)) {
+    return []
+  }
+
+  return windows.map(asRecord).filter((window): window is Record<string, unknown> =>
+    window !== null && window['kind'] !== WINDOW_SHARING_INDICATOR_KIND
+  )
+}
+
 /**
  * Cua also exposes informational activation codes in its errorCode field.
  */
