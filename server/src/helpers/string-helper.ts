@@ -7,6 +7,8 @@ const REDACTED_SECRET = '[REDACTED_SECRET]'
 // Underscores delimit credential names; alphanumeric boundaries exclude prose.
 // Match opening quotes at any JSON escape depth and leave closing delimiters intact.
 const SECRET_PATTERN = /((?:^|[^a-z0-9])(?:api[_\s-]?key|token|password|secret(?:[_-]?key)?)(?![a-z0-9])(?:\\*["'])?\s*[:=]\s*(?:\\*["'])?|\bBearer\s+)[A-Za-z0-9._+\-/=]{16,}|(--api-token\s+)[^\s"'`]+(?:(?<!\\)|(?![\\"'`]))/gi
+// Authentication rejections can echo even a short or partially masked key.
+const ECHOED_API_KEY_PATTERN = /(\bapi key provided:\s*)[^\s"'\\[\]<>]+(?<!\.)/gi
 const SECRET_REPLACEMENT = `$1$2${REDACTED_SECRET}`
 
 export class StringHelper {
@@ -116,6 +118,8 @@ export class StringHelper {
    * @example redactSecrets('apiKey: abcdefghijklmnop') // apiKey: [REDACTED_SECRET]
    */
   public static redactSecrets(str: string): string {
-    return String(str || '').replace(SECRET_PATTERN, SECRET_REPLACEMENT)
+    return String(str || '')
+      .replace(SECRET_PATTERN, SECRET_REPLACEMENT)
+      .replace(ECHOED_API_KEY_PATTERN, `$1${REDACTED_SECRET}`)
   }
 }

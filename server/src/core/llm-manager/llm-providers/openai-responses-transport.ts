@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
-import { OpenAIResponsesWebSocket } from './openai-responses-websocket'
+import { OpenAIResponsesWebSocket, UNSUPPORTED_WEBSOCKET_STATUSES } from './openai-responses-websocket'
 import { CONFIG_MANAGER } from '@/config'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
@@ -32,7 +32,6 @@ const CHATGPT_UNSUPPORTED_FIELDS = [
   'previous_response_id'
 ]
 const MAXIMUM_WEBSOCKET_SESSIONS = 32
-const UNSUPPORTED_WEBSOCKET_STATUSES = new Set([404, 405, 426, 501])
 const CONNECTION_IDENTITY_HEADERS = [
   'authorization', 'chatgpt-account-id', 'originator', 'session_id'
 ]

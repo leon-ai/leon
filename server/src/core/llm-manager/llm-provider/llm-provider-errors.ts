@@ -1,3 +1,4 @@
+import { STATUS_CODES } from 'node:http'
 import { inspect } from 'node:util'
 
 import { APICallError } from '@ai-sdk/provider'
@@ -20,14 +21,13 @@ import {
 } from '@/core/llm-manager/types'
 import { StringHelper } from '@/helpers/string-helper'
 import { getConnectionErrorCode } from './provider-request-activity'
-import { STREAM_IDLE_TIMEOUT_ERROR_NAME } from './llm-provider-constants'
+import { MAX_PROVIDER_ERROR_BODY_BYTES, STREAM_IDLE_TIMEOUT_ERROR_NAME } from './llm-provider-constants'
 
 export { getConnectionErrorCode, attachProviderFailureDiagnostics } from './provider-request-activity'
 
 const MAX_LOG_SERIALIZED_LENGTH = 4_000
 const MAX_ERROR_CAUSE_DEPTH = 5
 const MAX_PROVIDER_REASON_CHARS = 1_024
-const MAX_ERROR_BODY_CHARS = 16_384
 const ERROR_DIAGNOSTIC_FIELDS = [
   'name', 'message', 'code', 'type', 'param', 'status', 'statusCode',
   'closeCode', 'closeReason', 'transportPhase', 'handshakeDurationMs',
@@ -160,19 +160,24 @@ export function getProviderFailureReason(error: unknown): string | undefined {
       // An endpoint can return a useful JSON error outside its adapter's schema.
       const body = current.responseBody
       if (current.statusCode && current.statusCode >= 400) {
+        const status = [`HTTP ${current.statusCode}`, STATUS_CODES[current.statusCode]]
+          .filter(Boolean).join(' ')
+
         if (!body) {
-          return readErrorMessage(current.message)
+          return current.message === STATUS_CODES[current.statusCode]
+            ? status
+            : readErrorMessage(current.message) ?? status
         }
-        if (body.length > MAX_ERROR_BODY_CHARS) {
-          return undefined
+        if (Buffer.byteLength(body) > MAX_PROVIDER_ERROR_BODY_BYTES) {
+          return status
         }
 
         try {
-          return readErrorMessage(JSON.parse(body))
+          return readErrorMessage(JSON.parse(body)) ?? status
         } catch {
-          if (current.responseHeaders?.['content-type']?.startsWith('text/plain')) {
-            return readErrorMessage(body)
-          }
+          return current.responseHeaders?.['content-type']?.startsWith('text/plain')
+            ? readErrorMessage(body) ?? status
+            : status
         }
       }
     } else if (axios.isAxiosError(current)) {
