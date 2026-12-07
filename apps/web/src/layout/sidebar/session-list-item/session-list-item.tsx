@@ -327,55 +327,61 @@ export const SessionListItem = memo(function SessionListItem({
 
   const rowContents = <>
     {isWorkspace && <Icon className="workspace-row-icon" name={expanded ? 'folder-open-line' : 'folder-line'} morph />}
-          {isWorking && <SessionWorkIndicator />}
-          <span
-            ref={titleViewportRef}
-            className="session-list-item-title"
-          >
-            <StreamingText
-              className="session-list-item-title-resting"
-              animationId={`${id}-title-resting`}
-              animateInitial={false}
-              compact
-              text={title}
-            />
-            <span
-              ref={titleTextRef}
-              className="session-list-item-title-text"
-              aria-hidden="true"
-            >
-              <StreamingText
-                animationId={`${id}-title-scrolling`}
-                animateInitial={false}
-                compact
-                text={title}
-              />
-            </span>
-            <span
-              ref={titleLeftMaskRef}
-              className={clsx(
-                'session-list-item-title-mask',
-                'session-list-item-title-mask-left'
-              )}
-              aria-hidden="true"
-            />
-            <span
-              ref={titleRightMaskRef}
-              className={clsx(
-                'session-list-item-title-mask',
-                'session-list-item-title-mask-right'
-              )}
-              aria-hidden="true"
-            />
-          </span>
-          {relativeTime && (
-            <time
-              className="session-list-item-time"
-              dateTime={new Date(timestamp).toISOString()}
-            >
-              {relativeTime}
-            </time>
-          )}
+    {isWorking && <SessionWorkIndicator />}
+    <span
+      ref={titleViewportRef}
+      className="session-list-item-title"
+    >
+      <StreamingText
+        className="session-list-item-title-resting"
+        animationId={`${id}-title-resting`}
+        animateInitial={false}
+        compact
+        text={title}
+      />
+      <span
+        ref={titleTextRef}
+        className="session-list-item-title-text"
+        aria-hidden="true"
+      >
+        <StreamingText
+          animationId={`${id}-title-scrolling`}
+          animateInitial={false}
+          compact
+          text={title}
+        />
+      </span>
+      <span
+        ref={titleLeftMaskRef}
+        className={clsx(
+          'session-list-item-title-mask',
+          'session-list-item-title-mask-left'
+        )}
+        aria-hidden="true"
+      />
+      <span
+        ref={titleRightMaskRef}
+        className={clsx(
+          'session-list-item-title-mask',
+          'session-list-item-title-mask-right'
+        )}
+        aria-hidden="true"
+      />
+    </span>
+    {relativeTime && (
+      <time
+        className="session-list-item-time"
+        dateTime={new Date(timestamp).toISOString()}
+      >
+        {relativeTime}
+      </time>
+    )}
+    {isPinned && (
+      <Icon name="pushpin-fill" className="session-list-item-pinned-icon" />
+    )}
+    {showUnread && (
+      <span className="session-list-item-unread-dot" {...(isWorkspace ? { role: 'img', 'aria-label': 'Unread results' } : { 'aria-hidden': true })} />
+    )}
   </>
 
   return (
@@ -386,8 +392,7 @@ export const SessionListItem = memo(function SessionListItem({
         'workspace-row': isWorkspace,
         'session-list-item-editing': editing,
         'session-list-item-pinned': isPinned,
-        'session-list-item-wip': isWorking,
-        'session-list-item-unread': showUnread
+        'session-list-item-wip': isWorking
       })}
       style={{ height: `${height}px`, transform: `translateY(${offset}px)` }}
       onMouseEnter={startTitleScroll}
@@ -412,6 +417,7 @@ export const SessionListItem = memo(function SessionListItem({
         <button type="button" className="session-list-item-link workspace-row-toggle"
           aria-expanded={expanded} data-navigation-id={id}
           aria-label={`${expanded ? 'Collapse' : 'Expand'} ${title}`}
+          aria-description={showUnread ? 'Unread results' : undefined}
           onClick={() => onToggle?.(id)}
           onFocus={startTitleScroll} onBlur={stopTitleScroll}>
           {rowContents}
@@ -437,41 +443,33 @@ export const SessionListItem = memo(function SessionListItem({
           {rowContents}
         </Link>
       )}
-      <div className="session-list-item-trailing">
-        {isPinned && (
-          <Icon name="pushpin-fill" className="session-list-item-pinned-icon" />
-        )}
-        {showUnread && (
-          <span className="session-list-item-unread-dot" {...(isWorkspace ? { role: 'img', 'aria-label': 'Unread results' } : { 'aria-hidden': true })} />
-        )}
-        <div className="session-list-item-actions">
-          {isWorkspace && <Button compact feedback="color" tone="muted" iconName="edit-box" ariaLabel={`New session in ${title}`}
-            onClick={() => onNewSession?.(id)} />}
-          <Dropdown
-            items={isWorkspace ? [
-              { iconName: 'edit', label: 'Edit', onSelect: () => onEdit?.(id) },
-              { ...pinDropdownItem, onSelect: () => onPin?.(id, actionPinned) },
-              { iconName: 'delete-bin', label: 'Delete', variant: 'danger', onSelect: () => setDeleteDialogOpen(true) }
-            ] : [
-              {
-                iconName: 'edit',
-                label: 'Rename',
-                onSelect: startEditing
-              },
-              { ...pinDropdownItem, onSelect: () => onPin?.(id, isPinned) },
-              {
-                iconName: 'delete-bin',
-                label: 'Delete',
-                onSelect: () => setDeleteDialogOpen(true),
-                variant: 'danger'
-              }
-            ]}
-          >
-            {(open, contentId) => <Button compact feedback="color" iconName="more-2" tone="muted"
-              ariaExpanded={open} ariaControls={open ? contentId : undefined} ariaHasPopup="menu"
-              ariaLabel={isWorkspace ? `${title} options` : 'Session options'} /> }
-          </Dropdown>
-        </div>
+      <div className="session-list-item-actions">
+        {isWorkspace && <Button compact feedback="color" tone="muted" iconName="edit-box" ariaLabel={`New session in ${title}`}
+          onClick={() => onNewSession?.(id)} />}
+        <Dropdown
+          items={isWorkspace ? [
+            { iconName: 'edit', label: 'Edit', onSelect: () => onEdit?.(id) },
+            { ...pinDropdownItem, onSelect: () => onPin?.(id, actionPinned) },
+            { iconName: 'delete-bin', label: 'Delete', variant: 'danger', onSelect: () => setDeleteDialogOpen(true) }
+          ] : [
+            {
+              iconName: 'edit',
+              label: 'Rename',
+              onSelect: startEditing
+            },
+            { ...pinDropdownItem, onSelect: () => onPin?.(id, isPinned) },
+            {
+              iconName: 'delete-bin',
+              label: 'Delete',
+              onSelect: () => setDeleteDialogOpen(true),
+              variant: 'danger'
+            }
+          ]}
+        >
+          {(open, contentId) => <Button compact feedback="color" iconName="more-2" tone="muted"
+            ariaExpanded={open} ariaControls={open ? contentId : undefined} ariaHasPopup="menu"
+            ariaLabel={isWorkspace ? `${title} options` : 'Session options'} /> }
+        </Dropdown>
       </div>
       <Dialog
         open={deleteDialogOpen}

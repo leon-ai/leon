@@ -44,6 +44,7 @@
 @media (max-width: 960px)
   .app-layout
     --active-sidebar-width: 0px
+    --mobile-menu-button-size: 44px
     --mobile-app-bar-height: calc(52px + env(safe-area-inset-top))
     --app-viewport-height: calc(var(--app-visible-height, 100dvh) - var(--desktop-titlebar-height))
     --app-content-height: calc(var(--app-viewport-height) - var(--mobile-app-bar-height))
@@ -59,8 +60,8 @@
       background-color: var(--color-background)
 
     .mobile-app-menu
-      min-width: 44px
-      min-height: 44px
+      min-width: var(--mobile-menu-button-size)
+      min-height: var(--mobile-menu-button-size)
 
     > .sidebar
       box-sizing: border-box
@@ -73,6 +74,10 @@
       visibility: hidden
       transition: transform var(--transition-duration-main) var(--transition-timing-sidebar), visibility 0s var(--transition-duration-main)
       will-change: auto
+
+      .sidebar-header
+        // The drawer close button has a wider touch target around the same icon.
+        padding-inline-end: calc(var(--space-sm) - (var(--mobile-menu-button-size) - var(--button-md-icon-only-size)) / 2)
 
       .sidebar-scroll-area
         overscroll-behavior: contain

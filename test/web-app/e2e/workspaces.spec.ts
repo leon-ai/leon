@@ -4,11 +4,17 @@ import { readBuildVersionLabel } from '../../../apps/web/vite/development-versio
 import { WorkspaceResourceKind } from '../../../bridges/runtime/contracts/workspace'
 import PACKAGE from '../../../package.json' with { type: 'json' }
 
-import type { Page, Route } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 
 import { test, expect, SESSION_ID, SESSION_URL, finishFiniteAnimations, setFixtureTheme, expectTrailingSelection } from './fixtures'
 
 const SIDEBAR_VERSION = readBuildVersionLabel(fileURLToPath(new URL('../../../', import.meta.url)), PACKAGE.version)
+
+async function iconRightEdge(control: Locator): Promise<number> {
+  // Path bounds exclude the empty space in both the SVG and the button.
+  return control.locator('path').evaluateAll((paths) =>
+    Math.max(...paths.map((path) => path.getBoundingClientRect().right)))
+}
 
 async function mockFolders(page: Page): Promise<void> {
   const home = '/home/owner/'
@@ -416,6 +422,7 @@ test('matches workspace row geometry and keeps unread Pulse results visible when
   ui.workspaces.push({ id: workspaceId, name: 'Hearthlight', brief: 'Cozy films', color: 'amber', resources: [], createdAt: 1, updatedAt: 1 })
   const other = ui.sessions[1]!
   other.workspaceId = workspaceId
+  other.isPinned = true
   await page.goto(SESSION_URL)
   const expand = page.getByRole('button', { name: 'Expand Hearthlight', exact: true })
   const row = page.locator('.workspace-row')
@@ -441,6 +448,13 @@ test('matches workspace row geometry and keeps unread Pulse results visible when
   await expect(child).toBeVisible()
   await expect(child).toHaveAccessibleName('Test session 1, Unread response')
   const flat = page.locator(`a[data-session-id="${SESSION_ID}"]`)
+  const timestampEdge = await flat.locator('time').evaluate((time) => time.getBoundingClientRect().right)
+  const childRow = child.locator('..')
+  const dot = childRow.locator('.session-list-item-unread-dot')
+  await page.getByRole('textbox', { name: 'Message Leon' }).hover()
+  await expect(dot).toBeVisible()
+  expect(await dot.evaluate((element) => element.getBoundingClientRect().right)).toBe(timestampEdge)
+  await expect(childRow.locator('.session-list-item-pinned-icon')).toBeVisible()
   const unselected = page.locator(`a[data-session-id="${ui.sessions[2]!.id}"]`)
   await unselected.hover()
   const hoverColor = await unselected.evaluate((element) => getComputedStyle(element).backgroundColor)
@@ -517,8 +531,11 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   })
 }
 
-for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-  test(`collapses Recents, reveals creation actions and aligns row controls (${reducedMotion})`, async ({ page, ui }) => {
+for (const { theme, reducedMotion } of [
+  { theme: 'dark', reducedMotion: 'no-preference' },
+  { theme: 'light', reducedMotion: 'reduce' }
+] as const) {
+  test(`collapses Recents, reveals creation actions and aligns row controls (${theme}, ${reducedMotion})`, async ({ page, ui }) => {
     ui.workspaces.push({ id: '10000000-0000-4000-8000-000000000000', name: 'Leon', brief: '', color: 'default', resources: [], createdAt: 1, updatedAt: 1 })
     ui.sessions[0]!.isPinned = true
     await page.emulateMedia({ reducedMotion })
@@ -554,6 +571,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(page.locator('.session-list-items')).toBeHidden()
     await expect(recents.locator('.app-icon')).toHaveCSS('rotate', '0deg')
     await page.reload()
+    await setFixtureTheme(page, theme)
     await expect(recents).toHaveAttribute('aria-expanded', 'false')
     await recents.focus()
     await recents.press('Enter')
@@ -564,11 +582,12 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(create).toBeVisible()
     const close = page.getByRole('button', { name: 'Close sidebar', exact: true })
     const options = row.getByRole('button', { name: 'Leon options', exact: true })
-    const center = async (locator: typeof close): Promise<number> => locator.locator('.app-icon').evaluate((icon) => {
-      const bounds = icon.getBoundingClientRect()
-      return bounds.x + bounds.width / 2
-    })
-    expect(Math.abs(await center(options) - await center(close))).toBeLessThanOrEqual(1)
+    const contentEdge = await page.getByRole('button', { name: 'Inbox Soon' }).locator('.status')
+      .evaluate((badge) => badge.getBoundingClientRect().right)
+    expect(Math.abs(await iconRightEdge(close) - contentEdge)).toBeLessThanOrEqual(2)
+    const optionsBounds = (await options.boundingBox())!
+    const rowBounds = (await row.boundingBox())!
+    expect(rowBounds.x + rowBounds.width - (optionsBounds.x + optionsBounds.width)).toBeCloseTo(4)
     await options.hover()
     await expect(options).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await recents.hover()
@@ -585,13 +604,14 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     for (const name of ['New session', 'New workspace']) {
       expect(await geometry(heading.getByRole('button', { name, exact: true }))).toEqual(metadataGeometry)
     }
-    expect(Math.abs(await center(newSession) - await center(close))).toBeLessThanOrEqual(1)
+    expect(Math.abs(await iconRightEdge(newSession) - contentEdge)).toBeLessThanOrEqual(2)
     const flat = page.locator(`a[data-session-id="${SESSION_ID}"]`).locator('..')
     await page.getByRole('textbox', { name: 'Message Leon' }).hover()
     const pin = flat.locator('.session-list-item-pinned-icon')
     await expect(pin).toHaveAttribute('data-icon', 'pushpin')
-    const bounds = (await pin.boundingBox())!
-    expect(Math.abs(bounds.x + bounds.width / 2 - await center(close))).toBeLessThanOrEqual(1)
+    expect(Math.abs(await iconRightEdge(pin) - contentEdge)).toBeLessThanOrEqual(2)
+    const timeEdge = await flat.locator('time').evaluate((time) => time.getBoundingClientRect().right)
+    expect((await pin.boundingBox())!.x - timeEdge).toBeCloseTo(12)
     await row.hover()
     await create.click()
     await expect(page).toHaveURL(/workspace=/)

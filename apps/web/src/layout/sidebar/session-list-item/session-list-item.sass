@@ -1,6 +1,8 @@
 @use '../../../styles/_includes/list-row'
 
 .session-list-item
+  // Reserve space for the options button only while row actions are visible.
+  --session-row-action-inset: 36px
   position: absolute
   top: 0
   left: 0
@@ -9,6 +11,7 @@
   .session-list-item-link
     display: flex
     align-items: center
+    column-gap: var(--space-sm)
 
   .session-list-item-link
     box-sizing: border-box
@@ -32,46 +35,36 @@
     .session-list-item-title
       z-index: 1
 
-  .session-list-item-trailing
+  .session-list-item-actions
     position: absolute
     top: 50%
-    right: 12px
-    display: inline-flex
-    align-items: center
-    transform: translateY(-50%)
-
-  .session-list-item-actions
+    inset-inline-end: var(--space-xs)
     display: none
     align-items: center
+    transform: translateY(-50%)
     opacity: 0
     pointer-events: none
 
   .session-list-item-pinned-icon
+    position: relative
     width: 16px
     height: 16px
-    margin-inline: 4px
     color: var(--color-text-tertiary)
     font-size: var(--font-size-md)
 
   .session-list-item-unread-dot
+    flex-shrink: 0
     width: 6px
     height: 6px
-    margin-inline: 9px
     border-radius: 50%
     background-color: var(--color-accent)
     pointer-events: none
-
-  &.session-list-item-unread .session-list-item-link
-    padding-right: 44px
-
-  &.session-list-item-unread.session-list-item-pinned .session-list-item-link
-    padding-right: 68px
 
   &:hover,
   &:focus-within,
   &:has(.session-list-item-actions [aria-expanded='true'])
     .session-list-item-link:where(:not([aria-disabled='true']))
-      padding-right: 44px
+      padding-inline-end: var(--session-row-action-inset)
       background-color: var(--color-surface-hover)
 
     .session-list-item-actions
@@ -82,12 +75,6 @@
     .session-list-item-unread-dot,
     .session-list-item-time
       display: none
-
-    &.workspace-row .session-list-item-link
-      padding-right: 68px
-
-    &.workspace-row.session-list-item-pinned .session-list-item-link
-      padding-right: 92px
 
   .session-list-item-link
     @include list-row.interactions
@@ -103,26 +90,10 @@
       height: 100%
       padding: calc(var(--space-sm) - 1px)
 
-  &.session-list-item-pinned
-    .session-list-item-link,
-    .session-list-item-input .input-field
-      padding-right: 44px
-
-    &:hover,
-    &:has(:focus-visible)
-      .session-list-item-link,
-      .session-list-item-input .input-field
-        padding-right: 68px
-
   &.session-list-item-editing
-    .session-list-item-actions,
-    .session-list-item-pinned-icon,
-    .session-list-item-unread-dot
+    .session-list-item-actions
       opacity: 0
       pointer-events: none
-
-    .session-list-item-input .input-field
-      padding-right: calc(var(--space-sm) - 1px)
 
   .session-list-item-title
     position: relative
@@ -142,11 +113,13 @@
   .session-list-item-time
     position: relative
     flex-shrink: 0
-    margin-left: var(--space-sm)
     color: var(--color-text-tertiary)
     font-size: var(--font-size-xs)
     line-height: var(--line-height-xs)
     font-variant-numeric: tabular-nums
+
+    &:not(:last-child)
+      margin-inline-end: var(--space-xs)
 
   .session-list-item-title .streaming-text-characters
     white-space: nowrap
@@ -215,6 +188,8 @@
   padding-left: var(--sidebar-row-title-inset)
 
 .session-list-item.workspace-row
+  --session-row-action-inset: 60px
+
   .workspace-row-toggle
     gap: var(--space-sm)
     border: 0
@@ -232,6 +207,9 @@
   background: transparent
 
 @media (hover: none)
+  .session-list-item .session-list-item-link
+    padding-inline-end: var(--session-row-action-inset)
+
   .session-list-item .session-list-item-actions
     display: inline-flex
     opacity: 1

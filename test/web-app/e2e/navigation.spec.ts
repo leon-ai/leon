@@ -1230,11 +1230,13 @@ for (const pinned of [false, true]) {
     await expect(row.locator('.session-list-item-actions')).toHaveCSS('opacity', '0')
     const dotBounds = (await dot.boundingBox())!
     const timeBounds = (await row.locator('time').boundingBox())!
-    expect(timeBounds.x + timeBounds.width).toBeLessThan(dotBounds.x)
+    const timeRight = timeBounds.x + timeBounds.width
     if (pinned) {
       const pinBounds = (await row.locator('.session-list-item-pinned-icon').boundingBox())!
-      expect(pinBounds.x + pinBounds.width).toBeLessThan(dotBounds.x)
-      expect(timeBounds.x + timeBounds.width).toBeLessThan(pinBounds.x)
+      expect(pinBounds.x - timeRight).toBeCloseTo(12)
+      expect(dotBounds.x - (pinBounds.x + pinBounds.width)).toBeCloseTo(8)
+    } else {
+      expect(dotBounds.x - timeRight).toBeCloseTo(12)
     }
     expect(ui.historyRequests.some((url) => url.pathname.endsWith(OTHER_SESSION_ID))).toBe(false)
     await row.hover()
@@ -1242,7 +1244,8 @@ for (const pinned of [false, true]) {
     await expect(row.locator('time')).toBeHidden()
     await expect(row.locator('.session-list-item-actions')).toHaveCSS('opacity', '1')
     const optionsBounds = (await options.boundingBox())!
-    expect(Math.abs(dotBounds.x + dotBounds.width / 2 - optionsBounds.x - optionsBounds.width / 2)).toBeLessThanOrEqual(1)
+    const rowBounds = (await row.boundingBox())!
+    expect(rowBounds.x + rowBounds.width - (optionsBounds.x + optionsBounds.width)).toBeCloseTo(4)
     expect(Math.abs(dotBounds.y + dotBounds.height / 2 - optionsBounds.y - optionsBounds.height / 2)).toBeLessThanOrEqual(1)
     await composer.hover()
     await expect(dot).toBeVisible()
@@ -1261,7 +1264,8 @@ for (const pinned of [false, true]) {
       await setFixtureTheme(page, theme)
       await expect(page.locator('html')).not.toHaveAttribute('data-theme-transition')
       await composer.focus()
-      await composer.hover()
+      // Show an adjacent row's options alongside the resting timestamp and indicators.
+      await page.getByRole('link', { name: 'Test session 2', exact: true }).hover()
       await expect(dot).toBeVisible()
       await expect(dot).toHaveCSS('background-color', 'rgb(28, 117, 219)')
       await page.screenshot({ path: testInfo.outputPath(`unread-${theme}.png`) })
