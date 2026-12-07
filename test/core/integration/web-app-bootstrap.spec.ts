@@ -194,7 +194,7 @@ it('caches content-versioned artwork without making mutable assets or private do
   expect(fixture.initialize).not.toHaveBeenCalled()
 })
 
-it('serves one installed Vibes pack to profiles sharing the same selection', async () => {
+it('serves one installed vibes pack to profiles sharing the same selection', async () => {
   const winter = VIBE_PACKS.find((pack) => pack.season === 'winter')!
   const url = '/web-app/img/vibes/scenes/selected/winter/clear/night.webp'
   const origin = await app.listen({ host: '127.0.0.1', port: 0 })

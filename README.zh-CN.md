@@ -97,9 +97,9 @@ https://github.com/user-attachments/assets/90d0880a-7e87-4063-a5bb-09d400da6bc0
 
 下面是一些开发中的界面预览，使用了示例对话和配置页面。点击截图可以查看大图。
 
-| 新网页应用和 Vibes | 任务规划与执行 |
+| 新网页应用和 vibes | 任务规划与执行 |
 | --- | --- |
-| <a href="./.github/assets/previews/web-app-vibes-light.png#gh-light-mode-only"><img src="./.github/assets/previews/web-app-vibes-light.png#gh-light-mode-only" width="400" alt="Leon 完整网页应用，带有雨夜氛围的 Vibes 场景"></a><a href="./.github/assets/previews/web-app-vibes-dark.png#gh-dark-mode-only"><img src="./.github/assets/previews/web-app-vibes-dark.png#gh-dark-mode-only" width="400" alt="Leon 完整网页应用，带有雨夜氛围的 Vibes 场景"></a> | <a href="./.github/assets/previews/task-planning-light.png#gh-light-mode-only"><img src="./.github/assets/previews/task-planning-light.png#gh-light-mode-only" width="400" alt="Leon 完整网页应用，展示执行计划和工具输出"></a><a href="./.github/assets/previews/task-planning-dark.png#gh-dark-mode-only"><img src="./.github/assets/previews/task-planning-dark.png#gh-dark-mode-only" width="400" alt="Leon 完整网页应用，展示执行计划和工具输出"></a> |
+| <a href="./.github/assets/previews/web-app-vibes-light.png#gh-light-mode-only"><img src="./.github/assets/previews/web-app-vibes-light.png#gh-light-mode-only" width="400" alt="Leon 完整网页应用，带有雨夜氛围的 vibes 场景"></a><a href="./.github/assets/previews/web-app-vibes-dark.png#gh-dark-mode-only"><img src="./.github/assets/previews/web-app-vibes-dark.png#gh-dark-mode-only" width="400" alt="Leon 完整网页应用，带有雨夜氛围的 vibes 场景"></a> | <a href="./.github/assets/previews/task-planning-light.png#gh-light-mode-only"><img src="./.github/assets/previews/task-planning-light.png#gh-light-mode-only" width="400" alt="Leon 完整网页应用，展示执行计划和工具输出"></a><a href="./.github/assets/previews/task-planning-dark.png#gh-dark-mode-only"><img src="./.github/assets/previews/task-planning-dark.png#gh-dark-mode-only" width="400" alt="Leon 完整网页应用，展示执行计划和工具输出"></a> |
 
 | 生成式界面与趋势图 | 生成式界面与柱状图 |
 | --- | --- |

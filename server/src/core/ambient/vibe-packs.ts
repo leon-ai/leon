@@ -47,8 +47,12 @@ export function selectVibePack(viewPath: string | undefined, season: string): Vi
 /**
  * Installs a checksum-pinned season atomically. The digest directory is shared
  * across releases of the same artwork, including concurrent setup and server runs.
+ * Supplying a CLI announcement enables terminal progress when a download is needed.
  */
-export async function installVibePack(pack: VibePack): Promise<string> {
+export async function installVibePack(
+  pack: VibePack,
+  announceDownload?: () => void
+): Promise<string> {
   const cache = path.join(CACHE_PATH, VIBES_DIRECTORY)
   const installed = path.join(cache, pack.sha256)
 
@@ -58,14 +62,15 @@ export async function installVibePack(pack: VibePack): Promise<string> {
 
   await fs.mkdir(cache, { recursive: true })
   const staging = await fs.mkdtemp(path.join(cache, '.install-'))
-  const archive = path.join(staging, 'season.zip')
+  const archive = path.join(staging, path.basename(new URL(pack.url).pathname))
   const deadline = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
 
   try {
+    announceDownload?.()
     await NetworkHelper.downloadFile(pack.url, archive, {
       sha256: pack.sha256,
       signal: deadline,
-      cliProgress: false
+      cliProgress: Boolean(announceDownload)
     })
     await FileHelper.extractArchive(archive, staging)
     const season = path.join(staging, VIBE_SCENES_PATH, pack.viewPath, pack.season)
@@ -112,7 +117,7 @@ export function prepareVibeView(first: VibePack): Promise<string> {
       viewDownloads.delete(key)
     }, async (error: unknown) => {
       const { LogHelper } = await import('@/helpers/log-helper')
-      LogHelper.warning(`I could not prepare my Vibes artwork: ${String(error)}`)
+      LogHelper.warning(`I could not prepare my vibes artwork: ${String(error)}`)
       setTimeout(() => {
         viewDownloads.delete(key)
       }, RETRY_DELAY_MS).unref()

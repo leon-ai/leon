@@ -45,7 +45,7 @@ export function getVibeLandscapeAssetPath(
 }
 
 /**
- * Builds the canonical path for a complete location-aware Vibes scene.
+ * Builds the canonical path for a complete location-aware vibes scene.
  */
 export function getVibeSceneAssetPath(
   landscape: VibeLandscape | null,
