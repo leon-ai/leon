@@ -2336,6 +2336,11 @@ for (const { withPlan, reducedMotion } of [
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
     await emit('inference_activity', { activity: { ...prefill, outcome: 'completed', durationMs: 10 } })
 
+    const catalogSearch = { ...request, goal: TurnPhase.CatalogSearch }
+    await emit('inference_activity', { activity: catalogSearch })
+    await expect(page.getByRole('region', { name: 'Leon’s inference' })).toBeVisible()
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+
     const toolRequest = { ...request, goal: TurnPhase.ToolRequest }
     await emit('inference_activity', { activity: toolRequest })
     await expect(page.getByRole('region', { name: 'Leon’s inference' })).toBeVisible()
@@ -2372,6 +2377,39 @@ for (const { withPlan, reducedMotion } of [
     await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
   })
 }
+
+test('keeps tool details open when a plan step receives the timing of its request', async ({ page, ui }) => {
+  await page.goto(SESSION_URL)
+  const startedAt = Date.now()
+  const step = { id: 'sources', label: 'Read sources', status: 'in_progress' }
+  let sequence = 0
+  const emit = (type: string, data: Record<string, unknown>): Promise<void> => ui.emit([{
+    type, data, sequence: ++sequence, session_id: SESSION_ID,
+    turn_id: 'sources', response_id: 'sources:leon', created_at: startedAt + sequence
+  }])
+  const emitTool = (id: string, status: string): Promise<void> => emit('tool_call', {
+    tool_call: { id, name: 'test.lookup.run', tool_call_title: `Read ${id}`, plan_step_id: step.id, status }
+  })
+
+  await emit('turn_status', { status: 'accepted' })
+  await emit('plan_step', { step })
+  await emitTool('first', 'running')
+  await emitTool('first', 'success')
+  const request = { id: 'second-request', goal: TurnPhase.ToolRequest, planStepId: step.id,
+    startedAt: startedAt + sequence + 1, durationMs: 0, outcome: 'started' }
+  await emit('inference_activity', { activity: request })
+  await emitTool('second', 'running')
+
+  const plan = page.getByRole('region', { name: 'Leon’s execution plan', exact: true })
+  const second = plan.getByRole('button', { name: 'Read second', exact: true })
+  await second.click()
+  await expect(second).toHaveAttribute('aria-expanded', 'true')
+  await emit('inference_activity', { activity: { ...request, outcome: 'completed', durationMs: 50 } })
+
+  await expect(plan.getByText('Prepared tool calls in 50ms', { exact: true })).toBeVisible()
+  await expect(second).toHaveAttribute('aria-expanded', 'true')
+  await expect(second).toBeFocused()
+})
 
 for (const recordedTimestamps of [true, false]) {
   test(`preserves tool and thinking chronology while streaming and after reload (recorded timestamps: ${recordedTimestamps})`, async ({ page, ui }) => {

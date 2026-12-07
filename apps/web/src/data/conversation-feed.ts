@@ -477,9 +477,6 @@ function attachPlanActivities(
       unownedRequests.push(request)
       continue
     }
-    if (request.isActive && visibleWork) {
-      continue
-    }
     timeline.push({ stepId, timestamp: request.startedAt ?? sentAt, activity: {
       id: request.id, type: 'processing', inline: true, durationMs: request.durationMs,
       isActive: Boolean(request.isActive), startedAt: request.startedAt, requests: [request]
@@ -488,10 +485,14 @@ function attachPlanActivities(
 
   timeline.sort((left, right) => left.timestamp - right.timestamp)
   const result: LeonFeedActivity[] = []
+  let previousActivity: LeonFeedActivity | undefined
+
   for (const item of timeline) {
     const step = item.stepId ? steps.get(item.stepId) : undefined
+    const hideRequest = visibleWork && item.activity?.type === 'processing' && item.activity.isActive
+
     if (!step) {
-      if (item.activity) {
+      if (item.activity && !hideRequest) {
         result.push(item.activity)
       }
       continue
@@ -511,12 +512,18 @@ function attachPlanActivities(
     if (segment?.id !== step.id) {
       segment = { ...step, toolCalls: [], activities: [] }
       group.steps.push(segment)
+      previousActivity = undefined
     }
     if (item.activity) {
-      const previousActivity = segment.activities!.at(-1)
       if (item.activity.type === 'tools' && previousActivity?.type === 'tools') {
         previousActivity.toolCalls.push(...item.activity.toolCalls)
-      } else {
+        continue
+      }
+
+      previousActivity = item.activity
+      // A request separates tool batches even while its live label gives way to the tools.
+      // Keeping that boundary lets its timing appear later without moving mounted rows.
+      if (!hideRequest) {
         segment.activities!.push(item.activity)
       }
     }

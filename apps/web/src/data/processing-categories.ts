@@ -25,7 +25,7 @@ const CATEGORIES: Readonly<Partial<Record<string, ProcessingCategory>>> = {
   [TurnPhase.Clarification]: { label: 'Requested clarification in', iconName: 'question-mark' },
   [TurnPhase.Cancellation]: { label: 'Acknowledged cancellation in', iconName: 'close-circle-line' },
   [TurnPhase.Connection]: { label: 'Requested connection setup in', iconName: 'plug-line' },
-  [TurnPhase.CatalogSearch]: { label: 'Checked tool catalog in', iconName: 'search-line' },
+  [TurnPhase.CatalogSearch]: { label: 'Checked tool catalog in', iconName: 'search-line', retainsToolGroup: true },
   [TurnPhase.VisualSetup]: { label: 'Prepared visual guidance in', iconName: 'layout-4-line' },
   [TurnPhase.Visual]: { label: 'Prepared visual source in', iconName: 'layout-4-line' },
   [TurnPhase.VisualPresentation]: { label: 'Prepared visual presentation in', iconName: 'layout-4-line' },
