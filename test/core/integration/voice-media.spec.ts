@@ -1,19 +1,23 @@
+import { EventEmitter, once } from 'node:events'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
 import { execa } from 'execa'
 import ffmpegStatic from 'ffmpeg-static'
-import { parseFile } from 'music-metadata'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ASR from '@/core/asr/asr'
+import LocalSynthesizer from '@/core/tts/synthesizers/local-synthesizer'
 import { TTSSynthesizerBase } from '@/core/tts/tts-synthesizer-base'
-import { ASR_ENGINE } from '@/core'
+import { ASR_ENGINE, PYTHON_TCP_CLIENT, SOCKET_SERVER, TTS } from '@/core'
 
-vi.mock('@/constants', () => ({ TMP_PATH: '' }))
+vi.mock('@/constants', () => ({ TMP_PATH: '', HAS_ASR: true, LANG: 'en-US' }))
 vi.mock('@/core', () => ({
-  ASR_ENGINE: { isParserReady: true, transcribe: vi.fn() }
+  ASR_ENGINE: { isParserReady: true, transcribe: vi.fn() },
+  PYTHON_TCP_CLIENT: { ee: new EventEmitter(), emit: vi.fn() },
+  SOCKET_SERVER: { socket: new EventEmitter() },
+  TTS: { em: new EventEmitter() }
 }))
 vi.mock('@/helpers/log-helper', () => ({
   LogHelper: {
@@ -80,15 +84,17 @@ describe('Voice media processing', () => {
     await asr.encode(webm)
 
     expect(ASR_ENGINE.transcribe).toHaveBeenCalledExactlyOnceWith(asr.audioPaths.wav)
-    const { format } = await parseFile(asr.audioPaths.wav)
+    const { stdout } = await execa(ffmpegStatic!, [
+      '-nostdin', '-v', 'error', '-f', 'wav', '-i', asr.audioPaths.wav,
+      '-map', '0', '-c', 'copy', '-frames:a', '1', '-f', 'framecrc', 'pipe:1'
+    ], { lines: true })
 
-    expect(format).toMatchObject({
-      container: 'WAVE',
-      codec: 'PCM',
-      bitsPerSample: 16,
-      sampleRate: 16_000,
-      numberOfChannels: 1
-    })
+    expect(stdout.filter((line) => line.startsWith('#media_type'))).toEqual([
+      '#media_type 0: audio'
+    ])
+    expect(stdout).toContain('#codec_id 0: pcm_s16le')
+    expect(stdout).toContain('#sample_rate 0: 16000')
+    expect(stdout).toContain('#channel_layout_name 0: mono')
   })
 
   it('rejects invalid recordings without transcribing stale output', async () => {
@@ -103,8 +109,24 @@ describe('Voice media processing', () => {
     expect(ASR_ENGINE.transcribe).not.toHaveBeenCalled()
   })
 
-  it('returns audio duration in milliseconds for filenames containing spaces', async () => {
-    await expect(new DurationReader().duration(source)).resolves.toBeCloseTo(250, 0)
+  it.each([
+    { timing: 'uses the reported duration', payload: { durationMs: 125 }, expectedMs: 125 },
+    { timing: 'measures the WAV when duration is omitted', payload: {}, expectedMs: 250 }
+  ])('$timing for playback and active listening', async ({ payload, expectedMs }) => {
+    const outputPath = path.join(root, 'synthesized speech.wav')
+    await fs.copyFile(source, outputPath)
+
+    await new LocalSynthesizer('en-US').synthesize('Hello')
+    const saved = once(TTS.em, 'saved')
+    const playbackEnded = new Promise<void>((resolve) => {
+      SOCKET_SERVER.socket!.once('tts-end-of-speech', resolve)
+    })
+    PYTHON_TCP_CLIENT.ee.emit('tts-audio-streaming', { outputPath, audioId: 'speech', ...payload })
+
+    await expect(saved).resolves.toEqual([expectedMs])
+    expect(PYTHON_TCP_CLIENT.emit).toHaveBeenCalledWith('leon-speech-audio-ended', expectedMs / 1_000)
+    await playbackEnded
+    await expect(fs.stat(outputPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('preserves the duration failure contract for missing files', async () => {
