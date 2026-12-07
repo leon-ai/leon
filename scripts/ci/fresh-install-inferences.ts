@@ -30,6 +30,7 @@ const INFERENCE_TIMEOUT = 10 * 60 * 1_000
 const SHELL_TEXT = randomUUID()
 const OCR_TEXT = 'LEON AI 42'
 const OCR_PATH = fileURLToPath(new URL('./fixtures/ocr.png', import.meta.url))
+const OCR_WORD_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'word' })
 const SCENARIOS = [
   {
     name: 'shell',
@@ -60,6 +61,20 @@ function normalizeOcrText(text: string): string {
 }
 
 /**
+ * An answer may format OCR lines with punctuation while preserving each word.
+ */
+function answerIncludesOcrText(answer: string, expected: string): boolean {
+  const words = Array.from(OCR_WORD_SEGMENTER.segment(answer))
+    .filter(({ isWordLike }) => isWordLike)
+    .map(({ segment }) => segment)
+  const expectedWords = expected.split(' ')
+
+  return words.some((_, start) => {
+    return expectedWords.every((word, offset) => word === words[start + offset])
+  })
+}
+
+/**
  * Check actual tool evidence so an apology or invented answer cannot pass CI.
  */
 export function verifyInference(scenario: Scenario, payload: LeonClientInterfaceAnswerPayload): void {
@@ -87,7 +102,10 @@ export function verifyInference(scenario: Scenario, payload: LeonClientInterface
   assert.equal(output?.success, true, 'Tool reported failure')
   if (scenario.name === 'ocr') {
     assert.equal(normalizeOcrText(String(output?.data?.['text'])), scenario.expectedOutput, 'Incorrect OCR extraction')
-    assert(normalizeOcrText(payload['answer']).includes(scenario.expectedOutput), 'Answer did not include the extracted text')
+    assert(
+      answerIncludesOcrText(payload['answer'], scenario.expectedOutput),
+      'Answer did not include the extracted text'
+    )
   } else {
     assert.equal(output?.commandSucceeded, true, 'Shell command did not succeed')
     assert.equal(output?.returncode, 0, 'Shell command exited unsuccessfully')
