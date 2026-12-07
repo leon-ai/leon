@@ -421,10 +421,13 @@ describe('LLMProvider', () => {
   })
 
   it.each([
-    ...Object.values(LLMProviders).map((provider) => ({ provider, streamedError: false })),
-    { provider: LLMProviders.Celeris, streamedError: true }
-  ])('retains the reason for a rejected $provider agent request (stream error: $streamedError)', async ({
-    provider, streamedError
+    ...Object.values(LLMProviders).flatMap((provider) => [
+      { provider, status: 400, streamedError: false },
+      { provider, status: 401, streamedError: false }
+    ]),
+    { provider: LLMProviders.Celeris, status: 200, streamedError: true }
+  ])('retains the reason for a rejected $provider agent request (HTTP $status)', async ({
+    provider, status, streamedError
   }) => {
     const manager = new LLMProvider()
     const onAttempt = vi.fn()
@@ -435,7 +438,9 @@ describe('LLMProvider', () => {
       ? new Response(`data: ${JSON.stringify({ error })}\n\n`, {
           headers: { 'content-type': 'text/event-stream' }
         })
-      : Response.json(body, { status: 400 })
+      : status === 401
+        ? new Response(null, { status })
+        : Response.json(body, { status })
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response)
 
     celerisTarget.provider = provider
@@ -463,7 +468,9 @@ describe('LLMProvider', () => {
 
       expect(fetch).toHaveBeenCalledOnce()
       expect(result).toBeNull()
-      expect(onAttempt.mock.calls.at(-1)?.[0]).toMatchObject({ provider, providerErrorReason: message })
+      expect(onAttempt.mock.calls.at(-1)?.[0]).toMatchObject({
+        provider, providerErrorReason: status === 401 ? 'HTTP 401 Unauthorized' : message
+      })
     } finally {
       manager.dispose()
     }

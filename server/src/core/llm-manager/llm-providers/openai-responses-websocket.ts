@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ClientRequest, IncomingMessage } from 'node:http'
 
+import { APICallError } from '@ai-sdk/provider'
 import WebSocket, { type RawData } from 'ws'
 
+import { MAX_PROVIDER_ERROR_BODY_BYTES } from '../llm-provider/llm-provider-constants'
 import type { CompletionParams } from '@/core/llm-manager/types'
 import { ProviderConnectionErrorCode } from '@/core/llm-manager/types'
 
@@ -17,6 +19,8 @@ enum WebSocketPhase {
   Upload = 'upload',
   Response = 'response'
 }
+
+export const UNSUPPORTED_WEBSOCKET_STATUSES = new Set([404, 405, 426, 501])
 
 const EXPIRED_CONTINUATION_CODES = new Set([
   'previous_response_not_found',
@@ -482,6 +486,8 @@ export class OpenAIResponsesWebSocket {
     })
 
     return new Promise((resolve, reject) => {
+      let rejection: APICallError | undefined
+
       // Bound the whole dial, including TCP/TLS setup before an HTTP response.
       const handshakeTimeout = setTimeout(() => {
         onError(Object.assign(
@@ -504,7 +510,7 @@ export class OpenAIResponsesWebSocket {
       }
       const onError = (error: Error): void => {
         cleanup()
-        reject(error)
+        reject(rejection ?? error)
       }
       const onClose = (closeCode: number, reason: Buffer): void => {
         onError(Object.assign(
@@ -512,13 +518,44 @@ export class OpenAIResponsesWebSocket {
           { closeCode, closeReason: reason.toString() }
         ))
       }
-      const onResponse = (_request: ClientRequest, response: IncomingMessage): void => {
-        response.resume()
-        onError(Object.assign(
-          new Error(`The provider WebSocket handshake returned HTTP ${response.statusCode}.`),
-          { statusCode: response.statusCode }
-        ))
-        socket.terminate()
+      const onResponse = async (_request: ClientRequest, response: IncomingMessage): Promise<void> => {
+        const statusCode = response.statusCode!
+        const errorOptions = {
+          url: this.url,
+          message: response.statusMessage ?? '',
+          statusCode,
+          requestBodyValues: undefined
+        }
+
+        // Headers establish the rejection even if reading the body times out.
+        rejection = new APICallError(errorOptions)
+        try {
+          if (UNSUPPORTED_WEBSOCKET_STATUSES.has(statusCode)) {
+            return
+          }
+
+          const chunks: Buffer[] = []
+          let length = 0
+
+          for await (const chunk of response) {
+            length += chunk.length
+            if (length > MAX_PROVIDER_ERROR_BODY_BYTES) {
+              return
+            }
+            chunks.push(chunk)
+          }
+
+          rejection = new APICallError({
+            ...errorOptions,
+            responseBody: Buffer.concat(chunks).toString('utf8'),
+            responseHeaders: { 'content-type': response.headers['content-type'] ?? '' }
+          })
+        } catch {
+          // The HTTP status is still authoritative for an incomplete body.
+        } finally {
+          onError(rejection)
+          socket.terminate()
+        }
       }
       socket.once('open', onOpen)
       socket.once('error', onError)

@@ -819,6 +819,56 @@ describe('Responses connection lifecycle', () => {
     }
   })
 
+  it.each([
+    {
+      description: 'provider message',
+      body: JSON.stringify({ error: { message: 'Incorrect API key provided: fixture.' } }),
+      reason: 'Incorrect API key provided: [REDACTED_SECRET].'
+    },
+    { description: 'empty body', body: '', reason: 'HTTP 401 Unauthorized' },
+    { description: 'proxy page', body: '<html>Gateway error</html>', reason: 'HTTP 401 Unauthorized' },
+    {
+      description: 'oversized response',
+      body: JSON.stringify({ error: { message: 'x'.repeat(64 * 1_024) } }),
+      reason: 'HTTP 401 Unauthorized'
+    }
+  ])('reports a rejected WebSocket handshake to the agent ($description)', async ({ body, reason }) => {
+    const provider = new AISDKRemoteLLMProvider({
+      name: 'Fixture', providerName: LLMProviders.OpenAI, credentials: { api_key: 'fixture' },
+      apiKeyEnv: 'LEON_OPENAI_API_KEY', model: 'fixture',
+      baseURL: url.slice(0, -'/responses'.length), flavor: 'openai-responses'
+    })
+    const onAttempt = vi.fn()
+    const retry = vi.fn()
+    const requests = vi.fn()
+
+    server.removeAllListeners('upgrade')
+    server.removeAllListeners('request')
+    server.on('request', (request, response) => {
+      requests(request.headers.upgrade)
+      response.writeHead(401, { 'content-type': 'application/json' })
+      response.end(body)
+    })
+
+    try {
+      const result = await runCompletionAttempt(
+        provider, LLMProviders.OpenAI, 'Hello.', {
+          dutyType: LLMDuties.ReAct, systemPrompt: '', shouldStream: true,
+          timeout: 15_000, temperature: 0, data: null, maxRetries: 1, onAttempt
+        }, 'fixture', retry, vi.fn()
+      )
+
+      expect(result).toBeNull()
+      expect(onAttempt.mock.calls.at(-1)?.[0]).toMatchObject({
+        transport: 'websocket', providerErrorReason: reason, retryDecision: 'stop'
+      })
+      expect(retry).not.toHaveBeenCalled()
+      expect(requests.mock.calls).toEqual([['websocket']])
+    } finally {
+      provider.dispose()
+    }
+  })
+
   it.each([404, 405, 426, 501])('uses HTTP after an unsupported HTTP %s handshake without retrying the handshake', async (status) => {
     server.removeAllListeners('upgrade')
     let attempts = 0
