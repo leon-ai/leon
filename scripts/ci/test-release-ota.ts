@@ -102,38 +102,44 @@ export async function verifyReleaseOTA(): Promise<void> {
     const pages = JSON.parse(await command('gh', ['api', '--paginate', '--slurp',
       `repos/${repository}/releases?per_page=100`])) as PublishedDistribution[][]
     const previous = selectPreviousDistribution(pages.flat(), version)
-    let upstream = source
-    let before = previous?.tag_name ?? BOOTSTRAP_VERSION
+    const baselineTag = previous?.tag_name ?? `v${BOOTSTRAP_VERSION}`
+    let upstream: string
+    let targetHead = commit
 
-    if (!previous) {
+    if (previous) {
+      upstream = await git(['remote', 'get-url', 'origin'])
+    } else {
       // No published version can yet run OTA. Seed a clearly identified smoke
       // upgrade from candidate source; never claim this tests a legacy upgrade.
-      upstream = path.join(home, 'bootstrap-source')
-      fs.mkdirSync(upstream)
+      const bootstrapSource = path.join(home, 'bootstrap-source')
       const archive = path.join(home, 'source.tar')
+
+      upstream = pathToFileURL(bootstrapSource).href
+      fs.mkdirSync(bootstrapSource)
       await git(['archive', '--format=tar', `--output=${archive}`, commit])
-      await command('tar', ['-xf', archive, '-C', upstream])
-      await git(['init', '-b', 'main'], upstream)
-      await git(['config', 'user.name', 'Leon OTA verification'], upstream)
-      await git(['config', 'user.email', 'ota@example.invalid'], upstream)
-      const manifestPath = path.join(upstream, 'package.json')
+      await command('tar', ['-xf', archive, '-C', bootstrapSource])
+      await git(['init', '-b', 'main'], bootstrapSource)
+      await git(['config', 'user.name', 'Leon OTA verification'], bootstrapSource)
+      await git(['config', 'user.email', 'ota@example.invalid'], bootstrapSource)
+      const manifestPath = path.join(bootstrapSource, 'package.json')
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-      fs.writeFileSync(manifestPath, `${JSON.stringify({ ...manifest, version: before }, null, 2)}\n`)
-      await git(['add', '.'], upstream)
-      await git(['commit', '--no-verify', '-m', 'Bootstrap OTA installation'], upstream)
-      before = await git(['rev-parse', 'HEAD'], upstream)
+
+      fs.writeFileSync(manifestPath, `${JSON.stringify({ ...manifest, version: BOOTSTRAP_VERSION }, null, 2)}\n`)
+      await git(['add', '.'], bootstrapSource)
+      await git(['commit', '--no-verify', '-m', 'Bootstrap OTA installation'], bootstrapSource)
+      await git(['tag', baselineTag], bootstrapSource)
+
       fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
-      await git(['add', 'package.json'], upstream)
-      await git(['commit', '--no-verify', '-m', 'Candidate OTA installation'], upstream)
-      await git(['tag', tag], upstream)
+      await git(['add', 'package.json'], bootstrapSource)
+      await git(['commit', '--no-verify', '-m', 'Candidate OTA installation'], bootstrapSource)
+      await git(['tag', tag], bootstrapSource)
+      targetHead = await git(['rev-parse', 'HEAD'], bootstrapSource)
     }
-    await command('git', ['clone', '--no-hardlinks', '--no-checkout', upstream, installed])
-    await git(['checkout', '--detach', before], installed)
+
+    // Start with only the installed release so the updater must fetch the candidate and prove ancestry.
+    await git(['clone', '--depth', '1', '--branch', baselineTag, '--', upstream, installed])
     const originalHead = await git(['rev-parse', 'HEAD'], installed)
-    const targetHead = await git(['rev-parse', `${tag}^{commit}`], installed)
-    if (previous) {
-      assert.equal(targetHead, commit, 'The update must install the real candidate commit')
-    }
+    assert.equal(await git(['rev-parse', `refs/tags/${baselineTag}^{commit}`], installed), originalHead)
     const installedVersion = (JSON.parse(fs.readFileSync(path.join(installed, 'package.json'), 'utf8')) as { version: string }).version
     await run('pnpm', ['install', '--frozen-lockfile'])
     await run(process.execPath, ['--import', import.meta.resolve('@oxc-node/core/register'), 'scripts/ci/fresh-install-inferences.ts', 'configure'])

@@ -13,7 +13,7 @@ if (root && fixturePath && process.argv[1]
   && fs.realpathSync(process.argv[1]) === path.join(fs.realpathSync(root), 'server', 'dist', 'index.js')) {
   await ensureModuleMocks()
   const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'))
-  const serviceURL = pathToFileURL(fs.realpathSync(path.join(root, 'server', 'dist', 'core', 'updates', 'update-service.js')))
+  const serviceURL = pathToFileURL(fs.realpathSync(path.join(root, 'server', 'dist', 'core', 'ota', 'update-service.js')))
   const actual = await import(serviceURL.href)
   const service = new actual.UpdateService({ root, home: process.env.LEON_HOME, managed: true,
     repository: fixture.repository,
