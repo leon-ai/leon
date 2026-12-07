@@ -135,7 +135,7 @@ function GeneratedNodeView({ nodeId }: { nodeId: string }) {
   }
 
   return <VisualLayout identity={`${owner?.sessionId}:${owner?.messageId}:${surface.id}:${surface.revision}:${nodeId}`}
-    estimatedHeight={`calc(${node.props.height ?? 360}px + var(--button-md-icon-only-size) + var(--space-sm) * 2 + var(--line-height-sm))`}
+    estimatedHeight={`calc(${node.props.height ?? 360}px + var(--button-icon-only-size) + var(--space-sm) * 2 + var(--line-height-sm))`}
     ready={ready}>
     <Suspense fallback={null}><GeneratedFrame node={node} initialState={state} initialValues={receipt?.values} onReady={setReady}
     readOnly={!owner || surface.status !== 'ready' || owner.latestOwnerMessageId !== surface.ownerMessageId}

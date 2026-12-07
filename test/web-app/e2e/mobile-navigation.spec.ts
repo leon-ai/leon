@@ -73,7 +73,12 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(composer).not.toBeFocused()
     await expect(drawer).toHaveCount(0)
     await menuButton.tap()
-    await expect(drawer.getByRole('button', { name: 'Close navigation' })).toBeFocused()
+    const closeButton = drawer.getByRole('button', { name: 'Close navigation' })
+    await expect(closeButton).toBeFocused()
+    for (const control of [menuButton, closeButton]) {
+      await expect(control).toHaveCSS('width', '44px')
+      await expect(control).toHaveCSS('height', '44px')
+    }
     await expect(drawer.getByRole('button', { name: 'New workspace' })).toBeVisible()
     await finishFiniteAnimations(drawer)
     const screenshot = testInfo.outputPath('mobile-drawer.png')

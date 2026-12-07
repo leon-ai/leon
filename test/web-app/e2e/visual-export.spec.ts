@@ -235,8 +235,8 @@ for (const theme of ['dark', 'light'] as const) {
     const actionColor = await page.locator('.message-metadata .button').last()
       .evaluate((button) => getComputedStyle(button).color)
     for (const button of await controls.all()) {
-      await expect(button).toHaveCSS('width', '32px')
-      await expect(button).toHaveCSS('height', '32px')
+      await expect(button).toHaveCSS('width', '28px')
+      await expect(button).toHaveCSS('height', '28px')
       await expect(button).toHaveCSS('border-radius', '999px')
       await expect(button.locator('.app-icon')).toHaveCSS('width', '16px')
       await expect(button.locator('.app-icon')).toHaveCSS('height', '16px')
