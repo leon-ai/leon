@@ -3,8 +3,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import ffmpeg from 'ffmpeg-static'
 
+import ToolManager from '@sdk/tool-manager'
 import { createZipArchive } from '../../../bridges/nodejs/src/sdk/utils/archive'
 
 const DIRECTORY = fileURLToPath(new URL('.', import.meta.url))
@@ -12,13 +12,11 @@ const ARCHIVE_FILES = new Set(['notes.txt', 'moments.csv', 'greeting.py'])
 const execute = promisify(execFile)
 
 /**
- * Generates small, original media and valid Office/archive fixtures offline.
+ * Generates small, original media and valid Office/archive fixtures.
  * Preview builds consume the checked-in files; they never launch encoders.
  */
 export async function generateArtifactFixtures(): Promise<void> {
-  if (!ffmpeg) {
-    throw new Error('The local FFmpeg binary is unavailable.')
-  }
+  const ffmpeg = await ToolManager.getToolBinaryPath('video_streaming', 'ffmpeg')
 
   await execute(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi',

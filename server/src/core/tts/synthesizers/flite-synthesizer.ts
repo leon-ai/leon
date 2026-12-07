@@ -1,3 +1,5 @@
+// File-only synthesizers require playback timing from the speech provider.
+/*
 import path from 'node:path'
 import fs from 'node:fs'
 import { spawn } from 'node:child_process'
@@ -81,3 +83,4 @@ export default class FliteSynthesizer extends TTSSynthesizerBase {
     }
   }
 }
+*/

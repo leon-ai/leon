@@ -366,11 +366,17 @@ require('node:fs').appendFileSync(require('node:path').join(process.env.LEON_HOM
 it('renders seekable HTML motion into durable profile artifacts and returns actionable validation findings', async () => {
   await fixture()
 
-  // Give the isolated worker the same managed probe used to inspect the rendered MP4.
-  const binary = await ToolManager.getToolBinaryPath('video_streaming', 'ffprobe')
-  const ffprobePath = path.join(home, 'toolkits', path.relative(LEON_TOOLKITS_PATH, binary))
-  await fs.mkdir(path.dirname(ffprobePath), { recursive: true })
-  await fs.copyFile(binary, ffprobePath)
+  // Seed the isolated worker cache with the same binaries used to inspect its MP4.
+  const seedBinary = async (name: string): Promise<string> => {
+    const binary = await ToolManager.getToolBinaryPath('video_streaming', name)
+    const target = path.join(home, 'toolkits', path.relative(LEON_TOOLKITS_PATH, binary))
+
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    await fs.copyFile(binary, target)
+
+    return target
+  }
+  const [ffmpeg, ffprobePath] = await Promise.all([seedBinary('ffmpeg'), seedBinary('ffprobe')])
 
   const project = path.join(home, 'motion-project')
   const source = path.join(project, 'index.html')
@@ -462,10 +468,6 @@ window.__timelines.motion = timeline;
   const artifact = (rendered.output['result'] as {
     artifacts: Array<{ path: string, mime_type: string }>
   }).artifacts[0]!
-  const require = createRequire(path.resolve(
-    'tools/media_production/hyperframes/src/nodejs/package.json'
-  ))
-  const ffmpeg = require('ffmpeg-static') as string
   const metadata = spawnSync(ffprobePath, [
     '-v', 'error', '-show_entries',
     'format=duration:stream=codec_name,width,height,r_frame_rate',
@@ -486,7 +488,7 @@ window.__timelines.motion = timeline;
   // the marker must leave its initial pixel by the midpoint frame.
   const frames = spawnSync(ffmpeg, [
     '-v', 'error', '-i', artifact.path,
-    '-vf', 'select=eq(n\\,0)+eq(n\\,6)', '-vsync', '0',
+    '-vf', 'select=eq(n\\,0)+eq(n\\,6)', '-fps_mode', 'passthrough',
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'
   ])
   const frameBytes = 320 * 180 * 3

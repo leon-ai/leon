@@ -408,7 +408,10 @@ export default class HyperframesTool extends Tool {
       throw new Error('timeout_ms must be a positive integer.')
     }
 
-    const ffprobePath = await ToolManager.getToolBinaryPath('video_streaming', 'ffprobe')
+    const [ffmpegPath, ffprobePath] = await Promise.all([
+      ToolManager.getToolBinaryPath('video_streaming', 'ffmpeg'),
+      ToolManager.getToolBinaryPath('video_streaming', 'ffprobe')
+    ])
     let stdout = ''
     let stderr = ''
     const startedAt = performance.now()
@@ -416,7 +419,7 @@ export default class HyperframesTool extends Tool {
     try {
       await this.executeCommand({
         binaryName: RuntimeHelper.getNodeBinPath(),
-        args: [CLI_PATH, ffprobePath, ...args],
+        args: [CLI_PATH, ffmpegPath, ffprobePath, ...args],
         skipBinaryDownload: true,
         options: { timeout, ...(cwd ? { cwd } : {}) },
         onOutput: (text, isError) => {

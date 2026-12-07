@@ -3,9 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { execa } from 'execa'
-import ffmpegStatic from 'ffmpeg-static'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { getFfmpegBinaryPath } from '@@/tools/computer_use/cua/src/nodejs/lib/ffmpeg'
 import {
   CuaWaylandCaptureAdapter,
   normalizeGnomeCapture,
@@ -14,29 +14,33 @@ import {
 import type { ComputerUseDriver, CuaToolResult } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
 import { ComputerUseArtifactStore } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-artifact-store'
 
+const CAPTURE_FIXTURE_TIMEOUT_MS = 120_000
 const LAYOUT = { width: 600, height: 450, serial: 1, unscaledSingleMonitor: false }
 const BOUNDS = { x: 300, y: 150, width: 150, height: 150 }
+let ffmpeg: string
 let desktop: Buffer
 let nativeWindow: Buffer
 
 beforeAll(async () => {
+  ffmpeg = await getFfmpegBinaryPath()
+
   // Render a fixture, not a live desktop: physical (400,200), logical (300,150).
-  const result = await execa(ffmpegStatic!, [
+  const result = await execa(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
     '-i', 'color=red:s=800x600,drawbox=x=400:y=200:w=200:h=200:color=lime:t=fill,drawbox=x=544:y=288:w=8:h=8:color=blue:t=fill',
     '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'
   ], { encoding: 'buffer' })
   desktop = Buffer.from(result.stdout)
-  const windowResult = await execa(ffmpegStatic!, [
+  const windowResult = await execa(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
     '-i', 'color=blue:s=75x75,format=rgb24',
     '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'
   ], { encoding: 'buffer' })
   nativeWindow = Buffer.from(windowResult.stdout)
-})
+}, CAPTURE_FIXTURE_TIMEOUT_MS)
 
 async function centerPixel(image: Buffer, x = 'iw/2', y = 'ih/2'): Promise<number[]> {
-  const { stdout } = await execa(ffmpegStatic!, [
+  const { stdout } = await execa(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
     '-vf', `crop=1:1:${x}:${y}:exact=1`, '-frames:v', '1',
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'

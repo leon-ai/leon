@@ -17,7 +17,6 @@ import {
 import {
   HTTP_SERVER,
   PYTHON_TCP_CLIENT,
-  ASR,
   ASR_ENGINE,
   TTS,
   NLU,
@@ -1256,23 +1255,10 @@ export default class SocketServer {
             })
           })
 
-          // Handle new local ASR engine recording
+          // Only the Python TCP server handles recordings. Browser WebM uploads require transcoding.
           socket.on('asr-start-record', () => {
             this.setActiveSocket(socket)
             PYTHON_TCP_CLIENT.emit('asr_start_recording', null)
-          })
-
-          // Handle automatic speech recognition
-          socket.on('recognize', async (buffer: Buffer) => {
-            this.setActiveSocket(socket)
-
-            try {
-              await ASR.encode(buffer)
-            } catch (e) {
-              LogHelper.error(
-                `ASR - Failed to encode audio blob to WAVE file: ${e}`
-              )
-            }
           })
 
           // Listen for widget events
@@ -1359,23 +1345,10 @@ export default class SocketServer {
             await this.handleOwnerMessage(socket, utteranceData)
           })
 
-          // Handle new local ASR engine recording
+          // Only the Python TCP server handles recordings. Browser WebM uploads require transcoding.
           socket.on('asr-start-record', () => {
             this.setActiveSocket(socket)
             PYTHON_TCP_CLIENT.emit('asr_start_recording', null)
-          })
-
-          // Handle automatic speech recognition
-          socket.on('recognize', async (buffer: Buffer) => {
-            this.setActiveSocket(socket)
-
-            try {
-              await ASR.encode(buffer)
-            } catch (e) {
-              LogHelper.error(
-                `ASR - Failed to encode audio blob to WAVE file: ${e}`
-              )
-            }
           })
 
           // Listen for widget events

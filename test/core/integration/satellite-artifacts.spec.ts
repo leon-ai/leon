@@ -4,7 +4,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import ffmpeg from 'ffmpeg-static'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 
@@ -172,7 +171,7 @@ describe('Satellite session artifact integration', () => {
     const steps = []
     for (const color of ['blue', 'green']) {
       const screenshot = path.join(device, 'computer-use', `${color}.png`)
-      await execute(ffmpeg!, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=c=${color}:s=640x360`, '-frames:v', '1', screenshot])
+      await execute(binary, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=c=${color}:s=640x360`, '-frames:v', '1', screenshot])
       const images: PersistedComputerUseImages = {
         artifacts: [{ path: screenshot, mime_type: 'image/png' }], modelFiles: [], setOfMark: [], visualStateId: null,
         transform: { source: { width: 640, height: 360 }, model: { width: 640, height: 360 } }
@@ -205,7 +204,7 @@ describe('Satellite session artifact integration', () => {
     expect(video.stepCount).toBe(2)
     expect(video.resolvedTargets).toEqual(['blue', 'green'])
     expect(video.sizeBytes).toBeGreaterThan(0)
-    await execute(ffmpeg!, ['-v', 'error', '-xerror', '-i', video.filePath, '-f', 'null', '-'])
+    await execute(binary, ['-v', 'error', '-xerror', '-i', video.filePath, '-f', 'null', '-'])
   })
 
   it('rejects traversal, symlinks, overwrites and oversized transfers; maps Windows paths on a Unix server', async () => {

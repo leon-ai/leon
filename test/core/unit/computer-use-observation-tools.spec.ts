@@ -4,8 +4,8 @@ import path from 'node:path'
 import * as timers from 'node:timers/promises'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import ffmpegStatic from 'ffmpeg-static'
 
+import { getFfmpegBinaryPath } from '@@/tools/computer_use/cua/src/nodejs/lib/ffmpeg'
 import { CuaRuntime } from '@@/tools/computer_use/cua/src/nodejs/lib/cua-runtime'
 import type { ComputerUseDriver } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
 import type { ToolExecutionContext, ToolRuntimeResult } from '@sdk/tool-runtime-types'
@@ -411,7 +411,8 @@ describe('computer-use observations and capture recovery', () => {
     const region = { ...WINDOW, x1: 50, y1: 20, x2: 650, y2: 120, purpose: 'read' }
     expect((await execute('zoom', region)).success).toBe(false)
     // A synthetic capture exercises real image processing without opening a window.
-    const source = execFileSync(ffmpegStatic!, [
+    const ffmpeg = await getFfmpegBinaryPath()
+    const source = execFileSync(ffmpeg, [
       '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=white:s=800x200,format=rgb24',
       '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1'
     ])
@@ -436,7 +437,7 @@ describe('computer-use observations and capture recovery', () => {
     // The 10% margin is clipped to the source's left edge, not blank-padded.
     expect(image.readUInt32BE(16)).toBe(1_420)
     expect(image.readUInt32BE(20)).toBe(240)
-    const pixels = execFileSync(ffmpegStatic!, [
+    const pixels = execFileSync(ffmpeg, [
       '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1',
       '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'
     ], { input: image, maxBuffer: 2_000_000 })
@@ -449,7 +450,8 @@ describe('computer-use observations and capture recovery', () => {
 
   it.each(['act', 'read'])('maps desktop %s crops back to the full desktop for Copy', async (purpose) => {
     const { driver, execute } = createProvider()
-    const source = execFileSync(ffmpegStatic!, [
+    const ffmpeg = await getFfmpegBinaryPath()
+    const source = execFileSync(ffmpeg, [
       '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=white:s=800x200',
       '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1'
     ])
