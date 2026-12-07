@@ -359,6 +359,7 @@ describe('ConfigManager', () => {
         }
       },
       time_zone: 'Europe/Paris',
+      vibes_view: 'cn/shenzhen/lianhua-hill-summit',
       after_speech_enabled: true,
       telemetry_enabled: false
     }

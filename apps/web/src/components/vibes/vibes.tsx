@@ -9,6 +9,7 @@ import {
 } from 'react'
 
 import { LazyWeatherLayer } from './weather-layer/lazy-weather-layer'
+import { getPublicAssetPath } from '@/config'
 import { canPrefetch } from '@/utils/prefetch'
 import {
   normalizeVibeEnvironment,
@@ -36,6 +37,10 @@ const VIBE_PRELOAD_IDLE_TIMEOUT_MS = 2_000
 const VIBE_CLOCK_INTERVAL_MS = 60_000
 const VIBE_IMAGE_RETRY_DELAY_MS = 5_000
 const VIBE_IMAGE_MAXIMUM_ATTEMPTS = 3
+const fallbackSources: Record<Theme, string> = {
+  dark: getPublicAssetPath('img/vibes/fallback.webp'),
+  light: getPublicAssetPath('img/vibes/fallback.light.webp')
+}
 const preloadedVibeSources = new Set<string>()
 
 
@@ -206,9 +211,6 @@ function VibeFrame({
         `vibes-weather-${environment.weather}`,
         `vibes-solar-${environment.solarPhase}`
       )}
-      data-landscape={scene.landscape.id}
-      data-landscape-country={scene.landscape.location.countryCode}
-      data-landscape-locality={scene.landscape.location.locality}
       data-season={environment.season}
       data-vibe-theme={renderedVibe.theme}
       data-vibe-scene={sceneId}
@@ -258,7 +260,10 @@ export function Vibes({
     sceneId,
     theme
   )
-  const [activeVibe, setActiveVibe] = useState(requestedVibe)
+  const [activeVibe, setActiveVibe] = useState(() => ({
+    ...requestedVibe,
+    assetSrc: fallbackSources[theme]
+  }))
   const [transition, setTransition] = useState<VibeTransition | null>(null)
   const activeVibeRef = useRef(activeVibe)
   const requestedVibeRef = useRef(requestedVibe)
@@ -309,7 +314,17 @@ export function Vibes({
         theme: nextTheme
       }
 
-      await loadImage(preparedVibe.assetSrc, 'high')
+      // A missing seasonal pack must leave theme switching available offline.
+      if (activeVibeRef.current.assetSrc === fallbackSources[activeVibeRef.current.theme]) {
+        preparedVibe.assetSrc = fallbackSources[nextTheme]
+      }
+
+      try {
+        await loadImage(preparedVibe.assetSrc, 'high')
+      } catch {
+        preparedVibe.assetSrc = fallbackSources[nextTheme]
+        await loadImage(preparedVibe.assetSrc, 'high')
+      }
       // Preview selections can change while a theme's artwork is being prepared.
     } while (preparedVibe.sceneId !== requestedVibeRef.current.sceneId)
 
@@ -354,6 +369,7 @@ export function Vibes({
 
       const previousVibe = activeVibeRef.current
       const shouldAnimate = animateTransitions && hasResolvedSceneRef.current &&
+        previousVibe.assetSrc !== fallbackSources[previousVibe.theme] &&
         nextVibe.theme === previousVibe.theme &&
         !window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches
 

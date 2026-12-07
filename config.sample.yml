@@ -154,6 +154,10 @@ voice:
     provider: local
 
 time_zone: null
+
+# Seasonal artwork for this profile, identified by country/locality/view (e.g. cn/shenzhen/lianhua-hill-summit).
+# Find packs or contribute a new one at https://github.com/leon-ai/leon-vibes
+vibes_view: fr/my-hometown/main-view
 after_speech_enabled: false
 # Share metrics to improve Leon. Reports use pseudonyms and contain no identifying personal details or sensitive information.
 # See https://github.com/leon-ai/leon/blob/develop/docs/reference/TELEMETRY.md for the data collected.

@@ -3,10 +3,12 @@ import os from 'node:os'
 import path from 'node:path'
 import url from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { promisify } from 'node:util'
 import { execFile, execFileSync } from 'node:child_process'
 
 import type { DownloadFileOptions } from '@/helpers/network-helper'
 
+const execFileAsync = promisify(execFile)
 const DEFAULT_FILE_ICON_NAME = 'file-line'
 const FOLDER_ICON_NAME = 'folder-3-line'
 const ZIP_ARCHIVE_EXTENSIONS = new Set(['.zip', '.whl'])
@@ -391,13 +393,11 @@ export class FileHelper {
     try {
       if (ZIP_ARCHIVE_EXTENSIONS.has(ext)) {
         if (SystemHelper.isWindows()) {
-          execFileSync('tar', ['-xf', archivePath, '-C', targetPath], {
-            stdio: 'inherit',
+          await execFileAsync('tar', ['-xf', archivePath, '-C', targetPath], {
             windowsHide: true
           })
         } else {
-          execFileSync('unzip', ['-o', '-q', archivePath, '-d', targetPath], {
-            stdio: 'inherit',
+          await execFileAsync('unzip', ['-o', '-q', archivePath, '-d', targetPath], {
             windowsHide: true
           })
         }

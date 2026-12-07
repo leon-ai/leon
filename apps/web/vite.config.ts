@@ -185,6 +185,11 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
       server: {
         port: WEB_APP_DEV_SERVER_PORT,
         proxy: {
+          '/img/vibes/scenes/': {
+            target: `${leonServer.host}:${leonServer.port}`,
+            changeOrigin: true,
+            rewrite: (url: string): string => `/web-app${url}`
+          },
           '/api': { target: `${leonServer.host}:${leonServer.port}`, changeOrigin: true }
         }
       }

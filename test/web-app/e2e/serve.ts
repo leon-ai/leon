@@ -112,6 +112,13 @@ try {
       configurePreviewServer: (previewServer): void => {
         previewServer.middlewares.use((request, response, next) => {
           const requestPath = request.url?.split('?')[0] ?? ''
+          // Browser fixtures serve a local image for installed scenes in each theme.
+          if (requestPath.startsWith('/web-app/img/vibes/scenes/') && requestPath.endsWith('.webp')) {
+            const fallback = requestPath.endsWith('.light.webp') ? 'fallback.light.webp' : 'fallback.webp'
+            request.url = `/web-app/img/vibes/${fallback}`
+            next()
+            return
+          }
           const bootstrap = request.headers['x-ui-bootstrap']
           if (bootstrap && requestPath.startsWith('/web-app/') &&
             (!path.extname(requestPath) || requestPath.endsWith('/index.html'))) {

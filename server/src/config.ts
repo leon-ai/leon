@@ -4,6 +4,7 @@ import path from 'node:path'
 import YAML from 'yaml'
 import dotenv from 'dotenv'
 
+import { DEFAULT_VIBE_VIEW_PATH } from '@/core/ambient/vibe-catalog'
 import { getRequiredLLMProviderAccountConfig } from '@/core/llm-manager/llm-provider-account-configs'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { LEON_PROFILE_NAME } from '@/leon-roots'
@@ -84,6 +85,7 @@ const DEFAULT_CONFIG: LeonConfig = {
     }
   },
   time_zone: null,
+  vibes_view: DEFAULT_VIBE_VIEW_PATH,
   after_speech_enabled: false,
   telemetry_enabled: true,
   python_tcp_server: {
@@ -368,6 +370,10 @@ class ConfigManager {
     // Profiles cannot redirect usage reports to a different collector.
     delete parsedConfig['telemetry_endpoint']
     delete parsedConfig['telemetry_share_timezone']
+    if (parsedConfig['vibes_view'] === null) {
+      delete parsedConfig['vibes_view']
+    }
+
     const mergedConfig = mergeDefaults(
       cloneConfig(DEFAULT_CONFIG),
       parsedConfig
