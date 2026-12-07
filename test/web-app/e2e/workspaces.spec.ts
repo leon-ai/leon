@@ -582,6 +582,10 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         iconSize: getComputedStyle(element.querySelector('.app-icon')!).fontSize }
     })
     const metadataGeometry = await geometry(page.getByRole('button', { name: 'Turn info', exact: true }).last())
+    expect(metadataGeometry).toMatchObject({ width: '28px', height: '28px', iconSize: '16px' })
+    for (const button of [close, page.getByRole('button', { name: 'Add files', exact: true })]) {
+      expect(await geometry(button)).toMatchObject({ width: '32px', height: '32px', iconSize: '20px' })
+    }
     for (const name of ['New session', 'New workspace']) {
       expect(await geometry(heading.getByRole('button', { name, exact: true }))).toEqual(metadataGeometry)
     }
@@ -593,6 +597,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     const bounds = (await pin.boundingBox())!
     expect(Math.abs(bounds.x + bounds.width / 2 - await center(close))).toBeLessThanOrEqual(1)
     await row.hover()
+    expect(await geometry(options)).toMatchObject({ width: '24px', height: '24px', iconSize: '16px' })
     await create.click()
     await expect(page).toHaveURL(/workspace=/)
   })

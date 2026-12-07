@@ -25,7 +25,7 @@ function VisualPart({ part, artifacts, active, fallbackText, animationId }: {
     onReady: () => setReady(true) }
   const node = part.surface.spec.elements[part.surface.spec.root]
   const estimatedHeight = node?.type === 'Generated' ?
-    `calc(${node.props.height ?? 360}px + var(--button-md-icon-only-size) + var(--space-sm) * 2 + var(--line-height-sm))` : undefined
+    `calc(${node.props.height ?? 360}px + var(--button-icon-only-size) + var(--space-sm) * 2 + var(--line-height-sm))` : undefined
 
   return <VisualLayout identity={`${animationId}:${part.id}:${part.surface.revision}`} ready={ready}
     {...(estimatedHeight ? { estimatedHeight } : {})}>

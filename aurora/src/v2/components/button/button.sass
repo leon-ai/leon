@@ -4,6 +4,11 @@
   inherits: false
   initial-value: transparent
 
+// Each icon gets the same breathing room. Resolve the size again on the button
+// so an inherited glyph override also sizes the control.
+\:root, .button
+  --button-icon-only-size: calc(var(--button-icon-font-size, var(--font-size-md)) + var(--space-md))
+
 .button-icon-only.button-tone-default
   color: var(--color-text)
 
@@ -64,6 +69,7 @@
     align-items: center
     justify-content: center
     flex: 0 0 auto
+    font-size: var(--button-icon-font-size, inherit)
     font-weight: var(--font-weight-regular)
     line-height: 1
 
@@ -89,23 +95,11 @@
   .loader-indicator
     color: inherit
 
-  &.button-icon-only
-    border-radius: var(--border-radius-pill)
-
   &.button-sm
     min-height: 28px
     padding: 0 8px
     font-size: var(--font-size-sm)
     line-height: var(--line-height-sm)
-
-    &.button-icon-only
-      flex: 0 0 auto
-      width: var(--button-md-icon-only-size)
-      height: var(--button-md-icon-only-size)
-      min-height: 0
-      padding: 8px
-      font-size: var(--font-size-md)
-      line-height: var(--line-height-md)
 
   &.button-md
     min-height: 34px
@@ -113,26 +107,23 @@
     font-size: var(--font-size-md)
     line-height: var(--line-height-md)
 
-    &.button-icon-only
-      flex: 0 0 auto
-      box-sizing: border-box
-      width: var(--button-md-icon-only-size)
-      height: var(--button-md-icon-only-size)
-      min-height: 0
-      padding: 8px
+  &.button-icon-only
+    flex: 0 0 auto
+    width: var(--button-icon-only-size)
+    height: var(--button-icon-only-size)
+    min-height: 0
+    padding: 0
+    border-radius: var(--border-radius-pill)
+    font-size: var(--font-size-md)
+    line-height: var(--line-height-md)
 
   // Composer actions share a compact toolbar rhythm without changing general buttons.
   &.button-composer
+    --button-icon-font-size: var(--font-size-xl)
     height: var(--button-md-icon-only-size)
     min-height: 0
     font-size: var(--font-size-md)
     font-weight: var(--font-weight-regular)
-
-    &.button-icon-only
-      padding: 0
-
-    .button-icon
-      font-size: var(--font-size-xl)
 
   &.button-ghost:hover:not(:disabled):not([aria-disabled='true']),
   &.button-secondary:hover:not(:disabled):not([aria-disabled='true'])
