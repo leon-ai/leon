@@ -237,6 +237,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenRouter,
     model: 'openai/gpt-6.2-astra',
     label: 'openai/gpt-6.2-astra',
+    recommended: true,
     defaultReasoningEffort: 'medium',
     speed: ROUTABLE_SPEED
   },
@@ -259,7 +260,6 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     model: 'openai/gpt-6-astra',
     contextWindowTokens: 1_050_000,
     label: 'openai/gpt-6-astra',
-    recommended: true,
     reasoning: MANDATORY_XHIGH_REASONING,
     speed: ROUTABLE_SPEED,
     supportsTemperature: false,
@@ -904,6 +904,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     model: 'gpt-6.2-astra',
     deferredToolLoading: DeferredToolLoading.AdditionalTools,
     label: 'GPT-6.2 Astra',
+    recommended: true,
     supportsPromptCacheOptions: true,
     speed: ROUTABLE_SPEED
   },
@@ -930,7 +931,6 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,
     label: 'GPT-6 Astra',
-    recommended: true,
     reasoning: MANDATORY_XHIGH_REASONING,
     speed: ROUTABLE_SPEED,
     supportsTemperature: false,
