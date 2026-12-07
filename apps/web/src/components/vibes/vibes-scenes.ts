@@ -4,34 +4,20 @@ import {
   type VibeLandscape
 } from './vibes-landscapes'
 
+import {
+  VIBE_SOLAR_PHASES,
+  VIBE_WEATHER_CONDITIONS
+} from '../../../../../server/src/core/ambient/vibe-catalog'
+
 import type { Theme } from '@/theme'
+
+export { VIBE_SOLAR_PHASES, VIBE_WEATHER_CONDITIONS }
 
 export const VIBE_SEASONS = [
   'spring',
   'summer',
   'autumn',
   'winter'
-] as const
-
-export const VIBE_SOLAR_PHASES = [
-  'sunrise',
-  'morning',
-  'noon',
-  'afternoon',
-  'sunset',
-  'blue-hour',
-  'night'
-] as const
-
-export const VIBE_WEATHER_CONDITIONS = [
-  'clear',
-  'partly-cloudy',
-  'overcast',
-  'fog',
-  'drizzle',
-  'rain',
-  'storm',
-  'snow'
 ] as const
 
 export type VibeSeason = typeof VIBE_SEASONS[number]
@@ -252,14 +238,14 @@ function createScene(
     assets: {
       sceneSrcByTheme: {
         dark: getVibeSceneAssetPath(
-          DEFAULT_VIBE_LANDSCAPE,
+          null,
           season,
           weather,
           solarPhase,
           'dark'
         ),
         light: getVibeSceneAssetPath(
-          DEFAULT_VIBE_LANDSCAPE,
+          null,
           season,
           weather,
           solarPhase,

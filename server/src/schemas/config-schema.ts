@@ -8,6 +8,7 @@ import {
   type TUnion
 } from '@sinclair/typebox'
 
+import { DEFAULT_VIBE_VIEW_PATH } from '@/core/ambient/vibe-catalog'
 import {
   LLM_MODEL_REASONING_VALUES,
   LLM_MODEL_SPEED_VALUES
@@ -286,6 +287,11 @@ export const configSchemaObject = strictObject({
     ),
     tts: strictObject(providerToggleProperties, 'Text-to-speech settings for speaking replies aloud.')
   }, 'Wake-word detection, speech recognition and speech synthesis settings.'),
+  vibes_view: Type.Optional(Type.String({
+    minLength: 1,
+    default: DEFAULT_VIBE_VIEW_PATH,
+    description: 'Vibes view path (country/locality/view) for this profile.'
+  })),
   time_zone: nullableString('IANA time zone used for local dates and times. Null uses the host time zone.'),
   after_speech_enabled: Type.Boolean({
     description: 'Automatically start recording again after Leon finishes speaking a final answer in the legacy web client.'

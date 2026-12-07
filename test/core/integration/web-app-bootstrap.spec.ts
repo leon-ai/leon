@@ -7,6 +7,8 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 
+import { CONFIG_MANAGER } from '@/config'
+import { VIBE_PACKS } from '@/core/ambient/vibe-packs'
 import { webAppPlugin } from '@/core/http-server/web-app'
 import { renderWebAppDocument } from '@/core/http-server/web-app-document'
 import { PROFILE_AUTH_BOOTSTRAP_ID, type ProfileAuthentication } from '@/core/http-server/profile-auth-contract'
@@ -23,6 +25,9 @@ let app: FastifyInstance
 
 vi.mock('@/constants', () => ({
   LEON_VERSION: '2.0.0',
+  get CACHE_PATH(): string {
+    return path.join(fixture.root, 'cache')
+  },
   get IS_CLIENT_INTERFACE_AUTH_ENABLED(): boolean {
     return fixture.authEnabled
   }
@@ -36,7 +41,7 @@ vi.mock('@/core/profile-runtime/profile-paths', async (importOriginal) => {
   return {
     ...actual,
     getProfilePaths: (name: string): ReturnType<typeof actual.getProfilePaths> => ({
-      ...actual.getProfilePaths(name), dotEnv: path.join(fixture.root, name, '.env')
+      ...actual.getProfilePaths(name), config: path.join(fixture.root, name, 'config.yml'), dotEnv: path.join(fixture.root, name, '.env')
     })
   }
 })
@@ -187,4 +192,55 @@ it('caches content-versioned artwork without making mutable assets or private do
   expect(missing.headers['cache-control'] ?? '').not.toContain('immutable')
   expect((await app.inject('/web-app/')).headers['cache-control']).toBe('private, no-store')
   expect(fixture.initialize).not.toHaveBeenCalled()
+})
+
+it('serves one installed Vibes pack to profiles sharing the same selection', async () => {
+  const winter = VIBE_PACKS.find((pack) => pack.season === 'winter')!
+  const url = '/web-app/img/vibes/scenes/selected/winter/clear/night.webp'
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 })
+
+  for (const pack of VIBE_PACKS) {
+    const directory = path.join(fixture.root, 'cache', 'vibes', pack.sha256, 'clear')
+    await fs.mkdir(directory, { recursive: true })
+    await fs.writeFile(path.join(directory, 'night.webp'), pack.sha256)
+  }
+
+  expect((await app.inject(url)).statusCode).toBe(401)
+  await fs.writeFile(path.join(fixture.root, 'bob', 'config.yml'), `vibes_view: ${winter.viewPath}\n`)
+  CONFIG_MANAGER.reload('bob')
+  for (const name of ['alice', 'bob']) {
+    const scene = await fetch(`${origin}${url}`, { headers: { cookie: cookie(name) } })
+
+    expect(scene.status).toBe(200)
+    expect(await scene.text()).toBe(winter.sha256)
+    expect(scene.headers.get('content-type')).toBe('image/webp')
+    expect(scene.headers.get('cache-control')).toContain('private')
+  }
+})
+
+it('resolves each profile’s selected view and falls back for an unavailable season', async () => {
+  const winter = VIBE_PACKS.find((pack) => pack.season === 'winter')!
+  const extra = { ...winter, viewPath: 'cn/shenzhen/lianhua-hill-summit' }
+  const selected = '/web-app/img/vibes/scenes/selected'
+  VIBE_PACKS.push(extra)
+
+  try {
+    await fs.writeFile(path.join(fixture.root, 'bob', 'config.yml'), `vibes_view: ${extra.viewPath}\n`)
+    CONFIG_MANAGER.reload('bob')
+
+    for (const [profile, season, expected] of [
+      ['alice', 'winter', winter.viewPath],
+      ['bob', 'winter', extra.viewPath],
+      ['bob', 'summer', winter.viewPath]
+    ] as const) {
+      const url = `${selected}/${season}/clear/night.webp`
+      const response = await app.inject({ url, headers: { cookie: cookie(profile) } })
+
+      expect(response.statusCode).toBe(302)
+      const target = new URL(String(response.headers.location), `http://localhost${url}`)
+      expect(target.pathname).toBe(`/web-app/img/vibes/scenes/${expected}/${season}/clear/night.webp`)
+    }
+  } finally {
+    VIBE_PACKS.pop()
+  }
 })

@@ -353,6 +353,11 @@ async function mergeMissingConfigKeys() {
   const migrationCount = Number(configDocument.delete('telemetry_endpoint')) +
     Number(configDocument.delete('telemetry_share_timezone')) +
     await migrateLegacyConfigValues(configDocument, false)
+
+  if (configDocument.getIn(['vibes_view']) === null) {
+    configDocument.delete('vibes_view')
+  }
+
   const addedCount = mergeMissingMapPairs(
     configDocument.contents,
     sampleDocument.contents,

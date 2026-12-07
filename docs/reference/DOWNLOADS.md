@@ -21,3 +21,13 @@ Setup and on-demand tool downloads use the shared downloader. It checks mirror d
 Managed uv retries an automatically selected mirror installation once against original PyPI; missing timestamps never bypass the cooldown. Owner-defined indexes/strategies retain their own behavior. Other external installers select verified native mirror settings and keep their retry behavior; availability checks cannot guarantee every artifact or network connection.
 
 Docker pulls and initial system Node.js/pnpm installation happen before Leon's hooks and require separate bootstrap configuration. Source selection lives in [download-sources.js](../../bridges/runtime/nodejs/download-sources.js); region detection lives in [download-region.js](../../bridges/runtime/nodejs/download-region.js).
+
+## Vibes artwork
+
+Each profile selects its view with `vibes_view` in its `config.yml`, which defaults to `fr/my-hometown/main-view`. For example, a pack showing the Futian skyline from the summit of Lianhua Hill would use `cn/shenzhen/lianhua-hill-summit`. If the selected view has no pack for a season, Leon uses the default view for that season.
+
+Setup installs the current season under `$LEON_HOME/cache/vibes/`. All profiles in that instance reuse installed packs. Separate processes can download a missing pack concurrently and reuse the first verified copy installed. Opening Vibes downloads the remaining seasons for the active view in the background. The web app includes a light and dark fallback for offline use. Leon checks each downloaded ZIP against its pinned SHA-256 and reuses installed packs with the same digest across collection releases.
+
+Community artists can open an issue with a preview, credit, and a link to their pack. Name each archive `<country>.<locality>.<view>.<season>.zip` and preserve `img/vibes/scenes/<country>/<locality>/<view>/<season>/<weather>/<phase>[.light].webp` inside it. Use `national` for a country-wide view. Optional `.sources.zip` archives hold editable originals, layers, and proofs for artists to download manually. [Leon Vibes releases](https://github.com/leon-ai/leon-vibes/releases)
+
+The collection has its own release tags. Add a view or season in a minor release, correct artwork in a patch release, and change an incompatible archive layout in a major release. Carry unchanged ZIPs into the new release byte-for-byte to preserve their checksums.

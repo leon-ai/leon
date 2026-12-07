@@ -89,6 +89,20 @@ test.describe('ambient recovery', () => {
   })
 })
 
+test('shows bundled artwork in both themes when a seasonal pack is unavailable', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('leon.web-app.theme', 'dark'))
+  await page.route('**/img/vibes/scenes/**', async (route) => {
+    await route.fulfill({ status: 503, body: '' })
+  })
+  await page.goto('settings/appearance/color-mode')
+  const artwork = page.locator('.vibes-frame-active img').first()
+
+  await expect(artwork).toHaveAttribute('src', /\/fallback\.webp$/)
+  await page.getByRole('radio', { name: 'Light', exact: true }).click()
+  await expect(artwork).toHaveAttribute('src', /\/fallback\.light\.webp$/)
+  await expect.poll(() => artwork.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+})
+
 test('uses the ambient season, solar phase and weather in the production scene', async ({ page, ui }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   ui.ambient = {

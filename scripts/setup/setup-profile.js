@@ -6,6 +6,7 @@ import { ensureConnectionEncryptionKey } from '@/core/connections/connection-sto
 import ensureLeonHomeStructure from './setup-home'
 import setupDotenv from './setup-dotenv'
 import setupConfig from './setup-config'
+import setupVibes from './setup-vibes'
 import setupPythonBridgeEnv from './setup-python-bridge-env'
 import setupMigrations from './setup-migrations'
 import setupToolsSettings from './setup-tools-settings'
@@ -39,6 +40,7 @@ export async function setupProfile({
   await run('ensureLeonHomeStructure', ensureLeonHomeStructure)
   await run('setupDotenv', setupDotenv)
   await run('setupConfig', setupConfig)
+  await run('setupVibes', setupVibes)
   await prepareRuntime()
   await run('setupPythonBridgeEnv', () => setupPythonBridgeEnv({
     prebuiltPackagesPath: installDependencies
