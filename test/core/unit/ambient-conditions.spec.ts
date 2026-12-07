@@ -144,7 +144,7 @@ it.each(['missing', 'polar', 'invalid-zone', 'invalid-time', 'reversed', 'wrong-
   }
 )
 
-it('refreshes Vibes for current temporary context and returns home when it expires or is ended', async () => {
+it('refreshes vibes for current temporary context and returns home when it expires or is ended', async () => {
   const manager = new AmbientConditionsManager()
   await getRefreshedSnapshot(manager)
 

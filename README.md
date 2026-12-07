@@ -98,9 +98,9 @@ https://github.com/user-attachments/assets/90d0880a-7e87-4063-a5bb-09d400da6bc0
 
 A few previews from the work in progress, using sample conversations and setup screens. Click a screenshot for a closer look.
 
-| The new web app and Vibes | Task planning and execution |
+| The new web app and vibes | Task planning and execution |
 | --- | --- |
-| <a href="./.github/assets/previews/web-app-vibes-light.png#gh-light-mode-only"><img src="./.github/assets/previews/web-app-vibes-light.png#gh-light-mode-only" width="400" alt="Full Leon web app with a rainy evening Vibes scene"></a><a href="./.github/assets/previews/web-app-vibes-dark.png#gh-dark-mode-only"><img src="./.github/assets/previews/web-app-vibes-dark.png#gh-dark-mode-only" width="400" alt="Full Leon web app with a rainy evening Vibes scene"></a> | <a href="./.github/assets/previews/task-planning-light.png#gh-light-mode-only"><img src="./.github/assets/previews/task-planning-light.png#gh-light-mode-only" width="400" alt="Full Leon web app showing an execution plan and tool output"></a><a href="./.github/assets/previews/task-planning-dark.png#gh-dark-mode-only"><img src="./.github/assets/previews/task-planning-dark.png#gh-dark-mode-only" width="400" alt="Full Leon web app showing an execution plan and tool output"></a> |
+| <a href="./.github/assets/previews/web-app-vibes-light.png#gh-light-mode-only"><img src="./.github/assets/previews/web-app-vibes-light.png#gh-light-mode-only" width="400" alt="Full Leon web app with a rainy evening vibes scene"></a><a href="./.github/assets/previews/web-app-vibes-dark.png#gh-dark-mode-only"><img src="./.github/assets/previews/web-app-vibes-dark.png#gh-dark-mode-only" width="400" alt="Full Leon web app with a rainy evening vibes scene"></a> | <a href="./.github/assets/previews/task-planning-light.png#gh-light-mode-only"><img src="./.github/assets/previews/task-planning-light.png#gh-light-mode-only" width="400" alt="Full Leon web app showing an execution plan and tool output"></a><a href="./.github/assets/previews/task-planning-dark.png#gh-dark-mode-only"><img src="./.github/assets/previews/task-planning-dark.png#gh-dark-mode-only" width="400" alt="Full Leon web app showing an execution plan and tool output"></a> |
 
 | Generative UI with trend charts | Generative UI with a bar chart |
 | --- | --- |

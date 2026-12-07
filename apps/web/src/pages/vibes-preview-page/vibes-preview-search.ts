@@ -32,7 +32,7 @@ function getValidValue<T extends string>(
 }
 
 /**
- * Validates URL search values used by the development-only Vibes preview.
+ * Validates URL search values used by the development-only vibes preview.
  */
 export function parseVibesPreviewSearch(
   search: Record<string, unknown>
