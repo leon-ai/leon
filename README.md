@@ -63,7 +63,7 @@ The desktop application is planned for the first 2.0 alpha. Until then, you can 
 
 ```sh
 # Clone the repository
-git clone https://github.com/leon-ai/leon.git
+git clone --depth 1 https://github.com/leon-ai/leon.git
 
 # Go to the project root
 cd leon

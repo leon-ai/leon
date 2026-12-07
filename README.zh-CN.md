@@ -63,7 +63,7 @@
 
 ```sh
 # 克隆仓库
-git clone https://github.com/leon-ai/leon.git
+git clone --depth 1 https://github.com/leon-ai/leon.git
 
 # 进入项目根目录
 cd leon

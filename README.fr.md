@@ -64,7 +64,7 @@ L’application desktop est prévue pour la première alpha de la 2.0. En attend
 
 ```sh
 # Cloner le dépôt
-git clone https://github.com/leon-ai/leon.git
+git clone --depth 1 https://github.com/leon-ai/leon.git
 
 # Aller à la racine du projet
 cd leon
