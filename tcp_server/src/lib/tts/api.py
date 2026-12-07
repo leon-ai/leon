@@ -188,11 +188,12 @@ class TTS(nn.Module):
 
         if output_path is None:
             return audio
-        else:
-            if format:
-                soundfile.write(output_path, audio, self.hps.data.sampling_rate, format=format)
-            else:
-                soundfile.write(output_path, audio, self.hps.data.sampling_rate)
+
+        sample_rate = self.hps.data.sampling_rate
+        soundfile.write(output_path, audio, sample_rate, format=format)
+
+        # The final frame count includes the pauses between synthesized sentences.
+        return audio.shape[0] * 1_000 / sample_rate
 
     @staticmethod
     def log(*args, **kwargs):

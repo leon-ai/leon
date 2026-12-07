@@ -10,6 +10,7 @@ import { LogHelper } from '@/helpers/log-helper'
 interface ChunkData {
   outputPath: string
   audioId: string
+  durationMs?: number
 }
 
 export default class LocalSynthesizer extends TTSSynthesizerBase {
@@ -41,7 +42,7 @@ export default class LocalSynthesizer extends TTSSynthesizerBase {
          * Send audio stream chunk by chunk to the client as long as
          * the temporary file is being written from the TCP server
          */
-        const { outputPath, audioId } = data
+        const { outputPath, audioId, durationMs } = data
         const stream = fs.createReadStream(outputPath)
         const chunks: Buffer[] = []
         stream.on('data', (chunk: Buffer) => {
@@ -57,7 +58,12 @@ export default class LocalSynthesizer extends TTSSynthesizerBase {
           })
 
           try {
-            const duration = await this.getAudioDuration(outputPath)
+            // Python TCP servers that only report the file path still need playback timing.
+            let duration = durationMs
+            if (duration === undefined || !Number.isFinite(duration) || duration <= 0) {
+              duration = await this.getAudioDuration(outputPath)
+            }
+
             TTS.em.emit('saved', duration)
 
             /**
@@ -67,7 +73,7 @@ export default class LocalSynthesizer extends TTSSynthesizerBase {
             if (HAS_ASR) {
               PYTHON_TCP_CLIENT.emit(
                 'leon-speech-audio-ended',
-                duration / 1_000 || 500
+                duration / 1_000
               )
               setTimeout(() => {
                 SOCKET_SERVER.socket?.emit('tts-end-of-speech')

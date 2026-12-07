@@ -41,7 +41,6 @@ import { tellSetupCompletionJoke } from './setup-jokes'
 import setupPreferences from './setup-preferences'
 import { createSetupStatus } from './setup-status'
 import { SetupUI } from './setup-ui'
-import setFfprobePermissions from './set-ffprobe-permissions'
 import setupGitHooks from './setup-git-hooks'
 
 const USE_CI_RUNTIMES = shouldUseCIRuntimes()
@@ -334,8 +333,6 @@ async function syncLLMSetupChoice(preferences) {
 
     currentStep = 'train'
     await train()
-    currentStep = 'setFfprobePermissions'
-    await setFfprobePermissions()
     currentStep = 'setupGitHooks'
     await setupGitHooks()
     currentStep = 'buildApp'

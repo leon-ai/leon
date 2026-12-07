@@ -218,7 +218,7 @@ class TCPServer:
         # formatted_speech = speech.replace(',', '.').replace('.', '...')
 
         # TODO: should not wait to finish for streaming support
-        self.tts.tts_to_file(
+        duration_ms = self.tts.tts_to_file(
             formatted_speech,
             speaker_ids['EN-Leon-V1_1'],
             output_path=output_path,
@@ -232,7 +232,8 @@ class TCPServer:
             'topic': 'tts-audio-streaming',
             'data': {
                 'outputPath': output_path,
-                'audioId': audio_id
+                'audioId': audio_id,
+                'durationMs': duration_ms
             }
         }
 
