@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 
 import { Tool } from '@sdk/base-tool'
+import ToolManager from '@sdk/tool-manager'
 import { ToolkitConfig } from '@sdk/toolkit-config'
 import type { WebTheme } from '@@/bridges/runtime/contracts/desktop-client'
 import {
@@ -407,6 +408,7 @@ export default class HyperframesTool extends Tool {
       throw new Error('timeout_ms must be a positive integer.')
     }
 
+    const ffprobePath = await ToolManager.getToolBinaryPath('video_streaming', 'ffprobe')
     let stdout = ''
     let stderr = ''
     const startedAt = performance.now()
@@ -414,7 +416,7 @@ export default class HyperframesTool extends Tool {
     try {
       await this.executeCommand({
         binaryName: RuntimeHelper.getNodeBinPath(),
-        args: [CLI_PATH, ...args],
+        args: [CLI_PATH, ffprobePath, ...args],
         skipBinaryDownload: true,
         options: { timeout, ...(cwd ? { cwd } : {}) },
         onOutput: (text, isError) => {

@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@ffprobe-installer/ffprobe": "2.1.2",
     "ffmpeg-static": "5.2.0",
     "gsap": "3.15.1",
     "hyperframes": "0.10.15"

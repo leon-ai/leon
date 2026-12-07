@@ -9,6 +9,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ToolWorkerManager } from '@/core/tool-manager/tool-worker-manager'
 import { ToolRuntimeLifetime, type ToolRuntimeResult } from '@@/bridges/runtime/contracts/tool-runtime-types'
 import { extractArchive } from '@sdk/utils'
+import ToolManager from '@sdk/tool-manager'
+import { LEON_TOOLKITS_PATH } from '@bridge/constants'
 import { runRipgrep } from '@@/tools/file_system/ripgrep/src/nodejs/lib/run-ripgrep'
 import { DocumentReader } from '@@/tools/file_system/file/src/nodejs/lib/document-reader'
 import { exerciseToolPreparation } from '../fixtures/tool-preparation'
@@ -364,6 +366,12 @@ require('node:fs').appendFileSync(require('node:path').join(process.env.LEON_HOM
 it('renders seekable HTML motion into durable profile artifacts and returns actionable validation findings', async () => {
   await fixture()
 
+  // Give the isolated worker the same managed probe used to inspect the rendered MP4.
+  const binary = await ToolManager.getToolBinaryPath('video_streaming', 'ffprobe')
+  const ffprobePath = path.join(home, 'toolkits', path.relative(LEON_TOOLKITS_PATH, binary))
+  await fs.mkdir(path.dirname(ffprobePath), { recursive: true })
+  await fs.copyFile(binary, ffprobePath)
+
   const project = path.join(home, 'motion-project')
   const source = path.join(project, 'index.html')
   const context = {
@@ -458,8 +466,7 @@ window.__timelines.motion = timeline;
     'tools/media_production/hyperframes/src/nodejs/package.json'
   ))
   const ffmpeg = require('ffmpeg-static') as string
-  const ffprobe = require('@ffprobe-installer/ffprobe') as { path: string }
-  const metadata = spawnSync(ffprobe.path, [
+  const metadata = spawnSync(ffprobePath, [
     '-v', 'error', '-show_entries',
     'format=duration:stream=codec_name,width,height,r_frame_rate',
     '-of', 'json', artifact.path
