@@ -47,7 +47,7 @@ For versioning, release preparation, distribution, and owner updates, read [Rele
 Fork the repository, then clone your fork's `develop` branch. Replace `YOUR_USERNAME` with your GitHub username.
 
 ```sh
-git clone --branch develop https://github.com/YOUR_USERNAME/leon.git
+git clone --single-branch --branch develop https://github.com/YOUR_USERNAME/leon.git
 cd leon
 pnpm install
 pnpm run check
