@@ -6,7 +6,7 @@ Preview installs get eligible prereleases and stable releases. Stable installs g
 
 ## Work in parallel
 
-Branch each distinct change from up-to-date `origin/develop`. Use `<type>/<short-kebab-case-description>`, such as `fix/session-search`. Reuse the same topic branch for related follow-ups and sync it across computers. Merge reviewed changes as they’re ready into `develop` for daily source builds.
+Branch each distinct change from up-to-date `origin/develop`. Use `<type>/<short-kebab-case-description>`, such as `fix/session-search`. Reuse the same topic branch for related follow-ups and sync it across computers. Merge reviewed changes as they're ready into `develop` for daily source builds.
 
 The web app displays the canonical version for builds from `develop`, detached checkouts and source archives. Other named branches append `+dev.<short-sha>` so contributors can identify the commit. A `release/<version>` branch with a full SemVer version uses that target in the sidebar label. Updates use the version declared in `package.json`. Rebuild the web app after switching branches to refresh the label.
 
@@ -16,9 +16,9 @@ The release maintainer selects the batch, reviews its commits and pushes the bum
 
 - Group commits by owner outcome and write the title, summary and highlights in plain English. Start each `changes` entry with a short, bold sentence beginning with a past-tense verb. Follow with why it matters and the details owners need.
 
-  > **Added a web search fallback.** If your model’s search is unavailable or comes up short, I can look for public sources with Keenable.
+  > **Added a web search fallback.** If your model's search is unavailable or comes up short, I can look for public sources with Keenable.
 
-- Check the previous version before calling a capability new. Check upstream notes and Leon’s code for package or runtime changes. Name the package or runtime, exact version and owner benefit. Substantiate speed and quality claims.
+- Check the previous version before calling a capability new. Check upstream notes and Leon's code for package or runtime changes. Name the package or runtime, exact version and owner benefit. Substantiate speed and quality claims.
 - List prebuilt binaries, supported platforms and architectures, and corresponding runtime versions. Use a Markdown table for platform-specific versions.
 
 Set `desktop.minimumServerVersion` in `release.json` to the oldest compatible server version in the same major. Desktop embeds it for startup and updates. Carry it forward until a newer server capability is required.
@@ -36,7 +36,7 @@ Publication requires build, lint, tests, Desktop builds, cold installs, Quick Ev
 
 CI matches receipts and hashes to the exact commit and run, uploads assets to a draft and publishes notes, `leon-release.json`, `leon-runtime-assets.json`, `leon-quick-evals.json` and `leon-core-<version>-<platform>.tar.gz`. Only stable releases can be marked latest. Failed or skipped gates block publication. Retry failed jobs with the original tag. Quick Evals keeps run history in `eval-history`.
 
-Quick Evals reports each scenario’s first attempt. A total-input, peak-input or model-call overrun starts budget resampling. The same metric must exceed its budget in at least two of three attempts in each of two batches to block release. A scenario assertion failure on any attempt also blocks release. Cache misses and latency can produce warnings.
+Quick Evals reports each scenario's first attempt. A total-input, peak-input or model-call overrun starts budget resampling. The same metric must exceed its budget in at least two of three attempts in each of two batches to block release. A scenario assertion failure on any attempt also blocks release. Cache misses and latency can produce warnings.
 
 To review budgets, run `pnpm exec oxnode scripts/ci/quick-evals.ts --calibrate` on a reviewed reference commit with `LEON_DEEPSEEK_API_KEY` configured. The detailed report contains a proposed baseline with the median and range of each gated metric across five attempts. Compare the proposal with archived first attempts and confirmed overruns before updating the checked-in budget. [Runner](../../scripts/ci/quick-evals.ts) · [Release budgets](../../scripts/ci/quick-evals-baseline.json)
 
@@ -58,4 +58,4 @@ If a Git update restores the previous revision and reports that recovery needs a
 
 Desktop delivery is pending. The build workflow verifies unsigned builds of the release commit and supports manual runs in Actions. Local builds disable automatic replacement. Signing and publication helpers are ready. Delivery requires protected publishing, native verification and signing secrets in protected CI. macOS needs Developer ID, hardened runtime and notarization. Windows needs timestamped Authenticode signing. Linux targets AppImage and Debian packages. [Desktop build workflow](../../.github/workflows/desktop-build.yml)
 
-Match installers to the server release’s version and commit. Attach verified installers before advancing the shared release’s `desktop-preview` or `desktop-stable` feeds. Server-only releases keep existing Desktop pointers. Enable Desktop OTA after publishing installers and verifying replacement and relaunch.
+Match installers to the server release's version and commit. Attach verified installers before advancing the shared release's `desktop-preview` or `desktop-stable` feeds. Server-only releases keep existing Desktop pointers. Enable Desktop OTA after publishing installers and verifying replacement and relaunch.

@@ -33,7 +33,7 @@ Desktop requires a server release in its supported range with the same desktop p
 
 Device tools default to the computer running Leon Desktop. Desktop starts its local Satellite automatically for the server it manages. For an external server, **Allow computer use on this computer** appears below the server address at sign-in. Owners who skip it can choose **Enable computer use** in chat when a task needs it, then confirm in the native dialog. Desktop remembers access for that server and profile. **Devices → Use this computer** can adjust the grant, including optional access to the configured signed-in browser. **Revoke this computer** disconnects the device and disables automatic enrollment. If Desktop quits or the selected device goes offline, active tool work is canceled. Start a new conversation to direct device actions to a different computer.
 
-When the browser opens the web app directly on localhost, computer use runs on the Leon server’s desktop. On Linux the server needs a graphical session. Explicit profile routes and a chat’s paired computer take precedence.
+When the browser opens the web app directly on localhost, computer use runs on the Leon server's desktop. On Linux the server needs a graphical session. Explicit profile routes and a chat's paired computer take precedence.
 
 Set `execution_target` in a tool manifest to `device` or `core` when placement is required. Omitted placement uses existing profile routing. A profile can assign individual device-bound tools through `satellite.tools`. The reserved value `$core` explicitly selects the server's own host, for example for a browser with an owner-configured CDP endpoint on the server host.
 

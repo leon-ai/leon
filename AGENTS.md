@@ -23,11 +23,11 @@ These expectations guide agents. The MIT license governs copying, modification, 
 - Use the main checkout and switch topic branches for sequential work. Create a linked worktree only when separate checkouts need to stay active at the same time, such as for parallel edits or an isolated clean-install check.
 - Start each distinct change on a topic branch from an up-to-date `origin/develop`. Run `git fetch origin develop`, then use `git switch --no-track -c <topic> origin/develop` in the main checkout. When a linked worktree is needed, pass `origin/develop` explicitly as the start point to `git worktree add`. Before editing, verify the new branch points to the same commit as `origin/develop`.
 - Reuse a topic branch for follow-ups serving the same goal and shipping together. Branch independently reviewable work separately.
-- For bugs, start in the code that owns the behavior, trace the failure through its callers and check the framework’s built-in behavior.
+- For bugs, start in the code that owns the behavior, trace the failure through its callers and check the framework's built-in behavior.
 - Use `pnpm`, never npm. Check call sites, installed libraries and existing helpers, including `server/src/helpers/` and SDK utilities for shared logic. Reuse or compatibly extend existing behavior. Propose and add code, abstractions, state, dependencies or refactors only for demonstrated gaps in the approved scope. Respect runtime boundaries and remove superseded paths.
 - Support GitHub Actions and GitLab CI. Use `CI=true` for provider-independent setup and runtime behavior, and provider variables for provider integrations. Supply reused runtimes explicitly in verification jobs and exercise managed provisioning in cold-install checks.
 - Enforce a 36-hour registry dependency cooldown through root pnpm/uv policy, including standalone installs. Keep it enabled globally. Exceptions require explicit owner approval, exact pins and package-scoped overrides.
-- Before updating a versioned component, review official changelogs, release notes and migration guidance from the current version through the target, including intermediate releases. Inspect Leon’s usage for required changes and gains in speed, latency, throughput, memory or startup. Determine which gains are automatic or need integration, implement within scope and validate applicable gains. Report benefits, compatibility and verification, separating measurements from upstream claims.
+- Before updating a versioned component, review official changelogs, release notes and migration guidance from the current version through the target, including intermediate releases. Inspect Leon's usage for required changes and gains in speed, latency, throughput, memory or startup. Determine which gains are automatic or need integration, implement within scope and validate applicable gains. Report benefits, compatibility and verification, separating measurements from upstream claims.
 - Preserve unrelated changes and profile isolation. Reuse profile, path and runtime utilities. Avoid hardcoded owner paths, runtime versions and shared owner state. Normalize both paths before comparison and test Windows separators and relative segments.
 - Extend TypeBox schemas by composing raw properties before `Type.Strict` strips optional markers. Verify omitted optional fields remain valid.
 - Suggest one commit message with a subject that matches `scripts/commit-msg.js`. Commit only when asked.
@@ -37,20 +37,20 @@ These expectations guide agents. The MIT license governs copying, modification, 
 ## Releases, publishing and distribution
 
 - Read the release guide before changing versioning, publishing, release content or update delivery. Keep policy and implementation aligned and distinguish planned delivery from supported behavior. [RELEASING.md](docs/reference/RELEASING.md)
-- Merge reviewed work into `develop` as it’s ready for source builds. Once the release batch, version bump and notes are ready on `develop`, cut `release/<version>` from that reviewed `origin/develop` commit. Keep merging reviewed work into `develop` while release CI verifies the candidate.
+- Merge reviewed work into `develop` as it's ready for source builds. Once the release batch, version bump and notes are ready on `develop`, cut `release/<version>` from that reviewed `origin/develop` commit. Keep merging reviewed work into `develop` while release CI verifies the candidate.
 - For each Leon-owned component, use its latest version on the upstream integration branch (`origin/develop` for the product), in an upstream release tag or in a published distribution as the baseline. Topic-branch bumps stay pending until then. Apply one bump to combined changes and reuse it for follow-ups and reviews. Recalculate from the baseline if the SemVer level changes. Inspect upstream history or metadata as needed and preserve established versions. Update third-party dependencies through upstream releases.
 - Keep release tooling minimal and independent of legacy scripts. Match source versions, tags and metadata. Preserve preview and stable channel continuity and publish after applicable checks pass and required assets are ready.
 
 ## Third-party downloads
 
 - For new or changed third-party downloads, package installers or runtime bootstrap, investigate maintained Chinese mirrors. Verify the exact version, platform and artifact, and record unsupported or unverified cases.
-- Select by the downloading host’s current network country with a bounded, cached check and explicit owner override. Prefer a verified Chinese equivalent in China with a bounded fallback to the original. Language, timezone and saved home address alone do not establish network location.
+- Select by the downloading host's current network country with a bounded, cached check and explicit owner override. Prefer a verified Chinese equivalent in China with a bounded fallback to the original. Language, timezone and saved home address alone do not establish network location.
 - Use the shared downloader for Leon transfers and supported native configuration for external installers. Preserve explicit sources and proxies, pins, TLS, trusted integrity checks, the repository dependency cooldown and required index upload timestamps. Preserve arbitrary URLs and the exact build regardless of mirror speed.
 
 ## Testing
 
 - Review affected tests and fixtures, preserve distinct contracts that still apply and limit cleanup to the approved change. Add tests only for real gaps in observable behavior. Use names, fixtures and assertions that express lasting invariants of the failure class. Exclude change history, incidental versions, incident-only reproductions, copied configuration, private wiring and mock passthrough smoke tests. Trivial changes need no new tests.
-- Add SDK, tool or skill tests only at the owner’s explicit request, regardless of location. Run affected existing tests and adjust compatibility as needed.
+- Add SDK, tool or skill tests only at the owner's explicit request, regardless of location. Run affected existing tests and adjust compatibility as needed.
 - New server runtime concepts and mechanisms require real, behavior-named scenarios with isolated fixtures under `test/agent/scenarios/<suite>-scenarios/<mechanism>-scenarios/`, separate from the provider matrix.
 - Inspect package scripts and runner arguments to select only intended files and cases. Use focused checks while implementing. For purely visual changes, use lint and a targeted visual check when useful. Run broader functional suites for concrete affected contracts.
 - Finish and review coherent edits before final validation. Run `pnpm lint`, fix warnings and errors, and run relevant checks. Parallelize checks only when they share no mutable fixtures, servers or output directories.
@@ -70,9 +70,9 @@ These expectations guide agents. The MIT license governs copying, modification, 
 
 ## Tools
 
-- Declare SemVer `version` in `tool.json` starting at `1.0.0`. Advance it when the tool changes per repository versioning policy. Bundled tools ship with Leon. Put explicitly requested tool release notes in root `CHANGELOG.md`. MCP versions identify Leon’s integration definition.
+- Declare SemVer `version` in `tool.json` starting at `1.0.0`. Advance it when the tool changes per repository versioning policy. Bundled tools ship with Leon. Put explicitly requested tool release notes in root `CHANGELOG.md`. MCP versions identify Leon's integration definition.
 - Keep application/device behavior in tools, orchestration in skills and generic execution/transport in the server. Inspect `tools/video_streaming/ffmpeg/` and parent SDK classes before implementing tools.
-- Keep source tool-local, with small application-specific helper duplication allowed. Node.js tools in `src/nodejs/` extend SDK `Tool` and export through `index.ts`. Python tools in `src/python/` extend SDK `BaseTool` and follow package exports. Put supporting scripts in the implementation’s `lib/`.
+- Keep source tool-local, with small application-specific helper duplication allowed. Node.js tools in `src/nodejs/` extend SDK `Tool` and export through `index.ts`. Python tools in `src/python/` extend SDK `BaseTool` and follow package exports. Put supporting scripts in the implementation's `lib/`.
 - Use `ToolkitConfig` and inherited settings, validation, reporting, command and binary facilities. Keep connection checks tool-specific and reuse the existing settings loader and installer.
 - Assess incremental output. Use SDK command streaming and `emitOutput`/`emit_output` for text. Use `emitProgress`/`emit_progress` for advancing work only. Bound chunks, attach retained output to its call and separate final results. Declare function `timeout.idleMs` and optional `totalMs` as needed. Activity renews idle time only. Use host cancellation and deadline policy and avoid parallel timers or simulated output.
 - Declare dependencies in the applicable source-local manifests (`package.json`, `pyproject.toml`). Reuse `scripts/setup/setup-tools-dependencies.js` and `sync-source-dependencies.js` for managed Node.js, Python, pnpm and uv.
@@ -90,7 +90,7 @@ These expectations guide agents. The MIT license governs copying, modification, 
 - Keep server runtime code independent of SDK and tool implementations. Keep SDKs independent of server services and helpers. Type-only imports and explicit dependency-free host contracts are allowed.
 - Put shared contracts in `bridges/runtime/contracts/` and Node.js host capabilities in `bridges/runtime/nodejs/`. Keep these small leaves standard-library-only, without server, SDK or toolkit dependencies. Reuse persistence and transport through thin adapters. The host owns paths, context, logging and authentication.
 - Keep SDK helpers in `sdk/utils/`, preserving public imports and equivalent, idiomatic Node.js/Python behavior. Add shared infrastructure to avoid repeated dependencies or meaningful duplication. Keep host transport outside the public SDK.
-- Declare SDK dependencies in bridge manifests, separate from the server’s `node_modules`. Prefer standard-library equivalents. Runtimes own their dependencies and may share pnpm’s store for compatible versions.
+- Declare SDK dependencies in bridge manifests, separate from the server's `node_modules`. Prefer standard-library equivalents. Runtimes own their dependencies and may share pnpm's store for compatible versions.
 - Keep platform, path and settings imports independent of archives, downloaders and integrations. Use lazy loading only to defer optional work.
 
 ## Skills
