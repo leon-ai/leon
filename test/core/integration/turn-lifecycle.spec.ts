@@ -18,6 +18,7 @@ import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-rep
 import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { buildOwnerDocument, normalizeOwnerProfile, writeOwnerProfile } from '@/core/context-manager/owner-profile'
+import { updateOwnerProfileFromMessage } from '@/core/context-manager/owner-profile-update'
 import { runTurnLifecycle, runWithOwnerTurnTiming } from '@/core/turn-lifecycle'
 import { onCompletedOwnerTurn, runTurnPhase, TurnPhase, TurnStage, readTurnHistory, recordTurnInference, getTurnTimings } from '@/core/turn-lifecycle/observability/timing'
 import { trackInferenceUsage } from '@/core/llm-manager/llm-usage'
@@ -235,7 +236,7 @@ async function createProfile(profile: string): Promise<void> {
   })
 }
 
-async function completeTurn(profile: string, explicitMemory = false, duringTurn?: () => Promise<void>, existingSessionId?: string, onActivity?: (message: AgentProgressMessage) => void, onFyi?: (fyi: Fyi, messageId: string) => void): Promise<{ sessionId: string, turnId: string }> {
+async function completeTurn(profile: string, explicitMemory = false, duringTurn?: (sessionId: string, turnId: string) => Promise<void>, existingSessionId?: string, onActivity?: (message: AgentProgressMessage) => void, onFyi?: (fyi: Fyi, messageId: string) => void): Promise<{ sessionId: string, turnId: string }> {
   return runWithProfileContext({ profileName: profile }, async () => {
     const sessionId = existingSessionId ?? CONVERSATION_SESSION_MANAGER.createSession().id
     const turnId = randomUUID()
@@ -243,7 +244,7 @@ async function completeTurn(profile: string, explicitMemory = false, duringTurn?
     const logger = fixture.services.get(profile)!.logger
     await runTurnLifecycle({ sessionId, turnId, query, ...(onActivity ? { onActivity } : {}), ...(onFyi ? { onFyi } : {}) }, async () => {
       await logger.upsert({ who: 'owner', message: query, messageId: turnId, isAddedToHistory: true })
-      await duringTurn?.()
+      await duringTurn?.(sessionId, turnId)
       const result = await runTurnPhase(TurnPhase.Execution, async () => ({
         output: ACCEPTED_ANSWER, data: {
           finalIntent: 'answer', hasExplicitMemoryWrite: explicitMemory, executionHistory: []
@@ -284,23 +285,30 @@ it('shares one pending extraction across owner turns while retaining every archi
   })
 })
 
-it('persists title, memory, reflection and owner artifacts without blocking answer delivery', async () => {
+it('returns verified profile sections during the turn while independent maintenance continues', async () => {
   const profile = randomUUID()
   await createProfile(profile)
   const gate = Promise.withResolvers<void>()
   fixture.titleGate = gate.promise
   fixture.releaseTitle = (): void => gate.resolve()
-  const { sessionId, turnId } = await completeTurn(profile, false, async () => {
+  const { sessionId, turnId } = await completeTurn(profile, false, async (session, turn) => {
     await vi.waitFor(() => expect(fixture.requests.some((request) => request.purpose === InferencePurpose.SessionTitle)).toBe(true))
+    expect(getActiveTurnInference()).toBeNull()
+    expect(await updateOwnerProfileFromMessage(session, 'Another person lives elsewhere.', turn))
+      .toMatchObject({ success: false })
+    expect(fixture.requests.some(({ purpose }) => purpose === InferencePurpose.OwnerProfile)).toBe(false)
+    expect(await updateOwnerProfileFromMessage(session, `I live in ${profile}.`, turn))
+      .toMatchObject({ success: true, changed: true, sections: { 'Home & Important Places': [`Lives in ${profile}.`] } })
     await vi.waitFor(async () => {
       const document = await fs.readFile(path.join(getProfilePaths().context, 'OWNER.md'), 'utf8')
       expect(document).toContain(`Lives in ${profile}.`)
     })
     expect(getTurnTimings().some((timing) => timing.purpose === InferencePurpose.SessionTitle)).toBe(false)
-    expect(getActiveTurnInference()).toBeNull()
   })
   await runWithProfileContext({ profileName: profile }, async () => {
     expect(CONVERSATION_REPOSITORY.readAllMessages(sessionId)).toHaveLength(2)
+    expect(await updateOwnerProfileFromMessage(sessionId, `I live in ${profile}.`, turnId))
+      .toMatchObject({ success: false })
     expect(CONVERSATION_SESSION_MANAGER.getSession(sessionId)?.isTitleGenerated).toBe(false)
     gate.resolve()
     await fixture.services.get(profile)!.queue.whenIdle()
@@ -327,8 +335,8 @@ it('persists title, memory, reflection and owner artifacts without blocking answ
     ].sort())
     expect(usage.find((row) => row.purpose === InferencePurpose.SessionTitle)?.stage).toBe(TurnStage.PreTurn)
     expect(usage.every((row) => row.stage === (
-      [InferencePurpose.SessionTitle, InferencePurpose.OwnerProfile].includes(row.purpose)
-        ? TurnStage.PreTurn : TurnStage.PostTurn
+      row.purpose === InferencePurpose.OwnerProfile ? TurnStage.AgentLoop
+        : row.purpose === InferencePurpose.SessionTitle ? TurnStage.PreTurn : TurnStage.PostTurn
     ))).toBe(true)
     expect(usage.every((row) => row.sessionId === sessionId && row.taskId && row.usage.inputTokens === 20)).toBe(true)
     expect(history.some((row) => row['goal'] === TurnPhase.OwnerVerification)).toBe(true)
@@ -345,8 +353,7 @@ it('keeps concurrent profiles isolated and avoids extraction after explicit memo
     await fixture.services.get(profile)!.queue.whenIdle()
     const purposes = fixture.requests.filter((request) => request.profile === profile).map((request) => request.purpose)
     expect(purposes).not.toContain(InferencePurpose.Memory)
-    expect(purposes).toContain(InferencePurpose.OwnerProfile)
-    expect(await fs.readFile(path.join(fixture.root, profile, 'context', 'OWNER.md'), 'utf8')).toContain(`Lives in ${profile}.`)
+    expect(purposes).not.toContain(InferencePurpose.OwnerProfile)
   }))
 })
 
@@ -365,7 +372,6 @@ it('delivers answers and runs maintenance while FYIs wait independently for conc
   await runWithProfileContext({ profileName: profile }, async () => {
     const before = turns.map(({ sessionId, turnId }) => CONVERSATION_REPOSITORY.readMessage(sessionId, `${turnId}:leon`)!)
     await vi.waitFor(() => expect(fixture.requests.filter(({ purpose }) => purpose === InferencePurpose.Fyi)).toHaveLength(2))
-    await vi.waitFor(() => expect(fixture.requests.some(({ purpose }) => purpose === InferencePurpose.OwnerProfile)).toBe(true))
     expect(publish).not.toHaveBeenCalled()
     expect(before.every((record) => record.isAddedToHistory && record.message && !record.fyi)).toBe(true)
 
@@ -499,7 +505,10 @@ it.each([
     await fs.writeFile(path.join(context, 'OWNER.md'), buildOwnerDocument(original))
     const filenames = ['OWNER.md', '.owner-profile.json']
     const before = await Promise.all(filenames.map((filename) => fs.readFile(path.join(context, filename), 'utf8')))
-    const { sessionId, turnId } = await completeTurn(profile)
+    const { sessionId, turnId } = await completeTurn(profile, false, async (session, turn) => {
+      expect(await updateOwnerProfileFromMessage(session, `I live in ${profile}.`, turn))
+        .toMatchObject({ success: false, reason })
+    })
     await fixture.services.get(profile)!.queue.whenIdle()
     expect(await Promise.all(filenames.map((filename) => fs.readFile(path.join(context, filename), 'utf8')))).toEqual(before)
     expect(CONVERSATION_REPOSITORY.readAllMessages(sessionId)).toHaveLength(2)
@@ -534,7 +543,7 @@ it('retains originating sessions and turns when one profile queues maintenance f
       }
       expect(usage.length).toBeGreaterThan(0)
       expect(usage.every((row) => row.sessionId === turn.sessionId &&
-        row.stage === ([InferencePurpose.SessionTitle, InferencePurpose.OwnerProfile].includes(row.purpose) ? TurnStage.PreTurn : TurnStage.PostTurn))).toBe(true)
+        row.stage === (row.purpose === InferencePurpose.SessionTitle ? TurnStage.PreTurn : TurnStage.PostTurn))).toBe(true)
       expect(CONVERSATION_SESSION_MANAGER.getSession(turn.sessionId)?.title).toBe('Home notes')
     }
   })

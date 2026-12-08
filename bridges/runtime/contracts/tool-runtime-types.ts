@@ -65,6 +65,7 @@ export interface ToolExecutionContext extends TurnAppearance {
   parameters: Record<string, unknown>
   profileName: string
   conversationSessionId: string | null
+  turnId?: string
   /**
    * Profile-scoped secrets declared by this tool's connection requirements.
    */

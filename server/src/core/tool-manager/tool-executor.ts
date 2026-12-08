@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { RuntimeHelper } from '@/helpers/runtime-helper'
-import { runTurnPhase, TurnPhase } from '@/core/turn-lifecycle/observability/timing'
+import { getTurnTimingContext, runTurnPhase, TurnPhase } from '@/core/turn-lifecycle/observability/timing'
 
 import { LogHelper } from '@/helpers/log-helper'
 import { GLOBAL_DATA_PATH, API_VERSION, TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
@@ -820,6 +820,8 @@ export default class ToolExecutor {
       resolvedTool.toolId
     )?.[functionName]?.timeout
 
+    const turnId = getTurnTimingContext()?.turnId
+
     const executeTool = (): ReturnType<typeof TOOL_WORKER_MANAGER.execute> =>
       runTurnPhase(TurnPhase.Worker, () => TOOL_WORKER_MANAGER.execute(
         {
@@ -829,6 +831,7 @@ export default class ToolExecutor {
           parameters: parsedInput,
           profileName: getActiveProfileName(),
           conversationSessionId: getActiveConversationSessionId(),
+          ...(turnId ? { turnId } : {}),
           ...appearance,
           leonService: input.leonService || {
             baseURL: `${CONFIG_MANAGER.getConfig().server.host}:${CONFIG_MANAGER.getConfig().server.port}/api/${API_VERSION}`,

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import PostTurnMaintenanceQueue, { OWNER_PROFILE_SYNC_TASK } from '@/core/turn-lifecycle/post-turn-maintenance-queue'
+import PostTurnMaintenanceQueue from '@/core/turn-lifecycle/post-turn-maintenance-queue'
 import { LogHelper } from '@/helpers/log-helper'
 import { TurnStage } from '@/core/turn-lifecycle/observability/timing'
 import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
@@ -63,25 +63,26 @@ describe('PostTurnMaintenanceQueue', () => {
     expect(drained).toBe(true)
   })
 
-  it('applies owner inputs in order during other maintenance and counts a handed-off input once', async () => {
+  it('applies profile edits in order while unrelated maintenance is pending', async () => {
     const queue = new PostTurnMaintenanceQueue()
     const maintenance = Promise.withResolvers<void>()
     const first = Promise.withResolvers<void>()
     const applied: string[] = []
     queue.enqueue('occupied maintenance', () => maintenance.promise)
-    queue.enqueue(OWNER_PROFILE_SYNC_TASK, async () => {
+    const initial = queue.runOwnerProfileUpdate(async () => {
       await first.promise
       applied.push('first')
-    }, TurnStage.PreTurn, 'first')
-    const correct = (): void => {
+    })
+    const correction = queue.runOwnerProfileUpdate(async () => {
       applied.push('correction')
-    }
-    queue.enqueue(OWNER_PROFILE_SYNC_TASK, correct, TurnStage.PreTurn, 'correction')
-    queue.enqueue(OWNER_PROFILE_SYNC_TASK, correct, TurnStage.PreTurn, 'correction')
+      return 'corrected'
+    })
 
     try {
       first.resolve()
-      await vi.waitFor(() => expect(applied).toEqual(['first', 'correction']))
+      await initial
+      expect(await correction).toBe('corrected')
+      expect(applied).toEqual(['first', 'correction'])
     } finally {
       maintenance.resolve()
       await queue.whenIdle()

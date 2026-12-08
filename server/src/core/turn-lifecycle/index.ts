@@ -12,7 +12,7 @@ import { CONVERSATION_SESSION_MANAGER } from '@/core/session-manager'
 import {
   getTurnTimingContext, recordOwnerTurn, recordOwnerTurnError, runWithTurnTiming, TurnPhase, TurnStage
 } from '@/core/turn-lifecycle/observability/timing'
-import { schedulePostTurn, startOwnerProfileSync } from './post-turn'
+import { schedulePostTurn } from './post-turn'
 
 interface AgentTurnContext {
   sessionId: string
@@ -57,7 +57,6 @@ export async function runTurnLifecycle(
             CONVERSATION_SESSION_MANAGER.generateTitleFromFirstMessage(context.sessionId, context.query), TurnStage.PreTurn
           )
         }
-        const supplementProfile = startOwnerProfileSync(context.query, context.turnId)
         const result = await executeAndDeliver()
         const intent = result?.data?.['finalIntent']
         const metrics = result?.data?.['llmMetrics']
@@ -115,7 +114,7 @@ export async function runTurnLifecycle(
           } catch {
             LogHelper.warning('Could not publish a completed memory activity.')
           }
-        } }, supplementProfile)
+        } })
 
         return result
       })

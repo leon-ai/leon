@@ -5,7 +5,6 @@ import { bindConversationSession, getActiveConversationSessionId } from '@/core/
 import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { classifyTurnFailure } from '@/core/turn-lifecycle/observability/failure'
 
-const MAX_RECENT_OWNER_INPUTS = 256
 export const OWNER_PROFILE_SYNC_TASK = 'owner profile sync'
 
 export type PostTurnMaintenanceTask = () => Promise<void | MaintenanceTaskResult> | void | MaintenanceTaskResult
@@ -26,7 +25,6 @@ function waitForDisplayPathToUnwind(): Promise<void> {
  */
 export default class PostTurnMaintenanceQueue {
   private queue: Promise<void> = Promise.resolve()
-  private readonly recentOwnerInputs = new Set<string>()
   private ownerUpdates: Promise<void> = Promise.resolve()
   private pendingCount = 0
   private readonly concurrent = new Set<Promise<void>>()
@@ -62,25 +60,18 @@ export default class PostTurnMaintenanceQueue {
     })
   }
 
-  public enqueue(
-    label: string, task: PostTurnMaintenanceTask, stage = TurnStage.PostTurn, ownerInputId?: string
-  ): void {
-    // Owner facts are ordered across conversations of this profile, independently
-    // of unrelated maintenance and the foreground agent.
-    if (label === OWNER_PROFILE_SYNC_TASK) {
-      if (ownerInputId) {
-        const key = JSON.stringify([getActiveConversationSessionId(), ownerInputId])
-        if (this.recentOwnerInputs.has(key)) {
-          return
-        }
-        this.recentOwnerInputs.add(key)
-        if (this.recentOwnerInputs.size > MAX_RECENT_OWNER_INPUTS) {
-          this.recentOwnerInputs.delete(this.recentOwnerInputs.values().next().value!)
-        }
-      }
-      this.ownerUpdates = this.ownerUpdates.then(this.createTask(label, () => task, stage))
-      return
-    }
+  /**
+   * Serialize verified edits across this profile's sessions while returning the result
+   * to the agent that requested the edit.
+   */
+  public runOwnerProfileUpdate<T>(update: () => Promise<T>): Promise<T> {
+    const result = this.ownerUpdates.then(update)
+    this.ownerUpdates = result.then(() => undefined, () => undefined)
+
+    return result
+  }
+
+  public enqueue(label: string, task: PostTurnMaintenanceTask): void {
     this.enqueueIfNeeded(label, () => task)
   }
 

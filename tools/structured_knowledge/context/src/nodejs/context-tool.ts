@@ -58,6 +58,22 @@ export default class ContextTool extends Tool {
     return this.config['description']
   }
 
+  /**
+   * Submit the owner's words to the server that owns profile verification and persistence.
+   */
+  public async updateOwnerProfile(evidence: string): Promise<Record<string, unknown>> {
+    const sessionId = this.executionContext?.conversationSessionId
+
+    if (!sessionId) {
+      throw new Error('I need an owner message in the current conversation to update the profile.')
+    }
+
+    return this.requestLeon(`/sessions/${encodeURIComponent(sessionId)}/owner-profile`, {
+      evidence,
+      turnId: this.executionContext?.turnId
+    })
+  }
+
   public async listContextFiles(
     query = '',
     limit = DEFAULT_LIST_LIMIT

@@ -30,10 +30,7 @@ const OWNER_DOCUMENT_COMPACT_MAX_TOKENS = 4_096
 const OWNER_DOCUMENT_VERIFY_MAX_TOKENS = 1_024
 const OWNER_STATIC_FIELDS_MAX_TOKENS = 1_024
 const OWNER_DOCUMENT_OUTPUT_HEADROOM = 2
-const OWNER_TURN_MAX_USER_CHARS = 1_200
 const OWNER_TURN_MAX_ASSISTANT_CHARS = 600
-const OWNER_MEMORY_ITEM_MAX_TITLE_CHARS = 120
-const OWNER_MEMORY_ITEM_MAX_CONTENT_CHARS = 240
 const OWNER_PROFILE_CURATION_RULES = [
   'OWNER.md is a curated personal profile, not a transcript, task log, or machine inventory.',
   'Keep durable identity, meaningful places, relationships, background, current career, explicit lasting preferences, and important personal dates.',
@@ -43,17 +40,6 @@ const OWNER_PROFILE_CURATION_RULES = [
   'Keep ongoing personal projects distinct from current employment.',
   'owner_current_city and owner_current_country describe the durable home residence, not a temporary stay, trip or future destination. Keep temporary current location in temporary memory; do not overwrite the home from travel evidence.'
 ].join('\n')
-
-interface OwnerTurnToolExecution {
-  functionName: string
-  status: 'success' | 'error'
-  observation: string
-}
-
-interface OwnerMemoryItem {
-  title: string | null
-  content: string
-}
 
 interface OwnerDocumentVerification {
   safe: boolean
@@ -241,97 +227,6 @@ function extractOwnerStaticFieldsFromOutput(output: unknown): OwnerStaticFields 
   }
 }
 
-function extractOwnerMemoryItemsFromToolExecutions(
-  toolExecutions: OwnerTurnToolExecution[] = []
-): OwnerMemoryItem[] {
-  const items: OwnerMemoryItem[] = []
-  const seen = new Set<string>()
-
-  for (const toolExecution of toolExecutions) {
-    if (
-      toolExecution.functionName !== 'structured_knowledge.memory.write' ||
-      toolExecution.status !== 'success' ||
-      !toolExecution.observation
-    ) {
-      continue
-    }
-
-    try {
-      const observation = JSON.parse(toolExecution.observation) as Record<string, unknown>
-      const data =
-        parsedInputLike(observation['data'])
-          ? (observation['data'] as Record<string, unknown>)
-          : null
-      const parsedInput =
-        parsedInputLike(data?.['parsed_input'])
-          ? (data['parsed_input'] as Record<string, unknown>)
-          : null
-      const inputOptions =
-        parsedInputLike(parsedInput?.['options'])
-          ? (parsedInput['options'] as Record<string, unknown>)
-          : null
-      const output =
-        parsedInputLike(data?.['output'])
-          ? (data['output'] as Record<string, unknown>)
-          : null
-      const result =
-        parsedInputLike(output?.['result'])
-          ? (output['result'] as Record<string, unknown>)
-          : null
-      const resultData =
-        parsedInputLike(result?.['data'])
-          ? (result['data'] as Record<string, unknown>)
-          : null
-      const titleCandidates = [
-        inputOptions?.['title'],
-        parsedInput?.['title'],
-        resultData?.['title']
-      ]
-      const contentCandidates = [
-        parsedInput?.['content'],
-        resultData?.['content']
-      ]
-      const title = titleCandidates.find(
-        (candidate): candidate is string =>
-          typeof candidate === 'string' && candidate.trim().length > 0
-      )
-      const content = contentCandidates.find(
-        (candidate): candidate is string =>
-          typeof candidate === 'string' && candidate.trim().length > 0
-      )
-
-      if (!content) {
-        continue
-      }
-
-      const normalizedTitle = title ? truncateText(title, OWNER_MEMORY_ITEM_MAX_TITLE_CHARS) : null
-      const normalizedContent = truncateText(content, OWNER_MEMORY_ITEM_MAX_CONTENT_CHARS)
-      if (!normalizedContent) {
-        continue
-      }
-
-      const itemKey = `${normalizedTitle || ''}\n${normalizedContent}`
-      if (seen.has(itemKey)) {
-        continue
-      }
-
-      items.push({
-        title: normalizedTitle,
-        content: normalizedContent
-      })
-      seen.add(itemKey)
-    } catch {
-      continue
-    }
-  }
-
-  return items
-}
-
-function parsedInputLike(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
-
 function parseOwnerDocumentCandidate(value: unknown): OwnerProfile | null {
   if (typeof value !== 'string') {
     return null
@@ -443,13 +338,12 @@ async function repairOwnerDocumentCandidate(
 async function rewriteOwnerDocumentFromTurn(
   currentDocument: string,
   userMessage: string,
-  assistantMessage: string,
-  memoryItems: OwnerMemoryItem[]
+  assistantMessage: string
 ): Promise<OwnerProfile | typeof OWNER_DOCUMENT_UNCHANGED | null> {
   const prompt = [
     'Update this OWNER.md document from the latest conversation turn.',
     'Return the full revised OWNER.md document.',
-    assistantMessage || memoryItems.length
+    assistantMessage
       ? `If neither the latest turn nor profile curation requires a change, return only ${OWNER_DOCUMENT_UNCHANGED}.`
       : `If the owner does not disclose, correct or remove a durable profile fact, or it is already recorded, return only ${OWNER_DOCUMENT_UNCHANGED}.`,
     OWNER_PROFILE_CURATION_RULES,
@@ -467,16 +361,6 @@ async function rewriteOwnerDocumentFromTurn(
     'Current OWNER.md:',
     currentDocument,
     '',
-    memoryItems.length > 0
-      ? [
-          'Successful memory.write items from this turn:',
-          ...memoryItems.map(({ title, content }) =>
-            title
-              ? `- title: ${title} | content: ${content}`
-              : `- content: ${content}`
-          )
-        ].join('\n')
-      : '',
     'Latest turn:',
     JSON.stringify(buildOwnerTurnEvidence(userMessage, assistantMessage))
   ].filter(Boolean).join('\n')
@@ -659,7 +543,8 @@ async function extractOwnerStaticFields(
 
 async function writeOwnerArtifacts(
   profile: OwnerProfile,
-  expectedDocument: string
+  expectedDocument: string,
+  signal?: AbortSignal
 ): Promise<OwnerProfileSyncResult> {
   const currentProfile = readOwnerProfileSync()
   const normalizedProfile = normalizeOwnerProfile(profile)
@@ -677,7 +562,8 @@ async function writeOwnerArtifacts(
     LogHelper.error('Owner profile sync: structured extraction failed; neither artifact was updated')
     return { profileChanged: false, contextChanged: false, outcome: 'failed', reason: OwnerProfileSyncReason.ExtractionFailed }
   }
-  // A background update must not overwrite a manual edit or another completed turn.
+  signal?.throwIfAborted()
+  // A profile update must not overwrite a manual edit or another completed turn.
   if (readOwnerDocumentSync().trimEnd() !== expectedDocument.trimEnd()) {
     LogHelper.error('Owner profile sync: document changed during generation; update discarded')
     return { profileChanged: false, contextChanged: false, outcome: 'skipped', reason: OwnerProfileSyncReason.DocumentChanged }
@@ -728,21 +614,20 @@ async function writeOwnerArtifacts(
 }
 
 /**
- * Curate owner facts from a completed turn and publish matching profile artifacts.
+ * Curate owner facts from a disclosure and publish matching profile artifacts.
  */
 export async function syncOwnerProfileFromTurn(
   userMessage: string,
-  assistantMessage: string,
-  toolExecutions: OwnerTurnToolExecution[] = []
+  assistantMessage = '',
+  signal?: AbortSignal
 ): Promise<OwnerProfileSyncResult> {
-  const normalizedUserMessage = truncateText(userMessage, OWNER_TURN_MAX_USER_CHARS)
+  const normalizedUserMessage = userMessage.trim()
   const normalizedAssistantMessage = truncateText(
     assistantMessage,
     OWNER_TURN_MAX_ASSISTANT_CHARS
   )
-  const memoryItems = extractOwnerMemoryItemsFromToolExecutions(toolExecutions)
 
-  if (!normalizedUserMessage && memoryItems.length === 0) {
+  if (!normalizedUserMessage) {
     return {
       outcome: 'skipped',
       profileChanged: false,
@@ -755,8 +640,7 @@ export async function syncOwnerProfileFromTurn(
   const updatedProfile = await rewriteOwnerDocumentFromTurn(
     currentDocument,
     normalizedUserMessage,
-    normalizedAssistantMessage,
-    memoryItems
+    normalizedAssistantMessage
   )
 
   if (updatedProfile === OWNER_DOCUMENT_UNCHANGED) {
@@ -881,5 +765,5 @@ export async function syncOwnerProfileFromTurn(
     }
   }
 
-  return writeOwnerArtifacts(finalProfile, currentDocument)
+  return writeOwnerArtifacts(finalProfile, currentDocument, signal)
 }
