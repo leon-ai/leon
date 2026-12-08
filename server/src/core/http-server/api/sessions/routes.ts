@@ -11,6 +11,7 @@ import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-rep
 import { LogHelper } from '@/helpers/log-helper'
 import { WEB_SESSION_RUNTIME } from '@/core/session-manager/web-session-runtime'
 import { getSessionSelection } from './web-routes'
+import { updateOwnerProfileFromMessage } from '@/core/context-manager/owner-profile-update'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { searchConversationSessions } from '@/core/session-manager/session-search'
 import { MAXIMUM_ARCHIVE_PAGE_CHARACTERS } from '@@/bridges/runtime/contracts/conversation-archive'
@@ -90,6 +91,11 @@ function projectSessionMessage(sessionId: string, record: MessageLog): MessageLo
 const sessionParamsSchema = Type.Object({
   [SESSION_ID_PARAM_NAME]: Type.String()
 })
+
+const ownerProfileUpdateSchema = Type.Object({
+  evidence: Type.String({ minLength: 1 }),
+  turnId: Type.Optional(Type.String({ minLength: 1 }))
+}, { additionalProperties: false })
 
 const pageQuerySchema = Type.Object({
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
@@ -182,6 +188,17 @@ export const sessionsRoutes: FastifyPluginAsync<APIOptions> = async (
   fastify,
   options
 ) => {
+  fastify.post<{
+    Params: Static<typeof sessionParamsSchema>
+    Body: Static<typeof ownerProfileUpdateSchema>
+  }>(
+    `/api/${options.apiVersion}/sessions/:session_id/owner-profile`,
+    { schema: { params: sessionParamsSchema, body: ownerProfileUpdateSchema } },
+    async (request) => updateOwnerProfileFromMessage(
+      request.params.session_id, request.body.evidence, request.body.turnId, request.signal
+    )
+  )
+
   fastify.post<{ Body: Static<typeof archiveFileSearchBodySchema> }>(
     `/api/${options.apiVersion}/sessions/files/find`,
     { schema: { body: archiveFileSearchBodySchema } },

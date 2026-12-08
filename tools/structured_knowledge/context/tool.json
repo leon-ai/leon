@@ -3,8 +3,8 @@
   "tool_id": "context",
   "toolkit_id": "structured_knowledge",
   "name": "Context",
-  "version": "1.0.0",
-  "description": "Read and search Leon context files.",
+  "version": "1.1.0",
+  "description": "Read and search Leon context files and update the owner profile.",
   "icon_name": "file-list-3-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -122,6 +122,24 @@
         ],
         "additionalProperties": false
       }
+    },
+    "updateOwnerProfile": {
+      "description": "Update OWNER.md when the owner discloses, corrects or removes a durable personal fact. Return the verified changes for use in the current conversation.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "evidence": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact quote from the current owner message supporting the change."
+          }
+        },
+        "required": [
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "progressive_guidance": "Use for durable identity, residence, relationships, work and lasting preferences, including disclosures made alongside another task. Project facts, temporary circumstances, third-party statements and profile questions alone do not warrant an update. Apply the returned sections as the current profile, including empty sections after a removal."
     }
   }
 }

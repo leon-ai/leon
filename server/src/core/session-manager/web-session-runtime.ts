@@ -1,4 +1,3 @@
-import { startOwnerProfileSync } from '@/core/turn-lifecycle/post-turn'
 import { CONVERSATION_LOGGER } from '@/core'
 import { runAgent } from '@/core/http-server/http-plugins/leon-services/agent-service'
 import { publishAgentEvent } from '@/core/http-server/http-plugins/leon-services/agent-event-channel'
@@ -121,8 +120,6 @@ export class WebSessionRuntime {
       const attachmentIds = CONVERSATION_REPOSITORY.readMessage(sessionId, id)?.artifacts?.map((file) => file.id) ?? []
       const queued = CONVERSATION_SESSION_MANAGER.queueAgentMessage(sessionId, async () => {
         const prepared = await prepareStoredOwnerAttachments(query, sessionId, attachmentIds)
-
-        startOwnerProfileSync(query, id)
 
         return { role: 'user', content: prepared.query, files: prepared.files }
       })

@@ -31,11 +31,6 @@ const mocks = vi.hoisted(() => ({
   } as Record<string, unknown>,
   skillActions: [] as Array<Record<string, unknown>>,
   maintenanceTasks: [] as Array<{ label: string, task: () => unknown }>,
-  ownerProfileSyncCalls: [] as Array<{
-    userMessage: string
-    assistantMessage: string
-    toolExecutions: Array<Record<string, unknown>>
-  }>,
   skillAnswer: 'Done — I’ve applied that.',
   nluProcessResult: {
     context: {
@@ -195,22 +190,6 @@ vi.mock('@/core', () => ({
       void task()
     })
   }
-}))
-
-vi.mock('@/core/context-manager/owner-profile-sync', () => ({
-  syncOwnerProfileFromTurn: vi.fn(async (
-    userMessage: string,
-    assistantMessage: string,
-    toolExecutions: Array<Record<string, unknown>>
-  ) => {
-    mocks.ownerProfileSyncCalls.push({
-      userMessage,
-      assistantMessage,
-      toolExecutions
-    })
-
-    return { profileChanged: true, contextChanged: true, outcome: 'completed' }
-  })
 }))
 
 vi.mock('@/core/profile-runtime/profile-context', () => ({
@@ -544,7 +523,6 @@ describe('HTTP plugin Leon services', () => {
     }
     mocks.skillActions.length = 0
     mocks.maintenanceTasks.length = 0
-    mocks.ownerProfileSyncCalls.length = 0
     mocks.skillAnswer = 'Done — I’ve applied that.'
     mocks.nluProcessResult = {
       context: {
@@ -739,7 +717,7 @@ describe('HTTP plugin Leon services', () => {
     })).rejects.toBe(reason)
     expect(mocks.agentDutyParams[0]?.['signal']).toBe(controller.signal)
     expect(mocks.persistedMessages).toHaveLength(1)
-    expect(mocks.maintenanceTasks.map(({ label }) => label)).toEqual(['session title generation', 'owner profile sync'])
+    expect(mocks.maintenanceTasks.map(({ label }) => label)).toEqual(['session title generation'])
 
     await expect(runAgent({ query: 'Must not start', signal: controller.signal })).rejects.toBe(reason)
     expect(mocks.agentDutyParams).toHaveLength(1)
@@ -795,23 +773,23 @@ describe('HTTP plugin Leon services', () => {
     ])
   })
 
-  it('syncs the owner profile after an explicit HTTP agent memory write', async () => {
+  it('preserves an explicit memory write without scheduling profile maintenance', async () => {
     const observation = JSON.stringify({
       data: {
         parsed_input: {
-          content: 'The owner lives in Shenzhen.'
+          content: 'The Caldera handoff is on Tuesday.'
         }
       }
     })
     mocks.agentDutyResult = {
-      output: 'I will remember that you live in Shenzhen.',
+      output: 'I saved the Caldera handoff day.',
       data: {
         finalIntent: 'answer',
         hasExplicitMemoryWrite: true,
         executionHistory: [
           {
             function: 'structured_knowledge.memory.write',
-            toolCallTitle: 'Remember your city',
+            toolCallTitle: 'Remember the handoff day',
             toolkitName: 'Structured Knowledge',
             toolName: 'Memory',
             status: 'success',
@@ -823,11 +801,11 @@ describe('HTTP plugin Leon services', () => {
 
     const turn = await runAgent({
       profile_id: 'owner-a',
-      query: 'I live in Shenzhen. Remember that.',
+      query: 'Remember the Caldera handoff is on Tuesday.',
       create_session: true
     })
 
-    expect(turn.response_trace.tool_calls[0]?.tool_call_title).toBe('Remember your city')
+    expect(turn.response_trace.tool_calls[0]?.tool_call_title).toBe('Remember the handoff day')
     expect(turn.response_trace.tool_calls[0]).toMatchObject({
       toolkit_name: 'Structured Knowledge',
       tool_name: 'Memory'
@@ -835,24 +813,8 @@ describe('HTTP plugin Leon services', () => {
 
     expect(mocks.maintenanceTasks.map(({ label }) => label)).toEqual([
       'session title generation',
-      'owner profile sync',
       'turn memory observation',
-      'react self-model reflection',
-      'owner profile sync'
-    ])
-    expect(mocks.ownerProfileSyncCalls).toEqual([
-      { userMessage: 'I live in Shenzhen. Remember that.', assistantMessage: '', toolExecutions: undefined },
-      {
-        userMessage: 'I live in Shenzhen. Remember that.',
-        assistantMessage: 'I will remember that you live in Shenzhen.',
-        toolExecutions: [
-          {
-            functionName: 'structured_knowledge.memory.write',
-            status: 'success',
-            observation
-          }
-        ]
-      }
+      'react self-model reflection'
     ])
   })
 
@@ -862,7 +824,7 @@ describe('HTTP plugin Leon services', () => {
       id: 'accepted-reply', planSteps: [], toolCalls: []
     }
     const result = await runAgent({ query: 'Tell me about the coast.', create_session: true })
-    const expected = ['session title generation', 'owner profile sync', 'FYI generation', 'turn memory observation', 'react self-model reflection', 'memory extraction']
+    const expected = ['session title generation', 'FYI generation', 'turn memory observation', 'react self-model reflection', 'memory extraction']
     expect(mocks.maintenanceTasks.map(({ label }) => label)).toEqual(expected)
     mocks.maintenanceTasks.length = 0
     mocks.activeSessionId = result.session_id

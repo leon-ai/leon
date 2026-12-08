@@ -881,6 +881,20 @@ export class ConversationRepository {
   }
 
   /**
+   * Return the current turn's owner inputs, including steering messages, in delivery order.
+   * Completed exchanges cannot supply evidence for a new profile edit.
+   */
+  public readUnansweredOwnerMessages(sessionId: string): Array<{ id: string, message: string }> {
+    const rows = this.db.prepare(`SELECT id, content FROM conversation_messages
+      WHERE session_id = @sessionId AND role = 'owner' AND visible = 1
+        AND sequence > COALESCE((SELECT MAX(sequence) FROM conversation_messages
+          WHERE session_id = @sessionId AND role = 'leon' AND visible = 1), 0)
+      ORDER BY sequence`).all({ sessionId })
+
+    return rows.map((row) => ({ id: String(row['id']), message: String(row['content']) }))
+  }
+
+  /**
    * Captures the owner-message frontier accepted by a completed visual answer.
    */
   public getLatestOwnerMessageId(sessionId: string): string | undefined {
