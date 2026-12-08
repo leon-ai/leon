@@ -19,6 +19,9 @@ const ownerRuntime = vi.hoisted(() => ({
 }))
 
 vi.mock('@/core', () => ({
+  POST_TURN_MAINTENANCE_QUEUE: {
+    enqueue: vi.fn()
+  },
   NLU: {
     process: ownerRuntime.process,
     recordOwnerMessage: ownerRuntime.recordOwnerMessage
