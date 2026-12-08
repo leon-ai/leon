@@ -537,6 +537,9 @@ for (const { theme, reducedMotion } of [
 ] as const) {
   test(`collapses Recents, reveals creation actions and aligns row controls (${theme}, ${reducedMotion})`, async ({ page, ui }) => {
     ui.workspaces.push({ id: '10000000-0000-4000-8000-000000000000', name: 'Leon', brief: '', color: 'default', resources: [], createdAt: 1, updatedAt: 1 })
+    for (let index = ui.sessions.length; index < 32; index++) {
+      ui.sessions.push({ ...ui.sessions[1]!, id: crypto.randomUUID(), title: `Older session ${index}` })
+    }
     ui.sessions[0]!.isPinned = true
     await page.emulateMedia({ reducedMotion })
     await page.goto(SESSION_URL)
@@ -576,6 +579,10 @@ for (const { theme, reducedMotion } of [
     await recents.focus()
     await recents.press('Enter')
     await expect(page.locator('.session-list-items')).toBeVisible()
+    // Exercise a reserved native gutter even in browsers that hide their scrollbars during tests.
+    await page.addStyleTag({ content: '.sidebar-scroll-area { scrollbar-gutter: stable }' })
+    const scrollArea = page.locator('.sidebar-scroll-area')
+    await expect.poll(() => scrollArea.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
     const row = page.locator('.workspace-row')
     await row.hover()
     const create = row.getByRole('button', { name: 'New session in Leon', exact: true })

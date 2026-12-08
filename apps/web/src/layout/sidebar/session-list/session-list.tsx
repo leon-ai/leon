@@ -194,6 +194,7 @@ function SessionCatalog({ active, collapsed = false, prefetchHistory, scrollElem
     const observedVirtualList = virtualList
     const observedScrollMask = scrollMask
     const observedScrollElement = scrollElement
+    const sidebar = scrollElement.closest<HTMLElement>('.sidebar')
 
     function updateScrollMaskOpacity(): void {
       const remainingScrollDistance = Math.max(
@@ -213,6 +214,10 @@ function SessionCatalog({ active, collapsed = false, prefetchHistory, scrollElem
     // The sidebar scroll container starts above this list, so the virtual rows
     // need the list offset to keep their transforms local to the list element.
     function updateLayout(): void {
+      // Fixed controls share the list's right edge when a native scrollbar takes up space.
+      const gutter = observedScrollElement.offsetWidth - observedScrollElement.clientWidth
+      sidebar?.style.setProperty('--sidebar-scrollbar-width', `${gutter}px`)
+
       setScrollMargin(observedVirtualList.offsetTop)
       updateScrollMaskOpacity()
     }
@@ -228,6 +233,7 @@ function SessionCatalog({ active, collapsed = false, prefetchHistory, scrollElem
 
     return () => {
       resizeObserver.disconnect()
+      sidebar?.style.removeProperty('--sidebar-scrollbar-width')
       observedScrollElement.removeEventListener(
         'scroll',
         updateScrollMaskOpacity
