@@ -44,11 +44,44 @@ it.each([
   fixture.prompt.mockResolvedValueOnce({ output: buildOwnerDocument(revision) })
     .mockResolvedValueOnce({ output: verification })
 
+  if (verification.missingFacts?.length) {
+    fixture.prompt.mockResolvedValueOnce({ output: buildOwnerDocument(revision) })
+      .mockResolvedValueOnce({ output: verification })
+  }
+
   const result = await syncOwnerProfileFromTurn('Hello, Leon!', 'I am Leon, your assistant.')
 
   expect(result.outcome).toBe(verification.safe === undefined ? 'failed' : 'rejected')
+  expect(fixture.prompt).toHaveBeenCalledTimes(verification.missingFacts?.length ? 4 : 2)
   expect(LogHelper.error).toHaveBeenCalledTimes(verification.safe === undefined ? 1 : 0)
   expect(await Promise.all(paths.map((file) => fs.readFile(file, 'utf8')))).toEqual(before)
+})
+
+it('publishes a verified home residence correction to the owner document and cache', async () => {
+  const owner = readOwnerProfileSync()
+  const rejected = normalizeOwnerProfile({
+    ...owner,
+    homeAndImportantPlaces: ['Visiting Lyon.']
+  })
+  const corrected = normalizeOwnerProfile({
+    ...owner,
+    homeAndImportantPlaces: ['Lives in Lyon.'],
+    owner_current_city: 'Lyon'
+  })
+  const issue = 'The owner described a home residence, not a visit.'
+
+  fixture.prompt.mockResolvedValueOnce({ output: buildOwnerDocument(rejected) })
+    .mockResolvedValueOnce({ output: { safe: false, missingFacts: [issue] } })
+    .mockResolvedValueOnce({ output: buildOwnerDocument(corrected) })
+    .mockResolvedValueOnce({ output: { safe: true, missingFacts: [] } })
+    .mockResolvedValueOnce({ output: corrected })
+
+  const result = await syncOwnerProfileFromTurn('I live in Lyon.', 'Understood.')
+
+  expect(result.outcome).toBe('completed')
+  expect(fixture.prompt.mock.calls[2]?.[0]).toContain(issue)
+  expect(await fs.readFile(getOwnerContextPath(), 'utf8')).toContain('Lives in Lyon.')
+  expect(readOwnerProfileSync().owner_current_city).toBe('Lyon')
 })
 
 it('accepts an explicit owner name correction even when the owner shares the assistant name', async () => {

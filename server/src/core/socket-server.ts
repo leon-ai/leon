@@ -1,3 +1,4 @@
+import { startOwnerProfileSync } from '@/core/turn-lifecycle/post-turn'
 import { Server as SocketIOServer, Socket } from 'socket.io'
 import type { AgentModelFile } from '@/core/llm-manager/types'
 import axios from 'axios'
@@ -891,6 +892,8 @@ export default class SocketServer {
               BRAIN.isMuted = false
 
               await NLU.recordOwnerMessage(prepared.query, ownerMessageId)
+
+              startOwnerProfileSync(utterance, ownerMessageId)
 
               return {
                 role: 'user',
