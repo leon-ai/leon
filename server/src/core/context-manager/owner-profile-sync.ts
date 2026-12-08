@@ -18,6 +18,7 @@ import { LLMDuties, InferencePurpose } from '@/core/llm-manager/types'
 import { LogHelper } from '@/helpers/log-helper'
 import { buildOwnerTurnEvidence } from './owner-evidence'
 
+const OWNER_DOCUMENT_UNCHANGED = 'UNCHANGED'
 const OWNER_DOCUMENT_TOKEN_BUDGET = 2_000
 const OWNER_DOCUMENT_UPDATE_TIMEOUT_MS = 30_000
 const OWNER_DOCUMENT_COMPACT_TIMEOUT_MS = 30_000
@@ -390,7 +391,8 @@ async function promptForOwnerDocument(
 async function repairOwnerDocumentCandidate(
   currentDocument: string,
   candidate: string,
-  userMessage = ''
+  userMessage = '',
+  verificationIssues: string[] = []
 ): Promise<string | null> {
   const prompt = [
     'Rewrite this into a valid OWNER.md document.',
@@ -409,7 +411,10 @@ async function repairOwnerDocumentCandidate(
     '## Important Dates',
     '## To Learn',
     OWNER_PROFILE_CURATION_RULES,
-    'Repair structure without undoing corrections or deletions explicitly requested by the owner.',
+    'Leave empty sections blank or preserve their exact placeholder lines. Preserve explicit owner corrections and deletions.',
+    verificationIssues.length > 0
+      ? `Resolve these review issues using the current document and owner message as evidence: ${JSON.stringify(verificationIssues)}`
+      : '',
     `Latest owner message: ${userMessage}`,
     'No code fences. Markdown only.',
     '',
@@ -440,11 +445,13 @@ async function rewriteOwnerDocumentFromTurn(
   userMessage: string,
   assistantMessage: string,
   memoryItems: OwnerMemoryItem[]
-): Promise<OwnerProfile | null> {
+): Promise<OwnerProfile | typeof OWNER_DOCUMENT_UNCHANGED | null> {
   const prompt = [
     'Update this OWNER.md document from the latest conversation turn.',
     'Return the full revised OWNER.md document.',
-    'If neither the latest turn nor profile curation requires any change, return the current OWNER.md unchanged.',
+    assistantMessage || memoryItems.length
+      ? `If neither the latest turn nor profile curation requires a change, return only ${OWNER_DOCUMENT_UNCHANGED}.`
+      : `If the owner does not disclose, correct or remove a durable profile fact, or it is already recorded, return only ${OWNER_DOCUMENT_UNCHANGED}.`,
     OWNER_PROFILE_CURATION_RULES,
     'Do not use task details, temporary instructions, transient project context, or assistant wording as owner-profile facts.',
     'You may add, replace, move, merge, or delete lines.',
@@ -453,6 +460,7 @@ async function rewriteOwnerDocumentFromTurn(
     'Keep the most important current fact first within each section when possible.',
     'The manifest one-liner should prioritize: full name, home/location, birth date, current work/career, then family and other durable facts.',
     'Keep the exact section structure and section order already used in OWNER.md.',
+    'Leave empty sections blank or preserve their exact placeholder lines.',
     'Keep ## To Learn aligned with major profile gaps that remain.',
     'No code fences. Markdown only.',
     '',
@@ -481,6 +489,10 @@ async function rewriteOwnerDocumentFromTurn(
       getOwnerDocumentOutputBudget(currentDocument),
       OWNER_DOCUMENT_UPDATE_TIMEOUT_MS
     )
+
+    if (typeof output === 'string' && output.trim() === OWNER_DOCUMENT_UNCHANGED) {
+      return OWNER_DOCUMENT_UNCHANGED
+    }
 
     const parsedProfile = parseOwnerDocumentCandidate(output)
     if (parsedProfile) {
@@ -551,6 +563,18 @@ async function compactOwnerDocument(
   return null
 }
 
+/**
+ * Verify editable owner facts. The manifest, gap list and counts are generated
+ * from these sections and repeat their contents by design.
+ */
+function getOwnerFactsForVerification(document: string): string {
+  const profile = parseOwnerDocument(document)
+
+  return JSON.stringify(Object.fromEntries(
+    OWNER_PROFILE_SECTIONS.map(({ key, title }) => [title, profile[key]])
+  ))
+}
+
 async function verifyOwnerDocumentPreservesFacts(
   previousDocument: string,
   nextDocument: string,
@@ -558,7 +582,7 @@ async function verifyOwnerDocumentPreservesFacts(
   assistantMessage = ''
 ): Promise<OwnerDocumentVerification | null> {
   const prompt = [
-    'Compare the original OWNER.md and the revised OWNER.md.',
+    'Compare the original and revised owner facts, grouped by profile section.',
     OWNER_PROFILE_CURATION_RULES,
     'Verify that the revision preserves valid in-scope facts, applies the latest owner corrections/removals, and introduces no unsupported facts.',
     'Explicit owner corrections and removals override the original document. Do not require superseded claims or removed facts to remain.',
@@ -568,11 +592,11 @@ async function verifyOwnerDocumentPreservesFacts(
     `Latest turn: ${JSON.stringify(buildOwnerTurnEvidence(userMessage, assistantMessage))}`,
     'JSON only.',
     '',
-    'Original OWNER.md:',
-    previousDocument,
+    'Original owner facts:',
+    getOwnerFactsForVerification(previousDocument),
     '',
-    'Revised OWNER.md:',
-    nextDocument
+    'Revised owner facts:',
+    getOwnerFactsForVerification(nextDocument)
   ].join('\n')
 
   try {
@@ -735,6 +759,10 @@ export async function syncOwnerProfileFromTurn(
     memoryItems
   )
 
+  if (updatedProfile === OWNER_DOCUMENT_UNCHANGED) {
+    return { outcome: 'skipped', profileChanged: false, contextChanged: false }
+  }
+
   if (!updatedProfile) {
     LogHelper.error('Owner profile sync: rewrite/repair failed or returned an incomplete document')
     return {
@@ -753,12 +781,37 @@ export async function syncOwnerProfileFromTurn(
 
   // Replacing a fact or adding unsupported content need not change the bullet count.
   if (!areOwnerDocumentProfilesEquivalent(currentProfile, updatedProfile)) {
-    const verification = await verifyOwnerDocumentPreservesFacts(
+    let verification = await verifyOwnerDocumentPreservesFacts(
       currentDocument,
       finalDocument,
       normalizedUserMessage,
       normalizedAssistantMessage
     )
+    // Give the writer one correction when the verifier identifies specific issues.
+    if (verification && !verification.safe && verification.missingFacts.length > 0) {
+      const repaired = await repairOwnerDocumentCandidate(
+        currentDocument,
+        finalDocument,
+        normalizedUserMessage,
+        verification.missingFacts
+      )
+      const correctedProfile = parseOwnerDocumentCandidate(repaired)
+
+      if (correctedProfile) {
+        finalProfile = correctedProfile
+        finalDocument = buildOwnerDocument({
+          ...correctedProfile,
+          updatedAt: currentProfile.updatedAt
+        })
+        verification = await verifyOwnerDocumentPreservesFacts(
+          currentDocument,
+          finalDocument,
+          normalizedUserMessage,
+          normalizedAssistantMessage
+        )
+      }
+    }
+
     if (!verification?.safe) {
       // The maintenance queue reports rejected drafts with a reason and issue count.
       if (!verification) {

@@ -292,6 +292,10 @@ it('persists title, memory, reflection and owner artifacts without blocking answ
   fixture.releaseTitle = (): void => gate.resolve()
   const { sessionId, turnId } = await completeTurn(profile, false, async () => {
     await vi.waitFor(() => expect(fixture.requests.some((request) => request.purpose === InferencePurpose.SessionTitle)).toBe(true))
+    await vi.waitFor(async () => {
+      const document = await fs.readFile(path.join(getProfilePaths().context, 'OWNER.md'), 'utf8')
+      expect(document).toContain(`Lives in ${profile}.`)
+    })
     expect(getTurnTimings().some((timing) => timing.purpose === InferencePurpose.SessionTitle)).toBe(false)
     expect(getActiveTurnInference()).toBeNull()
   })
@@ -322,8 +326,10 @@ it('persists title, memory, reflection and owner artifacts without blocking answ
       InferencePurpose.OwnerProfile, InferencePurpose.OwnerProfile, InferencePurpose.OwnerProfile
     ].sort())
     expect(usage.find((row) => row.purpose === InferencePurpose.SessionTitle)?.stage).toBe(TurnStage.PreTurn)
-    expect(usage.filter((row) => row.purpose !== InferencePurpose.SessionTitle)
-      .every((row) => row.stage === TurnStage.PostTurn)).toBe(true)
+    expect(usage.every((row) => row.stage === (
+      [InferencePurpose.SessionTitle, InferencePurpose.OwnerProfile].includes(row.purpose)
+        ? TurnStage.PreTurn : TurnStage.PostTurn
+    ))).toBe(true)
     expect(usage.every((row) => row.sessionId === sessionId && row.taskId && row.usage.inputTokens === 20)).toBe(true)
     expect(history.some((row) => row['goal'] === TurnPhase.OwnerVerification)).toBe(true)
     expect(history.filter((row) => row['kind'] === 'inference').every((row) => row['usageId'])).toBe(true)
@@ -498,7 +504,7 @@ it.each([
     expect(await Promise.all(filenames.map((filename) => fs.readFile(path.join(context, filename), 'utf8')))).toEqual(before)
     expect(CONVERSATION_REPOSITORY.readAllMessages(sessionId)).toHaveLength(2)
     const history = []
-    for await (const record of readTurnHistory({ turnId, stage: TurnStage.PostTurn })) {
+    for await (const record of readTurnHistory({ turnId })) {
       history.push(record)
     }
     expect(history).toContainEqual(expect.objectContaining({
@@ -528,7 +534,7 @@ it('retains originating sessions and turns when one profile queues maintenance f
       }
       expect(usage.length).toBeGreaterThan(0)
       expect(usage.every((row) => row.sessionId === turn.sessionId &&
-        row.stage === (row.purpose === InferencePurpose.SessionTitle ? TurnStage.PreTurn : TurnStage.PostTurn))).toBe(true)
+        row.stage === ([InferencePurpose.SessionTitle, InferencePurpose.OwnerProfile].includes(row.purpose) ? TurnStage.PreTurn : TurnStage.PostTurn))).toBe(true)
       expect(CONVERSATION_SESSION_MANAGER.getSession(turn.sessionId)?.title).toBe('Home notes')
     }
   })

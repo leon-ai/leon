@@ -391,7 +391,7 @@ export function buildOwnerDocument(profile: OwnerProfile): string {
   return [
     `> ${manifest}`,
     '# OWNER',
-    `- Profile updated at: ${DateHelper.getDateTime(normalizedProfile.updatedAt || '') || 'unknown'}`,
+    `- Profile updated at: ${(normalizedProfile.updatedAt && DateHelper.getDateTime(normalizedProfile.updatedAt)) || 'unknown'}`,
     `- Filled sections: ${filledSections}/${OWNER_PROFILE_SECTIONS.length}`,
     ...sectionBlocks,
     '## To Learn',

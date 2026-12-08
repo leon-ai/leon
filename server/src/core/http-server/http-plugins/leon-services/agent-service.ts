@@ -164,7 +164,7 @@ export async function runAgent(
       : prepareOwnerAttachments(input.query.trim(), input.attachments, sessionId))
 
     const result = await observeTurnActivities(emitInferenceActivity, () => runTurnLifecycle(
-      { sessionId, query, turnId: requestId ?? messageId, responseId: messageId,
+      { sessionId, query: input.query.trim(), turnId: requestId ?? messageId, responseId: messageId,
         ...(input.signal ? { signal: input.signal } : {}),
         onFyi: (fyi) => emit('fyi', { fyi }),
         onActivity: (activity) => emit('progress_message', {

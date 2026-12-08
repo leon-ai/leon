@@ -180,6 +180,7 @@ vi.mock('@/core', () => ({
     }
   },
   POST_TURN_MAINTENANCE_QUEUE: {
+    enqueueIfNeeded: vi.fn(),
     enqueueBatch: vi.fn((label: string, item: unknown, _maxItems: number, execute: (items: unknown[]) => unknown) => {
       const task = (): unknown => execute([item])
       mocks.maintenanceTasks.push({ label, task })
@@ -738,7 +739,7 @@ describe('HTTP plugin Leon services', () => {
     })).rejects.toBe(reason)
     expect(mocks.agentDutyParams[0]?.['signal']).toBe(controller.signal)
     expect(mocks.persistedMessages).toHaveLength(1)
-    expect(mocks.maintenanceTasks.map(({ label }) => label)).toEqual(['session title generation'])
+    expect(mocks.maintenanceTasks.map(({ label }) => label)).toEqual(['session title generation', 'owner profile sync'])
 
     await expect(runAgent({ query: 'Must not start', signal: controller.signal })).rejects.toBe(reason)
     expect(mocks.agentDutyParams).toHaveLength(1)
@@ -834,11 +835,13 @@ describe('HTTP plugin Leon services', () => {
 
     expect(mocks.maintenanceTasks.map(({ label }) => label)).toEqual([
       'session title generation',
+      'owner profile sync',
       'turn memory observation',
       'react self-model reflection',
       'owner profile sync'
     ])
     expect(mocks.ownerProfileSyncCalls).toEqual([
+      { userMessage: 'I live in Shenzhen. Remember that.', assistantMessage: '', toolExecutions: undefined },
       {
         userMessage: 'I live in Shenzhen. Remember that.',
         assistantMessage: 'I will remember that you live in Shenzhen.',
@@ -859,7 +862,7 @@ describe('HTTP plugin Leon services', () => {
       id: 'accepted-reply', planSteps: [], toolCalls: []
     }
     const result = await runAgent({ query: 'Tell me about the coast.', create_session: true })
-    const expected = ['session title generation', 'FYI generation', 'turn memory observation', 'react self-model reflection', 'memory extraction']
+    const expected = ['session title generation', 'owner profile sync', 'FYI generation', 'turn memory observation', 'react self-model reflection', 'memory extraction']
     expect(mocks.maintenanceTasks.map(({ label }) => label)).toEqual(expected)
     mocks.maintenanceTasks.length = 0
     mocks.activeSessionId = result.session_id

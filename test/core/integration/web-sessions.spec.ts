@@ -921,7 +921,7 @@ describe('web conversation runtime', () => {
     expect(history.messages.filter((message: { who: string }) => message.who === 'owner')).toHaveLength(1)
     expect(history.messages.some((message: { message: string }) => message.message.includes('Second'))).toBe(false)
     expect(vi.mocked(POST_TURN_MAINTENANCE_QUEUE.enqueue).mock.calls.map(([label]) => label)).toEqual([
-      'turn memory observation', 'react self-model reflection'
+      'owner profile sync', 'owner profile sync', 'turn memory observation', 'react self-model reflection'
     ])
     expect(vi.mocked(POST_TURN_MAINTENANCE_QUEUE.enqueueBatch).mock.calls[0]?.[0]).toBe('memory extraction')
     const background = vi.mocked(POST_TURN_MAINTENANCE_QUEUE.startConcurrent).mock.calls.find(([label]) => label === 'FYI generation')![1]
