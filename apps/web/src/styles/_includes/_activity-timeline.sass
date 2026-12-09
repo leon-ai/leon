@@ -76,7 +76,6 @@ $entrance-duration: calc(var(--transition-duration-main) * 1.5)
     animation: activity-node-fade $entrance-duration ease-out var(--activity-node-fade-delay, 0s) backwards
 
 $entering-group: '> .process-group.activity-node-enter'
-$entering-node: ':is(.activity-node-enter, :has(#{$entering-group}))'
 $timeline-parent: ':is(.activity-timeline-parent, .task-list-item-content)'
 $open-body: '.collapse-open > .collapse-content > .collapse-body'
 $revealing-body: '.activity-disclosure-reveal#{$open-body}'
@@ -96,7 +95,8 @@ $first-node: ':is(:first-child:not([data-index]), [data-index="0"])'
     > .task-list-item-trigger::before
       @include draw-link
 
-  :where(#{$entering-node}, #{$revealing-body} > :is(.leon-message-activities, .task-list, .tool-call-list:not(.tool-call-list-virtual)) > *)
+  // A live entrance belongs to its marked row. Only opening a disclosure reveals its children together.
+  :where(.activity-node-enter, #{$revealing-body} > :is(.leon-message-activities, .task-list, .tool-call-list:not(.tool-call-list-virtual)) > *)
     @include reveal-node
 
   // Delay only rows linked to a preceding marker or the disclosure heading.

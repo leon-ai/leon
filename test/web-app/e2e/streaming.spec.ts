@@ -2378,7 +2378,8 @@ for (const { withPlan, reducedMotion } of [
   })
 }
 
-test('keeps tool details open when a plan step receives the timing of its request', async ({ page, ui }) => {
+test('keeps open tool details and settled request labels stable as a plan step streams', async ({ page, ui }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto(SESSION_URL)
   const startedAt = Date.now()
   const step = { id: 'sources', label: 'Read sources', status: 'in_progress' }
@@ -2398,9 +2399,11 @@ test('keeps tool details open when a plan step receives the timing of its reques
   const request = { id: 'second-request', goal: TurnPhase.ToolRequest, planStepId: step.id,
     startedAt: startedAt + sequence + 1, durationMs: 0, outcome: 'started' }
   await emit('inference_activity', { activity: request })
+  const plan = page.getByRole('region', { name: 'Leon’s execution plan', exact: true })
+  const inferences = plan.getByRole('region', { name: 'Leon’s inference', exact: true })
+  await expect(inferences).toBeVisible()
   await emitTool('second', 'running')
 
-  const plan = page.getByRole('region', { name: 'Leon’s execution plan', exact: true })
   const second = plan.getByRole('button', { name: 'Read second', exact: true })
   await second.click()
   await expect(second).toHaveAttribute('aria-expanded', 'true')
@@ -2409,6 +2412,27 @@ test('keeps tool details open when a plan step receives the timing of its reques
   await expect(plan.getByText('Prepared tool calls in 50ms', { exact: true })).toBeVisible()
   await expect(second).toHaveAttribute('aria-expanded', 'true')
   await expect(second).toBeFocused()
+  await finishFiniteAnimations(plan)
+
+  const settled = inferences.filter({ hasText: 'Prepared tool calls in 50ms' })
+  const fades = await settled.evaluateHandle((row) => {
+    const names: string[] = []
+
+    row.addEventListener('animationstart', (event) => {
+      if (event instanceof AnimationEvent) {
+        names.push(event.animationName)
+      }
+    })
+
+    return names
+  })
+  await emit('inference_activity', { activity: {
+    ...request, id: 'third-request', startedAt: startedAt + sequence + 1
+  } })
+  await expect(inferences).toHaveCount(2)
+  await finishFiniteAnimations(plan)
+  expect(await fades.jsonValue()).not.toContain('activity-node-fade')
+  await fades.dispose()
 })
 
 for (const recordedTimestamps of [true, false]) {
