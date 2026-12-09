@@ -99,6 +99,8 @@ export { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 const AGENT_TOOL_NAME_SEPARATOR = '__'
 const AGENT_LIMIT_RECOVERY_EXECUTION_LIMIT = 8
 const AGENT_LIMIT_RECOVERY_OBSERVATION_MAX_CHARS = 1_000
+const ANSWER_REVIEW_TOOL_COUNT = 10
+const ANSWER_REVIEW_DURATION_MS = 17_000
 const AGENT_COMPLETION_REVIEW_ATTEMPTS = 2
 const AGENT_REVIEW_REFERENCE_BUDGET = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 2)
 const AGENT_REVIEW_OBSERVATION_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 4)
@@ -474,6 +476,7 @@ interface AgentCompletionReview {
 type AgentFunctionExecutionResult = ToolExecutionResult
 
 export interface AgentLoopParams {
+  turnStartedAt?: number
   onPresentUI?: PresentAgentUI | undefined
   signal?: AbortSignal
   runBudget?: AgentRunBudget
@@ -1097,7 +1100,14 @@ export async function runAgentLoop(
   )
   let trackedSteps = structuredClone(params.initialTrackedSteps || [])
   const iterationLimit = params.maxIterations ?? AGENT_MAX_ITERATIONS
-  const startedAt = Date.now()
+  const startedAt = params.turnStartedAt ?? Date.now()
+  const previousExecutionCount = executionHistory.length
+  // Resumed evidence informs the reviewer, but only new executions count toward this turn.
+  const requiresAnswerReview = (elapsedMs = Date.now() - startedAt): boolean => {
+    return executionHistory.length - previousExecutionCount >= ANSWER_REVIEW_TOOL_COUNT ||
+      elapsedMs > ANSWER_REVIEW_DURATION_MS
+  }
+
   // Reserve finishing turns inside the owner's cap, leaving a main turn even
   // when the configured budget is smaller than the usual finishing reserve.
   const finishingIterations = Math.min(params.finishingIterations ?? 0, Math.max(0, iterationLimit - 1))
@@ -1184,7 +1194,6 @@ export async function runAgentLoop(
     let modelResult: AgentModelResult | null
     let imageBatch: AgentImageBatch | null = null
     let isImageInspection = false
-    let routineLookup = false
     let shouldReviewAnswer = false
     let isOutputRecoveryAttempt = false
     let isStallRecoveryAttempt = retryStalledRequest && !params.runBudget?.isFinishing
@@ -1218,13 +1227,9 @@ export async function runAgentLoop(
         }
         imageBatch = prepareAgentImageBatch(transcript)
         isImageInspection = imageBatch !== null && !pendingOwnerReassessment
-        routineLookup = !hasOwnerUpdates &&
-          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
-          params.initialExecutionHistory === undefined &&
-          params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
-          isCompleteOptionalLookup(params.catalog, executionHistory)
-        shouldReviewAnswer = (executionHistory.length > 0 || trackedSteps.length > 0) &&
-          !(iteration === 1 && routineLookup)
+        // Decide before streaming so the same draft is either delivered live or held for review.
+        const elapsedMs = Date.now() - startedAt
+        shouldReviewAnswer = requiresAnswerReview(elapsedMs)
         modelResult = await params.callModel(
           imageBatch
             ? projectAgentImageBatch(transcript, imageBatch, pendingOwnerReassessment)
@@ -1232,7 +1237,7 @@ export async function runAgentLoop(
           params.catalog.tools,
           {
             isRecoveryAttempt,
-            elapsedMs: Date.now() - startedAt,
+            elapsedMs,
             remainingIterations,
             ...(shouldReviewAnswer ? { deferAnswerStream: true } : {}),
             ...(imageBatch ? { isImageInspection, hasPendingImages: true } : {}),
@@ -1490,6 +1495,11 @@ export async function runAgentLoop(
           }
         }
 
+        const routineLookup = !hasOwnerUpdates &&
+          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
+          params.initialExecutionHistory === undefined &&
+          params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
+          isCompleteOptionalLookup(params.catalog, executionHistory)
         appendAgentTranscriptMessage(transcript, {
           role: 'assistant',
           content: textContent,
@@ -1687,7 +1697,9 @@ export async function runAgentLoop(
         content: 'Repeated unsuccessful calls stopped execution. Answer from retained evidence and report unfinished work.',
         runtimeContext: { repeatedCallRecovery: true }
       })
-      return finalizeAgentLoopAtLimit(params, transcript, executionHistory, trackedSteps)
+      return finalizeAgentLoopAtLimit(
+        params, transcript, executionHistory, trackedSteps, requiresAnswerReview
+      )
     }
 
     if (terminalSignal) {
@@ -1760,10 +1772,7 @@ export async function runAgentLoop(
   }
 
   return finalizeAgentLoopAtLimit(
-    params,
-    transcript,
-    executionHistory,
-    trackedSteps
+    params, transcript, executionHistory, trackedSteps, requiresAnswerReview
   )
 }
 
@@ -1804,7 +1813,7 @@ async function appendPendingOwnerMessages(
 }
 
 /**
- * Only explicitly opted-in, complete synchronous lookups can avoid review.
+ * Identify complete, routine lookups for post-turn learning.
  */
 function isCompleteOptionalLookup(
   catalog: AgentToolCatalog,
@@ -2296,7 +2305,8 @@ async function finalizeAgentLoopAtLimit(
   params: AgentLoopParams,
   transcript: AgentToolTranscriptMessage[],
   executionHistory: ExecutionRecord[],
-  trackedSteps: TrackedPlanStep[]
+  trackedSteps: TrackedPlanStep[],
+  requiresAnswerReview: () => boolean
 ): Promise<AgentLoopResult> {
   const ownerUpdated = await appendPendingOwnerMessages(params, transcript)
   const pendingImages = transcript.reduce((count, message) => count + (
@@ -2314,12 +2324,12 @@ async function finalizeAgentLoopAtLimit(
     params,
     transcript,
     executionHistory,
-    trackedSteps
+    trackedSteps,
+    requiresAnswerReview
   )
   if (primaryOutcome) {
     const isClarification = primaryOutcome.intent === 'clarification'
-    if (isClarification || (primaryOutcome.intent === 'answer' &&
-        (executionHistory.length > 0 || trackedSteps.length > 0))) {
+    if (isClarification || primaryOutcome.reviewAnswer) {
       const state = { executionHistory, trackedSteps }
       const review = await reviewAgentCompletion(
         params,
@@ -2387,6 +2397,7 @@ async function finalizeAgentLoopAtLimit(
 }
 
 interface AgentLimitFinalizationOutcome {
+  reviewAnswer?: boolean
   answer: string
   intent: FinalPhaseIntent
   messages: AgentToolTranscriptMessage[]
@@ -2485,9 +2496,11 @@ async function attemptAgentLimitFinalization(
   params: AgentLoopParams,
   modelTranscript: AgentToolTranscriptMessage[],
   executionHistory: ExecutionRecord[],
-  trackedSteps: TrackedPlanStep[]
+  trackedSteps: TrackedPlanStep[],
+  requiresAnswerReview: () => boolean
 ): Promise<AgentLimitFinalizationOutcome | null> {
   let modelResult: AgentModelResult | null = null
+  let reviewAnswer = false
   let currentTranscript = modelTranscript
   const options: AgentModelCallOptions = {
     isRecoveryAttempt: false,
@@ -2498,6 +2511,7 @@ async function attemptAgentLimitFinalization(
     try {
       params.signal?.throwIfAborted()
       params.runBudget?.throwIfExpired()
+      reviewAnswer = requiresAnswerReview()
       modelResult = await params.callModel(
         currentTranscript,
         [createClarificationTool(), createCancellationTool()],
@@ -2594,6 +2608,7 @@ async function attemptAgentLimitFinalization(
       ? {
           answer: textContent,
           intent: 'answer',
+          reviewAnswer,
           messages: [{ role: 'assistant', content: textContent, ...reasoning }]
         }
       : null

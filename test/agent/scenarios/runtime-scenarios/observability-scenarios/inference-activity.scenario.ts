@@ -4,28 +4,10 @@ import { randomUUID } from 'node:crypto'
 import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario'
 import type { HTTPPluginAgentEvent } from '@/core/http-server/http-plugins/types'
 import type { InferenceActivity } from '@/core/turn-lifecycle/observability/timing-contract'
+import { scenarioWeather, slowFirstTool } from '../../scenario-fixture'
 
 const scenario: RealAgentScenario = {
-  toolResult(input) {
-    // Real model decisions exercise the lifecycle without external-service side effects.
-    return {
-      status: 'success',
-      message: 'Weather observation retrieved.',
-      data: {
-        tool_id: input.toolId,
-        toolkit_id: input.toolkitId,
-        function_name: input.functionName,
-        input: input.toolInput || null,
-        parsed_input: input.parsedInput || null,
-        output: {
-          result: {
-            success: true,
-            data: { temperature: 18, unit: 'C', conditions: 'clear sky' }
-          }
-        }
-      }
-    }
-  },
+  toolResult: slowFirstTool(scenarioWeather),
   async run() {
     // Runtime imports follow the runner's isolated profile initialization.
     const { runAgent } = await import('@/core/http-server/http-plugins/leon-services/agent-service')
@@ -47,7 +29,7 @@ const scenario: RealAgentScenario = {
       const result = await runAgent({
         session_id: sessionId,
         request_id: requestId,
-        query: 'Check the current weather in both Haarlem and Amsterdam, Netherlands using the weather tool for each city. Compare the observations in one short sentence.'
+        query: 'Check the current weather in Haarlem, Netherlands. Give me the temperature and conditions in one short sentence.'
       })
       await POST_TURN_MAINTENANCE_QUEUE.whenIdle()
       assert.equal(result.final_intent, 'answer')

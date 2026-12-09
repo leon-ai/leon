@@ -85,7 +85,7 @@ const toolFunctionSchemaObject = Type.Strict(
       completion_review: Type.Optional(
         Type.Enum(ToolCompletionReview, {
           description:
-            'Required by default. Optional is for complete, low-risk read-only lookups. Visual marks rendered creative previews that can supply images for completion review.'
+            'Optional identifies read-only lookups eligible for a compact prompt. Visual allows rendered previews to supply images when the turn receives completion review.'
         })
       ),
       concurrency: Type.Optional(

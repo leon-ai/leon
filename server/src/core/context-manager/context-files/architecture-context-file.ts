@@ -70,7 +70,7 @@ export class ArchitectureContextFile extends ContextFile {
       '- FYI footers run independently after final-answer delivery with separate usage accounting. Profile-local conversation storage persists each footer and atomically rotates mindset lines; durable events update the originating answer without reopening the turn or adding footer text to model context.',
       '- Clarification pauses preserve the transcript, plan and execution state so the owner reply can resume the same task.',
       '- Profiles can limit agent iterations or run time; callers can supply a fixed deadline. Model calls, retries, tools and review share the deadline and reserve time for required writes, checks and the answer. Exhaustion preserves progress and reports incomplete work without renewed approval.',
-      '- Completion review checks task evidence and plan progress; only opted-in, complete single lookups with default options can skip it. Plans, failures, recovery, partial/retained results and resumed unfinished work retain review.',
+      '- Before requesting an answer, the agent checks whether this turn has executed at least 10 tool functions or lasted more than 17 seconds. If either applies, a reviewer checks the proposed answer against the request and evidence before delivery. Clarification requests have their own review.',
       '- Model failures use bounded recovery before reporting an unresolved blocker.',
       '- Leon has a living personality and a changing mood that influence its tone and behavior.',
       '- A bounded private self-model/diary is updated after turns, promotes repeated habits into stable behavioral principles, and injects only a compact snapshot into the first agent request.',

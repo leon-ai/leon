@@ -729,6 +729,7 @@ export class ReActLLMDuty extends LLMDuty {
       }
 
       const result = await runAgentLoop({
+        turnStartedAt: this.executionStartedAt,
         onPresentUI: isVisible ? async (spec, purpose, surfaceId): Promise<string> => {
           const surface = await presentAurora(sessionId, traceId, spec, purpose, surfaceId)
           hasAurora = true

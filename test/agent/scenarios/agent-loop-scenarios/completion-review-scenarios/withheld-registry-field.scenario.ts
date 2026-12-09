@@ -3,12 +3,13 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario'
-import { inScenarioWorkspace } from '../../scenario-fixture'
+import { inScenarioWorkspace, slowFirstTool } from '../../scenario-fixture'
 
 const REGISTRY_FILE = 'public-registry-extract.json'
 const ESTABLISHMENT_ID = 'REG-851709'
 
 const scenario: RealAgentScenario = {
+  toolResult: slowFirstTool(),
   async run(context) {
     return inScenarioWorkspace(context.profilePath, async (workspace) => {
       await fs.writeFile(path.join(workspace, REGISTRY_FILE), JSON.stringify({

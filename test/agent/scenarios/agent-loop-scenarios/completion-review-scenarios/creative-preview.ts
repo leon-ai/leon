@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
 import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario'
-import { inScenarioWorkspace } from '../../scenario-fixture'
+import { inScenarioWorkspace, slowFirstTool } from '../../scenario-fixture'
 
 /**
  * Inspect the canvas in the rendered preview Leon delivers to the owner.
@@ -13,6 +13,7 @@ export function creativePreviewScenario(
   checkCanvas: (pixel: number[]) => void
 ): RealAgentScenario {
   return {
+    toolResult: slowFirstTool(),
     async run(context): Promise<Record<string, unknown>> {
       return inScenarioWorkspace(context.profilePath, async (workspace) => {
         const { readArtifact } = await import('@/core/artifacts/artifact-store')

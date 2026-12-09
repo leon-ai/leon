@@ -9,10 +9,29 @@ import type { ToolExecutionInput, ToolExecutionResult } from '@/core/tool-manage
 import type { LLMDutyResult } from '@/core/llm-manager/llm-duty'
 import type { AmbientWeatherSnapshot } from '@/core/ambient/ambient-conditions-manager'
 
+const SLOW_TOOL_DURATION_MS = 18_000
 const AMBIENT_WEATHER_WAIT_MS = 5_000
 const AMBIENT_WEATHER_POLL_INTERVAL_MS = 50
 
 export type ScenarioContext = Parameters<RealAgentScenario['run']>[0]
+
+/**
+ * Let a real turn qualify for duration-based review independently of provider speed.
+ */
+export function slowFirstTool(
+  result?: RealAgentScenario['toolResult']
+): NonNullable<RealAgentScenario['toolResult']> {
+  let first = true
+
+  return async (input) => {
+    if (first) {
+      first = false
+      await setTimeout(SLOW_TOOL_DURATION_MS)
+    }
+
+    return result?.(input)
+  }
+}
 
 /**
  * Observe weather published by the asynchronous ambient refresh in isolated scenarios.

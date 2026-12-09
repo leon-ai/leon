@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 
 import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario'
 import type { ModelCall } from '../../model-fault-fixture'
@@ -8,6 +9,7 @@ import { inScenarioWorkspace } from '../../scenario-fixture'
 import { ProviderRetryReason } from '@/core/llm-manager/types'
 
 const TIME_PATTERN = /\b(\d{2}):(\d{2}):(\d{2})\b/g
+const STALL_DURATION_MS = 30_000
 const SLOTS = 3
 const SECONDS_PER_HOUR = 3_600
 const SECONDS_PER_MINUTE = 60
@@ -39,8 +41,9 @@ const scenario: RealAgentScenario = {
         )
         if (!stalled && hasRead && !options.isCompletionReview) {
           stalled = true
+          await setTimeout(STALL_DURATION_MS)
           throw new AgentModelResponseTimeoutError({
-            providerEventCount: 3, providerCompleted: false, elapsedMs: 30_000,
+            providerEventCount: 3, providerCompleted: false, elapsedMs: STALL_DURATION_MS,
             reasoningOnly: false, replaySafe: true, retryReason: ProviderRetryReason.Output
           })
         }

@@ -97,7 +97,7 @@ export interface RealScenarioTurn extends AgentTurnResult {
 export interface RealAgentScenario {
   startWithColdProvider?: boolean
   prepareProfile?(profilePath: string): Promise<void>
-  toolResult?(input: ToolExecutionInput): ToolExecutionResult | undefined
+  toolResult?(input: ToolExecutionInput): ToolExecutionResult | undefined | Promise<ToolExecutionResult | undefined>
   run(context: {
     profilePath: string
     runTurn(input: string, sessionId?: string, options?: { deadlineAt?: number, files?: AgentModelFile[] }): Promise<RealScenarioTurn>
@@ -519,7 +519,7 @@ async function main(): Promise<void> {
       return originalExecuteTool(input)
     }
 
-    const toolResult = realScenario?.toolResult?.(input) ?? await originalExecuteTool(input)
+    const toolResult = await realScenario?.toolResult?.(input) ?? await originalExecuteTool(input)
     const toolName = `${input.toolkitId}.${input.toolId}.${input.functionName || 'unknown'}`
     const serializedInput = input.toolInput || ''
     const serializedOutput = serializeToolOutput(toolResult)

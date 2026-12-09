@@ -549,8 +549,11 @@ function toolCall(
   }
 }
 
-// Existing protocol tests assume their final answers have passed review.
-// Completion-specific tests below exercise the unwrapped loop and reviewer.
+function runLongAgentTurn(params: AgentLoopParams): ReturnType<typeof runAgentLoopWithCompletionReview> {
+  return runAgentLoopWithCompletionReview({ ...params, turnStartedAt: Date.now() - 20_000 })
+}
+
+// Protocol fixtures accept any review that the loop requests.
 function runAgentLoop(params: AgentLoopParams): ReturnType<typeof runAgentLoopWithCompletionReview> {
   return runAgentLoopWithCompletionReview({
     ...params,
@@ -1164,7 +1167,7 @@ describe('continuous agent loop', () => {
       })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'The receipt is verified.' }) })
 
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Save the release receipt.' }], catalog: createCatalog(),
       callModel, executeFunction, onCheckpoint, loadAgentSkill: async () => null,
       maxIterations: recovers ? 3 : 2
@@ -1487,8 +1490,8 @@ describe('continuous agent loop', () => {
 
   it.each([
     'optional', 'default', 'nondefault', 'required', 'failed', 'compacted', 'partial', 'retained',
-    'planned', 'resumed', 'recovered', 'steered', 'multiple'
-  ])('keeps completion review conservative for a %s lookup', async (scenario) => {
+    'planned', 'resumed', 'recovered', 'steered', 'multiple', 'slow'
+  ])('classifies a %s lookup for post-turn learning', async (scenario) => {
     const catalog = createCatalog()
     catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
       ...callable,
@@ -1541,6 +1544,7 @@ describe('continuous agent loop', () => {
     const result = await runAgentLoopWithCompletionReview({
       transcript: [{ role: 'user', content: 'Look up the value.' }],
       catalog, callModel, executeFunction,
+      ...(scenario === 'slow' ? { turnStartedAt: Date.now() - 20_000 } : {}),
       ...(scenario === 'planned' ? { initialTrackedSteps: [
         { label: 'Look up the value', status: 'completed' as const }
       ] } : {}),
@@ -1557,9 +1561,78 @@ describe('continuous agent loop', () => {
     })
 
     expect(result.intent).toBe('answer')
-    expect(result.routineLookup === true).toBe(['optional', 'default'].includes(scenario))
+    expect(result.routineLookup === true).toBe(['optional', 'default', 'slow'].includes(scenario))
     expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview))
-      .toBe(!['optional', 'default'].includes(scenario))
+      .toBe(scenario === 'slow')
+  })
+
+  it.each([
+    { calls: 9, elapsed: 17_000, review: false },
+    { calls: 10, elapsed: 0, review: true },
+    { calls: 0, elapsed: 17_001, review: true }
+  ])('decides answer review before streaming after $calls executions and $elapsed ms', async ({ calls, elapsed, review }) => {
+    const clock = vi.spyOn(Date, 'now')
+    const turnStartedAt = 50_000
+    const executeFunction = vi.fn(async () => ({ execution: {
+      function: callable.qualifiedName, status: 'success', observation: 'Verified.'
+    } }))
+    const callModel = vi.fn<AgentLoopParams['callModel']>(async (_messages, _tools, options) => {
+      if (options.isCompletionReview) {
+        return { textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) }
+      }
+
+      const executed = executeFunction.mock.calls.length
+      if (executed < calls) {
+        const batchSize = Math.min(5, calls - executed)
+        return { toolCalls: Array.from({ length: batchSize }, (_, index) => {
+          const id = String(executed + index)
+          return toolCall(id, CALLABLE_TOOL_NAME, { query: id })
+        }) }
+      }
+
+      expect(Boolean(options.deferAnswerStream)).toBe(review)
+      clock.mockReturnValue(turnStartedAt + 30_000)
+      return { textContent: 'Verified.' }
+    })
+
+    try {
+      clock.mockReturnValue(turnStartedAt + elapsed)
+      const result = await runAgentLoopWithCompletionReview({
+        turnStartedAt, catalog: createCatalog(), transcript: [], executeFunction, callModel,
+        initialExecutionHistory: [{ function: callable.qualifiedName, status: 'success', observation: 'Earlier turn.' }],
+        loadAgentSkill: async () => null
+      })
+
+      expect(result.answer).toBe('Verified.')
+      expect(executeFunction).toHaveBeenCalledTimes(calls)
+      expect(callModel.mock.calls.filter(([, , options]) => options.isCompletionReview))
+        .toHaveLength(review ? 1 : 0)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('reviews a synthesis retry that starts after the duration threshold', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+    const callModel = vi.fn<AgentLoopParams['callModel']>()
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(18_000)
+        return { isTruncated: true, textContent: '' }
+      })
+      .mockResolvedValueOnce({ textContent: 'Verified.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+    try {
+      const result = await runAgentLoopWithCompletionReview({
+        maxIterations: 0, transcript: [], catalog: createCatalog(), callModel,
+        executeFunction: vi.fn(), loadAgentSkill: async () => null
+      })
+
+      expect(result.answer).toBe('Verified.')
+      expect(callModel.mock.calls[2]?.[2].isCompletionReview).toBe(true)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it.each(['context', 'truncated'])('recovers a %s completion review without repeating completed tools', async (failure) => {
@@ -1569,7 +1642,7 @@ describe('continuous agent loop', () => {
     } }))
     const reviews: Array<{ messages: AgentToolTranscriptMessage[], recovering: boolean }> = []
     let operationalCalls = 0
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Read the saved receipt and report it.' }],
       catalog: createCatalog(), executeFunction, loadAgentSkill: async () => null,
       callModel: async (messages, _tools, options) => {
@@ -1606,7 +1679,7 @@ describe('continuous agent loop', () => {
     const providerErrorReason = 'The review exceeds the context window.'
     const warning = vi.spyOn(LogHelper, 'warning').mockImplementation(() => {})
     let reviews = 0
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Report the verified receipt.' }],
       catalog: createCatalog(), initialExecutionHistory: [{
         function: callable.qualifiedName, status: 'success', observation: 'Verified release-42.'
@@ -1646,7 +1719,7 @@ describe('continuous agent loop', () => {
       })
 
     try {
-      const result = await runAgentLoopWithCompletionReview({
+      const result = await runLongAgentTurn({
         transcript: [{ role: 'user', content: 'Inspect the source.' }],
         catalog: createCatalog(), runBudget, callModel,
         executeFunction: async () => ({ output: 'Source inspected.' }),
@@ -1789,7 +1862,7 @@ describe('continuous agent loop', () => {
         })
 
       try {
-        const result = await runAgentLoopWithCompletionReview({
+        const result = await runLongAgentTurn({
           transcript: [{ role: 'user', content: 'Research the topic.' }],
           catalog: createCatalog(),
           initialTrackedSteps: [{ label: 'Finish the research', status: 'in_progress' }],
@@ -1949,7 +2022,7 @@ describe('continuous agent loop', () => {
       })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
 
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [], catalog: createCatalog(), callModel,
       executeFunction: async () => ({ execution: {
         function: callable.qualifiedName, status: 'success', observation: 'Verified result.'
@@ -2452,7 +2525,7 @@ describe('continuous agent loop', () => {
       expect(state.trackedSteps).toEqual(steps)
       return state.transcript
     })
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Retrieve all documents.' }], catalog: createCatalog(),
       maxIterations: 2, finishingIterations: 1, prepareContinuation, onProgressMessage,
       callModel: vi.fn()
@@ -2519,7 +2592,7 @@ describe('continuous agent loop', () => {
       observation: 'Remaining August and September invoice files verified.',
       requestedToolInput: JSON.stringify({ query: 'remaining-invoices' })
     } }))
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: structuredClone(transcript),
       catalog, initialExecutionHistory, callModel, executeFunction,
       onProgressMessage,
@@ -2597,7 +2670,7 @@ describe('continuous agent loop', () => {
       .mockResolvedValueOnce({ textContent: JSON.stringify({
         status: 'complete', reason: 'The answer reports the verified outcome.'
       }) })
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Verify the archive against its receipt.' }],
       catalog: createCatalog(),
       initialExecutionHistory,
@@ -2634,7 +2707,7 @@ describe('continuous agent loop', () => {
         expect(JSON.parse(review.content).screenshot_evidence.tool_call_id).toBe('about-window')
         return { textContent: JSON.stringify({ status: 'complete', reason: 'The frame shows version 2.3.' }) }
       })
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript,
       catalog: createCatalog(),
       initialExecutionHistory: [{
@@ -2691,7 +2764,7 @@ describe('continuous agent loop', () => {
         return { textContent: JSON.stringify({ status: 'complete', reason: 'The draft is ready.' }) }
       })
 
-    await runWithTurnClient('web', 'linux', () => runAgentLoopWithCompletionReview({
+    await runWithTurnClient('web', 'linux', () => runLongAgentTurn({
       transcript, catalog, callModel, executeFunction: vi.fn(), loadAgentSkill: async () => null,
       initialExecutionHistory: [{
         function: preview.qualifiedName, toolCallId: 'current', status: 'success', observation
@@ -2743,7 +2816,7 @@ describe('continuous agent loop', () => {
       .mockResolvedValueOnce({ textContent: revisedDraft })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status, reason }) })
       .mockResolvedValueOnce({ textContent: finalAnswer })
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Verify both archives.' }],
       catalog: createCatalog(),
       executeFunction,
@@ -2784,7 +2857,7 @@ describe('continuous agent loop', () => {
 
   it('returns a genuine blocker without replaying input', async () => {
     const executeFunction = vi.fn()
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Retrieve the documents.' }],
       catalog: createCatalog(),
       initialExecutionHistory: [{ function: callable.qualifiedName, status: 'error', observation: 'The document service is unavailable.' }],
@@ -2815,7 +2888,7 @@ describe('continuous agent loop', () => {
         out_of_scope_steps: ['Activate the installed runtime']
       }) })
     const executeFunction = vi.fn()
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Save the verified revision.' }],
       catalog: createCatalog(), initialTrackedSteps: steps, maxIterations,
       callModel, executeFunction, loadAgentSkill: async () => null
@@ -2862,7 +2935,7 @@ describe('continuous agent loop', () => {
         status: 'complete', reason: 'The answer matches the observation.'
       }) })
     const executeFunction = vi.fn()
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [ownerMessage],
       catalog: createCatalog(),
       initialExecutionHistory: [{
@@ -2894,7 +2967,7 @@ describe('continuous agent loop', () => {
       'Provider unavailable', false, CompletionFailureKind.Unavailable
     ))
     const executeFunction = vi.fn()
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Finish the runtime update.' }],
       catalog: createCatalog(), initialTrackedSteps: steps,
       initialExecutionHistory: [{
@@ -2928,7 +3001,7 @@ describe('continuous agent loop', () => {
       callModel.mockResolvedValueOnce({ isTruncated: true, textContent: 'Only one' })
     }
 
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Download all requested files.' }], catalog: createCatalog(),
       maxIterations, callModel,
       executeFunction: vi.fn(async () => ({ execution: {
@@ -2960,7 +3033,7 @@ describe('continuous agent loop', () => {
     const trackedSteps = [{
       label: 'Save the result', status: 'completed' as const, details: 'Verified result at /tmp/result.txt.'
     }]
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Save the result and return the path in JSON.' }],
       catalog: createCatalog(),
       initialExecutionHistory: [{ function: callable.qualifiedName, status: 'success', observation: 'Evidence.' }],
@@ -2983,7 +3056,7 @@ describe('continuous agent loop', () => {
       .mockResolvedValueOnce({ textContent: 'The OCR text is LEON AI 42.' })
       .mockRejectedValueOnce(new Error('Provider temporarily unavailable'))
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'The OCR result is included.' }) })
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Read the image text.' }], catalog: createCatalog(),
       initialExecutionHistory: [{
         function: callable.qualifiedName, status: 'success', observation: 'OCR returned LEON AI 42.'
@@ -3014,7 +3087,7 @@ describe('continuous agent loop', () => {
       })] })
       .mockResolvedValueOnce({ textContent: 'Files verified.' })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Files and plan verified.' }) })
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Verify the files.' }], catalog: createCatalog(),
       initialTrackedSteps: [completedStep, { label: 'Verify the files', status: 'pending' }],
       maxIterations: 3, finishingIterations: 2, callModel, prepareContinuation,
@@ -3554,8 +3627,7 @@ describe('continuous agent loop', () => {
     })
     expect(callModel.mock.calls[1]?.[2]).toEqual({
       elapsedMs: expect.any(Number), remainingIterations: 8,
-      isRecoveryAttempt: false,
-      deferAnswerStream: true
+      isRecoveryAttempt: false
     })
   })
 
@@ -3599,8 +3671,7 @@ describe('continuous agent loop', () => {
     expect(callModel.mock.calls[2]?.[2]).toEqual({
       elapsedMs: expect.any(Number), remainingIterations: expect.any(Number),
       isRecoveryAttempt: false,
-      isContextRecoveryAttempt: true,
-      deferAnswerStream: true
+      isContextRecoveryAttempt: true
     })
     expect(result.answer).toBe('Recovered from compact context.')
     expect(onProgressMessage).toHaveBeenCalledWith(
@@ -3730,7 +3801,7 @@ describe('continuous agent loop', () => {
       observation: 'The usage logs report a cold cache.'
     } }))
 
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [ownerMessage],
       catalog: createCatalog(),
       callModel,
@@ -6294,7 +6365,7 @@ describe('completion review deadline', () => {
       // A stalled adapter may ignore cancellation; its late verdict must be ignored.
       return new Promise((resolve) => { finishLateReview = resolve })
     })
-    const pending = runAgentLoopWithCompletionReview({
+    const pending = runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Deliver the verified receipt.' }],
       catalog: createCatalog(), initialExecutionHistory: [{
         function: callable.qualifiedName, status: 'success', observation: 'Verified release-42.'
@@ -6325,7 +6396,7 @@ describe('completion review deadline', () => {
 
   it('clears the deadline when review completes normally', async () => {
     let reviewSignal: AbortSignal | undefined
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Report the receipt.' }],
       catalog: createCatalog(), initialExecutionHistory: [{
         function: callable.qualifiedName, status: 'success', observation: 'Verified release-42.'
@@ -6363,7 +6434,7 @@ describe('completion review deadline', () => {
 
       return new Promise(() => {})
     })
-    const pending = runAgentLoopWithCompletionReview({
+    const pending = runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Report the receipt.' }],
       catalog: createCatalog(), initialExecutionHistory: [{
         function: callable.qualifiedName, status: 'success', observation: 'Verified release-42.'
@@ -6428,7 +6499,7 @@ describe('model response status', () => {
     const onProgressMessage = vi.fn()
     const duty = new ReActLLMDuty({ input: 'Verify both archives.', onTextStream })
     Object.assign(duty, { writeAgentPromptLog: vi.fn() })
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Verify both archives.' }],
       catalog: createCatalog(),
       callModel: (messages, tools, options) => duty['callAgentModel'](
@@ -6508,7 +6579,7 @@ describe('model response status', () => {
         ? duty['callAgentModel'](messages, 'Follow the request.', tools, options)
         : { textContent: 'Verified release-42.' }
     })
-    const pending = runAgentLoopWithCompletionReview({
+    const pending = runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Report the receipt.' }],
       catalog: createCatalog(), signal: owner.signal, runBudget: budget,
       initialExecutionHistory: [{
@@ -7006,7 +7077,7 @@ describe('model response status', () => {
     Object.assign(duty, { writeAgentPromptLog: vi.fn() })
 
     try {
-      const result = await runAgentLoopWithCompletionReview({
+      const result = await runLongAgentTurn({
         transcript: [{ role: 'user', content: 'Check the receipt for order 17.' }],
         catalog: createCatalog(),
         initialExecutionHistory: [{
@@ -7548,7 +7619,7 @@ describe('model response status', () => {
         requestedToolInput: JSON.stringify(toolInput)
       }
     }))
-    const pending = runAgentLoopWithCompletionReview({
+    const pending = runLongAgentTurn({
       transcript, catalog: createCatalog(), initialExecutionHistory: executionHistory,
       executeFunction, loadAgentSkill: async () => null,
       callModel: (messages, tools, options, state) => duty['callAgentModel'](
@@ -7683,7 +7754,7 @@ describe('model response status', () => {
       }
       throw new AgentModelResponseTimeoutError()
     })
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Verify the deliverable.' }],
       catalog: createCatalog(), initialTrackedSteps: trackedSteps, callModel,
       ...(phase === 'finalization' ? { maxIterations: 0, finishingIterations: 0 } : {}),
@@ -7806,7 +7877,7 @@ describe('plan state', () => {
       ...plan,
       { label: 'Activate the installed runtime', status: 'pending' as const }
     ]
-    const result = await runAgentLoopWithCompletionReview({
+    const result = await runLongAgentTurn({
       transcript: [{ role: 'user', content: 'Retrieve the requested documents.' }], catalog: createCatalog(),
       initialTrackedSteps: steps, maxIterations: 0,
       callModel: vi.fn()
