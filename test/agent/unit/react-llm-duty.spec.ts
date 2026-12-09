@@ -4338,52 +4338,118 @@ describe('continuous agent loop', () => {
     expect(result.answer).toBe('Both steps are complete.')
   })
 
-  it('limits parallel tool calls and continues without owner input', async () => {
-    const executeFunction = vi.fn(async (_callable, toolInput: string) => ({
-      execution: {
-        function: callable.qualifiedName,
-        status: 'success',
-        observation: `Completed ${toolInput}.`,
-        requestedToolInput: toolInput
+  it.each([
+    { selection: 'all independent reads', overflow: {}, stopsAfterFirstBatch: false },
+    { selection: 'a call that may write', overflow: { readOnly: false }, stopsAfterFirstBatch: true },
+    { selection: 'a serial read', overflow: { concurrency: ToolConcurrency.Serial }, stopsAfterFirstBatch: true }
+  ])('handles a wide tool response with $selection', async ({ overflow, stopsAfterFirstBatch }) => {
+    const catalog = createCatalog()
+    const read = {
+      ...callable,
+      functionConfig: { ...callable.functionConfig, read_only: true }
+    }
+    const overflowName = 'test__lookup__overflow'
+    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, read)
+    catalog.functionsByToolName.set(overflowName, {
+      ...read,
+      qualifiedName: 'test.lookup.overflow',
+      concurrency: overflow.concurrency,
+      functionConfig: { ...read.functionConfig, read_only: overflow.readOnly ?? true }
+    })
+    const calls = Array.from(
+      { length: AGENT_MAX_PARALLEL_TOOL_CALLS + 4 },
+      (_, index) => toolCall(
+        `lookup-${index}`, index === AGENT_MAX_PARALLEL_TOOL_CALLS ? overflowName : CALLABLE_TOOL_NAME,
+        { query: `query-${index}` }
+      )
+    )
+    const expectedCalls = stopsAfterFirstBatch ? calls.slice(0, AGENT_MAX_PARALLEL_TOOL_CALLS) : calls
+    let active = 0
+    let peak = 0
+    const executeFunction = vi.fn(async (fn: AgentCallableFunction, toolInput: string) => {
+      active += 1
+      peak = Math.max(peak, active)
+      await Promise.resolve()
+      active -= 1
+
+      return {
+        execution: {
+          function: fn.qualifiedName,
+          status: 'success' as const,
+          observation: `Completed ${toolInput}.`,
+          requestedToolInput: toolInput
+        }
       }
-    }))
-    let modelTurn = 0
+    })
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ toolCalls: calls })
+      .mockImplementationOnce(async (messages: AgentToolTranscriptMessage[]) => {
+        const results = messages.flatMap((message) => message.role === 'tool' ? [message.toolCallId] : [])
+        expect(results).toEqual(expectedCalls.map((call) => call.id))
+
+        return { textContent: 'The lookups are complete.' }
+      })
 
     const result = await runAgentLoop({
-      transcript: [{ role: 'user', content: 'Run every lookup.' }],
-      catalog: createCatalog(),
-      callModel: async (messages) => {
-        modelTurn += 1
-        if (modelTurn === 1) {
-          return {
-            toolCalls: Array.from(
-              { length: AGENT_MAX_PARALLEL_TOOL_CALLS + 4 },
-              (_, index) =>
-                toolCall(`lookup-${index}`, CALLABLE_TOOL_NAME, {
-                  query: `query-${index}`
-                })
-            )
-          }
-        }
-
-        const assistantCall = messages.findLast(
-          (message) => message.role === 'assistant' && message.toolCalls
-        )
-        expect(assistantCall?.toolCalls).toHaveLength(
-          AGENT_MAX_PARALLEL_TOOL_CALLS
-        )
-        expect(assistantCall?.content).toContain('deferred 4')
-        return { textContent: 'The retained batch is complete.' }
-      },
+      transcript: [{ role: 'user', content: 'Run the requested tool calls.' }],
+      catalog,
+      callModel,
       executeFunction,
       loadAgentSkill: async () => null
     })
 
-    expect(executeFunction).toHaveBeenCalledTimes(
-      AGENT_MAX_PARALLEL_TOOL_CALLS
+    expect(result.intent).toBe('answer')
+    expect(executeFunction).toHaveBeenCalledTimes(expectedCalls.length)
+    expect(peak).toBe(AGENT_MAX_PARALLEL_TOOL_CALLS)
+    expect(callModel).toHaveBeenCalledTimes(2)
+  })
+
+  it('settles wide read batches before applying a change of direction', async () => {
+    const catalog = createCatalog()
+    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
+      ...callable,
+      functionConfig: { ...callable.functionConfig, read_only: true }
+    })
+    const update: AgentToolTranscriptMessage = { role: 'user', content: 'Stop the remaining lookups.' }
+    const pending: AgentToolTranscriptMessage[] = []
+    const calls = Array.from({ length: AGENT_MAX_PARALLEL_TOOL_CALLS + 1 }, (_, index) =>
+      toolCall(`lookup-${index}`, CALLABLE_TOOL_NAME, { query: `query-${index}` })
     )
-    expect(modelTurn).toBe(2)
-    expect(result.answer).toBe('The retained batch is complete.')
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ toolCalls: calls })
+      .mockImplementationOnce(async (messages: AgentToolTranscriptMessage[]) => {
+        expect(messages.slice(-2)).toEqual([
+          expect.objectContaining({
+            role: 'tool',
+            toolCallId: calls.at(-1)?.id,
+            content: expect.stringContaining('new owner instructions')
+          }),
+          update
+        ])
+
+        return { textContent: 'Stopped.' }
+      })
+    const executeFunction = vi.fn(async (_fn: AgentCallableFunction, toolInput: string) => {
+      if (toolInput === calls[0]?.function.arguments) {
+        pending.push(update)
+      }
+
+      return { execution: {
+        function: callable.qualifiedName, status: 'success', observation: toolInput, requestedToolInput: toolInput
+      } }
+    })
+
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Run every lookup.' }],
+      catalog,
+      callModel,
+      executeFunction,
+      drainOwnerMessages: async () => pending.splice(0),
+      loadAgentSkill: async () => null
+    })
+
+    expect(result.answer).toBe('Stopped.')
+    expect(executeFunction).toHaveBeenCalledTimes(AGENT_MAX_PARALLEL_TOOL_CALLS)
   })
 
   it('keeps optional plans and Agent Skills inside the same loop', async () => {

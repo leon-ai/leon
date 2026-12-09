@@ -1408,10 +1408,22 @@ export async function runAgentLoop(
     pendingOwnerReassessment = false
 
     const emittedToolCalls = modelResult.toolCalls || []
-    const toolCalls = emittedToolCalls.slice(
-      0,
-      AGENT_MAX_PARALLEL_TOOL_CALLS
-    )
+    let toolCalls = emittedToolCalls
+    if (emittedToolCalls.length > AGENT_MAX_PARALLEL_TOOL_CALLS) {
+      // Independent reads can share one model decision. Mixed or stateful work
+      // still needs reassessment after the first group of calls.
+      const allIndependentReads = emittedToolCalls.every((call) => {
+        const callable = params.catalog.functionsByToolName.get(call.function.name)
+
+        return callable?.functionConfig.read_only === true &&
+          callable.functionConfig.background !== true &&
+          callable.concurrency !== ToolConcurrency.Serial
+      })
+
+      if (!allIndependentReads) {
+        toolCalls = emittedToolCalls.slice(0, AGENT_MAX_PARALLEL_TOOL_CALLS)
+      }
+    }
     const deferredToolCallCount = emittedToolCalls.length - toolCalls.length
     // Preserve provider reasoning with its response across tool calls and resumes.
     const reasoning = {
@@ -1617,7 +1629,7 @@ export async function runAgentLoop(
       }
 
       const batch = await executeAgentToolBatch(
-        toolCalls.slice(callIndex),
+        toolCalls.slice(callIndex, callIndex + AGENT_MAX_PARALLEL_TOOL_CALLS),
         params,
         executionHistory,
         trackedSteps
