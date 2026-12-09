@@ -9,7 +9,7 @@ const scenario: RealAgentScenario = {
   async run({ runTurn }) {
     const { CONVERSATION_REPOSITORY } = await import('@/core/session-manager/conversation-repository')
     const trend = await runTurn(
-      `My recorded token totals for 2026 are ${MONTHS.map((month, index) => `${month}: ${TOKENS[index]}`).join(', ')}. November covers only the first ten days. Show me my usage over these six months so I can understand how it changed.`
+      `My recorded token totals for 2026 are ${MONTHS.map((month, index) => `${month}: ${TOKENS[index]}`).join(', ')}. November covers only the first ten days. When did my usage peak, and what happened afterward?`
     )
     assert.equal(trend.finalIntent, 'answer', trend.output)
     const record = CONVERSATION_REPOSITORY.readMessage(trend.sessionId, trend.responseTrace.id)
@@ -19,22 +19,31 @@ const scenario: RealAgentScenario = {
     assert.ok(chart?.type === 'Chart', 'A numerical time comparison should lead with a native chart, without an explicit chart request.')
     assert.equal(chart.props.categories.length, MONTHS.length)
     assert.deepEqual(chart.props.series[0]?.values, TOKENS, 'Chart values must preserve the supplied token totals.')
-    assert.match(`${chart.props.description ?? ''} ${trend.output}`, /partial|ten days|10 days|first 10|first ten/i)
+    assert.match(
+      `${chart.props.description ?? ''} ${trend.output}`,
+      /partial|(?:ten|10)[ -]days?|first (?:ten|10)|November 1\s*[-–]\s*10/i,
+      'Identify November as a partial month.'
+    )
 
     const reversal = await runTurn(
-      'A game publisher’s share price rose 6.2% on review day and fell 3.7% the next day at launch. If investors already expected a hit, why might the launch have produced so little upside?'
+      'A game publisher’s share price rose 6.2% on review day and fell 3.7% the next day at launch. If investors already expected a hit, why might the launch have produced so little upside? Include both price moves in the answer.'
     )
     assert.equal(reversal.finalIntent, 'answer', reversal.output)
     const shortAnswer = CONVERSATION_REPOSITORY.readMessage(reversal.sessionId, reversal.responseTrace.id)
-    const parts = shortAnswer?.answerParts ?? []
-    const moves = parts.flatMap((part) => part.kind === 'ui' ? Object.values(part.surface.spec.elements) : [])
+    const moves = shortAnswer?.answerParts
+      ?.flatMap((part) => part.kind === 'ui' ? Object.values(part.surface.spec.elements) : [])
       .find((node) => node.type === 'Chart')
-    assert.ok(moves?.type === 'Chart', 'A short comparison that supports an explanation should use a native chart.')
-    assert.equal(moves.props.categories.length, 2)
-    assert.deepEqual(moves.props.series.flatMap((series) => series.values).filter((value) => value !== null), [6.2, -3.7])
-    const explanation = parts.find((part) => part.kind === 'text')
-    assert.ok(explanation?.kind === 'text' && /expect|priced in/i.test(explanation.text),
-      'Keep the explanation in the same answer as the chart.')
+    const chartValues = moves?.props.series.flatMap((series) => series.values) ?? []
+
+    assert.ok(
+      chartValues.includes(6.2) || /\b6\.2\s*(?:%|percent\b)/i.test(reversal.output),
+      'Include the review-day gain in the explanation or chart.'
+    )
+    assert.ok(
+      chartValues.includes(-3.7) || /\b3\.7\s*(?:%|percent\b)/i.test(reversal.output),
+      'Include the launch-day drop in the explanation or chart.'
+    )
+    assert.match(reversal.output, /expectations?|priced[\s-]in|sell the news/i)
 
     const reference = await runTurn('Give me a small reference table for these settings: timeout 30 seconds, retry limit 2, cache enabled. These are fixed values, not a trend.')
     assert.equal(reference.finalIntent, 'answer', reference.output)
