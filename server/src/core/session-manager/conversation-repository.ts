@@ -13,6 +13,8 @@ import {
 import { createProfileServiceProxy } from '@/core/profile-runtime/profile-runtime-manager'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import type { AgentResponseToolCall, MessageLog } from '@/types'
+import { projectHistoricalContextWindow } from '@/core/llm-manager/model-context-windows'
+import { readContextUsage, readTurnContextTokens, type ContextUsageMetrics, type TurnContextTokens } from '@/core/llm-manager/llm-usage/context-usage'
 import type { UsageRequestChanges, UsageToolCall } from '@/core/insights/insights-contract'
 import type { AgentProgressMessage } from '@/core/llm-manager/agent-progress-contract'
 import { FyiKind, type Fyi } from '@/core/fyi/fyi-contract'
@@ -820,14 +822,64 @@ export class ConversationRepository {
   }
 
   /**
+   * Refreshes the originating answer's session estimate after its retained history shrinks.
+   */
+  public updateSessionContextTokens(sessionId: string, responseId: string, tokens: number): string | null {
+    return this.db.transaction(() => {
+      const record = this.readMessage(sessionId, responseId)
+      const trace = record?.agentResponseTrace
+      if (!record?.isAddedToHistory || !record.messageId || trace?.metrics?.['sessionContextTokens'] === undefined) {
+        return null
+      }
+
+      const value = {
+        ...record,
+        ...(record.llmMetrics ? { llmMetrics: { ...record.llmMetrics, sessionContextTokens: tokens } } : {}),
+        agentResponseTrace: { ...trace, metrics: { ...trace.metrics, sessionContextTokens: tokens } }
+      }
+      this.db.prepare('UPDATE conversation_messages SET payload = ?, summary = ? WHERE session_id = ? AND id = ?')
+        .run(JSON.stringify(value), JSON.stringify(summarizeConversationRecord(value)), sessionId, record.messageId)
+      return record.messageId
+    })()
+  }
+
+  /**
+   * Finds the preceding owner-facing reply across history pages. A reply with
+   * missing usage still counts as the preceding turn. Auxiliary cards do not.
+   */
+  public readPreviousTurnContext(sessionId: string, messageId: string): TurnContextTokens | null {
+    const row = this.db.prepare(`SELECT json_extract(summary, '$.llmMetrics') AS metrics,
+        json_extract(summary, '$.agentResponseTrace.metrics') AS traceMetrics
+      FROM conversation_messages
+      WHERE session_id = ? AND role = 'leon' AND visible = 1
+        AND id NOT GLOB 'artifacts:*' AND json_extract(summary, '$.widget') IS NULL
+        AND json_extract(summary, '$.origin') IS NOT 'pulse'
+        AND sequence < (SELECT sequence FROM conversation_messages WHERE session_id = ? AND id = ?)
+      ORDER BY sequence DESC LIMIT 1`).get(sessionId, sessionId, messageId)
+    if (!row) {
+      return null
+    }
+
+    return readTurnContextTokens({
+      ...JSON.parse(String(row['traceMetrics'] ?? '{}')),
+      ...JSON.parse(String(row['metrics'] ?? '{}'))
+    })
+  }
+
+  /**
    * Reads saved answer measurements for activity without loading message or trace content.
    */
-  public readAnswerMetrics(sessionId: string, turnId: string): unknown {
-    const row = this.db.prepare(`SELECT json_extract(summary, '$.agentResponseTrace.metrics') AS metrics
+  public readAnswerContext(
+    sessionId: string, turnId: string, journal?: ContextUsageMetrics
+  ): ContextUsageMetrics | undefined {
+    const row = this.db.prepare(`SELECT json_extract(summary, '$.inference') AS inference,
+        CASE WHEN ? THEN NULL ELSE json_patch(coalesce(json_extract(summary, '$.agentResponseTrace.metrics'), '{}'),
+          coalesce(json_extract(summary, '$.llmMetrics'), '{}')) END AS metrics
       FROM conversation_messages WHERE session_id = ? AND id = ? AND role = 'leon'`)
-      .get(sessionId, `${turnId}:leon`)
+      .get(Number(journal !== undefined), sessionId, `${turnId}:leon`)
+    const context = journal ?? readContextUsage(JSON.parse(String(row?.['metrics'] ?? 'null')))
 
-    return typeof row?.['metrics'] === 'string' ? JSON.parse(row['metrics']) : undefined
+    return context ? projectHistoricalContextWindow(context, JSON.parse(String(row?.['inference'] ?? 'null'))) : undefined
   }
 
   /**

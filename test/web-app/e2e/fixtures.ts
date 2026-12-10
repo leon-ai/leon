@@ -10,6 +10,7 @@ import type { ConversationSession } from '../../../apps/web/src/data/sessions'
 import type { Workspace, WorkspaceSummary } from '../../../bridges/runtime/contracts/workspace'
 import type { AmbientConditions } from '../../../apps/web/src/data/ambient-conditions'
 import type { UpdateSnapshot } from '../../../bridges/runtime/contracts/updates'
+import { readTurnContextTokens } from '../../../server/src/core/llm-manager/llm-usage/context-usage'
 import { UPDATE_FIXTURE } from '../../fixtures/updates'
 
 const SESSION_COUNT = 3
@@ -363,7 +364,18 @@ export const test = base.extend<{ ui: UIFixture }>({
         return
       }
       if (session && request.method() === 'GET' && parts[4] === 'messages' && parts[5]) {
-        const message = history.get(session.id)!.find((record) => record.messageId === decodeURIComponent(parts[5]!))
+        const records = history.get(session.id)!
+        const index = records.findIndex((record) => record.messageId === decodeURIComponent(parts[5]!))
+        const message = records[index]
+        if (parts[6] === 'previous-context') {
+          const previous = message && records.slice(0, index).findLast((record) =>
+            record.who === 'leon' && record.isAddedToHistory && !record.widget &&
+            record.origin !== 'pulse' && !record.messageId.startsWith('artifacts:'))
+          await json(route, { previous: previous ? readTurnContextTokens({
+            ...previous.agentResponseTrace?.metrics, ...previous.llmMetrics
+          }) : null })
+          return
+        }
         if (parts[6] === 'tools' && parts[7]) {
           const tool = message?.agentResponseTrace?.toolCalls.find((call) => call.id === decodeURIComponent(parts[7]!))
           await json(route, tool ? toolContentsFixture(tool, url.searchParams.get('complete') === 'true') : { message: 'Tool call not found.' }, tool ? 200 : 404)

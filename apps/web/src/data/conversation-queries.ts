@@ -434,15 +434,25 @@ export function useConversationEvents(sessionId: string | undefined, snapshot: C
           const running = event.type === 'session_changed' && typeof event.data['is_running'] === 'boolean'
             ? event.data['is_running'] : event.type === 'turn_status' && event.data['status'] === 'accepted' ? true : page.is_running
 
-          return { ...previous, pages: [{
-            ...page, appliedCursor: event.sequence, is_running: running,
-            messages: page.newer_cursor ? page.messages : applyConversationEvent(page.messages, event)
-          }, ...previous.pages.slice(1).map((older) => (event.type === 'progress_message' || event.type === 'tool_call') &&
-            event.data['background'] === true && older.messages.some((record) => record.messageId === event.response_id)
-            ? { ...older, messages: applyConversationEvent(older.messages, event) } : older)] }
+          // Late tool and compaction updates can address replies on older pages.
+          const backgroundUpdate = event.data['background'] === true &&
+            (event.type === 'progress_message' || event.type === 'tool_call' || event.type === 'metrics')
+          const pages = previous.pages.map((current, index) => {
+            const latest = index === 0 && !current.newer_cursor
+            const addressed = backgroundUpdate && current.messages.some((record) => record.messageId === event.response_id)
+            const updated = latest || addressed
+              ? { ...current, messages: applyConversationEvent(current.messages, event) } : current
+
+            return index === 0 ? { ...updated, appliedCursor: event.sequence, is_running: running } : updated
+          })
+
+          return { ...previous, pages }
         })
         if (event.type === 'session_changed' && event.data['is_running'] === false) {
           void queryClient.invalidateQueries({ queryKey: key, exact: true })
+        }
+        if (event.type === 'final_answer' || event.type === 'metrics' && event.data['background'] === true) {
+          void queryClient.invalidateQueries({ queryKey: ['previous-turn-context', profile, sessionId] })
         }
         if (event.type === 'final_answer' || event.type === 'error') {
           void queryClient.invalidateQueries({ queryKey: ['conversation-details', profile, sessionId] })

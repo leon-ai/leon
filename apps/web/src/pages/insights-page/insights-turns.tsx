@@ -19,7 +19,7 @@ const CONTEXT_LABELS = {
 
 const CONTEXT_COMPARISONS = [
   {
-    label: 'Median window used', unit: '%', records: 'turns', value: (summary: UsageSummary): number | null => summary.medianContextPercent,
+    window: true, label: 'Median window used', unit: '%', records: 'turns', value: (summary: UsageSummary): number | null => summary.medianContextPercent,
     measured: (summary: UsageSummary): number => summary.contextCount, available: (summary: UsageSummary): number => summary.turns
   },
   {
@@ -35,11 +35,13 @@ const CONTEXT_COMPARISONS = [
 function ContextPeriodComparison({ current, previous }: { current: UsageSummary, previous: UsageSummary }) {
   return <DialogSectionTable label="Context period comparison">
     <thead><tr><th scope="col">Metric</th><th scope="col">Selected period</th><th scope="col">Previous period</th></tr></thead>
-    <tbody>{CONTEXT_COMPARISONS.map(({ label, unit, records, value, measured, available }) => <tr key={label}>
-      <th scope="row">{label}</th>
+    <tbody>{CONTEXT_COMPARISONS.map((metric) => <tr key={metric.label}>
+      <th scope="row">{metric.label}</th>
       {[current, previous].map((summary, index) => <td key={index}>
-        {formatMetric(value(summary), unit)}
-        <small>{formatMetric(measured(summary))} of {formatMetric(available(summary))} {records} measured</small>
+        {'window' in metric && summary.defaultWindowCount > 0 && '~'}{formatMetric(metric.value(summary), metric.unit)}
+        <small>{formatMetric(metric.measured(summary))} of {formatMetric(metric.available(summary))} {metric.records} measured
+          {'window' in metric && summary.defaultWindowCount > 0 && ` · ${formatMetric(summary.defaultWindowCount)} with estimated windows`}
+        </small>
       </td>)}
     </tr>)}</tbody>
   </DialogSectionTable>
@@ -60,6 +62,10 @@ function turnTokens(turn: UsageTurnView | undefined): number | null {
     ? turn.inputTokens + turn.outputTokens : null
 }
 
+function usesDefaultWindow(context: UsageTurnView['context']): boolean {
+  return context?.contextWindowTokens === undefined && (context?.codexDefaultContextWindowTokens ?? 0) > 0
+}
+
 function TurnTable({ turns }: { turns: UsageTurnView[] }) {
   return <DialogSectionTable label="Compared turns">
     <thead><tr>
@@ -73,7 +79,7 @@ function TurnTable({ turns }: { turns: UsageTurnView[] }) {
       <td>{formatMetric(turn.cacheReportedCalls > 0 ? turn.cachedInputTokens : null)}</td>
       <td>{formatMetric(metricSeconds(turn.durationMs), ' s')}</td>
       <td>{turn.modelCalls} model<small>{turn.toolCalls} tool</small></td>
-      <td>{formatMetric(turn.context?.contextUsagePercent, '%')}</td>
+      <td>{usesDefaultWindow(turn.context) && '~'}{formatMetric(turn.context?.contextUsagePercent, '%')}</td>
     </tr>)}</tbody>
   </DialogSectionTable>
 }
@@ -103,8 +109,10 @@ export function InsightsContextWindow({ usage, interval, changePage }: {
       <DialogSectionRow>
         <ContextPeriodComparison current={usage.current} previous={usage.previous} />
       </DialogSectionRow>
-      <InsightsChart title="Measured context occupancy over time" unit="%" labels={insightsBucketLabels(usage, interval)}
-        description={`I measured ${formatMetric(usage.current.contextCount)} turns.`}
+      <InsightsChart title="Context occupancy over time" unit="%" labels={insightsBucketLabels(usage, interval)}
+        description={usage.current.defaultWindowCount || usage.previous.defaultWindowCount
+          ? 'Percentages using a Codex model default are estimates.'
+          : `I measured ${formatMetric(usage.current.contextCount)} turns.`}
         details={insightsBucketLabels(usage, interval).map((label, index) =>
           `${label} · ${formatMetric(usage.series[index]?.contextCount)} measured turns`
         )}
@@ -132,7 +140,7 @@ export function InsightsContextWindow({ usage, interval, changePage }: {
           options={available.map((turn, index) => ({ value: index, label: turnLabel(turn, true) }))} />
       </DialogSectionRow>
       <InsightsChart title="Context window used and available" kind="bar" stacked percent unit="%" labels={['Selected turn']}
-        description={`${context.contextUsageEstimated ? 'Estimated input' : 'Reported input'} ${formatMetric(context.contextUsedTokens)} tokens · context limit ${formatMetric(context.contextWindowTokens)} tokens.`}
+        description={`${context.contextUsageEstimated ? 'Estimated input' : 'Reported input'} ${formatMetric(context.contextUsedTokens)} tokens · ${usesDefaultWindow(context) ? 'estimated occupancy using the Codex default of' : 'context limit'} ${formatMetric(context.contextWindowTokens ?? context.codexDefaultContextWindowTokens)} tokens.`}
         series={[
           { label: 'Used', values: [occupancy === null ? null : Math.min(occupancy, 100)] },
           { label: 'Available', values: [occupancy === null ? null : Math.max(0, 100 - occupancy)] }
@@ -196,10 +204,13 @@ function RepeatedComparison({ group }: { group: RepeatedGroup }) {
         { label: 'Models', values: turns.map((turn) => turn.modelCalls) },
         { label: 'Tools', values: turns.map((turn) => turn.toolCalls) }
       ]} />
-      <InsightsChart title="Context occupancy for the same query" labels={dates} details={details} unit="%" series={[
-        { label: 'Window used', values: turns.map((turn) => turn.context?.contextUsagePercent ?? null) },
-        { label: 'Selected baseline', values: turns.map(() => baseline?.context?.contextUsagePercent ?? null), previous: true }
-      ]} />
+      <InsightsChart title="Context occupancy for the same query" labels={dates} details={details} unit="%"
+        description={turns.some((turn) => usesDefaultWindow(turn.context))
+          ? 'Percentages using a Codex model default are estimates.' : ''}
+        series={[
+          { label: 'Window used', values: turns.map((turn) => turn.context?.contextUsagePercent ?? null) },
+          { label: 'Selected baseline', values: turns.map(() => baseline?.context?.contextUsagePercent ?? null), previous: true }
+        ]} />
       <InsightsChart title="Output rate for the same query" labels={dates} details={details} unit=" tok/s"
         description="Includes provider wait time."
         series={[{ label: 'Output rate', values: turns.map((turn) =>

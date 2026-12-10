@@ -98,6 +98,7 @@ export default class LLMProvider {
    * Returns the active agent model's native capabilities for request preparation.
    */
   public async getAgentNativeModelCapabilities(): Promise<{
+    usesChatGPTSubscription: boolean
     contextWindowTokens: number | undefined
     reasoningEffortLevels: readonly string[] | undefined
     inputMediaTypes: readonly string[] | undefined
@@ -105,6 +106,7 @@ export default class LLMProvider {
     const provider = await this.resolveProviderForDuty(LLMDuties.ReAct)
 
     return {
+      usesChatGPTSubscription: provider?.usesChatGPTSubscription === true,
       contextWindowTokens: provider?.nativeContextWindowTokens,
       reasoningEffortLevels: provider?.nativeReasoningEffortLevels,
       inputMediaTypes: provider?.inputMediaTypes

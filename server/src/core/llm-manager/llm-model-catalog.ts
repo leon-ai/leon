@@ -57,6 +57,8 @@ export interface LLMModelCatalogEntry {
   supportsPerMessageReasoning?: boolean
   // Verified endpoint capacity; omitted when the limit is unknown.
   contextWindowTokens?: number
+  // Codex subscription defaults guide compaction when the connection reports no window.
+  codexDefaultContextWindowTokens?: number
   // Some providers cap input separately from the combined context window.
   maxInputTokens?: number
   // Verified inline inputs supported by both this endpoint and Leon's adapter.
@@ -902,6 +904,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     ...GPT_62_CAPABILITIES,
     provider: LLMProviders.OpenAI,
     model: 'gpt-6.2-astra',
+    codexDefaultContextWindowTokens: 272_000,
     deferredToolLoading: DeferredToolLoading.AdditionalTools,
     label: 'GPT-6.2 Astra',
     recommended: true,
@@ -915,6 +918,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     ...GPT_62_CAPABILITIES,
     provider: LLMProviders.OpenAI,
     model: 'gpt-6.2-sol',
+    codexDefaultContextWindowTokens: 500_000,
     deferredToolLoading: DeferredToolLoading.AdditionalTools,
     label: 'GPT-6.2 Sol',
     supportsPromptCacheOptions: true,
@@ -943,6 +947,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     provider: LLMProviders.OpenAI,
     supportsStructuredOutput: true,
     model: 'gpt-6.1-sol',
+    codexDefaultContextWindowTokens: 500_000,
     deferredToolLoading: DeferredToolLoading.AdditionalTools,
     supportsPromptCacheOptions: true,
     contextWindowTokens: 1_050_000,

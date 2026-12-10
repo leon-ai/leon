@@ -5757,7 +5757,7 @@ describe('conversation protocol history', () => {
         ...buildAgentTranscriptHistory([oldOwner, oldAnswer], ''),
         ...transcript
       ]
-    }, answer.message)
+    }, answer.message, 'Project instructions.', [])
     coreMocks.loadConversationLogs.mockResolvedValue([...logs, answer])
   }
 
@@ -5846,8 +5846,25 @@ describe('conversation protocol history', () => {
     }
   )
 
+  it('counts retained history from earlier turns alongside the current answer and active instructions', async () => {
+    const system = 'Check the project.'
+    const first = await manager.saveConversationState(snapshot, answer.message, system, [])
+    const followup = { role: 'user' as const, content: 'Explain the receipt.' }
+    const short = { role: 'assistant' as const, content: 'I verified it.' }
+    const next = { ...snapshot, transcript: [...transcript, followup, short] }
+    const second = await manager.saveConversationState(next, short.content, system, [])
+    const currentTurnOnly = { ...snapshot, transcript: [followup, short] }
+    const current = await manager.saveConversationState(currentTurnOnly, short.content, system, [])
+    const withInstructions = await manager.saveConversationState(next, short.content, system.repeat(20), [])
+
+    expect(first).toBeGreaterThan(0)
+    expect(second).toBeGreaterThan(first!)
+    expect(second).toBeGreaterThan(current!)
+    expect(withInstructions).toBeGreaterThan(second!)
+  })
+
   it('reuses completed tool exchanges and catalog order while appending unseen chat', async () => {
-    await manager.saveConversationState(snapshot, answer.message)
+    await manager.saveConversationState(snapshot, answer.message, 'Project instructions.', [])
     coreMocks.loadConversationLogs.mockResolvedValue([
       owner,
       answer,
@@ -5875,7 +5892,7 @@ describe('conversation protocol history', () => {
 
     for (const history of changedHistories) {
       coreMocks.loadConversationLogs.mockResolvedValue([owner])
-      await manager.saveConversationState(snapshot, answer.message)
+      await manager.saveConversationState(snapshot, answer.message, 'Project instructions.', [])
       coreMocks.loadConversationLogs.mockResolvedValue(history)
 
       expect((await manager.loadPreparedHistory()).conversationState).toBeNull()

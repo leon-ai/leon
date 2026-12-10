@@ -11,6 +11,9 @@ export interface ContextTokenBreakdown {
  * Missing capacity means the endpoint's context limit is unknown.
  */
 export interface ContextUsageMetrics {
+  // Post-turn snapshots are optional on live requests and historical records.
+  sessionContextTokens?: number
+  codexDefaultContextWindowTokens?: number
   contextUsedTokens: number
   contextWindowTokens?: number
   contextUsagePercent?: number
@@ -21,6 +24,55 @@ export interface ContextUsageMetrics {
 
 function isTokenCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+export interface TurnContextTokens {
+  retained?: number
+  atAnswer?: number
+}
+
+/**
+ * Reads comparable session estimates from optional saved metrics. Earlier answers
+ * may only have the input to the answer request and the size of the reply.
+ */
+export function readTurnContextTokens(metrics: {
+  sessionContextTokens?: number
+  contextUsedTokens?: number
+  finalAnswerOutputTokens?: number
+  finalAnswerInputTokens?: number
+  inputTokens?: number
+  completionCount?: number
+}): TurnContextTokens {
+  const tokens: TurnContextTokens = {}
+  let input = metrics.contextUsedTokens
+
+  // The final-answer count can include all requests when the provider omits
+  // usage. A distinct final count or a single completion identifies one request.
+  if (!isTokenCount(input)) {
+    if (metrics.completionCount === 1) {
+      input = isTokenCount(metrics.finalAnswerInputTokens) ? metrics.finalAnswerInputTokens : metrics.inputTokens
+    } else if (
+      isTokenCount(metrics.finalAnswerInputTokens) && isTokenCount(metrics.inputTokens) &&
+      metrics.finalAnswerInputTokens < metrics.inputTokens
+    ) {
+      input = metrics.finalAnswerInputTokens
+    }
+  }
+
+  if (isTokenCount(metrics.sessionContextTokens)) {
+    tokens.retained = metrics.sessionContextTokens
+  }
+  if (isTokenCount(input) && isTokenCount(metrics.finalAnswerOutputTokens)) {
+    tokens.atAnswer = input + metrics.finalAnswerOutputTokens
+  }
+  return tokens
+}
+
+/**
+ * Expresses one request's input as a share of a known or estimated window.
+ */
+export function requestContextPercent(inputTokens: number, windowTokens: number): number {
+  return Number(((inputTokens / windowTokens) * 100).toFixed(2))
 }
 
 /**
@@ -48,9 +100,7 @@ export function captureContextUsage(params: {
     ...(isTokenCount(contextWindowTokens) && contextWindowTokens > 0
       ? {
           contextWindowTokens,
-          contextUsagePercent: Number(
-            ((contextUsedTokens / contextWindowTokens) * 100).toFixed(2)
-          )
+          contextUsagePercent: requestContextPercent(contextUsedTokens, contextWindowTokens)
         }
       : {})
   }
@@ -86,7 +136,7 @@ export function readContextUsage(value: unknown): ContextUsageMetrics | undefine
         tools: breakdown.tools, images: breakdown.images, compaction: breakdown.compaction
       } : undefined
 
-  return captureContextUsage({
+  const request = captureContextUsage({
     contextTarget,
     contextTokenBreakdown,
     usedInputTokens: record['contextUsageEstimated']
@@ -97,4 +147,12 @@ export function readContextUsage(value: unknown): ContextUsageMetrics | undefine
       ? record['contextWindowTokens']
       : undefined
   })
+
+  return {
+    ...request,
+    ...(isTokenCount(record['sessionContextTokens']) ? { sessionContextTokens: record['sessionContextTokens'] } : {}),
+    ...(isTokenCount(record['codexDefaultContextWindowTokens'])
+      ? { codexDefaultContextWindowTokens: record['codexDefaultContextWindowTokens'] }
+      : {})
+  }
 }

@@ -4,9 +4,11 @@ import { CONVERSATION_LOGGER, LLM_PROVIDER } from '@/core'
 import { isAuroraMode } from '@/core/aurora/agent-ui-contract'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import {
+  resolveAgentBudgetContextWindowTokens,
   resolveContextCompactionTriggerTokens,
   resolveOpenAINativeCompactionTriggerTokens
 } from '@/core/llm-manager/model-context-windows'
+import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 import type { ContextUsageMetrics } from '@/core/llm-manager/llm-usage/context-usage'
 import { restoreCompactionSources } from '@/core/llm-manager/provider-compaction'
 import {
@@ -16,6 +18,10 @@ import {
   type AgentToolTranscriptMessage,
   type OpenAITool
 } from '@/core/llm-manager/types'
+import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-repository'
+import { getActiveConversationResponseId, getActiveConversationSessionId } from '@/core/session-manager/session-context'
+import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
+import { publishAgentEvent } from '@/core/http-server/http-plugins/leon-services/agent-event-channel'
 import type { PostTurnMaintenanceTask } from '@/core/turn-lifecycle/post-turn-maintenance-queue'
 import { ConversationHistoryHelper } from '@/helpers/conversation-history-helper'
 import type { MessageLog } from '@/types'
@@ -43,6 +49,7 @@ interface HistoryCompactionOptions {
   tools: OpenAITool[]
   contextWindowTokens?: number | undefined
   contextTarget?: ContextUsageMetrics['contextTarget']
+  usesChatGPTSubscription?: boolean
   nativeCompactionFailed?: boolean
   announce?: boolean
 }
@@ -119,11 +126,13 @@ export class AgentHistoryManager {
    */
   public async saveConversationState(
     state: Omit<AgentConversationState, 'version' | 'historyHash' | 'historyLength'>,
-    answer: string
-  ): Promise<void> {
+    answer: string,
+    systemPrompt: string,
+    tools: OpenAITool[]
+  ): Promise<number | undefined> {
     const store = this.sessionState.getConversationStore()
     if (!store) {
-      return
+      return undefined
     }
 
     const logs = await this.loadHistoryLogs()
@@ -132,12 +141,18 @@ export class AgentHistoryManager {
       { role: 'assistant' as const, content: answer }
     ]
 
-    store.save({
+    const saved = store.save({
       ...state,
       version: 1,
       historyHash: hashHistory(history),
       historyLength: history.length
     })
+    if (!saved) {
+      return undefined
+    }
+
+    // Count the evidence a follow-up can reuse, including the accepted answer.
+    return estimateAgentInputTokens(projectSettledAgentEvidence(state.transcript, true), systemPrompt, tools)
   }
 
   private async loadHistoryLogs(): Promise<MessageLog[]> {
@@ -155,13 +170,14 @@ export class AgentHistoryManager {
     tools,
     contextWindowTokens,
     contextTarget,
+    usesChatGPTSubscription = false,
     nativeCompactionFailed = false,
     announce = true
   }: HistoryCompactionOptions): PostTurnMaintenanceTask | null {
     const { provider, model } = CONFIG_STATE.getModelState().getAgentTarget()
     const usesNativeCompaction = provider === LLMProviders.OpenAI &&
       !nativeCompactionFailed &&
-      resolveOpenAINativeCompactionTriggerTokens(model) !== undefined
+      resolveOpenAINativeCompactionTriggerTokens(model, 0, usesChatGPTSubscription) !== undefined
     if (
       !provider ||
       usesNativeCompaction ||
@@ -172,7 +188,8 @@ export class AgentHistoryManager {
 
     const store = this.sessionState.getConversationStore()
     const saved = store?.load()
-    if (!store || !saved?.transcript?.length) {
+    const responseId = getActiveConversationResponseId()
+    if (!store || !saved?.transcript?.length || (responseId && saved.responseId !== responseId)) {
       return null
     }
 
@@ -181,7 +198,9 @@ export class AgentHistoryManager {
     )
     const estimatedTokens = estimateAgentInputTokens(transcript, systemPrompt, tools)
     const threshold = resolveContextCompactionTriggerTokens(
-      provider, model, provider === LLMProviders.LlamaCPP ? contextWindowTokens : undefined
+      provider, model, usesChatGPTSubscription
+        ? resolveAgentBudgetContextWindowTokens(provider, getLLMModelCatalogEntry(provider, model)?.codexDefaultContextWindowTokens)
+        : contextWindowTokens
     )
     // A complete owner turn stays verbatim. Single-turn pressure is handled
     // by request admission and recovery.
@@ -262,6 +281,18 @@ export class AgentHistoryManager {
         if (JSON.stringify(store.load()?.transcript) !== JSON.stringify(compacted)) {
           emit('failed')
           return { outcome: 'failed', reason: 'history-compaction-persistence-failed' }
+        }
+
+        const sessionId = getActiveConversationSessionId()
+        if (sessionId && saved.responseId) {
+          const tokens = estimateAgentInputTokens(projectSettledAgentEvidence(compacted, true), systemPrompt, tools)
+          const messageId = CONVERSATION_REPOSITORY.updateSessionContextTokens(sessionId, saved.responseId, tokens)
+          if (messageId) {
+            publishAgentEvent(getActiveProfileName(), {
+              session_id: sessionId, response_id: messageId, turn_id: null,
+              type: 'metrics', data: { background: true, metrics: { sessionContextTokens: tokens } }
+            })
+          }
         }
 
         emit('completed')

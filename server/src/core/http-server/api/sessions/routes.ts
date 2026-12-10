@@ -16,6 +16,8 @@ import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { searchConversationSessions } from '@/core/session-manager/session-search'
 import { MAXIMUM_ARCHIVE_PAGE_CHARACTERS } from '@@/bridges/runtime/contracts/conversation-archive'
 import type { MessageLog } from '@/types'
+import { projectHistoricalContextWindow } from '@/core/llm-manager/model-context-windows'
+import { readContextUsage } from '@/core/llm-manager/llm-usage/context-usage'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { TOOL_EXECUTION_MANAGER, ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
 import { PreparationStatus } from '@@/aurora/src/v2/contracts/preparation'
@@ -36,10 +38,36 @@ function containsFile(folder: string, entry: string): boolean {
 }
 
 /**
+ * Historical subscription replies may carry the API catalog window. Resolve
+ * their display capacity from the saved connection and model, even if the
+ * profile has since switched providers.
+ */
+function projectHistoricalSubscriptionWindow(record: MessageLog): MessageLog {
+  if (record.who !== 'leon' || !record.inference) {
+    return record
+  }
+  const trace = record.agentResponseTrace
+  if ((!record.llmMetrics && !trace?.metrics) || [record.llmMetrics, trace?.metrics].some((metrics) =>
+    metrics?.['sessionContextTokens'] !== undefined || metrics?.['codexDefaultContextWindowTokens'] !== undefined)) {
+    return record
+  }
+
+  const target = record.llmMetrics?.contextTarget ?? readContextUsage(trace?.metrics)?.contextTarget
+  return {
+    ...record,
+    ...(record.llmMetrics ? { llmMetrics: projectHistoricalContextWindow(record.llmMetrics, record.inference, target) } : {}),
+    ...(trace?.metrics ? { agentResponseTrace: {
+      ...trace, metrics: projectHistoricalContextWindow(trace.metrics, record.inference, target)
+    } } : {})
+  }
+}
+
+/**
  * Projects current display metadata and retained worker state without modifying
  * stored history. Reads only in-memory services, never starts a model or polls.
  */
-function projectSessionMessage(sessionId: string, record: MessageLog): MessageLog {
+function projectSessionMessage(sessionId: string, saved: MessageLog): MessageLog {
+  let record = projectHistoricalSubscriptionWindow(saved)
   if (record.agentResponseTrace) {
     record = { ...record, agentResponseTrace: ConversationHistoryHelper.resolveAgentTraceToolDisplay(
       record.agentResponseTrace, (name) => {
@@ -421,6 +449,15 @@ export const sessionsRoutes: FastifyPluginAsync<APIOptions> = async (
       return message
         ? reply.send({ success: true, message: projectSessionMessage(sessionId, message) })
         : reply.code(404).send({ success: false, message: 'Message not found.' })
+    }
+  )
+
+  fastify.get<{ Params: { session_id: string, message_id: string } }>(
+    `/api/${options.apiVersion}/sessions/:session_id/messages/:message_id/previous-context`,
+    { schema: { params: Type.Object({ session_id: Type.String(), message_id: Type.String() }) } },
+    async (request, reply) => {
+      const { session_id: sessionId, message_id: messageId } = request.params
+      return reply.send({ previous: CONVERSATION_REPOSITORY.readPreviousTurnContext(sessionId, messageId) })
     }
   )
 

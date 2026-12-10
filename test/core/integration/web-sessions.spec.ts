@@ -17,6 +17,7 @@ import { getWorkspaceGrounding } from '@/core/session-manager/workspace-context'
 import { WEB_SESSION_RUNTIME } from '@/core/session-manager/web-session-runtime'
 import { enterProfileContext, getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import type { ReactLLMDutyParams } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
+import { InferenceAuthMode, InferenceCredentialSource } from '@/core/llm-manager/inference-metadata'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import type { ProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { applyConversationEvent } from '../../../apps/web/src/data/conversation-events'
@@ -669,6 +670,42 @@ describe('web conversation runtime', () => {
       )
       expect(event?.data['answer_parts']).toEqual(answer?.answerParts)
     })
+  })
+
+  it('uses the saved model and connection for historical subscription windows', async () => {
+    const sessionId = await create()
+    const target = { provider: 'openai', model: 'gpt-6.2-astra' }
+    const connection = {
+      ...target, authMode: InferenceAuthMode.ChatGPTOAuth,
+      credentialSource: InferenceCredentialSource.AccountBinding, endpoint: null
+    }
+    const metrics = {
+      inputTokens: 500, outputTokens: 50, totalTokens: 550, durationMs: 1_000, tokensPerSecond: 50,
+      contextUsedTokens: 500, contextUsageEstimated: false, finalAnswerOutputTokens: 50,
+      contextWindowTokens: 1_050_000, contextTarget: target
+    }
+    const answer = {
+      who: 'leon' as const, message: 'Saved answer.', isAddedToHistory: true,
+      llmMetrics: metrics, agentResponseTrace: { planSteps: [], toolCalls: [], metrics }
+    }
+
+    await runWithProfileContext({ profileName: profile }, () => {
+      CONVERSATION_REPOSITORY.upsertMessage(sessionId, {
+        ...answer, messageId: 'subscription', inference: [connection, { ...connection, model: 'another-model' }]
+      })
+      CONVERSATION_REPOSITORY.upsertMessage(sessionId, {
+        ...answer, messageId: 'api', inference: { ...connection, authMode: InferenceAuthMode.APIKey }
+      })
+    })
+    const page = (await request('GET', `/api/v1/sessions/${sessionId}`)).json()
+    const [subscription, api] = page.messages
+    for (const usage of [subscription.llmMetrics, subscription.agentResponseTrace.metrics]) {
+      expect(usage.codexDefaultContextWindowTokens).toBe(272_000)
+      expect(usage.contextWindowTokens).toBeUndefined()
+      expect(usage.contextUsedTokens).toBe(500)
+    }
+    expect(api.llmMetrics.contextWindowTokens).toBe(1_050_000)
+    expect(api.llmMetrics.codexDefaultContextWindowTokens).toBeUndefined()
   })
 
   it('does not present an unavailable retained preparation as live after recovery', async () => {

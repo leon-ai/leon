@@ -610,7 +610,7 @@ describe('AISDKRemoteLLMProvider', () => {
     const context = normalized.compactionContext!
     const body = JSON.parse(websocketMocks.fetch.mock.calls.at(-1)![1].body)
 
-    expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 945_000 }])
+    expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: subscription ? 450_000 : 945_000 }])
     expect(onStreamEvent).toHaveBeenCalledWith(expect.objectContaining({
       type: 'request-dispatched',
       nativeCompactionThresholdTokens: body.context_management[0].compact_threshold

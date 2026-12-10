@@ -1,5 +1,6 @@
 import { readInferenceUsage, type InferenceUsageRecord } from '@/core/llm-manager/llm-usage/usage-ledger'
-import { readContextUsage } from '@/core/llm-manager/llm-usage/context-usage'
+import { LLMProviders } from '@/core/llm-manager/types'
+import { readContextUsage, requestContextPercent } from '@/core/llm-manager/llm-usage/context-usage'
 import { readTurnHistory, TurnPhase, TurnStage, type CompletedOwnerTurn } from '@/core/turn-lifecycle/observability/timing'
 import { OWNER_TURN_FAILURE_CODES, type OwnerTurnFailureCode } from '@/core/turn-lifecycle/observability/timing-contract'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
@@ -338,6 +339,7 @@ export function summarizeUsage(turns: readonly ActivityTurn[]): UsageSummary {
   let firstOutputCount = 0
   let contextPercent = 0
   let contextCount = 0
+  let defaultWindowCount = 0
 
   for (const turn of turns) {
     addUsage(totals, turn)
@@ -348,6 +350,9 @@ export function summarizeUsage(turns: readonly ActivityTurn[]): UsageSummary {
     if (turn.context?.contextUsagePercent !== undefined && !turn.context.contextUsageEstimated) {
       contextPercent += turn.context.contextUsagePercent
       contextCount++
+      if (turn.context.contextWindowTokens === undefined && turn.context.codexDefaultContextWindowTokens !== undefined) {
+        defaultWindowCount++
+      }
       contextSamples.push(turn.context.contextUsagePercent)
     }
     if (turn.firstOutputMs !== undefined) {
@@ -385,7 +390,7 @@ export function summarizeUsage(turns: readonly ActivityTurn[]): UsageSummary {
     medianContextPercent: median(contextSamples), p95ContextPercent: percentile(contextSamples, 0.95),
     medianAnswerMs: median(latencies), p95AnswerMs: percentile(latencies, 0.95),
     toolCalls, durationMs, modelDurationMs, toolDurationMs,
-    firstOutputMs, firstOutputCount, contextPercent, contextCount
+    firstOutputMs, firstOutputCount, contextPercent, contextCount, defaultWindowCount
   }
 }
 
@@ -551,6 +556,24 @@ function sessionView(sessionId: string | null, group: { totals: UsageTotals, tur
   return { ...sessionIdentity(sessionId), ...group.totals, turns: group.turns, toolCalls: group.toolCalls }
 }
 
+/**
+ * Keep the journal's request input and recover subscription attribution from
+ * the saved reply. Only local Insights views use a default to estimate occupancy.
+ */
+function resolveInsightsContext(turn: ActivityTurn, recoverMissing: boolean): void {
+  let context = turn.context
+  const needsAttribution = context && context.codexDefaultContextWindowTokens === undefined &&
+    context.sessionContextTokens === undefined && (!context.contextTarget || context.contextTarget.provider === LLMProviders.OpenAI)
+  if (turn.sessionId && (needsAttribution || (!context && recoverMissing))) {
+    context = CONVERSATION_REPOSITORY.readAnswerContext(turn.sessionId, turn.id, context)
+  }
+  if (context) {
+    const window = context.codexDefaultContextWindowTokens
+    turn.context = context.contextWindowTokens === undefined && window !== undefined && window > 0
+      ? { ...context, contextUsagePercent: requestContextPercent(context.contextUsedTokens, window) } : context
+  }
+}
+
 function breakdownTurn(turn: ActivityTurn): UsageBreakdownTurn {
   const owner = turn.sessionId === null ? null : CONVERSATION_REPOSITORY.readMessage(turn.sessionId, turn.id, { summary: true })
   const message = owner?.who === 'owner' ? owner.message.trim() : ''
@@ -607,6 +630,12 @@ export async function getInsightsUsageBreakdown({
     activityThrough: through,
     onUnreadableRecord: () => { unreadableRecords++ }
   })
+  // Returned turn details should use the same occupancy as the context charts.
+  if (sessionId !== undefined) {
+    for (const row of availableTurns) {
+      resolveInsightsContext(row, true)
+    }
+  }
   const turns = filterUsageTurns(availableTurns, provider, model)
   const base = { through, from, until, unreadableRecords }
 
@@ -783,16 +812,9 @@ export async function getInsightsUsage({
     }
   })
 
-  if (contextPage !== undefined || repeated) {
-    // Saved answers can retain occupancy even when the timing journal has no
-    // context snapshot. Recover it only for local, profile-owned views.
-    for (const turn of all) {
-      if (!turn.context && turn.sessionId) {
-        const context = readContextUsage(CONVERSATION_REPOSITORY.readAnswerMetrics(turn.sessionId, turn.id))
-        if (context) {
-          turn.context = context
-        }
-      }
+  for (const turn of all) {
+    if (turn.startedAt >= previousFrom) {
+      resolveInsightsContext(turn, contextPage !== undefined || repeated)
     }
   }
 

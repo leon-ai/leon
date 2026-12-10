@@ -9,7 +9,8 @@ import { LLMProviders } from '@/core/llm-manager/types'
 import { getPublicModelCatalog, getPublicModelProviderLabels } from '@/core/llm-manager/public-model-catalog'
 import {
   LOCAL_LLM_CONTEXT_WINDOW_TOKENS,
-  resolveModelContextWindowTokens
+  resolveModelContextWindowTokens,
+  resolveOpenAINativeCompactionTriggerTokens
 } from '@/core/llm-manager/model-context-windows'
 
 describe('LLM model catalog', () => {
@@ -26,6 +27,19 @@ describe('LLM model catalog', () => {
         model: 'Qwen4-35B-A3B-UD-IQ3_XXS.gguf', defaultReasoningEffort: 'high'
       }]
     })
+  })
+
+  it('budgets subscription compaction from the Codex default and reserves requested output', () => {
+    const model = 'gpt-6.2-astra'
+    const budget = LLM_MODEL_CATALOG.find((entry) =>
+      entry.provider === LLMProviders.OpenAI && entry.model === model
+    )!.codexDefaultContextWindowTokens!
+    const threshold = resolveOpenAINativeCompactionTriggerTokens(model, 0, true)!
+
+    expect(threshold).toBeLessThan(budget)
+    expect(threshold).toBeLessThan(resolveOpenAINativeCompactionTriggerTokens(model)!)
+    expect(resolveOpenAINativeCompactionTriggerTokens(model, budget - 2_000, true)).toBe(2_000)
+    expect(resolveOpenAINativeCompactionTriggerTokens('custom-model', 0, true)).toBeUndefined()
   })
 
   it('resolves known capacities without assigning a default to independently hosted models', () => {

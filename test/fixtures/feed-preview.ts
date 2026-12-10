@@ -94,7 +94,7 @@ export function createFeedPreviewExamples(now: number): FeedPreviewExample[] {
     bonusResponse: 'Small, focused changes are usually easier to review and keep working over time.',
     metrics: {
       inputTokens: 2_400, outputTokens: 320, totalTokens: 2_720, completionCount: 2,
-      tokensPerSecond: 48, contextUsedTokens: 3_200, contextWindowTokens: 128_000,
+      tokensPerSecond: 48, sessionContextTokens: 3_200, contextUsedTokens: 3_100, contextWindowTokens: 128_000,
       contextUsagePercent: 2.5, contextUsageEstimated: false,
       usageAccounting: { cachedInputTokens: 1_200, cacheReadCompletionCount: 2 }
     }

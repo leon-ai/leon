@@ -1456,7 +1456,7 @@ for (const { theme, motion, width } of [
         llmMetrics: { inputTokens: 1_200, outputTokens: 80, totalTokens: 1_280,
           tokensPerSecond: 0, averagedPhaseTokensPerSecond: 42.5,
           durationMs: 12_345, reviewCount: 2, reviewDurationMs: 500,
-          contextUsedTokens: 4_096, contextWindowTokens: 32_768, contextUsagePercent: 12.5,
+          sessionContextTokens: 4_096, contextUsedTokens: 3_700, contextWindowTokens: 32_768, contextUsagePercent: 12.5,
           contextUsageEstimated: true, completionCount: 2,
           usageAccounting: { cachedInputTokens: 400, cacheReadCompletionCount: 1, cacheWriteInputTokens: 64 } } }
     ])
@@ -1549,12 +1549,13 @@ for (const { theme, motion, width } of [
     await expect(answerActions).toHaveCSS('opacity', '1')
     const rows = dialog.locator('.message-info-row')
     await expect(rows.locator('dt')).toHaveText([
-      'Tokens', 'Cached input tokens', 'Tokens per second', 'Context usage'
+      'Tokens', 'Cached input tokens', 'Tokens per second', 'Session context', 'Change from previous turn'
     ])
     for (const [label, value] of [
       ['Tokens', '1,200 in · 80 out · 1,280 total'],
       ['Cached input tokens', '400 (partial)'],
-      ['Tokens per second', '42.50'], ['Context usage', '~4,096 / 32,768 (12.5%)']
+      ['Tokens per second', '42.50'], ['Session context', '~4,096 / 32,768 (12.5%)'],
+      ['Change from previous turn', '-']
     ]) {
       const row = rows.filter({ has: page.getByText(label!, { exact: true }) })
       await expect(row.locator('dd')).toHaveText(value!)
@@ -1579,6 +1580,50 @@ for (const { theme, motion, width } of [
   })
 }
 
+test('compares historical context on the same basis across the first retained snapshot', async ({ page, ui }) => {
+  const records = ui.history.get(SESSION_ID)!.slice(-6)
+  records[1]!.llmMetrics = { contextUsedTokens: 1_500, finalAnswerOutputTokens: 50 }
+  records[3]!.llmMetrics = { contextUsedTokens: 1_200, finalAnswerOutputTokens: 50, contextWindowTokens: 1_000_000 }
+  records[5]!.llmMetrics = { sessionContextTokens: 500, contextUsedTokens: 1_500, finalAnswerOutputTokens: 30 }
+  ui.history.set(SESSION_ID, records)
+  await page.goto(SESSION_URL)
+
+  const answers = page.locator('.final-answer')
+  const dialog = page.getByRole('dialog', { name: 'Turn info' })
+  for (const [index, size, delta] of [[1, '~1,250 / 1,000,000 (0.1%)', '-300 tokens'], [2, '~500 tokens', '+280 tokens']] as const) {
+    const answer = answers.nth(index)
+    await answer.locator('.streaming-text-characters').first().hover()
+    await answer.getByRole('button', { name: 'Turn info' }).click()
+    await expect(dialog.locator('dd')).toHaveText([size, delta])
+    await page.keyboard.press('Escape')
+  }
+})
+
+test('updates subscription context and its percentage of the model default after compaction', async ({ page, ui }) => {
+  const records = ui.history.get(SESSION_ID)!
+  records.at(-3)!.llmMetrics = { sessionContextTokens: 3_100 }
+  const response = records.at(-1)!
+  response.isAddedToHistory = true
+  response.llmMetrics = {
+    sessionContextTokens: 3_200, contextUsedTokens: 3_000, codexDefaultContextWindowTokens: 272_000
+  }
+  await page.goto(SESSION_URL)
+  const answer = page.locator('.final-answer').last()
+  await answer.locator('.streaming-text-characters').first().hover()
+  await answer.getByRole('button', { name: 'Turn info', exact: true }).click()
+  const rows = page.getByRole('dialog', { name: 'Turn info' }).locator('.message-info-row')
+  const value = rows.filter({ hasText: 'Session context' }).locator('dd')
+  const change = rows.filter({ hasText: 'Change from previous turn' }).locator('dd')
+  await expect(change).toHaveText('+100 tokens')
+  await expect(value).toHaveText('~3,200 / 272,000 (1.2%)')
+
+  await ui.emit([{ type: 'metrics', sequence: 1, session_id: SESSION_ID, turn_id: null,
+    response_id: response.messageId, created_at: Date.now(),
+    data: { background: true, metrics: { sessionContextTokens: 800 } } }])
+  await expect(value).toHaveText('~800 / 272,000 (0.3%)')
+  await expect(change).toHaveText('-2,300 tokens')
+})
+
 test('keeps absent accounting unknown and updates recorded turn info from live events', async ({ page, ui }) => {
   const response = ui.history.get(SESSION_ID)!.at(-1)!
   response.message = 'A saved answer without recorded usage.'
@@ -1595,17 +1640,17 @@ test('keeps absent accounting unknown and updates recorded turn info from live e
   await info.focus()
   await info.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Turn info', exact: true })
-  await expect(dialog).toHaveText('No usage data recorded.')
+  await expect(dialog.locator('dd')).toHaveText(['Unavailable', 'Unavailable'])
   await expect(dialog.getByLabel('Recorded token metrics', { exact: true })).toBeFocused()
   await ui.emit([{ type: 'metrics', sequence: 1, session_id: SESSION_ID, turn_id: 'live-metrics',
     response_id: response.messageId, created_at: Date.now(),
     data: { metrics: { inputTokens: 0, outputTokens: 18, totalTokens: 18, tokensPerSecond: 12.5,
-      contextUsedTokens: 640, contextUsageEstimated: false,
+      contextUsedTokens: 640, contextUsageEstimated: false, finalAnswerOutputTokens: 18,
       usageAccounting: { cachedInputTokens: 0, cacheReadCompletionCount: 0, cacheWriteInputTokens: 0 } } } }])
-  await expect(dialog.locator('.message-info-row')).toHaveCount(3)
+  await expect(dialog.locator('.message-info-row')).toHaveCount(4)
   await expect(dialog.locator('.message-info-row').filter({ has: page.getByText('Tokens', { exact: true }) }))
     .toContainText('0 in · 18 out · 18 total')
-  await expect(dialog.locator('.message-info-row').filter({ hasText: 'Context usage' })).toContainText('640 tokens')
+  await expect(dialog.locator('.message-info-row').filter({ hasText: 'Session context' })).toContainText('~658 tokens')
   await expect(dialog).not.toContainText(/cache|duration|review/i)
   await page.keyboard.press('Escape')
   await expect(info).toBeFocused()

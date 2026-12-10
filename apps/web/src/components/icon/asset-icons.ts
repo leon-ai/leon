@@ -9,6 +9,7 @@ export const ASSET_ICONS: Readonly<Record<string, { path: string, service?: bool
   openai: { path: 'img/icons/openai.svg', service: true },
   paint: { path: 'img/icons/paint-line.svg' },
   spotify: { path: 'img/icons/spotify.svg', service: true },
+  swap: { path: 'img/icons/swap-line.svg' },
   youtube: { path: 'img/icons/youtube.svg', service: true },
   notion: { path: 'img/icons/notion.svg', service: true },
   'user-community': { path: 'img/icons/user-community.svg' },

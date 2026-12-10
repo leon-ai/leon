@@ -292,19 +292,19 @@ test('compares measured turns and controlled evaluations while sharing is off', 
     cacheComparableCalls: 3, cacheComparableInputTokens: 30_000, cacheComparableCachedTokens: 15_000,
     toolCalls: 1, durationMs: 3_000, failedTurns: 0, canceledTurns: 0, clarificationTurns: 1,
     medianAnswerMs: 1_500, p95AnswerMs: 1_500, toolDurationMs: 500, modelDurationMs: 1_500,
-    firstOutputMs: 1_000, firstOutputCount: 1, contextPercent: 4, contextCount: 1,
+    firstOutputMs: 1_000, firstOutputCount: 1, contextPercent: 4, contextCount: 1, defaultWindowCount: 1,
     medianContextPercent: 4, p95ContextPercent: 4
   }
   const previous = {
     ...summary, turns: 3, fullyMeasuredTurns: 1, medianTurnTokens: 15_000, medianContextPercent: 20,
-    contextCount: 2, cacheComparableCalls: 2, cacheComparableInputTokens: 24_000, cacheComparableCachedTokens: 6_000
+    contextCount: 2, defaultWindowCount: 0, cacheComparableCalls: 2, cacheComparableInputTokens: 24_000, cacheComparableCachedTokens: 6_000
   }
   const model = { provider: 'openai', model: 'example-model' }
   const turn = {
     ...summary, ...model, modelCalls: 1, meteredCalls: 1, tokenReportedCalls: 1,
     inputTokens: 14_000, outputTokens: 1_000, startedAt: day, version: '2.0.0-alpha.0.10',
     outcome: 'answered',
-    context: { contextUsagePercent: 40, contextUsedTokens: 14_000, contextWindowTokens: 35_000,
+    context: { contextUsagePercent: 40, contextUsedTokens: 14_000, codexDefaultContextWindowTokens: 35_000,
       contextUsageEstimated: false, contextTarget: model,
       contextTokenBreakdown: { transcript: 5_000, system: 5_000, tools: 3_000, images: 1_000, compaction: 0 } }
   }
@@ -654,7 +654,7 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const periods = insights.getByRole('table', { name: 'Context period comparison' })
   const occupancy = periods.getByRole('row', { name: /Median window used/ }).getByRole('cell')
   const tokensPerPeriod = periods.getByRole('row', { name: /Median tokens per turn/ }).getByRole('cell')
-  await expect(occupancy.first()).toContainText('4%')
+  await expect(occupancy.first()).toContainText('~4%')
   await expect(occupancy.last()).toContainText('20%')
   await expect(occupancy.last()).toContainText('2 of 3 turns measured')
   await expect(tokensPerPeriod.first()).toContainText('17,500')
@@ -662,7 +662,8 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const cache = periods.getByRole('row', { name: /Prompt cache share/ }).getByRole('cell').last()
   await expect(cache).toContainText('25%')
   await expect(cache).toContainText('2 of 3 requests measured')
-  await expectChart(page.getByRole('figure', { name: 'Measured context occupancy over time' }))
+  await expectChart(page.getByRole('figure', { name: 'Context occupancy over time' }))
+  await expect(turnInspector).toContainText('estimated occupancy using the Codex default of 35,000 tokens')
   await expectChart(page.getByRole('figure', { name: 'Prepared prompt composition', exact: true }))
   await expectChart(page.getByRole('figure', { name: 'Context window used and available', exact: true }))
   await expect(page.getByRole('table', { name: 'Context component breakdown' }).getByRole('row', {

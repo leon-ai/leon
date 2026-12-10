@@ -104,6 +104,21 @@ export function applyConversationEvent(messages: ConversationRecord[], event: Co
   const previous = messages[index] ?? {
     who: 'leon' as const, messageId: id, message: '', sentAt: event.created_at, isAddedToHistory: false
   }
+  if (event.type === 'metrics' && event.data['background'] === true) {
+    const metrics = event.data['metrics'] as ConversationTrace['metrics']
+    if (!previous.isAddedToHistory || metrics?.sessionContextTokens === undefined) {
+      return messages
+    }
+    const updated = {
+      ...previous,
+      ...(previous.llmMetrics ? { llmMetrics: { ...previous.llmMetrics, ...metrics } } : {}),
+      ...(previous.agentResponseTrace ? { agentResponseTrace: {
+        ...previous.agentResponseTrace, metrics: { ...previous.agentResponseTrace.metrics, ...metrics }
+      } } : {})
+    }
+
+    return messages.map((record, position) => position === index ? updated : record)
+  }
   if (event.type === 'fyi') {
     const fyi = event.data['fyi'] as ConversationRecord['fyi']
     // Background enrichment only belongs to an already loaded, accepted answer.

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { requestAPI } from './api'
 import type { ConversationRecord } from './conversation'
 import { useProfile } from './profile'
+import type { TurnContextTokens } from '../../../../server/src/core/llm-manager/llm-usage/context-usage'
 import type { ToolCallContents } from '../../../../server/src/core/session-manager/tool-content-contract'
 
 export const ConversationDetailsContext = createContext<{ sessionId: string, messageId: string, latestOwnerMessageId?: string | undefined } | null>(null)
@@ -38,6 +39,27 @@ export function useConversationDetails(enabled: boolean) {
     meta: { errorTitle: 'Could not load response details', profile },
     queryFn: ({ signal }) => requestAPI<{ message: ConversationRecord }>(
       `sessions/${encodeURIComponent(context?.sessionId ?? '')}/messages/${encodeURIComponent(context?.messageId ?? '')}`,
+      { signal }
+    ),
+    enabled: enabled && Boolean(profile) && context !== null,
+    staleTime: 0,
+    gcTime: 60_000
+  })
+}
+
+/**
+ * Looks up the baseline only while Turn Info is open, including when the
+ * preceding reply is outside the browser's loaded history.
+ */
+export function usePreviousTurnContext(enabled: boolean) {
+  const context = useContext(ConversationDetailsContext)
+  const profile = useProfile()
+
+  return useQuery({
+    queryKey: ['previous-turn-context', profile, context?.sessionId, context?.messageId],
+    meta: { errorTitle: 'Could not load previous turn context', profile },
+    queryFn: ({ signal }) => requestAPI<{ previous: TurnContextTokens | null }>(
+      `sessions/${encodeURIComponent(context?.sessionId ?? '')}/messages/${encodeURIComponent(context?.messageId ?? '')}/previous-context`,
       { signal }
     ),
     enabled: enabled && Boolean(profile) && context !== null,

@@ -211,6 +211,14 @@ export default class AISDKRemoteLLMProvider {
     return CONFIG_MANAGER.getProviderBaseURL(provider.value) || provider.baseURL
   }
 
+  /**
+   * Identifies the subscription endpoint whose model budgets differ from the API.
+   */
+  public get usesChatGPTSubscription(): boolean {
+    return this.config.flavor === 'openai-responses' &&
+      this.config.credentials?.['auth_kind'] === 'chatgpt'
+  }
+
   public get modelName(): string {
     return this.model
   }
@@ -627,9 +635,7 @@ export default class AISDKRemoteLLMProvider {
     apiKey: string | undefined = this.apiKey
   ): void {
     const credentials = this.config.credentials
-    const subscription = this.config.flavor === 'openai-responses' &&
-      credentials?.['auth_kind'] === 'chatgpt'
-    const authMode = subscription
+    const authMode = this.usesChatGPTSubscription
       ? InferenceAuthMode.ChatGPTOAuth
       : apiKey
         ? InferenceAuthMode.APIKey
@@ -1300,7 +1306,8 @@ export default class AISDKRemoteLLMProvider {
   ): Record<string, unknown> {
     const compactThreshold = resolveOpenAINativeCompactionTriggerTokens(
       this.model,
-      completionParams.maxTokens
+      completionParams.maxTokens,
+      this.usesChatGPTSubscription
     )
 
     return {

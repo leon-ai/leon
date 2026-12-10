@@ -6,7 +6,7 @@ import {
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-utils'
 import { deriveLLMMetrics, measureOtherProcessingDuration } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-metrics'
 import { LLMProviders } from '@/core/llm-manager/types'
-import { captureContextUsage, readContextUsage } from '@/core/llm-manager/llm-usage/context-usage'
+import { captureContextUsage, readContextUsage, readTurnContextTokens } from '@/core/llm-manager/llm-usage/context-usage'
 
 describe('ReAct LLM duty utilities', () => {
   it('excludes the union of measured intervals from the turn remainder', () => {
@@ -68,6 +68,17 @@ describe('ReAct LLM duty utilities', () => {
       contextUsagePercent: 20,
       contextUsageEstimated: false
     })
+  })
+
+  it('estimates historical answer context only from identifiable request input and answer output', () => {
+    const usage = { inputTokens: 900, finalAnswerOutputTokens: 50, completionCount: 2 }
+
+    expect(readTurnContextTokens({ ...usage, finalAnswerInputTokens: 600 })).toEqual({ atAnswer: 650 })
+    expect(readTurnContextTokens({ ...usage, finalAnswerInputTokens: 900 })).toEqual({})
+    expect(readTurnContextTokens({ ...usage, completionCount: 1 })).toEqual({ atAnswer: 950 })
+    expect(readTurnContextTokens({ contextUsedTokens: 100 })).toEqual({})
+    expect(readTurnContextTokens({ ...usage, contextUsedTokens: 0, sessionContextTokens: 0 }))
+      .toEqual({ atAnswer: 50, retained: 0 })
   })
 
   it('distinguishes estimated prompts, reported empty prompts and unknown capacities', () => {

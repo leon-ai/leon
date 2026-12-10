@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CONVERSATION_REPOSITORY, ConversationRepository } from '@/core/session-manager/conversation-repository'
 import { getInsightsUsage, getInsightsUsageBreakdown, UTC_DAY_MS } from '@/core/insights/usage'
+import { InferenceAuthMode, InferenceCredentialSource } from '@/core/llm-manager/inference-metadata'
 import { appendInferenceUsage } from '@/core/llm-manager/llm-usage/usage-ledger'
 import { LLMDuties, LLMProviders } from '@/core/llm-manager/types'
 import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
@@ -120,6 +121,49 @@ describe('profile conversation archive', () => {
       await runWithProfileContext({ profileName }, () => CONVERSATION_REPOSITORY.close())
       vi.useRealTimers()
     }
+  })
+
+  it('uses request input and the saved connection window for Insights samples and percentiles', async () => {
+    const profileName = 'window-owner'
+    const paths = profilePaths.getProfilePaths(profileName)
+    vi.spyOn(profilePaths, 'getProfilePaths').mockReturnValue({
+      ...paths, logs: path.join(directory, 'logs'), sessions: path.join(directory, 'sessions')
+    })
+    const target = { provider: LLMProviders.OpenAI, model: 'gpt-6.2-sol' }
+    const usage = { contextTarget: target, contextUsedTokens: 25_000, contextUsageEstimated: false }
+    const historical = { ...usage, contextWindowTokens: 1_050_000 }
+
+    await runWithProfileContext({ profileName }, async () => {
+      try {
+        CONVERSATION_REPOSITORY.saveSession(session('chat'))
+        for (const [id, window] of [
+          ['legacy', historical],
+          ['current', { ...usage, codexDefaultContextWindowTokens: 500_000, sessionContextTokens: 100_000 }],
+          ['reported', { ...usage, contextWindowTokens: 250_000, codexDefaultContextWindowTokens: 500_000 }]
+        ] as const) {
+          CONVERSATION_REPOSITORY.upsertMessage('chat', {
+            who: 'leon', messageId: `${id}:leon`, message: 'Answer', isAddedToHistory: true,
+            inference: { ...target, authMode: InferenceAuthMode.ChatGPTOAuth,
+              credentialSource: InferenceCredentialSource.AccountBinding, endpoint: null }
+          })
+          await runWithTurnTiming(id, 'chat', async () => {
+            runTurnPhase(TurnPhase.Execution, () => {
+              recordOwnerTurn('answered', window)
+            })
+          })
+        }
+
+        const insights = await getInsightsUsage({ contextPage: 0, provider: target.provider })
+        expect(insights.current).toMatchObject({
+          contextCount: 3, defaultWindowCount: 2, medianContextPercent: 5, p95ContextPercent: 10
+        })
+        expect(insights.recentTurns.map((turn) => turn.context?.contextUsagePercent).sort((a, b) => a! - b!))
+          .toEqual([5, 5, 10])
+        expect(insights.series.find((row) => row.contextCount > 0)?.defaultWindowCount).toBe(2)
+      } finally {
+        CONVERSATION_REPOSITORY.close()
+      }
+    })
   })
 
   it('reconciles chart buckets with saved session, turn and attempt usage', async () => {
@@ -392,6 +436,54 @@ describe('profile conversation archive', () => {
     expect(repository.workspaces.list().find((item) => item.id === inherited.id)?.isPinned).toBe(false)
     expect(repository.getPinnedSessionCount()).toBe(0)
     expect(open('other-owner').workspaces.list()).toEqual([])
+  })
+
+  it('compares consecutive replies across history pages and preserves gaps in context measurements', () => {
+    const repository = open()
+    repository.saveSession(session('chat'))
+    repository.saveSession(session('other'))
+    const reply = { who: 'leon' as const, message: 'Answer', isAddedToHistory: true }
+    repository.upsertMessage('chat', {
+      ...reply, messageId: 'first', agentResponseTrace: {
+        planSteps: [], toolCalls: [], metrics: { contextUsedTokens: 600, finalAnswerOutputTokens: 50 }
+      }
+    })
+    repository.upsertMessage('chat', { ...reply, messageId: 'artifacts:first' })
+    repository.upsertMessage('chat', { ...reply, messageId: 'notification', origin: 'pulse' })
+    repository.upsertMessage('chat', { ...reply, messageId: 'draft', isAddedToHistory: false })
+    repository.upsertMessage('other', { ...reply, messageId: 'other-reply' })
+    repository.upsertMessage('chat', { ...reply, messageId: 'second' })
+
+    expect(repository.readSnapshot('chat', { limit: 1 }).messages.items.map((item) => item.messageId))
+      .toEqual(['second'])
+    expect(repository.readPreviousTurnContext('chat', 'first')).toBeNull()
+    expect(repository.readPreviousTurnContext('chat', 'second')).toEqual({ atAnswer: 650 })
+    expect(repository.readPreviousTurnContext('other', 'other-reply')).toBeNull()
+
+    repository.upsertMessage('chat', { ...reply, messageId: 'third' })
+    expect(repository.readPreviousTurnContext('chat', 'third')).toEqual({})
+  })
+
+  it('refreshes the retained session estimate while preserving the recorded request input', () => {
+    const repository = open()
+    repository.saveSession(session('chat'))
+    const metrics = {
+      inputTokens: 850, outputTokens: 50, totalTokens: 900, durationMs: 2_000, tokensPerSecond: 25,
+      contextUsedTokens: 800, contextUsageEstimated: false, sessionContextTokens: 860
+    }
+    repository.upsertMessage('chat', {
+      who: 'leon', messageId: 'answer', message: 'I checked the receipt.', isAddedToHistory: true,
+      llmMetrics: metrics, agentResponseTrace: { id: 'trace', planSteps: [], toolCalls: [], metrics }
+    })
+    expect(repository.updateSessionContextTokens('chat', 'trace', 320)).toBe('answer')
+    close(repository)
+
+    const reopened = open()
+    for (const summary of [true, false]) {
+      const saved = reopened.readMessage('chat', 'answer', { summary })
+      expect(saved?.llmMetrics).toEqual({ ...metrics, sessionContextTokens: 320 })
+      expect(saved?.agentResponseTrace?.metrics).toEqual(saved?.llmMetrics)
+    }
   })
 
   it('persists late preparation outcomes only on the originating accepted call without changing answer metadata', () => {

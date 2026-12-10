@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { CompletionAccounting, UsageAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
 import { captureContextUsage, type ContextUsageMetrics } from '@/core/llm-manager/llm-usage/context-usage'
 import {
+  resolveAgentBudgetContextWindowTokens,
   resolveContextCompactionTriggerTokens,
   resolveModelContextWindowTokens,
   resolveOpenAINativeCompactionTriggerTokens
@@ -255,6 +256,8 @@ export class ReActLLMDuty extends LLMDuty {
   private rejectedContextBudgetTokens: number | undefined
   private totalInputTokens = 0
   private contextUsage: ContextUsageMetrics | undefined
+  private sessionContextTokens: number | undefined
+  private usesChatGPTSubscription = false
   private usageAccounting: UsageAccounting | undefined
   private totalOutputTokens = 0
   private totalVisibleOutputTokens = 0
@@ -399,6 +402,8 @@ export class ReActLLMDuty extends LLMDuty {
     this.rejectedContextBudgetTokens = undefined
     this.totalInputTokens = 0
     this.contextUsage = undefined
+    this.sessionContextTokens = undefined
+    this.usesChatGPTSubscription = false
     this.usageAccounting = undefined
     this.totalOutputTokens = 0
     this.totalVisibleOutputTokens = 0
@@ -708,12 +713,12 @@ export class ReActLLMDuty extends LLMDuty {
       const saveCheckpoint = (
         state: Pick<AgentLoopResult, 'transcript' | 'executionHistory' | 'trackedSteps'>,
         reason: string
-      ): void => {
+      ): AgentToolTranscriptMessage[] | undefined => {
         if (this.backgroundTools) {
           return
         }
 
-        this.saveAgentLoopContinuation(createAgentLoopContinuationState({
+        const checkpoint = createAgentLoopContinuationState({
           originalInput,
           clarificationQuestion: reason,
           planWidgetId: planWidgetIdValue,
@@ -725,7 +730,14 @@ export class ReActLLMDuty extends LLMDuty {
           planTracking: catalog.planTracking === true,
           ...(catalog.auroraMode ? { auroraMode: catalog.auroraMode } : {}),
           activeSkillId: caller.agentSkillContext?.id ?? null
-        }))
+        })
+
+        return ReActLLMDuty.sessionState.getContinuationStore().save(checkpoint) ? checkpoint.transcript : undefined
+      }
+
+      if (getLLMProviderName() === LLMProviders.OpenAI) {
+        const capabilities = await LLM_PROVIDER.getAgentNativeModelCapabilities()
+        this.usesChatGPTSubscription = capabilities.usesChatGPTSubscription === true
       }
 
       const result = await runAgentLoop({
@@ -964,7 +976,9 @@ export class ReActLLMDuty extends LLMDuty {
           this.reportProgressEvent({ type: 'reasoning_summary', summary: message })
           await this.emitProgress(message, this.answerStream.finish())
         },
-        onCheckpoint: (state) => saveCheckpoint(state, 'The task is in progress.'),
+        onCheckpoint: (state) => {
+          saveCheckpoint(state, 'The task is in progress.')
+        },
         onPlanUpdated: (steps) => {
           trackedSteps = steps.map((step) => ({ ...step }))
           emitPlanWidget(
@@ -1010,11 +1024,17 @@ export class ReActLLMDuty extends LLMDuty {
       )
 
       if (result.intent !== 'answer' && result.intent !== 'cancelled') {
-        saveCheckpoint({ transcript: result.transcript, trackedSteps, executionHistory }, result.answer)
+        const checkpoint = saveCheckpoint({ transcript: result.transcript, trackedSteps, executionHistory }, result.answer)
+        if (checkpoint) {
+          this.sessionContextTokens = estimateAgentInputTokens(
+            checkpoint, agentSystemPrompt, catalog.tools
+          )
+        }
       } else if (!this.backgroundTools) {
-        await ReActLLMDuty.historyManager.saveConversationState(
+        this.sessionContextTokens = await ReActLLMDuty.historyManager.saveConversationState(
           {
             transcript: retainRecentToolImages(result.transcript),
+            responseId: traceId,
             loadedToolkitIds: [...catalog.loadedToolkitIds],
             loadedToolNames: [...catalog.loadedToolNames],
             loadedFunctionNames: [...catalog.functionsByToolName.values()].map(
@@ -1024,10 +1044,12 @@ export class ReActLLMDuty extends LLMDuty {
             planTracking: catalog.planTracking === true,
             ...(catalog.auroraMode ? { auroraMode: catalog.auroraMode } : {})
           },
-          StringHelper.normalizeUserFacingText(result.answer)
+          StringHelper.normalizeUserFacingText(result.answer),
+          agentSystemPrompt,
+          catalog.tools
         )
         ReActLLMDuty.sessionState.getContinuationStore().save(null)
-        if (result.intent === 'answer') {
+        if (this.sessionContextTokens !== undefined && result.intent === 'answer') {
           this.scheduleHistoryCompactionAfterAnswer(agentSystemPrompt, catalog.tools, !isPulse)
         }
       }
@@ -1259,10 +1281,6 @@ export class ReActLLMDuty extends LLMDuty {
     return state
   }
 
-  private saveAgentLoopContinuation(state: AgentLoopContinuationState): void {
-    ReActLLMDuty.sessionState.getContinuationStore().save(state)
-  }
-
   // ---------------------------------------------------------------------------
   // LLM calling helpers
   // ---------------------------------------------------------------------------
@@ -1307,6 +1325,7 @@ export class ReActLLMDuty extends LLMDuty {
       tools: [...tools],
       contextWindowTokens: this.contextUsage?.contextWindowTokens,
       contextTarget: this.contextUsage?.contextTarget,
+      usesChatGPTSubscription: this.usesChatGPTSubscription,
       nativeCompactionFailed: this.automaticCompactionFailed,
       announce
     }
@@ -1500,8 +1519,13 @@ export class ReActLLMDuty extends LLMDuty {
       providerName === LLMProviders.LlamaCPP
         ? await LLM_PROVIDER.getAgentNativeModelCapabilities()
         : {}
-    const contextWindowTokens = nativeContextWindowTokens ??
-      resolveModelContextWindowTokens(providerName, agentTarget.model)
+    const verifiedWindow = nativeContextWindowTokens ?? (this.usesChatGPTSubscription
+      ? undefined
+      : resolveModelContextWindowTokens(providerName, agentTarget.model))
+    const codexDefault = this.usesChatGPTSubscription
+      ? getLLMModelCatalogEntry(providerName, agentTarget.model)?.codexDefaultContextWindowTokens
+      : undefined
+    const contextWindowTokens = resolveAgentBudgetContextWindowTokens(providerName, verifiedWindow ?? codexDefault)
     // Operational recovery does not imply the later review is oversized too.
     // Count its first request before spending the shared deadline on reduction.
     const nativeContextAdmission = Boolean(nativeContextWindowTokens) &&
@@ -1509,7 +1533,7 @@ export class ReActLLMDuty extends LLMDuty {
         (options.isCompletionReview && !options.isCompletionReviewRetry))
     const providerManagesContext = nativeContextAdmission || (
       providerName === LLMProviders.OpenAI &&
-      resolveOpenAINativeCompactionTriggerTokens(agentTarget.model) !== undefined &&
+      resolveOpenAINativeCompactionTriggerTokens(agentTarget.model, 0, this.usesChatGPTSubscription) !== undefined &&
       !this.automaticCompactionFailed && !options.hasPendingImages
     )
     let contextCompactionTriggerTokens = resolveContextCompactionTriggerTokens(
@@ -1778,7 +1802,7 @@ export class ReActLLMDuty extends LLMDuty {
       contextTarget,
       estimatedInputTokens: preparedContext.estimatedInputTokens,
       contextTokenBreakdown: preparedContext.contextTokenBreakdown,
-      contextWindowTokens
+      contextWindowTokens: verifiedWindow
     })
     if (!options.isCompletionReview) {
       // Review costs count toward usage without replacing active context occupancy.
@@ -2176,7 +2200,7 @@ export class ReActLLMDuty extends LLMDuty {
           usedInputTokens: completionResult.usedInputTokens || undefined,
           estimatedInputTokens: preparedContext.estimatedInputTokens,
           contextTokenBreakdown: preparedContext.contextTokenBreakdown,
-          contextWindowTokens
+          contextWindowTokens: verifiedWindow
         })
         if (!options.isCompletionReview) {
           this.contextUsage = observedContextUsage
@@ -2785,6 +2809,12 @@ export class ReActLLMDuty extends LLMDuty {
     )
     const llmMetrics = {
       ...generationMetrics,
+      ...(this.sessionContextTokens === undefined ? {} : { sessionContextTokens: this.sessionContextTokens }),
+      ...(this.usesChatGPTSubscription && this.contextUsage?.contextTarget
+        ? { codexDefaultContextWindowTokens: getLLMModelCatalogEntry(
+            LLMProviders.OpenAI, this.contextUsage.contextTarget.model
+          )?.codexDefaultContextWindowTokens }
+        : {}),
       ...(otherProcessingDurationMs === undefined ? {} : { otherProcessingDurationMs }),
       reviewCount: this.reviewCount,
       reviewRetryCount: this.reviewRetryCount,

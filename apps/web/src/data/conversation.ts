@@ -33,6 +33,8 @@ export interface ConversationTool {
 export interface ConversationMetrics extends Partial<ContextUsageMetrics> {
   inputTokens?: number
   outputTokens?: number
+  finalAnswerInputTokens?: number
+  finalAnswerOutputTokens?: number
   totalTokens?: number
   tokensPerSecond?: number
   averagedPhaseTokensPerSecond?: number

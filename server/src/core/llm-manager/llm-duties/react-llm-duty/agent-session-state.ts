@@ -14,6 +14,7 @@ const AGENT_SESSION_STATE_FILENAME_SEPARATOR = '--'
 const AGENT_CONVERSATION_STATE_FILENAME = '.agent-conversation-state.json'
 
 export interface AgentConversationState {
+  responseId?: string
   version: 1
   historyHash: string
   historyLength: number

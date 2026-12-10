@@ -99,6 +99,7 @@ export interface UsageSummary extends UsageTotals {
   firstOutputCount: number
   contextPercent: number
   contextCount: number
+  defaultWindowCount: number
 }
 
 export interface UsageTurnView extends UsageTotals {

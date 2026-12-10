@@ -1,10 +1,48 @@
 import { LLMProviders } from '@/core/llm-manager/types'
+import { InferenceAuthMode, type TurnInference } from '@/core/llm-manager/inference-metadata'
+import type { ContextUsageMetrics } from '@/core/llm-manager/llm-usage/context-usage'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 
 export const LOCAL_LLM_CONTEXT_WINDOW_TOKENS = 16_384
 const UNKNOWN_REMOTE_CONTEXT_WINDOW_TOKENS = 128_000
 const CONTEXT_COMPACTION_RATIO = 0.9
 const OPENAI_MINIMUM_COMPACTION_THRESHOLD_TOKENS = 1_000
+
+/**
+ * Older Codex replies recorded the API catalog limit. Use the model and
+ * connection saved with that request to distinguish it from an endpoint limit.
+ */
+export function projectHistoricalContextWindow<T extends Partial<ContextUsageMetrics>>(
+  metrics: T, inference: TurnInference | undefined, target = metrics.contextTarget
+): T {
+  if (!inference || metrics.sessionContextTokens !== undefined || metrics.codexDefaultContextWindowTokens !== undefined) {
+    return metrics
+  }
+
+  const requests = Array.isArray(inference) ? inference : [inference]
+  const matches = target
+    ? requests.filter(({ provider, model }) => provider === target.provider && model === target.model)
+    : requests
+  const first = matches[0]
+  if (!first || first.provider !== LLMProviders.OpenAI || !matches.every(({ provider, model, authMode }) =>
+    provider === first.provider && model === first.model && authMode === InferenceAuthMode.ChatGPTOAuth)) {
+    return metrics
+  }
+
+  const model = getLLMModelCatalogEntry(LLMProviders.OpenAI, first.model)
+  if (metrics.contextWindowTokens !== undefined && metrics.contextWindowTokens !== model?.contextWindowTokens) {
+    return metrics
+  }
+
+  const projected = { ...metrics }
+  delete projected.contextWindowTokens
+  delete projected.contextUsagePercent
+  if (model?.codexDefaultContextWindowTokens !== undefined) {
+    projected.codexDefaultContextWindowTokens = model.codexDefaultContextWindowTokens
+  }
+
+  return projected
+}
 
 /**
  * Resolves a known endpoint capacity without fetching model metadata. Leon owns
@@ -65,16 +103,19 @@ export function resolveContextCompactionTriggerTokens(
  */
 export function resolveOpenAINativeCompactionTriggerTokens(
   model: string,
-  requestedOutputTokens = 0
+  requestedOutputTokens = 0,
+  usesChatGPTSubscription = false
 ): number | undefined {
   const entry = getLLMModelCatalogEntry(LLMProviders.OpenAI, model)
-  const capacity = entry?.contextWindowTokens
+  const capacity = usesChatGPTSubscription
+    ? entry?.codexDefaultContextWindowTokens
+    : entry?.contextWindowTokens
   if (capacity === undefined) {
     return undefined
   }
 
   const threshold = Math.min(
-    resolveContextCompactionTriggerTokens(LLMProviders.OpenAI, model),
+    resolveContextCompactionTriggerTokens(LLMProviders.OpenAI, model, capacity),
     capacity - requestedOutputTokens
   )
   return threshold >= OPENAI_MINIMUM_COMPACTION_THRESHOLD_TOKENS

@@ -38,11 +38,15 @@ export class ContextStateStore<T> {
     }
   }
 
-  public save(state: T): void {
+  /**
+   * Reports whether the complete snapshot was published for subsequent turns.
+   */
+  public save(state: T): boolean {
     try {
       FileHelper.writeAtomicJSONSync(this.stateFilePath, state)
+      return true
     } catch {
-      // Ignore state persistence failures.
+      return false
     }
   }
 
