@@ -75,6 +75,16 @@ async function signIn(page) {
   await expect(page.getByRole('textbox', { name: 'Message Leon' })).toBeVisible()
 }
 
+test('displays the current profile’s seasonal artwork after sign-in', async () => {
+  await withDesktop(test.info(), {}, async ({ page }) => {
+    await signIn(page)
+
+    const artwork = page.locator('.vibes-frame-active img').first()
+    await expect(artwork).toHaveAttribute('src', /\/winter\/clear\/morning(?:\.light)?\.webp$/)
+    await expect(artwork).toHaveJSProperty('naturalWidth', 2)
+  })
+})
+
 test('connects native and MCP accounts from their cards in a separate browser', async ({ browser }, info) => {
   await withDesktop(info, { fixture: { connections: true } }, async ({ application, page }) => {
     // The OS owns browser selection. Capture only that boundary and navigate in

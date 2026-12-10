@@ -9,6 +9,11 @@ export const OAUTH_PROVIDERS = { 'fixture.account': 'Example account', 'mcp.fixt
 const PROFILE_COOKIE = 'leon_profile_token'
 const PROFILE = 'Desktop fixture'
 const ARTIFACT = Buffer.from('A disposable Leon artifact.\n')
+const VIBE_SCENES = '/web-app/img/vibes/scenes/'
+const MORNING_ARTWORK = Buffer.from(
+  'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoCAAIAAgA0JaACdLoAA5gA/vEpL7UwSRlL//hWuYfmHsKAAAA=',
+  'base64'
+)
 const SETTINGS = { reasoning: 'auto', speed: 'auto' }
 const VISUAL = { root: 'check', elements: { check: { type: 'Generated', props: {
   title: 'Desktop sandbox check', height: 180, fallback: 'A local sandbox interaction check.',
@@ -138,6 +143,19 @@ export async function createFixture({ requireLogin = false, historyTurns = 0, st
         json(response, { message: 'Sign in to the fixture' }, 401)
         return
       }
+      if (url.pathname.startsWith(VIBE_SCENES)) {
+        const scene = url.pathname.slice(VIBE_SCENES.length)
+        const [view, ...parts] = scene.split('/')
+
+        if (view === 'selected') {
+          response.writeHead(302, { location: '../../../fixture/view/main/' + parts.join('/') }).end()
+        } else if (['morning.webp', 'morning.light.webp'].some((file) => scene === 'fixture/view/main/winter/clear/' + file)) {
+          response.writeHead(200, { 'content-type': 'image/webp' }).end(MORNING_ARTWORK)
+        } else {
+          response.writeHead(404).end()
+        }
+        return
+      }
       const [resource, provider, action] = route.split('/')
       if (connections && resource === 'connections' && action === 'setup' && provider in OAUTH_PROVIDERS) {
         const input = await body(request)
@@ -225,7 +243,7 @@ export async function createFixture({ requireLogin = false, historyTurns = 0, st
       } else if (route === 'tools/catalog') {
         json(response, { tools: [] })
       } else if (route === 'ambient') {
-        json(response, { success: true, ambient: { mood: 'default', season: 'winter', solarPhase: 'night', timeZone: 'UTC', weather: null } })
+        json(response, { success: true, ambient: { mood: 'default', season: 'winter', solarPhase: 'morning', timeZone: 'UTC', weather: null } })
       } else if (route === 'sessions/models') {
         json(response, { providers: [{ id: 'fixture', label: 'Local fixture', models: [{ model: 'local', label: 'Local fixture',
           reasoning: ['auto'], speed: ['auto'], recommended: true }] }], selection: selection(), defaults: { 'fixture/local': SETTINGS } })

@@ -16,6 +16,7 @@ import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER, TurnClientOS, TurnClien
 import { DEVICE_CREDENTIAL_HEADER } from '../../../bridges/runtime/contracts/device-execution'
 import { DESKTOP_LOOPBACK_HOST, DESKTOP_OAUTH_META_NAME, DESKTOP_OAUTH_PATH, isDesktopOAuthReturn } from '../../../bridges/runtime/contracts/oauth-popup'
 import { createDesktopOAuth } from './oauth.js'
+import { VIBE_SCENES_PATH } from '../../../server/src/core/ambient/vibe-catalog'
 import type { Session } from 'electron'
 import type { HostAPI, HostError, FileGrants } from './types.js'
 import type { createDesktopState } from './state.js'
@@ -92,6 +93,7 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
     frontend = path.resolve(frontend)
   }
   const backend = new URL(backendOrigin ?? 'http://127.0.0.1')
+  const vibeScenes = new URL(`/web-app/${VIBE_SCENES_PATH}/`, backend)
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname)
   if (!(backend.protocol === 'https:' || backend.protocol === 'http:' && loopback) ||
     backend.username || backend.password || backend.pathname !== '/' || backend.search || backend.hash) {
@@ -118,7 +120,8 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
     request: IncomingMessage,
     response: ServerResponse,
     url: URL,
-    publicCompletion: boolean
+    publicCompletion: boolean,
+    redirectWithin?: URL
   ): Promise<void> {
     const target = new URL(backend)
     target.pathname = url.pathname
@@ -168,6 +171,7 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
     const active = cancellation(request, response)
     const upstream = requestBackend({ session: backendSession!, url: target,
       method: request.method ?? 'GET', headers, maximumBytes, signal: active.signal,
+      ...(redirectWithin ? { redirectWithin } : {}),
       ...(publicCompletion ? { cookie: '' } : {}),
       ...(body ? { body } : {}) })
     try {
@@ -407,13 +411,17 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
       await oauth.authorize(request, response, url, readBody)
       return
     }
-    if (url.pathname.startsWith('/api/')) {
+    // Seasonal packs live on the Leon server alongside the active profile.
+    const isVibeScene = (request.method === 'GET' || request.method === 'HEAD') &&
+      url.pathname.startsWith(vibeScenes.pathname)
+
+    if (url.pathname.startsWith('/api/') || isVibeScene) {
       if (!backendOrigin || bootstrapPhase && bootstrapPhase() !== 'complete') {
         response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
         response.end(JSON.stringify({ message: 'I’m preparing my server. Please wait for it to be ready.' }))
         return
       }
-      await proxy(request, response, url, publicCompletion)
+      await proxy(request, response, url, publicCompletion, isVibeScene ? vibeScenes : undefined)
       return
     }
     if (!['GET', 'HEAD'].includes(request.method ?? 'GET')) {

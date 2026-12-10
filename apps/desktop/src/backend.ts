@@ -12,6 +12,7 @@ interface BackendRequest {
   signal?: AbortSignal
   onProgress?: (bytes: number) => void
   cookie?: string
+  redirectWithin?: URL
 }
 
 export type BackendResponse = IncomingMessage & Readable
@@ -29,9 +30,23 @@ const IDLE_TIMEOUT_MS = 60_000
  * non-chunked mode buffers the entire body and must not be used for attachments.
  */
 export function requestBackend({ session, url, method = 'GET', headers = {}, body,
-  maximumBytes = 0, signal, onProgress, cookie }: BackendRequest): BackendOperation {
-  const request = net.request({ session, url: String(url), method, redirect: 'error',
-    useSessionCookies: cookie === undefined })
+  maximumBytes = 0, signal, onProgress, cookie, redirectWithin }: BackendRequest): BackendOperation {
+  const request = net.request({
+    session, url: String(url), method,
+    redirect: redirectWithin ? 'manual' : 'error',
+    useSessionCookies: cookie === undefined
+  })
+  if (redirectWithin) {
+    // The selected scene redirects once to the active profile's canonical artwork.
+    request.once('redirect', (_status, _method, location) => {
+      const target = new URL(location)
+
+      if (target.origin === redirectWithin.origin && target.pathname.startsWith(redirectWithin.pathname)) {
+        request.followRedirect()
+      }
+    })
+  }
+
   if (body) {
     request.chunkedEncoding = true
   }
