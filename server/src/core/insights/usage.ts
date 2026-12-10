@@ -8,7 +8,8 @@ import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-repository'
 
 import {
-  DEFAULT_INSIGHTS_DAYS, UTC_DAY_MS, type InsightsInterval, type UsageSummary, type UsageTurnView,
+  DEFAULT_INSIGHTS_DAYS, UTC_DAY_MS, normalizeFirstTurnQuery,
+  type InsightsInterval, type UsageSummary, type UsageTurnView,
   type InsightsUsage, type InsightsLifetime, type ModelUsage, type UsageTotals, type UsageBreakdown, type UsageBreakdownQuery,
   type UsageActivity, type UsageSessionIdentity, type UsageSessionView, type UsageBreakdownTurn,
   type UsageChartPage, type UsageToolCall
@@ -426,10 +427,11 @@ function findRepeatedFirstTurns(turns: ActivityTurn[]): InsightsUsage['repeatedQ
       continue
     }
     const message = owner.message.trim()
-    if (!message) {
+    const key = normalizeFirstTurnQuery(message)
+
+    if (!key) {
       continue
     }
-    const key = message.toLowerCase()
     const group = groups.get(key) ?? { message, turns: [] }
     group.turns.push(toTurnView(turn))
     groups.set(key, group)

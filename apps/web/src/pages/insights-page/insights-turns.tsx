@@ -5,8 +5,8 @@ import { DialogSection, DialogSectionRow, DialogSectionTable } from '@/component
 import { Button } from '@/components/button'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
 import { Input } from '@/components/input'
-import type {
-  InsightsInterval, UsageSummary, UsageTurnView, InsightsUsage
+import {
+  normalizeFirstTurnQuery, type InsightsInterval, type UsageSummary, type UsageTurnView, type InsightsUsage
 } from '../../../../../server/src/core/insights/insights-contract'
 
 import { INSIGHTS_DATE, InsightsChart, cacheShare, metricRatio, metricSeconds, formatMetric } from './insights-charts'
@@ -227,13 +227,11 @@ function RepeatedComparison({ group }: { group: RepeatedGroup }) {
 export function InsightsRepeatedFirstTurns({ usage }: { usage: InsightsUsage }) {
   const [search, setSearch] = useState('')
   const [selection, setSelection] = useState(0)
-  const groups = usage.repeatedQueries.filter((group) => group.message.toLowerCase().includes(search.trim().toLowerCase()))
+  const query = normalizeFirstTurnQuery(search)
+  const groups = usage.repeatedQueries.filter((group) => normalizeFirstTurnQuery(group.message).includes(query))
   const selected = groups[selection] ?? groups[0]
 
   return <div className="insights-panel">
-    <p className="insights-note">
-      I compare first messages, ignoring case and surrounding spaces.
-    </p>
     <div className="insights-filters">
       <label>Find a first-turn query
         <Input ariaLabel="Find a first-turn query" value={search} onChange={(event) => {

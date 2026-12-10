@@ -68,11 +68,12 @@ describe('profile conversation archive', () => {
     const historical = { contextUsedTokens: 600, contextWindowTokens: 1_500, contextUsageEstimated: false }
     const breakdown = { system: 250, transcript: 250, tools: 100, images: 0, compaction: 0 }
     const queries = [
-      { sessionId: 'first', message: '\tCheck my calendar ' },
-      { sessionId: 'second', message: 'check MY CALENDAR' },
-      { sessionId: 'spacing', message: 'check  my calendar' },
-      { sessionId: 'punctuation', message: 'check my calendar?' },
-      { sessionId: 'older', message: 'Check my calendar' }
+      { sessionId: 'first', message: 'update codex cli' },
+      { sessionId: 'hyphen', message: 'update codex-cli' },
+      { sessionId: 'spacing', message: '\tupdate  codexcli ' },
+      { sessionId: 'capitalization', message: 'Update Codex CLI' },
+      { sessionId: 'punctuation', message: 'update codex cli?' },
+      { sessionId: 'older', message: 'update codex cli' }
     ]
     const day = new Date('2030-01-02T06:00:00Z').getTime()
 
@@ -95,7 +96,7 @@ describe('profile conversation archive', () => {
           })
           if (index === 0) {
             CONVERSATION_REPOSITORY.upsertMessage(sessionId, {
-              who: 'leon', message: 'Calendar checked.', messageId: `${turnId}:leon`, isAddedToHistory: true,
+              who: 'leon', message: 'Codex CLI updated.', messageId: `${turnId}:leon`, isAddedToHistory: true,
               agentResponseTrace: { metrics: historical, planSteps: [], toolCalls: [] }
             })
           }
@@ -107,13 +108,14 @@ describe('profile conversation archive', () => {
             })
           })
         }
-        vi.setSystemTime(day + 5_000)
+        vi.setSystemTime(day + queries.length * 1_000)
 
         const usage = await getInsightsUsage({ contextPage: 0, repeated: true })
         expect(usage.current.contextCount).toBe(2)
         expect(usage.repeatedQueries).toHaveLength(1)
-        expect(usage.repeatedQueries[0]).toMatchObject({ message: 'check MY CALENDAR', occurrences: 2 })
-        expect(usage.repeatedQueries[0]?.turns.map((turn) => turn.startedAt)).toEqual([day + 1_000, day])
+        expect(usage.repeatedQueries[0]).toMatchObject({ message: 'Update Codex CLI', occurrences: 4 })
+        expect(usage.repeatedQueries[0]?.turns.map((turn) => turn.startedAt))
+          .toEqual([day + 3_000, day + 2_000, day + 1_000, day])
         expect(usage.recentTurns[0]?.context).toMatchObject({ contextTokenBreakdown: breakdown, contextUsagePercent: 40 })
         expect(usage.recentTurns[1]?.context).toEqual({ ...historical, contextUsagePercent: 40 })
       })
