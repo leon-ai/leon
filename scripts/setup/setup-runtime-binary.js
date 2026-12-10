@@ -45,7 +45,8 @@ export async function setupRuntimeBinary({
   manifestPath,
   binaryPath,
   downloadURL,
-  archiveFileName = null
+  archiveFileName = null,
+  sha256 = undefined
 }) {
   const status = createSetupStatus(`Downloading and setting up ${name}...`).start()
   const manifest = readManifest(manifestPath)
@@ -85,7 +86,8 @@ export async function setupRuntimeBinary({
         await FileHelper.downloadFile(downloadURL, archivePath, {
           cliProgress: true,
           parallelStreams: 3,
-          skipExisting: false
+          skipExisting: false,
+          sha256
         })
         status.text = `Installing ${name}...`
         status.start()
@@ -109,7 +111,8 @@ export async function setupRuntimeBinary({
       await FileHelper.downloadFile(downloadURL, stagedBinary, {
         cliProgress: true,
         parallelStreams: 3,
-        skipExisting: false
+        skipExisting: false,
+        sha256
       })
       status.text = `Finalizing ${name}...`
       status.start()

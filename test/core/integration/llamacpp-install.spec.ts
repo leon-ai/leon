@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -7,6 +8,7 @@ import { create as createTarArchive } from 'tar'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createZipArchive, extractZipArchive } from '@sdk/utils/archive'
+import type { DownloadFileOptions } from '@/helpers/network-helper'
 
 const fixture = await vi.hoisted(async () => {
   const fs = await import('node:fs/promises')
@@ -16,7 +18,8 @@ const fixture = await vi.hoisted(async () => {
   return {
     root: await fs.mkdtemp(path.join(os.tmpdir(), 'leon-llamacpp-install-')),
     platform: 'win32', architecture: 'x64', endpoint: '', devices: true, fitterDevices: true,
-    cudaFitterUsesVulkan: false, runtimeStatus: 200, downloads: [] as string[],
+    cudaFitterUsesVulkan: false, runtimeStatus: 200, corruptedAsset: '',
+    downloads: [] as string[], extractions: [] as string[], runs: [] as string[],
     succeed: vi.fn(), fail: vi.fn(), warning: vi.fn()
   }
 })
@@ -24,6 +27,7 @@ const fixture = await vi.hoisted(async () => {
 vi.mock('@/constants', async (load) => ({
   ...await load<typeof import('@/constants')>(),
   LLAMACPP_RELEASE_VERSION: 'fixture-release',
+  LLAMACPP_VERSIONS_PATH: path.join(fixture.root, 'versions.json'),
   LLAMACPP_PATH: path.join(fixture.root, 'runtime'),
   LLAMACPP_BUILD_PATH: path.join(fixture.root, 'runtime', 'build'),
   LLAMACPP_BUILD_MANIFEST_PATH: path.join(fixture.root, 'runtime', 'build', 'manifest.json'),
@@ -50,16 +54,19 @@ vi.mock('@/helpers/file-helper', async (load) => {
   return { FileHelper: {
     createManifestFile: FileHelper.createManifestFile,
     // Exercise real downloads and archives through an isolated release server.
-    downloadFile: async (url: string, destination: string): Promise<void> => {
+    downloadFile: async (url: string, destination: string, options?: DownloadFileOptions): Promise<void> => {
       fixture.downloads.push(url)
       await FileHelper.downloadFile(`${fixture.endpoint}/${path.basename(url)}`, destination, {
-        cliProgress: false, retry: { retries: 0 }, retryFetchDownloadInfo: { retries: 0 }
+        ...options, cliProgress: false, retry: { retries: 0 }, retryFetchDownloadInfo: { retries: 0 }
       })
     },
-    extractArchive: (archive: string, destination: string, options?: { stripComponents?: number }): Promise<void> =>
-      archive.endsWith('.zip')
+    extractArchive: (archive: string, destination: string, options?: { stripComponents?: number }): Promise<void> => {
+      fixture.extractions.push(path.basename(archive))
+
+      return archive.endsWith('.zip')
         ? extractZipArchive(archive, destination)
         : FileHelper.extractArchive(archive, destination, options)
+    }
   } }
 })
 vi.mock('@/helpers/runtime-helper', async (load) => {
@@ -69,6 +76,7 @@ vi.mock('@/helpers/runtime-helper', async (load) => {
   return { RuntimeHelper: class extends actual.RuntimeHelper {
     // Portable subprocess fixtures stand in for platform-specific native binaries.
     static override async runBinary(binary: string, args: string[]): Promise<string> {
+      fixture.runs.push(binary)
       const { stdout } = await execa(process.execPath, [binary, ...args], {
         env: {
           LEON_TEST_LLAMA_DEVICES: String(fixture.devices),
@@ -97,6 +105,7 @@ const GPU = { hasGPU: true, graphicsComputeAPI: 'cuda' }
 const runtimeRoot = path.join(fixture.root, 'runtime')
 const buildRoot = path.join(runtimeRoot, 'build')
 const manifestPath = path.join(buildRoot, 'manifest.json')
+const versionsPath = path.join(fixture.root, 'versions.json')
 const binaryDirectory = path.join(buildRoot, 'nested', 'bin')
 const legacySourcePath = path.join(runtimeRoot, 'source')
 const binarySource = `
@@ -129,8 +138,10 @@ let linuxLibraries: Buffer
 const server = createServer((request, response) => {
   const asset = request.url ?? ''
   const runtime = asset.startsWith('/cudart-')
-  const body = asset.endsWith('.zip') ? (runtime ? libraries : binaries)
+  const original = asset.endsWith('.zip') ? (runtime ? libraries : binaries)
     : (runtime ? linuxLibraries : asset.includes('-cuda-') ? linuxCuda : linuxVulkan)
+  const body = asset === `/${fixture.corruptedAsset}`
+    ? Buffer.concat([original, Buffer.from('unexpected bytes')]) : original
   response.writeHead(runtime ? fixture.runtimeStatus : 200, { 'content-length': body.length })
   response.end(body)
 })
@@ -208,6 +219,25 @@ beforeEach(async () => {
   fixture.cudaFitterUsesVulkan = false
   fixture.runtimeStatus = 200
   fixture.downloads = []
+  fixture.extractions = []
+  fixture.runs = []
+  fixture.corruptedAsset = ''
+  const sha256 = Object.fromEntries([
+    ['llama-fixture-release-bin-win-cuda-12.4-x64.zip', binaries],
+    ['cudart-llama-bin-win-cuda-12.4-x64.zip', libraries],
+    ['llama-fixture-release-bin-win-cpu-x64.zip', binaries],
+    ['llama-fixture-release-bin-win-vulkan-x64.zip', binaries],
+    ['llama-fixture-release-bin-macos-x64.tar.gz', linuxVulkan],
+    ['llama-fixture-release-bin-macos-arm64.tar.gz', linuxVulkan],
+    ['llama-fixture-release-bin-ubuntu-x64.tar.gz', linuxVulkan],
+    ['llama-fixture-release-bin-ubuntu-vulkan-x64.tar.gz', linuxVulkan],
+    ['llama-fixture-release-bin-ubuntu-vulkan-arm64.tar.gz', linuxVulkan],
+    ['llama-fixture-release-bin-ubuntu-cuda-12.8-x64.tar.gz', linuxCuda],
+    ['cudart-llama-fixture-release-bin-ubuntu-cuda-12.8-x64.tar.gz', linuxLibraries],
+    ['llama-fixture-release-bin-ubuntu-cuda-13.5-arm64.tar.gz', linuxCuda],
+    ['cudart-llama-fixture-release-bin-ubuntu-cuda-13.5-arm64.tar.gz', linuxLibraries]
+  ].map(([asset, body]) => [asset, createHash('sha256').update(body as Buffer).digest('hex')]))
+  await fs.writeFile(versionsPath, JSON.stringify({ sha256 }))
 })
 
 afterAll(async () => {
@@ -217,6 +247,54 @@ afterAll(async () => {
 })
 
 describe('managed llama.cpp installation', () => {
+  it.each(['llama-fixture-release-bin-win-cuda-12.4-x64.zip', 'cudart-llama-bin-win-cuda-12.4-x64.zip'])(
+    'rejects a mismatched release asset before executing or publishing: %s', async (asset) => {
+      const versions = JSON.parse(await fs.readFile(versionsPath, 'utf8'))
+      versions.sha256[asset] = '0'.repeat(64)
+      await fs.writeFile(versionsPath, JSON.stringify(versions))
+      const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
+      await expect(setup(GPU)).rejects.toThrow('checksum')
+      expect(fixture.extractions).not.toContain(asset)
+      expect(fixture.runs).toEqual([])
+      expect(await fs.stat(manifestPath).catch(() => null)).toBeNull()
+    }
+  )
+
+  it.each(['llama-fixture-release-bin-win-cuda-12.4-x64.zip', 'cudart-llama-bin-win-cuda-12.4-x64.zip'])(
+    'rejects altered archive bytes before extraction or execution: %s', async (asset) => {
+      fixture.corruptedAsset = asset
+      const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
+
+      await expect(setup(GPU)).rejects.toThrow('checksum')
+      expect(fixture.extractions).not.toContain(asset)
+      expect(fixture.runs).toEqual([])
+      expect(await fs.stat(manifestPath).catch(() => null)).toBeNull()
+    }
+  )
+
+  it('uses the pinned Vulkan replacement when the Linux CUDA archive fails integrity verification', async () => {
+    fixture.platform = 'linux'
+    fixture.corruptedAsset = 'llama-fixture-release-bin-ubuntu-cuda-12.8-x64.tar.gz'
+    const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
+
+    expect(await setup(GPU)).toBe(true)
+    expect(fixture.downloads.map((url) => path.basename(url))).toEqual([
+      fixture.corruptedAsset, 'llama-fixture-release-bin-ubuntu-vulkan-x64.tar.gz'
+    ])
+    expect(fixture.extractions).not.toContain(fixture.corruptedAsset)
+    expect(await fs.readFile(path.join(await readInstalledDirectory(), 'backend'), 'utf8')).toBe('Vulkan')
+  })
+
+  it('refuses to download a managed archive with no pinned digest', async () => {
+    await fs.writeFile(versionsPath, JSON.stringify({ sha256: {} }))
+    const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
+    await expect(setup(GPU)).rejects.toThrow('Missing or invalid SHA-256')
+    expect(fixture.downloads).toEqual([])
+    expect(fixture.extractions).toEqual([])
+    expect(fixture.runs).toEqual([])
+    expect(await fs.stat(manifestPath).catch(() => null)).toBeNull()
+  })
+
   it('installs matching CUDA libraries beside nested executables before publishing readiness', async () => {
     const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
     expect(await setup(GPU)).toBe(true)

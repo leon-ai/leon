@@ -6,7 +6,8 @@ import {
   LLAMACPP_BUILD_MANIFEST_PATH,
   LLAMACPP_BUILD_PATH,
   LLAMACPP_PATH,
-  LLAMACPP_RELEASE_VERSION
+  LLAMACPP_RELEASE_VERSION,
+  LLAMACPP_VERSIONS_PATH
 } from '@/constants'
 import {
   listLlamaCPPDevices,
@@ -18,6 +19,7 @@ import { SystemHelper } from '@/helpers/system-helper'
 
 import inspectLocalAICapability from './local-ai-capability'
 import { createSetupStatus } from './setup-status'
+import { readRuntimeChecksum } from './runtime-checksum'
 import { SetupUI } from './setup-ui'
 
 const BINARY_NAMES = ['llama-server', 'llama-fit-params']
@@ -131,12 +133,14 @@ async function findBinaryDirectory(directory) {
 }
 
 async function downloadArchive(asset, staging, target, status, options) {
+  const sha256 = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, asset)
   const archive = path.join(staging, asset)
   status.pause()
   await FileHelper.downloadFile(`${RELEASE_BASE_URL}/${asset}`, archive, {
     cliProgress: true,
     parallelStreams: 3,
-    skipExisting: false
+    skipExisting: false,
+    sha256
   })
   status.text = 'Installing llama.cpp...'
   status.start()
