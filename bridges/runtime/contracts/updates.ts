@@ -19,7 +19,27 @@ export const UPDATE_CHANGELOG_SECTIONS = [
 
 export type ReleaseChangeScope = typeof UPDATE_CHANGELOG_SECTIONS[number]['id']
 
+/**
+ * Keeps Markdown continuation blocks inside their change list item.
+ */
+export function formatReleaseChanges(items: readonly string[]): string {
+  return items.map((item) => `- ${item.trim().replaceAll('\n', '\n  ')}`).join('\n')
+}
+
+export const RELEASE_DATE_COMMENT_PREFIX = '<!-- leon-release-date: '
+export const RELEASE_DATE_COMMENT_SUFFIX = ' -->'
+
+/**
+ * Validates a calendar day in the canonical UTC date format.
+ */
+export function isReleaseDate(value: string): boolean {
+  const date = new Date(value)
+
+  return value.length === 10 && Number.isFinite(date.getTime()) && date.toISOString().split('T')[0] === value
+}
+
 export interface UpdateRelease {
+  date?: string
   tag: string
   version: string
   title: string

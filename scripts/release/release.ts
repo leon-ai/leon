@@ -97,13 +97,14 @@ export async function release({ root = process.cwd(), dryRun = false } = {}): Pr
       console.log(`Would prepare ${RELEASE_SOURCE_NAME} for ${version}; review and commit the release content before tagging.`)
       return
     }
-    content = content ? { ...content, version } : {
-      schemaVersion: 1, version, desktop: { minimumServerVersion: version },
-      title: `Leon ${version}`, summary: '', highlights: [],
+    const date = new Date().toISOString().slice(0, 10)
+    content = content ? { ...content, version, date } : {
+      schemaVersion: 1, version, date, desktop: { minimumServerVersion: version },
+      title: `Leon ${version}`, summary: [],
       changes: { new: [], improvements: [], fixes: [], removed: [] }
     }
     await fs.writeFile(filename, JSON.stringify(content, null, 2) + '\n')
-    console.log(`Prepared ${RELEASE_SOURCE_NAME} for ${version}. Review its summary, highlights and changes, commit and push, then run pnpm release again.`)
+    console.log(`Prepared ${RELEASE_SOURCE_NAME} for ${version}. Review its UTC date, summary paragraphs and changes, commit and push, then run pnpm release again.`)
     return
   }
   validateReleaseContent(content, version, tag)

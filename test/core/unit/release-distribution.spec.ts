@@ -13,9 +13,8 @@ import { REQUIRED_RUNTIME_PLATFORMS, RUNTIME_RELEASE_ASSET, DESKTOP_CORE_PROTOCO
 
 const VERSION = '2.0.0-alpha.0.2'
 const content: ReleaseContent = {
-  schemaVersion: 1, version: VERSION, desktop: { minimumServerVersion: '2.0.0-alpha.0.1' },
-  title: 'A place for each project', summary: 'Keep **shared context** close.',
-  highlights: [{ title: 'Workspaces', body: 'Group related conversations and folders.' }],
+  schemaVersion: 1, version: VERSION, date: '2026-12-11', desktop: { minimumServerVersion: '2.0.0-alpha.0.1' },
+  title: 'A place for each project', summary: ['Keep **shared context** close.', 'Group related conversations and folders.'],
   changes: { new: ['Create workspaces.'], improvements: ['Find folders faster.'], fixes: ['Keep dialogs scrollable.'], removed: [] }
 }
 const published = (version: string, overrides: Partial<PublishedDistribution> = {}): PublishedDistribution => ({
@@ -23,18 +22,19 @@ const published = (version: string, overrides: Partial<PublishedDistribution> = 
 })
 
 describe('release distribution content', () => {
-  it('preserves authored highlights and category content in the generated public notes', () => {
+  it('preserves the UTC date, Markdown paragraphs and categories in the generated public notes', () => {
     expect(validateReleaseContent(content, VERSION, `v${VERSION}`)).toBe(content)
     const notes = parseReleaseNotes(formatReleaseNotes(content))
-    expect(notes.highlights).toContain('**shared context**')
-    expect(notes.highlights).toContain('### Workspaces')
+    expect(notes.date).toBe(content.date)
+    expect(notes.highlights).toBe(content.summary.join('\n\n'))
     expect(notes.changelog).toEqual({ new: '- Create workspaces.', improvements: '- Find folders faster.',
       fixes: '- Keep dialogs scrollable.', removed: '' })
   })
 
   it('rejects inconsistent, unsupported or incomplete release documents before publication', () => {
     for (const input of [null, {}, { ...content, schemaVersion: 2 }, { ...content, version: '2.0.0' },
-      { ...content, summary: '' }, { ...content, title: ' ' }, { ...content, changes: { new: [] } },
+      { ...content, summary: '' }, { ...content, summary: [] }, { ...content, summary: [' '] },
+      { ...content, date: '2026-02-30' }, { ...content, date: '12/11/2026' }, { ...content, highlights: [] }, { ...content, title: ' ' }, { ...content, changes: { new: [] } },
       { ...content, unexpected: true }]) {
       expect(() => validateReleaseContent(input, VERSION, `v${VERSION}`)).toThrow()
     }
@@ -79,7 +79,7 @@ describe('verified server runtime publication', () => {
       const asset = { name, platform, sha256, bytes: content.length }
       const receipt = { ...verified, platform, sha256 }
       await fs.writeFile(path.join(folder, name), content)
-      await fs.writeFile(path.join(folder, RUNTIME_RELEASE_ASSET), JSON.stringify({ schemaVersion: 1, version: VERSION, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, assets: [asset] }))
+      await fs.writeFile(path.join(folder, RUNTIME_RELEASE_ASSET), JSON.stringify({ schemaVersion: 1, version: VERSION, date: '2026-12-11', desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, assets: [asset] }))
       await fs.writeFile(path.join(folder, 'runtime-verification.json'), JSON.stringify({ ...receipt, isolatedStartup: true }))
       await fs.writeFile(path.join(folder, 'runtime-ota-verification.json'), JSON.stringify({ ...receipt,
         artifactOTA: true, profilePreserved: true, profilesVerified: 2, sessionsVerified: 2,
