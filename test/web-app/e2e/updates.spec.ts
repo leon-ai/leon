@@ -33,30 +33,57 @@ for (const [theme, reducedMotion] of [['dark', 'no-preference'], ['light', 'redu
     await expect(page.getByRole('button', { name: 'Check for updates', exact: true })).toBeEnabled()
   })
 
-  test(`shows release metadata, Markdown highlights and categorized changes without applying on cancel (${theme})`, async ({ page, ui }, testInfo) => {
+  test(`shows release metadata, Markdown summary and categorized changes without applying on cancel (${theme})`, async ({ page, ui }, testInfo) => {
+    const release = ui.updates.check!.release!
+    if (theme === 'light') {
+      release.date = '2026-11-16'
+    }
+    const date = release.date ?? release.publishedAt.slice(0, 10)
+    const markdownRequest = Promise.withResolvers<Route>()
+    await page.route('**/assets/markdown-vendor-*.js', (route) => markdownRequest.resolve(route), { times: 1 })
     await page.emulateMedia({ reducedMotion })
     await page.goto('./')
     await setFixtureTheme(page, theme)
     await page.getByRole('button', { name: 'New update available!', exact: true }).click()
-    const release = UPDATE_FIXTURE.check!.release!
+    const markdown = await markdownRequest.promise
+    const checking = page.getByRole('button', { name: 'Checking for updates…', exact: true })
+    await expect(checking).toHaveAttribute('aria-busy', 'true')
+    await expect(checking).toBeDisabled()
+    await expect(checking.locator('.icon-part-download')).toHaveCSS('animation-name', reducedMotion === 'reduce' ? 'none' : 'icon-download')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await markdown.continue()
     const dialog = page.getByRole('dialog', { name: release.title, exact: true })
-    await expect(dialog.getByText(`v${release.version}`, { exact: true })).toBeVisible()
-    await expect(dialog.locator('time')).toHaveAttribute('datetime', release.publishedAt)
+    await expect(dialog.getByText(release.version, { exact: true })).toBeVisible()
+    await expect(dialog.locator('time')).toHaveAttribute('datetime', date)
+    await expect(dialog.getByText(date, { exact: true })).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: release.title, exact: true })).toBeVisible()
     await expect(dialog.getByRole('heading', { name: 'A shared home for each project', exact: true })).toBeVisible()
+    await expect(checking).toHaveCount(0)
     await expect(dialog.locator('strong').filter({ hasText: 'brief and folders' })).toBeVisible()
     await expect(dialog.locator('.streaming-text-character-new')).toHaveCount(0)
-    await dialog.getByText('Full changelog', { exact: true }).click()
     for (const label of ['New', 'Improvements', 'Fixes', 'Removed']) {
-      await expect(dialog.getByRole('region', { name: label, exact: true }).getByRole('listitem')).toHaveCount(1)
+      const category = dialog.getByRole('region', { name: label, exact: true })
+      await expect(category.getByRole('heading', { name: label, exact: true })).toBeVisible()
+      await expect(category.getByRole('listitem')).toHaveCount(1)
     }
     await expect(dialog).toHaveCSS('opacity', '1')
     await page.screenshot({ path: testInfo.outputPath(`release-dialog-${theme}.png`) })
     await page.setViewportSize({ width: 390, height: 640 })
     await expect(dialog.getByRole('button', { name: 'Update Leon', exact: true })).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
-    expect(await dialog.locator('.dialog-body').evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
+    const body = dialog.locator('.dialog-body')
+    const topFade = dialog.locator('.scroll-container-mask-top')
+    const bottomFade = dialog.locator('.scroll-container-mask-bottom')
+    expect(await body.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
+    await expect(topFade).toHaveCSS('opacity', '0')
+    await expect(bottomFade).toHaveCSS('opacity', '1')
     await page.screenshot({ path: testInfo.outputPath(`release-dialog-${theme}-narrow.png`) })
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await body.evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+    await expect(topFade).toHaveCSS('opacity', '1')
+    await expect(bottomFade).toHaveCSS('opacity', '0')
+    await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     expect(ui.requests.filter((request) => request.pathname.endsWith('/updates/apply'))).toHaveLength(0)
   })
@@ -144,7 +171,7 @@ test('updates the desktop independently when the server is already current', asy
   })
   await page.goto('./')
   await page.getByRole('button', { name: 'New update available!', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Update Leon', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Release notes', exact: true })
   await expect(dialog.getByRole('tab')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Update Leon', exact: true }).click()
   await expect.poll(() => installs).toBe(1)
@@ -165,7 +192,7 @@ test('keeps a ready desktop update accessible when server update discovery fails
   await page.goto('./')
   await page.getByRole('button', { name: 'New update available!', exact: true }).click()
   await expect(page.getByText('I couldn’t check for updates', { exact: true })).toBeVisible()
-  const dialog = page.getByRole('dialog', { name: 'Update Leon', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Release notes', exact: true })
   await expect(dialog.getByRole('button', { name: 'Update Leon', exact: true })).toBeEnabled()
   await expect(dialog.getByRole('list', { name: 'Server update progress' })).toHaveCount(0)
 })

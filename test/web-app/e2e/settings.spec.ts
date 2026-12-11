@@ -671,7 +671,8 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   })).toBeVisible()
 
   await section('Repeated first turns').click()
-  await page.getByLabel('Find a first-turn query').fill('  SHENZHEN  ')
+  const firstTurnSearch = page.getByLabel('Find a first-turn query')
+  await firstTurnSearch.fill('  WEATHER-LIKE  IN SHEN-ZHEN?  ')
   await expect(insights.getByRole('button', { name: /^Repeated wording ·/ })).toContainText(ownerQuery)
   await expectChart(page.getByRole('figure', { name: 'Tokens for the same query', exact: true }))
   await expectChart(page.getByRole('figure', { name: 'Output rate for the same query', exact: true }))
@@ -681,6 +682,8 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await baselineOptions.getByRole('menuitemradio', { checked: false }).click()
   await expect(baselineOptions).toBeHidden()
   await expect(page.getByText(/baseline 20,000 tokens · 0%/u)).toBeVisible()
+  await firstTurnSearch.fill('weather like in Shenzhen!')
+  await expect(insights.getByRole('button', { name: /^Repeated wording ·/ })).toHaveCount(0)
 
   await section('Evaluations').click()
   await expect(page).toHaveURL(/\/insights\/evaluations$/)

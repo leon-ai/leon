@@ -112,6 +112,8 @@ These expectations guide agents. The MIT license governs copying, modification, 
 
 ## Comments and documentation
 
+- Use direct language in everything you write. Add adjectives and qualifiers only when they convey a necessary distinction. Write “new setups” and “the archives” when “managed” or “planned” adds no information the reader needs.
+
 - When changing the root `README.md`, review `README.fr.md` and `README.zh-CN.md` and carry over applicable changes in the same commit.
 - Leon's user-facing messages use first person (“I”, “me”, “my”); preserve branding, technical identifiers and neutral descriptive/accessibility labels.
 - Write for contributors unfamiliar with the task. Explain lasting behavior, requirements and why the code or configuration serves Leon. Keep change history, upgrade narratives, incidental versions and temporary debugging context in commits, PR descriptions or migration notes.

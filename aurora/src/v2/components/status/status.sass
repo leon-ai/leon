@@ -11,9 +11,14 @@
   background-color: var(--color-accent-soft)
   color: var(--color-accent)
   font-size: var(--font-size-xs)
+  font-weight: var(--font-weight-regular)
   line-height: var(--line-height-xs)
   white-space: nowrap
   transition: opacity var(--transition-duration-sidebar) var(--transition-timing-sidebar)
+
+  &:has(> .status-dot)
+    justify-content: flex-start
+    min-width: 0
 
   .status-dot
     display: inline-block

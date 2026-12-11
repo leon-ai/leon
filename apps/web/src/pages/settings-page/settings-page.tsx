@@ -5,6 +5,7 @@ import { SETTINGS_SECTIONS } from '@/data/settings-sections'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
 import { Icon, resolveIconName } from '@/components/icon'
 import { Input } from '@/components/input'
+import { ScrollContainer } from '@/components/scroll-container/scroll-container'
 import { ScrollList } from '@/components/scroll-list'
 import { Loader } from '@/components/loader'
 import { Shortcut } from '@/components/shortcut'
@@ -46,7 +47,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
   const category = SETTINGS_SECTIONS.find((entry) => entry.id === section)
   const profile = useProfile()
   const input = useRef<HTMLInputElement | HTMLTextAreaElement>(null)
-  const content = useRef<HTMLElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const resultsId = useId()
   const [touchInput] = useState(() => window.matchMedia(COARSE_POINTER_QUERY).matches)
   const [query, setQuery] = useState('')
@@ -181,12 +182,12 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
         <DropdownPicker label="Settings section" value={section} stretch options={sectionOptions} onChange={select} />
       </div>
     </div>
-    <section ref={content} className="routed-dialog-content" aria-label={category.label} data-target={target}>
+    <ScrollContainer scrollRef={content} viewportClassName="routed-dialog-content" role="region" tabIndex={0} aria-label={category.label} data-target={target}>
       {section === 'tools' ? <SettingSection title="Tool catalog" id="settings-tool-catalog"><Suspense fallback={<Loader size="md" label="Getting your tools ready…" />}><ToolsConnections key={profile} /></Suspense></SettingSection> :
         section === 'skills' ? <SettingSection title="Skill catalog" id="settings-skill-catalog"><Suspense fallback={<Loader size="md" label="Getting your skills ready…" />}><SkillsSettings key={profile} /></Suspense></SettingSection> :
         section === 'privacy' ? <div id="settings-usage-sharing"><Suspense fallback={<Loader size="md" label="Opening privacy settings…" />}><PrivacySettings key={profile} /></Suspense></div> :
         section === 'general' ? <GeneralSettings /> :
         section === 'appearance' ? <AppearanceSettings /> : <p className="settings-placeholder">This section is being prepared. Your current preferences haven’t changed.</p>}
-    </section>
+    </ScrollContainer>
   </div>
 }

@@ -6,6 +6,7 @@ import { Button } from '@/components/button'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
 import { Icon, PULSE_ICON_NAME, resolveIconName } from '@/components/icon'
 import { Loader } from '@/components/loader'
+import { ScrollContainer } from '@/components/scroll-container/scroll-container'
 import { ScrollList } from '@/components/scroll-list'
 import { useInsightsUsage } from '@/data/insights'
 import {
@@ -50,7 +51,7 @@ export function Insights({ view, open }: {
   const [provider, setProvider] = useState('')
   const [model, setModel] = useState('')
   const [contextPage, setContextPage] = useState(0)
-  const content = useRef<HTMLElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const session = view.tab === 'sessions' ? view.session : undefined
   const turn = view.tab === 'sessions' ? view.turn : undefined
   const showUsage = tab === 'overview' || tab === 'context-window' || tab === 'repeated-queries'
@@ -109,7 +110,7 @@ export function Insights({ view, open }: {
             iconName: resolveIconName(SECTIONS[section].icon) }))} />
       </div>
     </div>
-    <section ref={content} className="routed-dialog-content" aria-label={SECTIONS[tab].label}>
+    <ScrollContainer scrollRef={content} viewportClassName="routed-dialog-content" role="region" tabIndex={0} aria-label={SECTIONS[tab].label}>
       <div className="insights-usage">
         {tab === 'overview' && <InsightsStory />}
         {showUsage && <>
@@ -148,6 +149,6 @@ export function Insights({ view, open }: {
         {tab === 'evaluations' &&
           <Suspense fallback={<Loader size="md" label="Loading evaluations…" />}><InsightsEvaluations /></Suspense>}
       </div>
-    </section>
+    </ScrollContainer>
   </div>
 }

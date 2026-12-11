@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useProfile } from '@/data/profile'
 import { useDesktopUpdates } from '@/data/desktop-updates'
@@ -6,8 +6,6 @@ import { useUpdates } from '@/data/updates'
 import { useToast } from '@/components/toast'
 import { SidebarUpdateButton } from './sidebar-update-button'
 import { UpdatePhase, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
-
-const UpdateDialog = lazy(() => import('@/components/update-dialog/update-dialog').then((module) => ({ default: module.UpdateDialog })))
 
 /**
  * Connects explicit owner actions to shared update state while keeping checking
@@ -18,7 +16,8 @@ export function SidebarUpdateControl() {
   const desktop = useDesktopUpdates()
   const { showToast } = useToast()
   const [releaseCheck, setReleaseCheck] = useState<UpdateCheck | null>(null)
-  const [mounted, setMounted] = useState(false)
+  const [UpdateDialog, setUpdateDialog] = useState<typeof import('@/components/update-dialog/update-dialog').UpdateDialog>()
+  const [openingDialog, setOpeningDialog] = useState(false)
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
   const [nativeVersion, setNativeVersion] = useState<string | null>(null)
@@ -117,13 +116,26 @@ export function SidebarUpdateControl() {
     }
   }
 
+  async function openUpdateDialog(): Promise<void> {
+    setOpeningDialog(true)
+    try {
+      // Keep the cloud busy until the lazy dialog and its Markdown renderer are ready.
+      const { UpdateDialog: LoadedUpdateDialog } = await import('@/components/update-dialog/update-dialog')
+      setUpdateDialog(() => LoadedUpdateDialog)
+      setOpen(true)
+    } catch {
+      showToast({ type: 'error', title: 'I couldn’t open the update dialog', description: 'Refresh the page and try again.' })
+    } finally {
+      setOpeningDialog(false)
+    }
+  }
+
   function checkForUpdates(): void {
     // The installed server snapshot is sufficient to open native update controls
     // even when GitHub discovery for the server is offline or rate limited.
     if (desktop.query.data) {
       setReleaseCheck(query.data?.check ?? null)
-      setMounted(true)
-      setOpen(true)
+      void openUpdateDialog()
     }
     if (desktop.query.data?.supported) {
       desktop.check.mutate()
@@ -137,8 +149,9 @@ export function SidebarUpdateControl() {
     }, onSuccess: (snapshot) => {
       if (snapshot.check && (snapshot.check.release || desktop.query.data)) {
         setReleaseCheck(snapshot.check)
-        setMounted(true)
-        setOpen(true)
+        if (!desktop.query.data) {
+          void openUpdateDialog()
+        }
       } else if (snapshot.check) {
         showToast({ type: 'success', title: 'I’m already up to date',
           description: `I’m running v${snapshot.check.currentVersion}, with my latest improvements in place.` })
@@ -147,15 +160,15 @@ export function SidebarUpdateControl() {
   }
 
   return <>
-    <SidebarUpdateButton available={Boolean(query.data?.check?.release || desktop.query.data?.version)} checking={check.isPending || desktop.check.isPending} updating={updating}
+    <SidebarUpdateButton available={Boolean(query.data?.check?.release || desktop.query.data?.version)} checking={check.isPending || desktop.check.isPending || openingDialog} updating={updating}
       onClick={checkForUpdates} />
-    {mounted && <Suspense fallback={null}><UpdateDialog check={releaseCheck} open={open}
+    {UpdateDialog && <UpdateDialog check={releaseCheck} open={open}
       updating={updating || starting || Boolean(nativeVersion)}
       state={pending || updating || releaseCheck?.release?.version === state?.version ? state : null}
       reconnecting={query.isError && updating} desktop={desktop.query.data}
       onClose={() => setOpen(false)} onAfterClose={() => {
         setReleaseCheck(null)
-        setMounted(false)
-      }} onUpdate={() => void updateLeon()} /></Suspense>}
+        setUpdateDialog(undefined)
+      }} onUpdate={() => void updateLeon()} />}
   </>
 }

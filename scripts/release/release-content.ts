@@ -4,7 +4,8 @@ import { createRequire } from 'node:module'
 import { Type, type Static, type TArray, type TString } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 
-import { UPDATE_CHANGELOG_SECTIONS, type ReleaseChangeScope } from '../../bridges/runtime/contracts/updates'
+import { formatReleaseChanges, isReleaseDate, RELEASE_DATE_COMMENT_PREFIX, RELEASE_DATE_COMMENT_SUFFIX,
+  UPDATE_CHANGELOG_SECTIONS, type ReleaseChangeScope } from '../../bridges/runtime/contracts/updates'
 import { RELEASE_ASSET_NAME } from '../../bridges/runtime/contracts/update-status.js'
 
 export { RELEASE_ASSET_NAME } from '../../bridges/runtime/contracts/update-status.js'
@@ -25,11 +26,10 @@ const changes = Object.fromEntries(UPDATE_CHANGELOG_SECTIONS.map(({ id }) => [id
 const releaseSchema = Type.Object({
   schemaVersion: Type.Literal(1),
   version: versionString,
+  date: Type.String({ minLength: 10, maxLength: 10 }),
   desktop: desktopSchema,
   title: Type.String({ minLength: 1, maxLength: 160 }),
-  summary: markdown,
-  highlights: Type.Array(Type.Object({ title: Type.String({ minLength: 1, maxLength: 160 }), body: markdown },
-    { additionalProperties: false }), { maxItems: 12 }),
+  summary: Type.Array(markdown, { minItems: 1 }),
   changes: Type.Object(changes, { additionalProperties: false })
 }, { additionalProperties: false })
 
@@ -74,7 +74,8 @@ export function validateReleaseContent(value: unknown, version: string, tag: str
   assert(Value.Check(releaseSchema, value), 'release.json does not match the release content schema')
   assert.equal(value.version, version, 'Release content must match package.json')
   getMinimumServerVersion(value.desktop, version)
-  assert(value.title.trim() && value.summary.trim(), 'Release title and summary must not be blank')
+  assert(isReleaseDate(value.date), 'Release date must be a UTC calendar day in YYYY-MM-DD format')
+  assert(value.title.trim() && value.summary.every((paragraph) => paragraph.trim()), 'Release title and summary paragraphs must not be blank')
   assert(Buffer.byteLength(JSON.stringify(value)) <= MAXIMUM_CONTENT_BYTES, 'Release content is too large')
 
   return value
@@ -84,10 +85,10 @@ export function validateReleaseContent(value: unknown, version: string, tag: str
  * Generates the public Markdown and app payload from one reviewed document.
  */
 export function formatReleaseNotes(content: ReleaseContent): string {
-  const sections = [content.summary, ...content.highlights.map(({ title, body }) => `### ${title}\n\n${body}`), '## Full changelog']
+  const sections = [`${RELEASE_DATE_COMMENT_PREFIX}${content.date}${RELEASE_DATE_COMMENT_SUFFIX}`, ...content.summary, '## Full changelog']
   for (const { id, label } of UPDATE_CHANGELOG_SECTIONS) {
     if (content.changes[id].length) {
-      sections.push(`### ${label}\n\n${content.changes[id].map((item) => `- ${item}`).join('\n')}`)
+      sections.push(`### ${label}\n\n${formatReleaseChanges(content.changes[id])}`)
     }
   }
 

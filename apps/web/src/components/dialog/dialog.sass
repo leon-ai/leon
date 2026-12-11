@@ -95,6 +95,19 @@
     &:hover:not(:disabled):not([aria-disabled='true'])
       color: var(--color-text)
 
+.dialog-with-corner-close
+  position: relative
+
+  > .dialog-corner-close
+    position: absolute
+    inset-block-start: var(--space-lg)
+    inset-inline-end: var(--space-lg)
+    z-index: 2
+    color: var(--color-text-secondary)
+
+    &:hover:not(:disabled):not([aria-disabled='true'])
+      color: var(--color-text)
+
 .dialog-title
   margin: 0
   color: var(--color-text)

@@ -1104,7 +1104,7 @@ for (const theme of ['light', 'dark'] as const) {
     await dialog.getByText('Details', { exact: true }).click()
     await expect(dialog.getByText('Applying pending profile migrations.', { exact: true })).toBeVisible()
     await dialog.getByText('Release notes', { exact: true }).click()
-    await expect(dialog.getByText('Full changelog', { exact: true })).toBeVisible()
+    await expect(dialog.getByRole('region', { name: 'New', exact: true }).getByRole('listitem')).toBeVisible()
     await expect(dialog).toHaveCSS('opacity', '1')
     await dialog.screenshot({ path: testInfo.outputPath(`core-update-${theme}.png`) })
     await dialog.getByLabel('Server update state', { exact: true }).selectOption('completed')

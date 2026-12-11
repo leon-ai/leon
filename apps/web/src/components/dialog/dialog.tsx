@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { clsx } from 'clsx'
 
 import { Button, type ButtonVariant } from '@/components/button'
+import { ScrollContainer } from '@/components/scroll-container/scroll-container'
 import { useExitCleanup } from '@/hooks/use-exit-cleanup'
 
 import './dialog.sass'
@@ -26,6 +27,8 @@ interface DialogProps {
   dismissible?: boolean
   hideFooter?: boolean
   hideHeader?: boolean
+  showCornerClose?: boolean
+  fadeBodyEdges?: boolean
   description?: ReactNode
   open: boolean
   centered?: boolean
@@ -47,6 +50,8 @@ export function Dialog({
   footer,
   hideFooter = false,
   hideHeader = false,
+  showCornerClose = false,
+  fadeBodyEdges = false,
   open,
   role = 'dialog',
   size = 'medium',
@@ -138,6 +143,20 @@ export function Dialog({
     return null
   }
 
+  const closeButton = (className?: string) => <Button
+    iconName="close"
+    tone="muted"
+    ariaLabel="Close dialog"
+    disabled={!dismissible}
+    onClick={onClose}
+    {...(className ? { className } : {})}
+  />
+
+  const body = <>
+    {description !== undefined && <p className="dialog-description" id={descriptionId}>{description}</p>}
+    {children}
+  </>
+
   return createPortal(
     <div
       ref={overlayRef}
@@ -152,7 +171,8 @@ export function Dialog({
       }}
     >
       <section
-        className={clsx('dialog', `dialog-${size}`, className, { 'dialog-open': open })}
+        className={clsx('dialog', `dialog-${size}`, className, { 'dialog-open': open,
+          'dialog-with-corner-close': hideHeader && showCornerClose })}
         role={role}
         aria-label={hideHeader ? title : undefined}
         aria-labelledby={hideHeader ? undefined : titleId}
@@ -164,23 +184,13 @@ export function Dialog({
             <h2 className="dialog-title" id={titleId}>
               {title}
             </h2>
-            <Button
-              iconName="close"
-              tone="muted"
-              ariaLabel="Close dialog"
-              disabled={!dismissible}
-              onClick={onClose}
-            />
+            {closeButton()}
           </header>
         )}
-        <div className="dialog-body">
-          {description !== undefined && (
-            <p className="dialog-description" id={descriptionId}>
-              {description}
-            </p>
-          )}
-          {children}
-        </div>
+        {hideHeader && showCornerClose && closeButton('dialog-corner-close')}
+        {fadeBodyEdges
+          ? <ScrollContainer viewportClassName="dialog-body" tabIndex={0}>{body}</ScrollContainer>
+          : <div className="dialog-body">{body}</div>}
         {!hideFooter && (footer !== undefined || actions.length > 0) && (
           <footer className="dialog-footer">
             {footer ?? actions.map((action) => (

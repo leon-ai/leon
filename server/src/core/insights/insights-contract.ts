@@ -8,6 +8,14 @@ export const DEFAULT_INSIGHTS_DAYS = 30
 export const UTC_DAY_MS = 86_400_000
 
 export const PULSE_INSIGHTS_RETENTION_DAYS = 30
+const FIRST_TURN_MATCH_SEPARATORS = /[\s\u2010\u2011\uFE63\uFF0D-]+/gu
+
+/**
+ * Matches first-turn wording across case, whitespace and hyphen variants.
+ */
+export function normalizeFirstTurnQuery(query: string): string {
+  return query.replace(FIRST_TURN_MATCH_SEPARATORS, '').toLowerCase()
+}
 
 export enum PulseTickOutcome {
   Idle = 'idle',

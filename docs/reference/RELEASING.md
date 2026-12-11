@@ -14,12 +14,14 @@ The web app displays the canonical version for builds from `develop`, detached c
 
 The release maintainer selects the batch, reviews its commits and pushes the bump and notes together to `develop`. Revise the notes when the batch changes.
 
-- Group commits by owner outcome and write the title, summary and highlights in plain English. Start each `changes` entry with a short, bold sentence beginning with a past-tense verb. Follow with why it matters and the details owners need.
+- Set `date` to the release day in UTC using `YYYY-MM-DD`, for example `2026-12-11`.
+- Group commits by owner outcome and write the title and summary in plain English. Write `summary` as an array of one to three Markdown paragraphs, with one paragraph per item. Give a brief overview of what the release lets owners do.
+- Put the most important changes first within each category. Start each `changes` entry with a short, bold sentence beginning with a past-tense verb. Follow with why it matters and the details owners need.
 
   > **Added a web search fallback.** If your model's search is unavailable or comes up short, I can look for public sources with Keenable.
 
 - Check the previous version before calling a capability new. Check upstream notes and Leon's code for package or runtime changes. Name the package or runtime, exact version and owner benefit. Substantiate speed and quality claims.
-- List prebuilt binaries, supported platforms and architectures, and corresponding runtime versions. Use a Markdown table for platform-specific versions.
+- List prebuilt binaries, supported platforms and architectures, and corresponding runtime versions. Use a Markdown table in the relevant change entry when versions differ by platform.
 
 Set `desktop.minimumServerVersion` in `release.json` to the oldest compatible server version in the same major. Desktop embeds it for startup and updates. Carry it forward until a newer server capability is required.
 
