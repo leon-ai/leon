@@ -7,9 +7,9 @@ import path from 'node:path'
 import { extract } from 'tar'
 import semver from 'semver'
 
-import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY } from '../../bridges/runtime/contracts/distribution.js'
+import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName } from '../../bridges/runtime/contracts/distribution.js'
 
-export { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY }
+export { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName }
 const MAXIMUM_METADATA_BYTES = 1_048_576
 const MAXIMUM_EXTRACTED_BYTES = 8 * 1_024 * 1_024 * 1_024
 const MAXIMUM_ARCHIVE_ENTRIES = 150_000
@@ -88,7 +88,7 @@ export function selectRuntimeAsset(manifest, version, platform = runtimePlatform
   const matches = manifest.assets.filter((asset) => asset.platform === platform)
   assert(matches.length === 1, 'I do not have exactly one server archive for this platform.')
   const asset = matches[0]
-  const expected = `leon-core-${version}-${platform}.tar.gz`
+  const expected = runtimeArchiveName(version, platform)
   assert(asset.name === expected && typeof asset.sha256 === 'string' && asset.sha256.length === 64 &&
     Buffer.from(asset.sha256, 'hex').length === 32 &&
     Number.isSafeInteger(asset.bytes) && asset.bytes > 0 && asset.bytes <= MAXIMUM_EXTRACTED_BYTES,

@@ -15,7 +15,7 @@ import { parse as parseEnvironment } from 'dotenv'
 import semver from 'semver'
 
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
-import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimePlatform, installRuntimeArchive,
+import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform, installRuntimeArchive,
   activateRuntime, runtimeEnvironment, readInstalledRuntime, readRuntimeMetadata, selectRuntimeAsset,
   restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
 
@@ -44,7 +44,7 @@ export async function verifyRuntimeOTA(directory) {
         Boolean(semver.prerelease(release.tag_name)) === Boolean(semver.prerelease(metadata.version)) &&
         semver.lt(release.tag_name, metadata.version) &&
         release.assets.some((asset) => asset.name === RUNTIME_RELEASE_ASSET) &&
-        release.assets.some((asset) => asset.name === `leon-core-${semver.valid(release.tag_name)}-${runtimePlatform()}.tar.gz`))
+        release.assets.some((asset) => asset.name === runtimeArchiveName(semver.valid(release.tag_name), runtimePlatform())))
         .sort((a, b) => semver.rcompare(a.tag_name, b.tag_name))[0] ?? null
     }
     let initial

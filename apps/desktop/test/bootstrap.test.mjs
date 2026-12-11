@@ -282,7 +282,7 @@ test('a failed managed runtime upgrade restores the previous running server and 
     await service.start()
     assert.equal(await until(() => coreVersion(origin), 'previous runtime readiness'), previous)
 
-    const name = `leon-core-${version}-${platform}.tar.gz`
+    const name = `leon-server-${version}-${platform}.tar.gz`
     const archive = path.join(temporary, name)
     await create({ file: archive, cwd: payload, gzip: true, portable: true }, ['package.json', 'leon-runtime.json', 'scripts', 'server', 'apps', 'runtime'])
     const bytes = await readFile(archive)

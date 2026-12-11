@@ -1,6 +1,6 @@
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
 import contract from '../runtime/bootstrap-contract.mjs'
-import { semver, RUNTIME_RELEASE_ASSET, selectRuntimeAsset, readRuntimeMetadata, runtimePlatform } from '../runtime/bootstrap-runtime.mjs'
+import { semver, RUNTIME_RELEASE_ASSET, selectRuntimeAsset, readRuntimeMetadata, runtimeArchiveName, runtimePlatform } from '../runtime/bootstrap-runtime.mjs'
 import type { RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
 
 export interface PublishedRuntime {
@@ -67,7 +67,7 @@ export async function findCoreAsset(releases: PublishedRuntime[], readManifest: 
 
   for (const release of candidates) {
     const version = semver.valid(release.tag_name)!
-    const name = `leon-core-${version}-${platform}.tar.gz`
+    const name = runtimeArchiveName(version, platform)
     if (!release.assets?.some((asset) => asset.name === name)) {
       continue
     }

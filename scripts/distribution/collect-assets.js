@@ -4,7 +4,8 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 
-import { RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, REQUIRED_RUNTIME_PLATFORMS, DESKTOP_CORE_PROTOCOL_VERSION } from '../../bridges/runtime/contracts/distribution.js'
+import { RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, REQUIRED_RUNTIME_PLATFORMS,
+  DESKTOP_CORE_PROTOCOL_VERSION, runtimeArchiveName } from '../../bridges/runtime/contracts/distribution.js'
 
 /**
  * Publishes a complete platform manifest only after every archive has passed
@@ -27,7 +28,7 @@ export async function collectRuntimeAssets(directory, verified, output) {
     assert.equal(metadata.assets.length, 1)
     const asset = metadata.assets[0]
     assert(!assets.some((candidate) => candidate.platform === asset.platform), 'Duplicate runtime platform')
-    assert.equal(asset.name, `leon-core-${verified.version}-${asset.platform}.tar.gz`)
+    assert.equal(asset.name, runtimeArchiveName(verified.version, asset.platform))
     assert.equal(path.basename(asset.name), asset.name)
     for (const receipt of [startup, ota]) {
       assert.equal(receipt.version, verified.version)

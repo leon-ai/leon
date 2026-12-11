@@ -4,7 +4,7 @@ Review the generated runtime and behavior summaries, then verify the relevant so
 
 ## Leon server and tooling
 
-- Call the backend, its process and lifecycle **Leon server** on first mention and **server** thereafter. Name listeners precisely, such as **HTTP server**, **Socket.IO server** and **Python TCP server**. Name internal subsystems or paths and use literal identifiers like `server/src/core/`, `pnpm build:server`, `server/dist` and `leon-core-*`.
+- Call the backend, its process and lifecycle **Leon server** on first mention and **server** thereafter. Name listeners precisely, such as **HTTP server**, **Socket.IO server** and **Python TCP server**. Name internal subsystems or paths and use literal identifiers like `server/src/core/`, `pnpm build:server`, `server/dist` and `leon-server-*.tar.gz`.
 - Keep build, setup, maintenance and release tooling in root `scripts/`, and server services and lifecycle code in `server/src/`. Tooling imports narrow runtime modules for shared logic. Keep dependencies directed from tooling to runtime.
 
 ## Open-source values and agent-assisted reuse

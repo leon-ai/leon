@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 import { create } from 'tar'
 import { copyRuntimeDependencies, runtimeDependencyLinks } from './dependencies.js'
-import { RUNTIME_MANIFEST, RUNTIME_SCHEMA_VERSION, RUNTIME_RELEASE_ASSET, runtimePlatform } from './runtime.js'
+import { RUNTIME_MANIFEST, RUNTIME_SCHEMA_VERSION, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform } from './runtime.js'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../bridges/runtime/contracts/distribution.js'
 
 const execute = promisify(execFile)
@@ -98,7 +98,7 @@ export async function buildRuntime({ source = process.cwd(), output, home = proc
     await fs.writeFile(path.join(payload, RUNTIME_MANIFEST), JSON.stringify({ schemaVersion: RUNTIME_SCHEMA_VERSION,
       version: manifest.version, platform, nodeVersion: versions.node, links, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION,
       ...(/^[a-f0-9]{40}$/.test(revision ?? '') ? { buildCommit: revision } : {}) }, null, 2))
-    const name = `leon-core-${manifest.version}-${platform}.tar.gz`
+    const name = runtimeArchiveName(manifest.version, platform)
     const archive = path.join(output, name)
     await create({
       file: archive,

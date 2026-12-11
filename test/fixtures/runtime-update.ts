@@ -62,7 +62,7 @@ http.createServer((request,response) => {
   }
   await fs.writeFile(path.join(root, RUNTIME_MANIFEST), JSON.stringify({ schemaVersion: 1, version,
     platform: runtimePlatform(), links }))
-  const name = `leon-core-${version}-${runtimePlatform()}.tar.gz`
+  const name = `leon-server-${version}-${runtimePlatform()}.tar.gz`
   const archive = path.join(directory, name)
   await create({
     file: archive,

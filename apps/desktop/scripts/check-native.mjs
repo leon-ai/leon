@@ -139,7 +139,7 @@ http.createServer((request,response)=>{
     await cp(process.execPath, node)
     await chmod(node, 0o755)
     await cp(path.join(ROOT, '../web/dist'), path.join(payload, 'apps/web/dist'), { recursive: true })
-    const archive = path.join(temporary, `leon-core-${contract.minimumVersion}-${platform}.tar.gz`)
+    const archive = path.join(temporary, `leon-server-${contract.minimumVersion}-${platform}.tar.gz`)
     await create({ file: archive, cwd: payload, gzip: true, portable: true }, Object.keys(files).concat([
       path.relative(payload, node), 'apps/web/dist'
     ]))

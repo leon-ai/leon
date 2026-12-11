@@ -11,11 +11,11 @@ const platform = 'linux-arm64'
 const compatible = `${major}.1.0`
 const release = (version, target = platform, overrides = {}) => ({
   tag_name: `v${version}`, draft: false, prerelease: Boolean(semver.prerelease(version)),
-  assets: [{ name: 'leon-runtime-assets.json' }, { name: `leon-core-${version}-${target}.tar.gz` }], ...overrides
+  assets: [{ name: 'leon-runtime-assets.json' }, { name: `leon-server-${version}-${target}.tar.gz` }], ...overrides
 })
 const manifest = (version, protocol = DESKTOP_CORE_PROTOCOL_VERSION) => ({
   schemaVersion: 1, version, desktopProtocolVersion: protocol,
-  assets: [{ name: `leon-core-${version}-${platform}.tar.gz`, platform, bytes: 1_024, sha256: 'ab'.repeat(32) }]
+  assets: [{ name: `leon-server-${version}-${platform}.tar.gz`, platform, bytes: 1_024, sha256: 'ab'.repeat(32) }]
 })
 
 test('accepts supported server versions and rejects unknown protocols, older code and breaking releases', () => {
@@ -44,7 +44,7 @@ test('selects the newest eligible platform archive while skipping drafts, missin
   assert.equal(result.version, compatible)
   assert.equal(result.platform, platform)
   assert.deepEqual(inspected, [versions[2], compatible])
-  assert.ok(result.url.endsWith(`leon-core-${compatible}-${platform}.tar.gz`))
+  assert.ok(result.url.endsWith(`leon-server-${compatible}-${platform}.tar.gz`))
 })
 
 test('fails clearly without a compatible release and refuses malformed archive integrity metadata', async () => {

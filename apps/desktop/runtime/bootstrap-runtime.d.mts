@@ -10,6 +10,7 @@ export function getProfilePaths(profileName?: string): { config: string, dotEnv:
 export { JsonRedactionHelper } from '../../../server/src/helpers/json-redaction-helper'
 export { getUpdateStatePath } from '../../../scripts/update/paths.js'
 export { UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS, UPDATE_STAGE_LABELS } from '../../../bridges/runtime/contracts/update-status.js'
+export { runtimeArchiveName } from '../../../bridges/runtime/contracts/distribution.js'
 export { writeRuntimeJSON } from '../../../scripts/distribution/runtime.js'
 export { default as YAML } from 'yaml'
 export { default as dotenv } from 'dotenv'

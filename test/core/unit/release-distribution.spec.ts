@@ -73,7 +73,7 @@ describe('verified server runtime publication', () => {
     for (const platform of REQUIRED_RUNTIME_PLATFORMS) {
       const folder = path.join(directory, platform)
       await fs.mkdir(folder)
-      const name = `leon-core-${VERSION}-${platform}.tar.gz`
+      const name = `leon-server-${VERSION}-${platform}.tar.gz`
       const content = Buffer.from(`verified payload for ${platform}`)
       const sha256 = createHash('sha256').update(content).digest('hex')
       const asset = { name, platform, sha256, bytes: content.length }
