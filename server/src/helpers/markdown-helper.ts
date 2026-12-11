@@ -13,9 +13,13 @@ function readTokens(tokens: Token[]): string {
     if (token.type === 'space' || token.type === 'br' || token.type === 'hr') {
       return '\n'
     }
+    if (token.type === 'code') {
+      return `${token.text}\n`
+    }
     if ('tokens' in token && Array.isArray(token.tokens)) {
       const text = readTokens(token.tokens as Token[])
-      return token.type === 'paragraph' || token.type === 'heading' || token.type === 'blockquote'
+      return token.type === 'paragraph' || token.type === 'heading' || token.type === 'blockquote' ||
+        (token.type === 'text' && token.raw.endsWith('\n'))
         ? `${text}\n` : text
     }
 
