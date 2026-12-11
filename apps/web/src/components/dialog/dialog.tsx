@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { clsx } from 'clsx'
 
 import { Button, type ButtonVariant } from '@/components/button'
+import { ScrollContainer } from '@/components/scroll-container/scroll-container'
 import { useExitCleanup } from '@/hooks/use-exit-cleanup'
 
 import './dialog.sass'
@@ -26,6 +27,7 @@ interface DialogProps {
   dismissible?: boolean
   hideFooter?: boolean
   hideHeader?: boolean
+  fadeBodyEdges?: boolean
   description?: ReactNode
   open: boolean
   centered?: boolean
@@ -47,6 +49,7 @@ export function Dialog({
   footer,
   hideFooter = false,
   hideHeader = false,
+  fadeBodyEdges = false,
   open,
   role = 'dialog',
   size = 'medium',
@@ -138,6 +141,11 @@ export function Dialog({
     return null
   }
 
+  const body = <>
+    {description !== undefined && <p className="dialog-description" id={descriptionId}>{description}</p>}
+    {children}
+  </>
+
   return createPortal(
     <div
       ref={overlayRef}
@@ -173,14 +181,9 @@ export function Dialog({
             />
           </header>
         )}
-        <div className="dialog-body">
-          {description !== undefined && (
-            <p className="dialog-description" id={descriptionId}>
-              {description}
-            </p>
-          )}
-          {children}
-        </div>
+        {fadeBodyEdges
+          ? <ScrollContainer viewportClassName="dialog-body" tabIndex={0}>{body}</ScrollContainer>
+          : <div className="dialog-body">{body}</div>}
         {!hideFooter && (footer !== undefined || actions.length > 0) && (
           <footer className="dialog-footer">
             {footer ?? actions.map((action) => (
