@@ -41,6 +41,13 @@ it('recalls stored decisions and planning evidence from partial lexical matches'
         const migration = await remember('NAS migration',
           'We paused the NAS migration until the replacement drive arrives.')
         await remember('NAS backup', 'The NAS backup completed overnight.')
+        const inspection = await remember('青岚项目现场验收',
+          '青岚项目在七月十五日安排了现场验收。验收负责人是陈敏。')
+        await remember('青岚项目预算', '青岚项目在五月安排了预算评审。')
+        const device = await remember('群晖迁移', '我们暂停了群晖迁移，等替换硬盘到货后再恢复。')
+        const transfer = await remember('貨車轉運', '貨車轉運於週三下午開始。承辦人是林雅。')
+        const mixed = await remember('NAS迁移', '我们暂停了NAS迁移，等替换硬盘到货再继续。')
+        await remember('NAS备份', 'NAS备份在周一晚上完成。')
         await fs.mkdir(profile.context, { recursive: true })
         await fs.writeFile(path.join(profile.context, 'atlas.md'),
           '# Atlas navigation project\nThe Atlas project uses an experimental compass.')
@@ -48,6 +55,7 @@ it('recalls stored decisions and planning evidence from partial lexical matches'
 
         for (let i = 0; i < 24; i++) {
           await remember('Network backup', 'The network backup completed for host ' + i + '.')
+          await remember('网络备份', '网络备份已经完成。主机编号 ' + i + '。')
         }
         const content = '# Current plans\nCurrent priorities include checking unresolved issues.'
         await manager.remember({
@@ -73,11 +81,23 @@ it('recalls stored decisions and planning evidence from partial lexical matches'
         assert.deepEqual(await recall('Did we decide between zephyrlantern and myrrharchive?'), [])
         assert.deepEqual(await recall('Did we schedule the network backup for zephyrlantern?'), [])
 
+        assert.deepEqual(await recall('现场验收'), [inspection.id])
+        assert.deepEqual(await recall('青岚项目现场验收是什么时候？'), [inspection.id])
+        assert.deepEqual(await recall('我们为什么暂停了群晖迁移？'), [device.id])
+        assert.deepEqual(await recall('我想確認貨車轉運是星期幾開始的？'), [transfer.id])
+        assert.deepEqual(await recall('NAS迁移为什么暂停了？'), [mixed.id])
+        assert.deepEqual(await recall('NAS 迁移'), [mixed.id])
+        assert.deepEqual(await recall('火星基地的供电检修完成了吗？'), [])
+        assert.deepEqual(await recall('我们什么时候给麒麟岛网络备份重新排期了？'), [])
+
         const pack = await manager.buildPlanningMemoryPack(
           'Review current plans and unresolved issues before the next check-in'
         )
         assert(pack.includes('Relevant Memory Chunks:'), pack)
         assert(pack.includes('checking unresolved issues.'), pack)
+
+        const chinesePack = await manager.buildPlanningMemoryPack('青岚项目现场验收是什么时候？')
+        assert(chinesePack.includes('七月十五日'), chinesePack)
       } finally {
         await closeQMDStore('leon-memory-' + profile.name)
       }

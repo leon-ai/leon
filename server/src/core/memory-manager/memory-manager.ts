@@ -19,7 +19,10 @@ import { DEFAULT_TEMPORARY_MEMORY_POLICY, getTemporaryContextSize, normalizeTemp
 import MemoryRepository from './memory-repository'
 import QMDBackend from './qmd-backend'
 import { buildDailyMarkdownSummary } from './summarizer'
-import { buildQueryTokenSet, extractOverlapCount, rankRetrievedHits } from './qmd/qmd-retrieval'
+import {
+  buildQueryTokenSet, containsHan, extractOverlapCount, rankRetrievedHits,
+  tokenizeQuery, tokenLength
+} from './qmd/qmd-retrieval'
 import type {
   KnowledgeNamespace,
   MemoryExtractionTurn,
@@ -107,6 +110,10 @@ function normalizeContent(content: string): string {
 }
 
 function tokenizeWords(content: string): string[] {
+  if (containsHan(content)) {
+    return tokenizeQuery(content).filter((token) => tokenLength(token) >= 2)
+  }
+
   return (content.toLowerCase().match(/[a-z0-9_]+/g) || [])
     .map((token) => token.trim())
     .filter((token) => token.length >= 2)
@@ -607,11 +614,7 @@ export default class MemoryManager {
   }
 
   public shouldRecallForQuery(query: string): boolean {
-    const terms = (String(query || '').toLowerCase().match(/[a-z0-9_]+/g) || [])
-      .map((term) => term.trim())
-      .filter((term) => term.length >= 2)
-
-    return terms.length >= RECALL_MIN_QUERY_TERMS
+    return tokenizeWords(String(query || '')).length >= RECALL_MIN_QUERY_TERMS
   }
 
   public async remember(input: MemoryWriteInput): Promise<MemoryRecord> {

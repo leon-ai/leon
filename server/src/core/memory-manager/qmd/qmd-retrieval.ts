@@ -3,6 +3,8 @@ import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
 const LEXICAL_FALLBACK_QUERY_LIMIT = 2
+const HAN_CHARACTER_PATTERN = /\p{Script=Han}/u
+const HAN_WORD_SEGMENTER = new Intl.Segmenter('zh', { granularity: 'word' })
 
 export interface QMDCollectionSpec {
   name: string
@@ -73,7 +75,12 @@ export function resolveRequestedCollectionName(
   )
 }
 
-export function tokenizeQuery(value: string): string[] {
+/** Identify text that needs Han word segmentation for recall. */
+export function containsHan(value: string): boolean {
+  return HAN_CHARACTER_PATTERN.test(value)
+}
+
+function tokenizeLiteralQuery(value: string): string[] {
   return (
     value
       .normalize('NFKC')
@@ -84,8 +91,50 @@ export function tokenizeQuery(value: string): string[] {
     .filter(Boolean)
 }
 
+function segmentHanToken(token: string): string[] {
+  const words: string[] = []
+  let singleCharacters = ''
+
+  for (const { segment, isWordLike } of HAN_WORD_SEGMENTER.segment(token)) {
+    // Consecutive single characters can be a name that the dictionary split.
+    if (isWordLike && containsHan(segment) && tokenLength(segment) === 1) {
+      singleCharacters += segment
+      continue
+    }
+
+    if (singleCharacters) {
+      words.push(singleCharacters)
+      singleCharacters = ''
+    }
+
+    if (isWordLike) {
+      words.push(segment)
+    }
+  }
+
+  if (singleCharacters) {
+    words.push(singleCharacters)
+  }
+
+  return words
+}
+
+/** Split terms for recall scoring and for shorter searches after a lexical miss. */
+export function tokenizeQuery(value: string): string[] {
+  const tokens = tokenizeLiteralQuery(value)
+  if (!containsHan(value)) {
+    return tokens
+  }
+
+  return tokens.flatMap((token) => containsHan(token) ? segmentHanToken(token) : [token])
+}
+
 export function tokenLength(token: string): number {
   return [...token].length
+}
+
+function isInformativeQueryToken(token: string, han = containsHan(token)): boolean {
+  return tokenLength(token) >= (han ? 2 : 3)
 }
 
 function sanitizeQmdQueryLine(value: string): string {
@@ -117,6 +166,10 @@ function buildTokenVariants(token: string): string[] {
   const normalized = sanitizeQmdQueryLine(token).toLowerCase()
   if (!normalized) {
     return []
+  }
+
+  if (containsHan(normalized)) {
+    return [normalized]
   }
 
   const variants = new Set<string>([normalized])
@@ -176,8 +229,9 @@ function splitQuerySegments(value: string): string[] {
 
 function normalizeSegmentTerms(value: string): string {
   const uniqueTokens = dedupeStable(
-    tokenizeQuery(value)
-      .filter((token) => tokenLength(token) >= 3)
+    // Keep contiguous Han text intact for QMD's exact phrase matching.
+    tokenizeLiteralQuery(value)
+      .filter((token) => isInformativeQueryToken(token))
       .flatMap((token) => buildTokenVariants(token))
   )
 
@@ -240,7 +294,7 @@ export function buildLexicalSearchQuery(
   )
 
   return [...normalizedSegments, ...normalizedBridgeTerms]
-    .filter((segment) => tokenizeQuery(segment).length > 0)
+    .filter((segment) => tokenizeLiteralQuery(segment).length > 0)
     .join(' ')
     .trim()
 }
@@ -252,11 +306,13 @@ export function buildLexicalFallbackQueries(
   originalQuery: string,
   strictQuery: string
 ): string[] {
+  const hanQuery = containsHan(originalQuery)
   const tokens = tokenizeQuery(originalQuery)
-    .filter((token) => tokenLength(token) >= 3)
+    .map((text, index) => ({ text, index, han: hanQuery && containsHan(text) }))
+    .filter(({ text, han }) => isInformativeQueryToken(text, han))
 
   if (tokens.length <= 2) {
-    const literalQuery = dedupeStable(tokens).join(' ')
+    const literalQuery = dedupeStable(tokens.map(({ text }) => text)).join(' ')
     return literalQuery && literalQuery !== strictQuery ? [literalQuery] : []
   }
 
@@ -265,18 +321,23 @@ export function buildLexicalFallbackQueries(
   const midpoint = Math.floor(tokens.length / 2)
   const pairs = tokens.slice(0, -1).flatMap((token, index) => {
     const next = tokens[index + 1]!
-    if (token === next) {
+    if (token.text === next.text) {
       return []
     }
 
     return [{
-      query: [token, next].sort().join(' '),
-      score: tokenLength(token) + tokenLength(next) - Math.abs(index - midpoint),
+      query: [token.text, next.text].sort().join(' '),
+      // Avoid joining across omitted particles and prefer mixed-script names.
+      gap: hanQuery ? next.index - token.index - 1 : 0,
+      mixedScript: Number(token.han !== next.han),
+      score: tokenLength(token.text) + tokenLength(next.text) - Math.abs(index - midpoint),
       index
     }]
   })
 
-  pairs.sort((a, b) => b.score - a.score || b.index - a.index)
+  pairs.sort((a, b) =>
+    a.gap - b.gap || b.mixedScript - a.mixedScript || b.score - a.score || b.index - a.index
+  )
 
   return dedupeStable(pairs.map(({ query }) => query))
     .filter((query) => query !== strictQuery)
@@ -566,7 +627,7 @@ function focusCandidateTextAroundQuery(
 export function buildQueryTokenSet(query: string): Set<string> {
   const rawQueryTokens = tokenizeQuery(query)
   const informativeQueryTokens = rawQueryTokens.filter(
-    (token) => tokenLength(token) >= 3
+    (token) => isInformativeQueryToken(token)
   )
 
   return new Set(
