@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
+const LEXICAL_FALLBACK_QUERY_LIMIT = 2
+
 export interface QMDCollectionSpec {
   name: string
   dir: string
@@ -241,6 +243,44 @@ export function buildLexicalSearchQuery(
     .filter((segment) => tokenizeQuery(segment).length > 0)
     .join(' ')
     .trim()
+}
+
+/**
+ * Select a few shorter conjunctions for QMD after the full lexical query misses.
+ */
+export function buildLexicalFallbackQueries(
+  originalQuery: string,
+  strictQuery: string
+): string[] {
+  const tokens = tokenizeQuery(originalQuery)
+    .filter((token) => tokenLength(token) >= 3)
+
+  if (tokens.length <= 2) {
+    const literalQuery = dedupeStable(tokens).join(' ')
+    return literalQuery && literalQuery !== strictQuery ? [literalQuery] : []
+  }
+
+  // Longer adjacent terms near the middle can retain the topic while dropping
+  // conversational lead-ins and trailing qualifiers, regardless of language.
+  const midpoint = Math.floor(tokens.length / 2)
+  const pairs = tokens.slice(0, -1).flatMap((token, index) => {
+    const next = tokens[index + 1]!
+    if (token === next) {
+      return []
+    }
+
+    return [{
+      query: [token, next].sort().join(' '),
+      score: tokenLength(token) + tokenLength(next) - Math.abs(index - midpoint),
+      index
+    }]
+  })
+
+  pairs.sort((a, b) => b.score - a.score || b.index - a.index)
+
+  return dedupeStable(pairs.map(({ query }) => query))
+    .filter((query) => query !== strictQuery)
+    .slice(0, LEXICAL_FALLBACK_QUERY_LIMIT)
 }
 
 export function pickStringDeep(

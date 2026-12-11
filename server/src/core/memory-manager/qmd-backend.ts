@@ -21,6 +21,7 @@ import {
   buildFinalSupportTokens,
   buildFocusedHitContent,
   buildHydratedRescueBridgeTokens,
+  buildLexicalFallbackQueries,
   buildLexicalSearchQuery,
   buildQueryTokenSet,
   DEFAULT_QMD_NAMESPACE_WEIGHTS,
@@ -252,6 +253,20 @@ export default class QMDBackend {
 
     const queryTokens = buildQueryTokenSet(input.query)
     const hits: QMDRecallHit[] = []
+    const initialLexicalQuery = buildLexicalSearchQuery(input.query)
+    let searchedInitialLexical = false
+
+    const searchInitialLexical = async (): Promise<QMDStoreRow[]> => {
+      const rows = await this.runQMDSearchMode(
+        'search',
+        initialLexicalQuery,
+        collectionNames,
+        globalLimit
+      )
+      searchedInitialLexical = true
+
+      return rows
+    }
 
     const runPreferredSearchModes = async (
       bridgeTerms: string[],
@@ -287,12 +302,14 @@ export default class QMDBackend {
         }
       }
 
-      rows = await this.runQMDSearchMode(
-        'search',
-        lexicalQuery,
-        scopedCollectionNames,
-        limit
-      )
+      rows = bridgeTerms.length === 0
+        ? await searchInitialLexical()
+        : await this.runQMDSearchMode(
+          'search',
+          lexicalQuery,
+          scopedCollectionNames,
+          limit
+        )
 
       return {
         rows,
@@ -426,14 +443,9 @@ export default class QMDBackend {
       )
     }
 
-    if (rows.length === 0) {
+    if (rows.length === 0 && !searchedInitialLexical) {
       try {
-        rows = await this.runQMDSearchMode(
-          'search',
-          buildLexicalSearchQuery(input.query),
-          collectionNames,
-          globalLimit
-        )
+        rows = await searchInitialLexical()
         modeUsed = 'search'
         retrievalStages.push(`fallback:search:${rows.length}`)
       } catch (error) {
@@ -449,14 +461,14 @@ export default class QMDBackend {
     }
 
     let rankedHits = rankHitsByQuery(hits)
-    if (!hasPersistentHit() || shouldRunAdaptiveSecondPass(rankedHits)) {
+    // The full lexical pass already searches each collection with at least
+    // the scoped limit. Only retry it or its individual scopes after failure.
+    if (
+      !searchedInitialLexical &&
+      (!hasPersistentHit() || shouldRunAdaptiveSecondPass(rankedHits))
+    ) {
       try {
-        const enrichmentRows = await this.runQMDSearchMode(
-          'search',
-          buildLexicalSearchQuery(input.query),
-          collectionNames,
-          globalLimit
-        )
+        const enrichmentRows = await searchInitialLexical()
         appendRows(enrichmentRows, 'search')
         retrievalStages.push(`enrich:search:${enrichmentRows.length}`)
       } catch (error) {
@@ -466,9 +478,11 @@ export default class QMDBackend {
         )
       }
 
-      const missingNamespaces = uniqueNamespaces.filter(
-        (namespace) => !hits.some((hit) => hit.namespace === namespace)
-      )
+      const missingNamespaces = searchedInitialLexical
+        ? []
+        : uniqueNamespaces.filter(
+          (namespace) => !hits.some((hit) => hit.namespace === namespace)
+        )
       for (const missingNamespace of missingNamespaces) {
         const collectionName = this.collections[missingNamespace]?.name
         if (!collectionName) {
@@ -479,7 +493,7 @@ export default class QMDBackend {
           appendRows(
             await this.runQMDSearchMode(
               'search',
-              buildLexicalSearchQuery(input.query),
+              initialLexicalQuery,
               [collectionName],
               perNamespaceLimit
             ),
@@ -648,6 +662,32 @@ export default class QMDBackend {
       rankedHits = rankHitsByQuery(hits)
     }
 
+    if (rankedHits.length === 0 && searchedInitialLexical) {
+      const fallbackQueries = buildLexicalFallbackQueries(input.query, initialLexicalQuery)
+      for (const query of fallbackQueries) {
+        try {
+          const fallbackRows = await this.runQMDSearchMode(
+            'search',
+            query,
+            collectionNames,
+            perNamespaceLimit + 1,
+            { combineCollections: true }
+          )
+          retrievalStages.push(`relaxed:search:${fallbackRows.length}`)
+
+          // Skip broad pairs that overflow the pool before ranking their hits.
+          if (fallbackRows.length <= perNamespaceLimit) {
+            appendRows(fallbackRows, 'search')
+          }
+        } catch (error) {
+          LogHelper.title('Memory Manager')
+          LogHelper.warning(`QMD relaxed search failed: ${String(error)}`)
+        }
+      }
+
+      rankedHits = rankHitsByQuery(hits)
+    }
+
     const excerptQueryTokens = buildAdaptiveQueryTokenSet(
       queryTokens,
       rankedHits.map((rankedHit) => rankedHit.hit),
@@ -762,7 +802,8 @@ export default class QMDBackend {
     mode: QMDSearchMode,
     query: string,
     collectionNames: string[],
-    limit: number
+    limit: number,
+    options?: { combineCollections?: boolean }
   ): Promise<QMDStoreRow[]> {
     LogHelper.title('Memory Manager')
     LogHelper.debug(
@@ -775,7 +816,8 @@ export default class QMDBackend {
       mode,
       query,
       collectionNames,
-      limit
+      limit,
+      ...options
     })
   }
 }

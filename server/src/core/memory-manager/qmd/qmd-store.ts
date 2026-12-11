@@ -465,6 +465,7 @@ export async function runQMDStoreSearch(params: {
   query: string
   collectionNames: string[]
   limit: number
+  combineCollections?: boolean
 }): Promise<QMDStoreRow[]> {
   const normalizedQuery = params.query.trim()
   if (!normalizedQuery) {
@@ -488,10 +489,11 @@ export async function runQMDStoreSearch(params: {
     return results.map((result) => toStoreRow(result))
   }
 
+  const collectionScopes = params.combineCollections ? [collectionNames] : collectionNames
   const searchResults = await Promise.all(
-    collectionNames.map((collectionName) =>
+    collectionScopes.map((collection) =>
       store.searchLex(normalizedQuery, {
-        collection: collectionName,
+        collection,
         limit: params.limit
       })
     )
