@@ -1,17 +1,11 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useProfile } from '@/data/profile'
 import { useDesktopUpdates } from '@/data/desktop-updates'
 import { useUpdates } from '@/data/updates'
-import { LEON_VERSION } from '@/config'
 import { useToast } from '@/components/toast'
 import { SidebarUpdateButton } from './sidebar-update-button'
-import { formatReleaseChanges, UpdatePhase, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
-
-// TODO: Remove the forced release preview and its VITE_LEON_PREVIEW_RELEASE flag after review.
-const PREVIEW_RELEASE = import.meta.env['VITE_LEON_PREVIEW_RELEASE'] === '1'
-
-const UpdateDialog = lazy(() => import('@/components/update-dialog/update-dialog').then((module) => ({ default: module.UpdateDialog })))
+import { UpdatePhase, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
 
 /**
  * Connects explicit owner actions to shared update state while keeping checking
@@ -22,7 +16,8 @@ export function SidebarUpdateControl() {
   const desktop = useDesktopUpdates()
   const { showToast } = useToast()
   const [releaseCheck, setReleaseCheck] = useState<UpdateCheck | null>(null)
-  const [mounted, setMounted] = useState(false)
+  const [UpdateDialog, setUpdateDialog] = useState<typeof import('@/components/update-dialog/update-dialog').UpdateDialog>()
+  const [openingDialog, setOpeningDialog] = useState(false)
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
   const [nativeVersion, setNativeVersion] = useState<string | null>(null)
@@ -93,7 +88,7 @@ export function SidebarUpdateControl() {
   }, [desktop.install, desktop.query.data, nativeVersion, pending, showToast, starting, state, updating])
 
   async function updateLeon(): Promise<void> {
-    if (PREVIEW_RELEASE || starting || updating || nativeVersion) {
+    if (starting || updating || nativeVersion) {
       return
     }
     setStarting(true)
@@ -121,30 +116,26 @@ export function SidebarUpdateControl() {
     }
   }
 
-  async function checkForUpdates(): Promise<void> {
-    if (PREVIEW_RELEASE) {
-      const { date, version, title, summary, changes } = (await import('../../../../../release.json')).default
-      const highlights = summary.join('\n\n')
-      // The local preview uses the real notes layout and has no install target.
-      setReleaseCheck({ currentVersion: LEON_VERSION, channel: 'development', canInstall: false, reason: null,
-        release: { tag: `v${version}`, version, title, date, publishedAt: date, highlights, markdown: highlights, url: '',
-          changelog: {
-            new: formatReleaseChanges(changes.new),
-            improvements: formatReleaseChanges(changes.improvements),
-            fixes: formatReleaseChanges(changes.fixes),
-            removed: formatReleaseChanges(changes.removed)
-          } } })
-      setMounted(true)
+  async function openUpdateDialog(): Promise<void> {
+    setOpeningDialog(true)
+    try {
+      // Keep the cloud busy until the lazy dialog and its Markdown renderer are ready.
+      const { UpdateDialog: LoadedUpdateDialog } = await import('@/components/update-dialog/update-dialog')
+      setUpdateDialog(() => LoadedUpdateDialog)
       setOpen(true)
-      return
+    } catch {
+      showToast({ type: 'error', title: 'I couldn’t open the update dialog', description: 'Refresh the page and try again.' })
+    } finally {
+      setOpeningDialog(false)
     }
+  }
 
+  function checkForUpdates(): void {
     // The installed server snapshot is sufficient to open native update controls
     // even when GitHub discovery for the server is offline or rate limited.
     if (desktop.query.data) {
       setReleaseCheck(query.data?.check ?? null)
-      setMounted(true)
-      setOpen(true)
+      void openUpdateDialog()
     }
     if (desktop.query.data?.supported) {
       desktop.check.mutate()
@@ -158,8 +149,9 @@ export function SidebarUpdateControl() {
     }, onSuccess: (snapshot) => {
       if (snapshot.check && (snapshot.check.release || desktop.query.data)) {
         setReleaseCheck(snapshot.check)
-        setMounted(true)
-        setOpen(true)
+        if (!desktop.query.data) {
+          void openUpdateDialog()
+        }
       } else if (snapshot.check) {
         showToast({ type: 'success', title: 'I’m already up to date',
           description: `I’m running v${snapshot.check.currentVersion}, with my latest improvements in place.` })
@@ -168,15 +160,15 @@ export function SidebarUpdateControl() {
   }
 
   return <>
-    <SidebarUpdateButton available={PREVIEW_RELEASE || Boolean(query.data?.check?.release || desktop.query.data?.version)} checking={check.isPending || desktop.check.isPending} updating={updating}
-      onClick={() => void checkForUpdates()} />
-    {mounted && <Suspense fallback={null}><UpdateDialog check={releaseCheck} open={open}
+    <SidebarUpdateButton available={Boolean(query.data?.check?.release || desktop.query.data?.version)} checking={check.isPending || desktop.check.isPending || openingDialog} updating={updating}
+      onClick={checkForUpdates} />
+    {UpdateDialog && <UpdateDialog check={releaseCheck} open={open}
       updating={updating || starting || Boolean(nativeVersion)}
-      state={!PREVIEW_RELEASE && (pending || updating || releaseCheck?.release?.version === state?.version) ? state : null}
-      reconnecting={query.isError && updating} desktop={PREVIEW_RELEASE ? null : desktop.query.data}
+      state={pending || updating || releaseCheck?.release?.version === state?.version ? state : null}
+      reconnecting={query.isError && updating} desktop={desktop.query.data}
       onClose={() => setOpen(false)} onAfterClose={() => {
         setReleaseCheck(null)
-        setMounted(false)
-      }} onUpdate={() => void updateLeon()} /></Suspense>}
+        setUpdateDialog(undefined)
+      }} onUpdate={() => void updateLeon()} />}
   </>
 }

@@ -39,16 +39,26 @@ for (const [theme, reducedMotion] of [['dark', 'no-preference'], ['light', 'redu
       release.date = '2026-11-16'
     }
     const date = release.date ?? release.publishedAt.slice(0, 10)
+    const markdownRequest = Promise.withResolvers<Route>()
+    await page.route('**/assets/markdown-vendor-*.js', (route) => markdownRequest.resolve(route), { times: 1 })
     await page.emulateMedia({ reducedMotion })
     await page.goto('./')
     await setFixtureTheme(page, theme)
     await page.getByRole('button', { name: 'New update available!', exact: true }).click()
+    const markdown = await markdownRequest.promise
+    const checking = page.getByRole('button', { name: 'Checking for updates…', exact: true })
+    await expect(checking).toHaveAttribute('aria-busy', 'true')
+    await expect(checking).toBeDisabled()
+    await expect(checking.locator('.icon-part-download')).toHaveCSS('animation-name', reducedMotion === 'reduce' ? 'none' : 'icon-download')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await markdown.continue()
     const dialog = page.getByRole('dialog', { name: release.title, exact: true })
     await expect(dialog.getByText(release.version, { exact: true })).toBeVisible()
     await expect(dialog.locator('time')).toHaveAttribute('datetime', date)
     await expect(dialog.getByText(date, { exact: true })).toBeVisible()
     await expect(dialog.getByRole('heading', { name: release.title, exact: true })).toBeVisible()
     await expect(dialog.getByRole('heading', { name: 'A shared home for each project', exact: true })).toBeVisible()
+    await expect(checking).toHaveCount(0)
     await expect(dialog.locator('strong').filter({ hasText: 'brief and folders' })).toBeVisible()
     await expect(dialog.locator('.streaming-text-character-new')).toHaveCount(0)
     for (const label of ['New', 'Improvements', 'Fixes', 'Removed']) {
