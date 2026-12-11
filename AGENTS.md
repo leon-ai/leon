@@ -45,7 +45,7 @@ These expectations guide agents. The MIT license governs copying, modification, 
 
 - For new or changed third-party downloads, package installers or runtime bootstrap, investigate maintained Chinese mirrors. Verify the exact version, platform and artifact, and record unsupported or unverified cases.
 - Select by the downloading host's current network country with a bounded, cached check and explicit owner override. Prefer a verified Chinese equivalent in China with a bounded fallback to the original. Language, timezone and saved home address alone do not establish network location.
-- Use the shared downloader for Leon transfers and supported native configuration for external installers. Preserve explicit sources and proxies, pins, TLS, trusted integrity checks, the repository dependency cooldown and required index upload timestamps. Preserve arbitrary URLs and the exact build regardless of mirror speed.
+- Use Leon’s shared downloader and installers’ supported native settings. Check updated binaries against upstream checksums. Honor explicit sources and proxies, arbitrary URLs, pins, TLS, trusted integrity checks, dependency cooldown and required index upload timestamps. Preserve exact builds regardless of mirror speed.
 
 ## Testing
 

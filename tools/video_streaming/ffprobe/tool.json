@@ -3,7 +3,7 @@
   "tool_id": "ffprobe",
   "toolkit_id": "video_streaming",
   "name": "ffprobe",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Analyze and extract metadata from video and audio files, including duration, bitrate, codecs, streams, and format data, without modifying the files. Use ffmpeg for processing or conversion.",
   "icon_name": "radar-line",
   "distribution": "built-in",
@@ -30,11 +30,26 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-linux-x86_64",
-    "linux-aarch64": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-linux-aarch64",
-    "macosx-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-macosx-x86_64",
-    "macosx-arm64": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-macosx-arm64",
-    "win-amd64": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-win-amd64.exe"
+    "linux-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-linux-x86_64",
+      "sha256": "92c851c2aa3450c7812c4a71e11baa2b74ccc5826214e521b2e008708153d051"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-linux-aarch64",
+      "sha256": "061134be1f4b7216c69f258f1acdd5f4358d994d46d9644a5d090f769fa85b23"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-macosx-x86_64",
+      "sha256": "a1508faa028bfb8e20c9d182c3d41fcff29ee7584ae21b2d6c357472a3ecbc24"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-macosx-arm64",
+      "sha256": "7abc49fb2bdf2204f018e76dc6e0a8ae7643313bae09a9fa43e7eb12442271bc"
+    },
+    "win-amd64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffprobe_9.0.1/ffprobe_9.0.1-win-amd64.exe",
+      "sha256": "19202b23c0043f15ad1b7bce2344f406fd52bd6efd8f995ce02e7392a1cec52f"
+    }
   },
   "functions": {
     "getMediaFormatInfo": {

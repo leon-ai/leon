@@ -3,7 +3,7 @@
   "tool_id": "ecapa",
   "toolkit_id": "music_audio",
   "name": "ECAPA",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A tool for voice gender classification using ECAPA-TDNN model.",
   "icon_name": "voice-recognition-line",
   "distribution": "built-in",
@@ -30,11 +30,26 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-linux-x86_64",
-    "linux-aarch64": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-linux-aarch64",
-    "macosx-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-macosx-x86_64",
-    "macosx-arm64": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-macosx-arm64",
-    "win-amd64": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-win-amd64.exe"
+    "linux-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-linux-x86_64",
+      "sha256": "a9b773aa7134cf4ba352a11c0a1735fc93fce2961e2194f414b3c53359803961"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-linux-aarch64",
+      "sha256": "0fb8a8896149fe818d1d7ab452137f860f01792d4f0da6c94fc3848af48cafa9"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-macosx-x86_64",
+      "sha256": "6efdcc9ee97e90b3f4a37b6e05ba6092da383444c79fc6452c8109323ee380e7"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-macosx-arm64",
+      "sha256": "3b4751cfa32f133d33ba2b69d6fab2280aea04dc4206e0197679db6cf042ad4f"
+    },
+    "win-amd64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ecapa_voice_gender_classifier-v1.0.0/ecapa_voice_gender_classifier_1.0.0-win-amd64.exe",
+      "sha256": "20d7b0ea6dae2d62ca2f341bfe99e659f3b52c2055d272448438af05dc373901"
+    }
   },
   "resources": {
     "ecapa-voice_gender_classifier": [

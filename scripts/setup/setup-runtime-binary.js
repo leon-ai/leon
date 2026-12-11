@@ -8,6 +8,7 @@ import { SystemHelper } from '@/helpers/system-helper'
 import { createSetupStatus } from './setup-status'
 
 const LOCKED_PATH_ERROR_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
+const SHA256_PATTERN = /^[a-f0-9]{64}$/i
 
 function readManifest(manifestPath) {
   if (!fs.existsSync(manifestPath)) {
@@ -34,6 +35,23 @@ async function getFlattenedExtractionRoot(extractionPath) {
 }
 
 /**
+ * Require a pinned digest for the selected platform and, if needed, asset variant.
+ */
+export function readRuntimeChecksum(versionsPath, platform, variant = undefined) {
+  const versions = JSON.parse(fs.readFileSync(versionsPath, 'utf8'))
+  const platformBinaries = versions?.binaries?.[platform]
+  const binary = variant === undefined ? platformBinaries : platformBinaries?.[variant]
+  const sha256 = binary?.sha256
+
+  if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256)) {
+    const asset = variant === undefined ? platform : `${platform}/${variant}`
+    throw new Error(`Missing or invalid SHA-256 for managed runtime asset: ${asset}`)
+  }
+
+  return sha256
+}
+
+/**
  * Install a portable runtime into Leon's managed `bin/` directory from either
  * an archive asset or a direct executable download.
  */
@@ -45,6 +63,7 @@ export async function setupRuntimeBinary({
   manifestPath,
   binaryPath,
   downloadURL,
+  versionsPath,
   archiveFileName = null
 }) {
   const status = createSetupStatus(`Downloading and setting up ${name}...`).start()
@@ -66,6 +85,10 @@ export async function setupRuntimeBinary({
   let preserveBackup = false
 
   try {
+    const { cpuArchitecture } = SystemHelper.getInformation()
+    const platform = SystemHelper.getBinariesFolderName(cpuArchitecture)
+    const sha256 = readRuntimeChecksum(versionsPath, platform)
+
     await fs.promises.mkdir(path.dirname(basePath), { recursive: true })
     // Keep downloads and extraction beside the live runtime. A failed download
     // must leave the executable available to both the server and its recovery worker.
@@ -85,7 +108,8 @@ export async function setupRuntimeBinary({
         await FileHelper.downloadFile(downloadURL, archivePath, {
           cliProgress: true,
           parallelStreams: 3,
-          skipExisting: false
+          skipExisting: false,
+          sha256
         })
         status.text = `Installing ${name}...`
         status.start()
@@ -109,7 +133,8 @@ export async function setupRuntimeBinary({
       await FileHelper.downloadFile(downloadURL, stagedBinary, {
         cliProgress: true,
         parallelStreams: 3,
-        skipExisting: false
+        skipExisting: false,
+        sha256
       })
       status.text = `Finalizing ${name}...`
       status.start()

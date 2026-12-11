@@ -3,7 +3,7 @@
   "tool_id": "opencode",
   "toolkit_id": "coding_development",
   "name": "OpenCode",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "An AI-powered coding agent tool that generates skills using multiple LLM providers (Cerebras, MiniMax, Anthropic, OpenAI, Gemini).",
   "icon_name": "code-box-line",
   "distribution": "built-in",
@@ -30,11 +30,26 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-linux-x86_64.tar.gz",
-    "linux-aarch64": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-linux-aarch64.tar.gz",
-    "macosx-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-macosx-x86_64.zip",
-    "macosx-arm64": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-macosx-arm64.zip",
-    "win-amd64": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-win-amd64.zip"
+    "linux-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-linux-x86_64.tar.gz",
+      "sha256": "d985e99d7e22446b78fc78a35cfa0ef8b0feff05be5288c4a0e1c6837b7a29f8"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-linux-aarch64.tar.gz",
+      "sha256": "faedc954ab549235a32f1bf10cb92206dbac58327a85530554e5e02feb28060e"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-macosx-x86_64.zip",
+      "sha256": "60d1c577998e5171183d55bf91e3bc699d5d91ab9998985d82240c87e2f30fec"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-macosx-arm64.zip",
+      "sha256": "39c483fe12cffe07bfc050d59df534ca1b5d29d9232da237586f1b6a2ef1c7e1"
+    },
+    "win-amd64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/opencode-v1.14.29/opencode_1.14.29-win-amd64.zip",
+      "sha256": "87eb937a420708d2e424af2f8afaf3e4005ce0b95eb9d2e85be26c015d94591a"
+    }
   },
   "functions": {
     "configureProvider": {

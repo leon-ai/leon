@@ -3,7 +3,7 @@
   "tool_id": "qwen3_asr",
   "toolkit_id": "music_audio",
   "name": "Qwen3-ASR",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A tool for speech recognition and timestamped transcription using the Qwen3 ASR models.",
   "icon_name": "qwen-ai-line",
   "distribution": "built-in",
@@ -30,11 +30,26 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-linux-x86_64",
-    "linux-aarch64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-linux-aarch64",
-    "macosx-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-macosx-x86_64",
-    "macosx-arm64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-macosx-arm64",
-    "win-amd64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-win-amd64.exe"
+    "linux-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-linux-x86_64",
+      "sha256": "6a595dc17e064568b7fab9011fa1c716c6a5fdb5f962ee04ca79fc2c983b230e"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-linux-aarch64",
+      "sha256": "ab587075bfd53e50f1d613fcf732cd6902790a220056299d0ccc9e165acf3c3a"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-macosx-x86_64",
+      "sha256": "1d930fc6790234d514195e8ad82806b335edf8cd9b6f8fd9ebe3d51714a5ea93"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-macosx-arm64",
+      "sha256": "ed576cd0056d9667ae6bafe62ff317f33152f835f9e6cb1291c797cd061bf7db"
+    },
+    "win-amd64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_asr-v1.0.0/qwen3_asr_1.0.0-win-amd64.exe",
+      "sha256": "6c9d2cebab78c3a20ef08c631c729c1510c3521f94df142a152e6924adc7962e"
+    }
   },
   "resources": {
     "qwen3-asr-1.7b": [

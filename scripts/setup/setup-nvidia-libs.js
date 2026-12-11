@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import {
   NVIDIA_LIBS_PATH,
+  NVIDIA_VERSIONS_PATH,
   NVIDIA_CUBLAS_PATH,
   NVIDIA_CUDNN_PATH,
   NVIDIA_CUDA_CUDART_PATH,
@@ -38,6 +39,7 @@ import {
 import { FileHelper } from '@/helpers/file-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 
+import { readRuntimeChecksum } from './setup-runtime-binary'
 import { createSetupStatus } from './setup-status'
 
 const { type: OS_TYPE, cpuArchitecture: CPU_ARCH } =
@@ -165,44 +167,39 @@ async function installNVIDIALibrary(
   const manifest = readManifest(manifestPath)
 
   if (!manifest || manifest.version !== requiredVersion) {
-    const ext = SystemHelper.isWindows() ? 'zip' : 'tar.xz'
-    const archivePath = path.join(
-      NVIDIA_LIBS_PATH,
-      `${library}-${requiredVersion}.${ext}`
-    )
-
-    // Clean up old version
-    await fs.promises.rm(targetPath, { recursive: true, force: true })
-    await fs.promises.rm(archivePath, { force: true })
-
-    // Create target directory
-    await fs.promises.mkdir(targetPath, { recursive: true })
+    let staging
 
     try {
       const downloadURL = getNVIDIADownloadURL(library, requiredVersion)
+      const asset = path.basename(downloadURL)
+      const platform = SystemHelper.getBinariesFolderName(CPU_ARCH)
+      const sha256 = readRuntimeChecksum(NVIDIA_VERSIONS_PATH, platform, library)
+
+      await fs.promises.mkdir(NVIDIA_LIBS_PATH, { recursive: true })
+      staging = await fs.promises.mkdtemp(path.join(NVIDIA_LIBS_PATH, '.install-'))
+      const archivePath = path.join(staging, asset)
       status.pause()
 
       await FileHelper.downloadFile(downloadURL, archivePath, {
         cliProgress: true,
         parallelStreams: 3,
-        skipExisting: false
+        skipExisting: false,
+        sha256
       })
       status.text = `Installing ${libraryLabel}...`
       status.start()
 
-      // Extract archive using unified method
+      // Keep the installed version available until the replacement verifies.
+      await fs.promises.rm(targetPath, { recursive: true, force: true })
+      await fs.promises.mkdir(targetPath, { recursive: true })
       await FileHelper.extractArchive(archivePath, targetPath, {
         stripComponents: 1
       })
 
-      // Clean up and create manifest
-      await Promise.all([
-        fs.promises.rm(archivePath, { force: true }),
-        FileHelper.createManifestFile(manifestPath, library, requiredVersion, {
-          os: SystemHelper.getInformation().type,
-          architecture: SystemHelper.getInformation().cpuArchitecture
-        })
-      ])
+      await FileHelper.createManifestFile(manifestPath, library, requiredVersion, {
+        os: SystemHelper.getInformation().type,
+        architecture: SystemHelper.getInformation().cpuArchitecture
+      })
       status.succeed(`${libraryLabel} ${requiredVersion} ready`)
     } catch (error) {
       if (status.isSpinning) {
@@ -211,6 +208,10 @@ async function installNVIDIALibrary(
       throw new Error(
         `${libraryLabel} may require manual download from https://developer.nvidia.com/cuda-downloads: ${error}`
       )
+    } finally {
+      if (staging) {
+        await fs.promises.rm(staging, { recursive: true, force: true })
+      }
     }
   } else {
     status.succeed(`${libraryLabel}: ${requiredVersion}`)

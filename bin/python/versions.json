@@ -1,3 +1,23 @@
 {
-  "python": "3.11.18+20261110"
+  "python": "3.11.18+20261110",
+  "binaries": {
+    "linux-aarch64": {
+      "sha256": "623a370be4489d8c35c7a274be02f3007a030618cda29025780beb416c6c8861"
+    },
+    "linux-x86_64": {
+      "sha256": "ac0b758b6ae4ba1cb87f7091eb6bb17c9a383a9bcdb5c18493cdd4f34e35ae8c"
+    },
+    "macosx-arm64": {
+      "sha256": "73f1ed14486aa278d331e95f7d6d452f5cfb69d90b418e26e62fd4846d53557d"
+    },
+    "macosx-x86_64": {
+      "sha256": "9ff3ea8df9037e692939a3f2348f5fd760239ab8eb9d0d2d11d099457dda63a0"
+    },
+    "win-amd64": {
+      "sha256": "5ca7e23bbcc8933a75f4ae9c3a5e5d1ffae5fd143aec9a9d77cf5124cc6e0eef"
+    },
+    "win-arm64": {
+      "sha256": "2627dd511436b3f6e6db455907852dd260e62e6007dc43f9edfd967b2bf34a6b"
+    }
+  }
 }

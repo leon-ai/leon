@@ -3,7 +3,7 @@
   "tool_id": "chatterbox_onnx",
   "toolkit_id": "music_audio",
   "name": "Chatterbox ONNX",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A tool for text-to-speech synthesis and voice cloning using the Chatterbox ONNX model.",
   "icon_name": "chat-voice-line",
   "distribution": "built-in",
@@ -30,11 +30,26 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-linux-x86_64",
-    "linux-aarch64": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-linux-aarch64",
-    "macosx-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-macosx-x86_64",
-    "macosx-arm64": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-macosx-arm64",
-    "win-amd64": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-win-amd64.exe"
+    "linux-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-linux-x86_64",
+      "sha256": "8d0ea5a02642a8171d92f6ce04ca83a133b8cc4859b8105bb463c4b954968841"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-linux-aarch64",
+      "sha256": "1063e3efff5a0ef283eff1d30420faa691f9254d86991a42a0eb7067036a4076"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-macosx-x86_64",
+      "sha256": "a1dfcd695a23ae6568ab2697b972c9a5dc84feaf7be1c1a289ebd80a73c383e3"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-macosx-arm64",
+      "sha256": "92cffcb129089af3137e5ad55536bc76454fb096b3034bdef2391475327e1e97"
+    },
+    "win-amd64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/chatterbox_onnx-v1.1.2/chatterbox_onnx_1.1.2-win-amd64.exe",
+      "sha256": "7c1fc001f14d61a3ef41dd980a826d3821210080bdec738a0c52f42e3a31cdb8"
+    }
   },
   "resources": {
     "chatterbox-multilingual-onnx": [

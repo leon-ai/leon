@@ -1,3 +1,54 @@
 {
-  "llama.cpp": "b13002"
+  "llama.cpp": "b13002",
+  "binaries": {
+    "linux-aarch64": {
+      "cuda": {
+        "sha256": "c0df3e4f798c1705780bc27f5faa8a650adbd0ba3c3bca0bc786b8a4c7d5b025"
+      },
+      "cudaRuntime": {
+        "sha256": "5ba8edd606e9da63bc21d27eff1580230c1bdefff58a960049c73c5c320d6793"
+      },
+      "vulkan": {
+        "sha256": "04af621411ceb32ac87e8c754ed18c60812ff7e1f35f707a8e1431d2ab7ec522"
+      }
+    },
+    "linux-x86_64": {
+      "cpu": {
+        "sha256": "8d88cbbc5b1b9aa4071163146145c8099e3fb920c9b95dcb8c2efabc1f3a0bbf"
+      },
+      "cuda": {
+        "sha256": "12aa55a7011aa37c88c930a0b990caa56f3a9e1748c90a7e6a7df8a15fef2914"
+      },
+      "cudaRuntime": {
+        "sha256": "7de28d03b83699b938857a14202398a1de6ad3ff879ba603896ee85b4a337fe9"
+      },
+      "vulkan": {
+        "sha256": "a29daa218a0d97d88371fbac51d4ec51be214bd6a807f77a3d18e497b825b3d1"
+      }
+    },
+    "macosx-arm64": {
+      "metal": {
+        "sha256": "b5bed83367d570b3ba97f44b72c0b7a3a91d1d1200ee6d6036282cf1e4fb6d5d"
+      }
+    },
+    "macosx-x86_64": {
+      "metal": {
+        "sha256": "9e630704fcb0068dc318f77877b11535bb88c19a200cbc74133d541fa8badb25"
+      }
+    },
+    "win-amd64": {
+      "cpu": {
+        "sha256": "1828900b9eb96130717f720291b344f5936c8c233ed94523dd680af0d8140f23"
+      },
+      "cuda": {
+        "sha256": "edbc0052f5fdb4e4c79d65a47a4eccdd0556128d88b4675f16b69e687364eb40"
+      },
+      "cudaRuntime": {
+        "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+      },
+      "vulkan": {
+        "sha256": "3729ce9cdafa2d819e2c9cdbbcec3332666170201ce9d6924d84e99046dc124d"
+      }
+    }
+  }
 }

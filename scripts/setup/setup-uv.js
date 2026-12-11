@@ -3,7 +3,8 @@ import path from 'node:path'
 import {
   UV_INSTALL_PATH,
   UV_MANIFEST_PATH,
-  UV_VERSION
+  UV_VERSION,
+  UV_VERSIONS_PATH
 } from '@/constants'
 import { CPUArchitectures } from '@/types'
 import { SystemHelper } from '@/helpers/system-helper'
@@ -61,6 +62,7 @@ export default async function setupUV() {
     manifestPath: UV_MANIFEST_PATH,
     binaryPath: getBinaryPath(),
     downloadURL: `https://releases.astral.sh/github/uv/releases/download/${UV_VERSION}/${assetFileName}`,
+    versionsPath: UV_VERSIONS_PATH,
     archiveFileName: assetFileName
   })
 }

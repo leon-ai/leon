@@ -3,7 +3,8 @@ import path from 'node:path'
 import {
   NODE_INSTALL_PATH,
   NODE_MANIFEST_PATH,
-  NODE_VERSION
+  NODE_VERSION,
+  NODE_VERSIONS_PATH
 } from '@/constants'
 import { CPUArchitectures } from '@/types'
 import { SystemHelper } from '@/helpers/system-helper'
@@ -61,6 +62,7 @@ export default async function setupNode() {
     manifestPath: NODE_MANIFEST_PATH,
     binaryPath: getBinaryPath(),
     downloadURL: `https://nodejs.org/dist/v${NODE_VERSION}/${assetFileName}`,
+    versionsPath: NODE_VERSIONS_PATH,
     archiveFileName: assetFileName
   })
 }

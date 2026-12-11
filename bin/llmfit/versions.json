@@ -1,3 +1,23 @@
 {
-  "llmfit": "1.1.21"
+  "llmfit": "1.1.21",
+  "binaries": {
+    "linux-aarch64": {
+      "sha256": "bd981b81a953e252cebb23207bacda43563a1e35358aabb25b182883a2e039cf"
+    },
+    "linux-x86_64": {
+      "sha256": "5cb718af4ff5b38ed128dbb484be72aded58d40068bf3b8428d0726ce9c7d748"
+    },
+    "macosx-arm64": {
+      "sha256": "7aa7aba256ded3697dfaf66d5f177c1b6fbfa8c83683bd6f4d2a9ce821c491f7"
+    },
+    "macosx-x86_64": {
+      "sha256": "4b372792c9064260e032b5398311b8c268017e86e7391cb8455049e40f205ca6"
+    },
+    "win-amd64": {
+      "sha256": "c2f98f41121d01df68eb2dd4b86c3269537c8c96d24dd22de3e07e093c329d43"
+    },
+    "win-arm64": {
+      "sha256": "4c839f2b8f4567e9ea73b6167726c0107d7382595c5cc78045c36d81cd774167"
+    }
+  }
 }

@@ -3,7 +3,7 @@
   "tool_id": "ultimate_vocal_remover_onnx",
   "toolkit_id": "music_audio",
   "name": "Ultimate Vocal Remover ONNX",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A tool for vocal separation using the Ultimate Vocal Remover ONNX model.",
   "icon_name": "scissors-cut-line",
   "distribution": "built-in",
@@ -30,11 +30,26 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-linux-x86_64",
-    "linux-aarch64": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-linux-aarch64",
-    "macosx-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-macosx-x86_64",
-    "macosx-arm64": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-macosx-arm64",
-    "win-amd64": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-win-amd64.exe"
+    "linux-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-linux-x86_64",
+      "sha256": "027c416d37f2c41b79ea2aad2a895707b4ba8597681952f2c4dff6916731c2c7"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-linux-aarch64",
+      "sha256": "6a9597f237bf746216f93aa68ad3de52bc9597772d8a32c7c59fc443268565b6"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-macosx-x86_64",
+      "sha256": "9e32ab409a48caf913c12c5c5ebcc8dbcb509b52d6f1b9bc3ee1c7b26c7fb02b"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-macosx-arm64",
+      "sha256": "60fa667b6cd07f31189fa0569cff07734e0fd6040c0a9ccbaed604e991248642"
+    },
+    "win-amd64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ultimate_vocal_remover_onnx-v1.0.1/ultimate_vocal_remover_onnx_1.0.1-win-amd64.exe",
+      "sha256": "2efa2c02c1587af6a4114f690120803e0aec0ab3d2e058f03d2f0031e5204087"
+    }
   },
   "resources": {
     "ultimate-vocal-remover-onnx": [
