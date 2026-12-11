@@ -3,7 +3,7 @@
   "tool_id": "ffmpeg",
   "toolkit_id": "video_streaming",
   "name": "FFmpeg",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A tool for video/audio processing, conversion, and manipulation. Use this for encoding, decoding, transcoding, muxing, demuxing, streaming, filtering, and playing media files. For analyzing or extracting metadata without modifying files, use ffprobe instead.",
   "icon_name": "film-line",
   "distribution": "built-in",
@@ -30,11 +30,26 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-linux-x86_64",
-    "linux-aarch64": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-linux-aarch64",
-    "macosx-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-macosx-x86_64",
-    "macosx-arm64": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-macosx-arm64",
-    "win-amd64": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-win-amd64.exe"
+    "linux-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-linux-x86_64",
+      "sha256": "a55acad5f52bf742ee9e252d39b45e3fb0f1170afd2c05f843a000874e780c7e"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-linux-aarch64",
+      "sha256": "4372669435bc2488ff2f4020550d4fc047b94b60675661d0549d31dd5da9ac2f"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-macosx-x86_64",
+      "sha256": "e27de05e3a9f9c758f9766d15d1a069fddeed5f725e35d9ab28683be4740dad7"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-macosx-arm64",
+      "sha256": "393e4c395020a1cb7cbd77fbe00599ce69d1c6466fee0dbd59d13f86a81a1611"
+    },
+    "win-amd64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/ffmpeg_9.0.1/ffmpeg_9.0.1-win-amd64.exe",
+      "sha256": "72a489eccd008c2ec2c0a5856c5c75bc3d8bbfa90166c4566865c246445e6aa3"
+    }
   },
   "functions": {
     "extractFrame": {

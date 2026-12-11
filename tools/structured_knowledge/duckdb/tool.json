@@ -3,7 +3,7 @@
   "tool_id": "duckdb",
   "toolkit_id": "structured_knowledge",
   "name": "DuckDB",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Inspect and analyze local structured files with read-only SQL, including aggregations and joins.",
   "icon_name": "database-2-line",
   "distribution": "built-in",
@@ -101,12 +101,30 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-linux-amd64.tar.gz",
-    "linux-aarch64": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-linux-arm64.tar.gz",
-    "macosx-x86_64": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-osx-amd64.tar.gz",
-    "macosx-arm64": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-osx-arm64.tar.gz",
-    "win-amd64": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-windows-amd64.tar.gz",
-    "win-arm64": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-windows-arm64.tar.gz"
+    "linux-x86_64": {
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-linux-amd64.tar.gz",
+      "sha256": "c6507206baf7793c6013dbd82368469a45f20dc0e17a6f92f204602f652ed2bc"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-linux-arm64.tar.gz",
+      "sha256": "859e1875d2a9515fbb4bf8871061437a14af82320da68c753f094c4b776348fe"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-osx-amd64.tar.gz",
+      "sha256": "fbc7013ba09d117396dabf16783281c2add47fc01cdac4855464a03526dc96ee"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-osx-arm64.tar.gz",
+      "sha256": "188a36fe8883ef52e69165a0cbb6031ef679c8e6c448a1ce22951964149b7f96"
+    },
+    "win-amd64": {
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-windows-amd64.tar.gz",
+      "sha256": "91663c2f36c2a334b0e5e639006d8c29c29e013af0c477d80bb931df68870312"
+    },
+    "win-arm64": {
+      "url": "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-windows-arm64.tar.gz",
+      "sha256": "4b5d1e4611debf676a693a8a6896dc29b352a9c3b11b706e7421d1d6082e05fd"
+    }
   },
   "progressive_guidance": "Supports local CSV, TSV, JSON, JSONL, NDJSON and Parquet. Each call uses an ephemeral in-memory database. Only declared files are accessible; network access, extension loading and writes are unavailable. SELECT validation uses DuckDB\u2019s parser. Memory and row limits come from settings; the execution timeout is built in. Output overflow is an error, never a complete empty result."
 }

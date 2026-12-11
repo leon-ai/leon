@@ -18,8 +18,8 @@ import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 
 import inspectLocalAICapability from './local-ai-capability'
+import { readRuntimeChecksum } from './setup-runtime-binary'
 import { createSetupStatus } from './setup-status'
-import { readRuntimeChecksum } from './runtime-checksum'
 import { SetupUI } from './setup-ui'
 
 const BINARY_NAMES = ['llama-server', 'llama-fit-params']
@@ -132,8 +132,7 @@ async function findBinaryDirectory(directory) {
   return null
 }
 
-async function downloadArchive(asset, staging, target, status, options) {
-  const sha256 = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, asset)
+async function downloadArchive(asset, sha256, staging, target, status, options) {
   const archive = path.join(staging, asset)
   status.pause()
   await FileHelper.downloadFile(`${RELEASE_BASE_URL}/${asset}`, archive, {
@@ -156,7 +155,13 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
   let published = false
 
   try {
-    await downloadArchive(candidate.asset, staging, extracted, status)
+    // The Windows llama.cpp releases use x64 even on ARM64 hosts.
+    const architecture = SystemHelper.isWindows() ? CPUArchitectures.X64 : SystemHelper.getInformation().cpuArchitecture
+    const platform = SystemHelper.getBinariesFolderName(architecture)
+    const variant = candidate.backend ?? (SystemHelper.isMacOS() ? 'metal' : 'cpu')
+    const sha256 = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, platform, variant)
+
+    await downloadArchive(candidate.asset, sha256, staging, extracted, status)
     const directory = await findBinaryDirectory(extracted)
     if (!directory) {
       throw new Error(`Cannot find ${binaryName(BINARY_NAMES[0])} in the llama.cpp archive.`)
@@ -165,7 +170,8 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
     if (candidate.cudaRuntimeAsset) {
       // The Linux runtime tarball wraps its libraries in a top-level directory.
       const options = SystemHelper.isLinux() ? { stripComponents: 1 } : undefined
-      await downloadArchive(candidate.cudaRuntimeAsset, staging, directory, status, options)
+      const cudaRuntimeChecksum = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, platform, 'cudaRuntime')
+      await downloadArchive(candidate.cudaRuntimeAsset, cudaRuntimeChecksum, staging, directory, status, options)
     }
 
     if (!await isInstallationHealthy(directory, hasGPU, candidate.backend)) {

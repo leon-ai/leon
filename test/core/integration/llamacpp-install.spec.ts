@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { createZipArchive, extractZipArchive } from '@sdk/utils/archive'
 import type { DownloadFileOptions } from '@/helpers/network-helper'
+import { BinaryFolderNames } from '@/helpers/system-helper'
 
 const fixture = await vi.hoisted(async () => {
   const fs = await import('node:fs/promises')
@@ -36,18 +37,31 @@ vi.mock('@/constants', async (load) => ({
   LLAMACPP_SOURCE_BUILD_PATH: path.join(fixture.root, 'runtime', 'source', 'build', 'bin'),
   LLAMACPP_SOURCE_MANIFEST_PATH: path.join(fixture.root, 'runtime', 'source', 'manifest.json')
 }))
-vi.mock('@/helpers/system-helper', () => ({ SystemHelper: {
-  getInformation: (): object => ({ cpuArchitecture: fixture.architecture, type: fixture.platform }),
-  isWindows: (): boolean => fixture.platform === 'win32',
-  isLinux: (): boolean => fixture.platform === 'linux',
-  isMacOS: (): boolean => fixture.platform === 'darwin',
-  hasGPU: (): boolean => false,
-  getGraphicsComputeAPI: (): string => 'cpu',
-  getGPUDeviceNames: (): string[] => [],
-  getTotalVRAM: (): number => 0,
-  getNvidiaGPUInfo: (): object => ({ names: ['Fixture NVIDIA GPU'], totalVRAM: 16 }),
-  canSupportLocalLLM: (total: number): boolean => total > 0
-} }))
+vi.mock('@/helpers/system-helper', async (load) => {
+  const actual = await load<typeof import('@/helpers/system-helper')>()
+  const { OSTypes } = await import('@/types')
+  const platforms: Record<string, OSTypes> = {
+    win32: OSTypes.Windows,
+    linux: OSTypes.Linux,
+    darwin: OSTypes.MacOS
+  }
+
+  return {
+    ...actual,
+    SystemHelper: Object.assign(class extends actual.SystemHelper {}, {
+      getInformation: (): object => ({
+        cpuArchitecture: fixture.architecture,
+        type: platforms[fixture.platform]
+      }),
+      hasGPU: (): boolean => false,
+      getGraphicsComputeAPI: (): string => 'cpu',
+      getGPUDeviceNames: (): string[] => [],
+      getTotalVRAM: (): number => 0,
+      getNvidiaGPUInfo: (): object => ({ names: ['Fixture NVIDIA GPU'], totalVRAM: 16 }),
+      canSupportLocalLLM: (total: number): boolean => total > 0
+    })
+  }
+})
 vi.mock('@/helpers/file-helper', async (load) => {
   const { FileHelper } = await load<typeof import('@/helpers/file-helper')>()
 
@@ -222,22 +236,23 @@ beforeEach(async () => {
   fixture.extractions = []
   fixture.runs = []
   fixture.corruptedAsset = ''
-  const sha256 = Object.fromEntries([
-    ['llama-fixture-release-bin-win-cuda-12.4-x64.zip', binaries],
-    ['cudart-llama-bin-win-cuda-12.4-x64.zip', libraries],
-    ['llama-fixture-release-bin-win-cpu-x64.zip', binaries],
-    ['llama-fixture-release-bin-win-vulkan-x64.zip', binaries],
-    ['llama-fixture-release-bin-macos-x64.tar.gz', linuxVulkan],
-    ['llama-fixture-release-bin-macos-arm64.tar.gz', linuxVulkan],
-    ['llama-fixture-release-bin-ubuntu-x64.tar.gz', linuxVulkan],
-    ['llama-fixture-release-bin-ubuntu-vulkan-x64.tar.gz', linuxVulkan],
-    ['llama-fixture-release-bin-ubuntu-vulkan-arm64.tar.gz', linuxVulkan],
-    ['llama-fixture-release-bin-ubuntu-cuda-12.8-x64.tar.gz', linuxCuda],
-    ['cudart-llama-fixture-release-bin-ubuntu-cuda-12.8-x64.tar.gz', linuxLibraries],
-    ['llama-fixture-release-bin-ubuntu-cuda-13.5-arm64.tar.gz', linuxCuda],
-    ['cudart-llama-fixture-release-bin-ubuntu-cuda-13.5-arm64.tar.gz', linuxLibraries]
-  ].map(([asset, body]) => [asset, createHash('sha256').update(body as Buffer).digest('hex')]))
-  await fs.writeFile(versionsPath, JSON.stringify({ sha256 }))
+
+  const pin = (body: Buffer): { sha256: string } => ({ sha256: createHash('sha256').update(body).digest('hex') })
+  await fs.writeFile(versionsPath, JSON.stringify({
+    binaries: {
+      [BinaryFolderNames.Windows64Bit]: {
+        cpu: pin(binaries), cuda: pin(binaries), cudaRuntime: pin(libraries), vulkan: pin(binaries)
+      },
+      [BinaryFolderNames.Linux64Bit]: {
+        cpu: pin(linuxVulkan), cuda: pin(linuxCuda), cudaRuntime: pin(linuxLibraries), vulkan: pin(linuxVulkan)
+      },
+      [BinaryFolderNames.LinuxARM64]: {
+        cuda: pin(linuxCuda), cudaRuntime: pin(linuxLibraries), vulkan: pin(linuxVulkan)
+      },
+      [BinaryFolderNames.MacOS64Bit]: { metal: pin(linuxVulkan) },
+      [BinaryFolderNames.MacOSARM64]: { metal: pin(linuxVulkan) }
+    }
+  }))
 })
 
 afterAll(async () => {
@@ -247,18 +262,20 @@ afterAll(async () => {
 })
 
 describe('managed llama.cpp installation', () => {
-  it.each(['llama-fixture-release-bin-win-cuda-12.4-x64.zip', 'cudart-llama-bin-win-cuda-12.4-x64.zip'])(
-    'rejects a mismatched release asset before executing or publishing: %s', async (asset) => {
-      const versions = JSON.parse(await fs.readFile(versionsPath, 'utf8'))
-      versions.sha256[asset] = '0'.repeat(64)
-      await fs.writeFile(versionsPath, JSON.stringify(versions))
-      const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
-      await expect(setup(GPU)).rejects.toThrow('checksum')
-      expect(fixture.extractions).not.toContain(asset)
-      expect(fixture.runs).toEqual([])
-      expect(await fs.stat(manifestPath).catch(() => null)).toBeNull()
-    }
-  )
+  it.each([
+    ['cuda', 'llama-fixture-release-bin-win-cuda-12.4-x64.zip'],
+    ['cudaRuntime', 'cudart-llama-bin-win-cuda-12.4-x64.zip']
+  ])('rejects a mismatched release asset before executing or publishing: %s', async (variant, asset) => {
+    const versions = JSON.parse(await fs.readFile(versionsPath, 'utf8'))
+    versions.binaries[BinaryFolderNames.Windows64Bit][variant].sha256 = '0'.repeat(64)
+    await fs.writeFile(versionsPath, JSON.stringify(versions))
+    const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
+
+    await expect(setup(GPU)).rejects.toThrow('checksum')
+    expect(fixture.extractions).not.toContain(asset)
+    expect(fixture.runs).toEqual([])
+    expect(await fs.stat(manifestPath).catch(() => null)).toBeNull()
+  })
 
   it.each(['llama-fixture-release-bin-win-cuda-12.4-x64.zip', 'cudart-llama-bin-win-cuda-12.4-x64.zip'])(
     'rejects altered archive bytes before extraction or execution: %s', async (asset) => {
@@ -286,7 +303,7 @@ describe('managed llama.cpp installation', () => {
   })
 
   it('refuses to download a managed archive with no pinned digest', async () => {
-    await fs.writeFile(versionsPath, JSON.stringify({ sha256: {} }))
+    await fs.writeFile(versionsPath, JSON.stringify({ binaries: {} }))
     const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
     await expect(setup(GPU)).rejects.toThrow('Missing or invalid SHA-256')
     expect(fixture.downloads).toEqual([])
@@ -295,7 +312,8 @@ describe('managed llama.cpp installation', () => {
     expect(await fs.stat(manifestPath).catch(() => null)).toBeNull()
   })
 
-  it('installs matching CUDA libraries beside nested executables before publishing readiness', async () => {
+  it.each(['x64', 'arm64'])('installs matching CUDA libraries before publishing readiness on Windows %s', async (architecture) => {
+    fixture.architecture = architecture
     const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
     expect(await setup(GPU)).toBe(true)
 

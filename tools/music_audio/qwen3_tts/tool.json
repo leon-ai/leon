@@ -3,7 +3,7 @@
   "tool_id": "qwen3_tts",
   "toolkit_id": "music_audio",
   "name": "Qwen3-TTS",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A tool for text-to-speech, voice cloning, and voice design using Qwen3-TTS models.",
   "icon_name": "qwen-ai-line",
   "distribution": "built-in",
@@ -30,11 +30,26 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-linux-x86_64",
-    "linux-aarch64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-linux-aarch64",
-    "macosx-x86_64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-macosx-x86_64",
-    "macosx-arm64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-macosx-arm64",
-    "win-amd64": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-win-amd64.exe"
+    "linux-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-linux-x86_64",
+      "sha256": "58c0fa50830bcbbded5a6869787d77162b72d1d7e3e3d7a95e16aff15c1a3edb"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-linux-aarch64",
+      "sha256": "2218288df534e220427719f5cef6076ce5a4e982166bcb03d56f304494b3c1ae"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-macosx-x86_64",
+      "sha256": "53b818baeaa559a78b3ea0dd428588336378c80db1badfc99543cdd3bff869c6"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-macosx-arm64",
+      "sha256": "8a2422639b2b72c6a64b1c85960df0cade4100c8245fc0761d126d4542416df2"
+    },
+    "win-amd64": {
+      "url": "https://github.com/leon-ai/leon-binaries/releases/download/qwen3_tts-v1.0.1/qwen3_tts_1.0.1-win-amd64.exe",
+      "sha256": "b2ed1b92c6db3c87bcb4a17eebf5b52309aed91ebfa460ab7e9557fabca5c39a"
+    }
   },
   "resources": {
     "Qwen3-TTS-12Hz-1.7B-Base": [

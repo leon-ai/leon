@@ -3,7 +3,8 @@ import path from 'node:path'
 import {
   PNPM_INSTALL_PATH,
   PNPM_MANIFEST_PATH,
-  PNPM_VERSION
+  PNPM_VERSION,
+  PNPM_VERSIONS_PATH
 } from '@/constants'
 import { CPUArchitectures } from '@/types'
 import { SystemHelper } from '@/helpers/system-helper'
@@ -61,6 +62,7 @@ export default async function setupPNPM() {
     manifestPath: PNPM_MANIFEST_PATH,
     binaryPath: getBinaryPath(),
     downloadURL: `https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/${assetFileName}`,
+    versionsPath: PNPM_VERSIONS_PATH,
     archiveFileName: assetFileName
   })
 }

@@ -8,5 +8,73 @@
   "cusparse_full": "12.5.10.65",
   "nccl": "2.29.3",
   "nvshmem": "3.5.19",
-  "nvjitlink": "12.9.86"
+  "nvjitlink": "12.9.86",
+  "binaries": {
+    "linux-aarch64": {
+      "cublas": {
+        "sha256": "f75938d72153902cf08d1666311f35851e7eb6a16af743b2346bc68d7ba6b341"
+      },
+      "cuda_cudart": {
+        "sha256": "f893e2c72be81b0d0e3bc33827c785a96db15fd5aafdc51cc187f3df6fdbb657"
+      },
+      "cuda_cupti": {
+        "sha256": "74a884691b2c7e5c8db8bd2a38143fc82f7502f0dd484051809df7953f7ae719"
+      },
+      "cudnn": {
+        "sha256": "9c4a42feb867c544d1a9a5c79a0ecb067e578a0980fa454f49a564983d279fbd"
+      },
+      "cusparse": {
+        "sha256": "5426a897c73a9b98a83c4e132d15abc63dc4a00f7e38266e7b82c42cd58a01e1"
+      },
+      "cusparse_full": {
+        "sha256": "b294b6cd0acf5e68078d2fe4d41d95a4073fed780805adca7774bce7cbbe5b65"
+      },
+      "nvjitlink": {
+        "sha256": "a24842165d98660d4ba9fd753395f7c9834445552110fabce4baa4c211fd2c52"
+      }
+    },
+    "linux-x86_64": {
+      "cublas": {
+        "sha256": "546addc4a9d82b8f23aa9ba9274b6bc0429a63008a31c759884ac24880796057"
+      },
+      "cuda_cudart": {
+        "sha256": "1f6ad42d4f530b24bfa35894ccf6b7209d2354f59101fd62ec4a6192a184ce99"
+      },
+      "cuda_cupti": {
+        "sha256": "f779a24e8f0177b4ce45cbf118cb470139fb5107858df96689d0a0aa01f0fba1"
+      },
+      "cudnn": {
+        "sha256": "fb82878a4efd3461b68ba0d2bb7db79331e793ac766b430c05c2ede407afb7a8"
+      },
+      "cusparse": {
+        "sha256": "b34272e683e9f798435af05dc124657d1444cd0e13802c3d2f3152e31cd898a3"
+      },
+      "cusparse_full": {
+        "sha256": "a83415dcd3e1183afe363d4740f9f0309cfe560c6c08016c2a61468304f4b848"
+      },
+      "nccl": {
+        "sha256": "44bd6626549155ff89ac1243500f695b864f12559f0a067055b9ba74f56086e1"
+      },
+      "nvjitlink": {
+        "sha256": "392cac3144b52ba14900bc7259ea6405ae6da88a8c704eab9bbbcc9ba4824b07"
+      },
+      "nvshmem": {
+        "sha256": "fba55cb9f721f63e84d7cd32c8d790d7d4a44d0ce94ee1ead12a46fe0e7bca91"
+      }
+    },
+    "win-amd64": {
+      "cublas": {
+        "sha256": "d534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed"
+      },
+      "cuda_cudart": {
+        "sha256": "179e9c43b0735ffe67207b3da556eb5a0c50f3047961882b7657d3b822d34ef8"
+      },
+      "cuda_cupti": {
+        "sha256": "c96018456dc4db6af6d69d6db0170a2ccc656ddde8c8ce6ee05682c2c5569daa"
+      },
+      "cudnn": {
+        "sha256": "da84c1d2f91cee6a92b80797bd7f1a549b0ec81c8c3822f83a428acbccf498e8"
+      }
+    }
+  }
 }

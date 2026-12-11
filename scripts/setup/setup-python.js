@@ -3,7 +3,8 @@ import path from 'node:path'
 import {
   PYTHON_INSTALL_PATH,
   PYTHON_MANIFEST_PATH,
-  PYTHON_VERSION
+  PYTHON_VERSION,
+  PYTHON_VERSIONS_PATH
 } from '@/constants'
 import { CPUArchitectures } from '@/types'
 import { SystemHelper } from '@/helpers/system-helper'
@@ -62,6 +63,7 @@ export default async function setupPython() {
     manifestPath: PYTHON_MANIFEST_PATH,
     binaryPath: getBinaryPath(),
     downloadURL: `https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_RELEASE}/${assetFileName}`,
+    versionsPath: PYTHON_VERSIONS_PATH,
     archiveFileName: assetFileName
   })
 }

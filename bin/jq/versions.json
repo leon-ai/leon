@@ -1,3 +1,23 @@
 {
-  "jq": "1.8.2"
+  "jq": "1.8.2",
+  "binaries": {
+    "linux-aarch64": {
+      "sha256": "8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309"
+    },
+    "linux-x86_64": {
+      "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"
+    },
+    "macosx-arm64": {
+      "sha256": "2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e"
+    },
+    "macosx-x86_64": {
+      "sha256": "e94b266e3c26690550006abe63152b782280f4e14374accdf04cbde844f00bc0"
+    },
+    "win-amd64": {
+      "sha256": "a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627"
+    },
+    "win-arm64": {
+      "sha256": "083b5377392bc57cf27052b6d20a2d927770683bca844632901ff38b4b7b0ac7"
+    }
+  }
 }

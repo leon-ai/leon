@@ -3,7 +3,7 @@
   "tool_id": "dust",
   "toolkit_id": "system_utilities",
   "name": "Dust",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Inspect disk usage and the largest files or directories without modifying them.",
   "icon_name": "hard-drive-line",
   "distribution": "built-in",
@@ -73,11 +73,29 @@
     }
   },
   "binaries": {
-    "linux-x86_64": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-x86_64-unknown-linux-musl.tar.gz",
-    "linux-aarch64": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-aarch64-unknown-linux-musl.tar.gz",
-    "macosx-x86_64": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-x86_64-apple-darwin.tar.gz",
-    "macosx-arm64": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-aarch64-apple-darwin.tar.gz",
-    "win-amd64": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-x86_64-pc-windows-msvc.zip",
-    "win-arm64": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-aarch64-pc-windows-msvc.zip"
+    "linux-x86_64": {
+      "url": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "cbf2cb5c9d6227e46fc4b29c03dc43b8632020dfc5cf269d263d6e29c399e044"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "a51cf42a4654864837cc116eaca914271d7a09a9c2a60de90ecc2187b8d855a7"
+    },
+    "macosx-x86_64": {
+      "url": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-x86_64-apple-darwin.tar.gz",
+      "sha256": "7603c92462bd56305847732eb25d70ab06386d7bcfbce7532b7cf3937fd9684f"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-aarch64-apple-darwin.tar.gz",
+      "sha256": "5c37ee0d353165c73aedd6b21b9133182221efe08f9a5e76c082d9d6d5a0935d"
+    },
+    "win-amd64": {
+      "url": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-x86_64-pc-windows-msvc.zip",
+      "sha256": "6a73222902d6960ce7183cd833a5d3ea99a3e3ff3cfb33720c1939a41cb7744d"
+    },
+    "win-arm64": {
+      "url": "https://github.com/bootandy/dust/releases/download/v1.2.6/dust-v1.2.6-aarch64-pc-windows-msvc.zip",
+      "sha256": "43b14b97245452e8dd5506ab5fdc996ddd51c2f820c936d45210d3253b613062"
+    }
   }
 }

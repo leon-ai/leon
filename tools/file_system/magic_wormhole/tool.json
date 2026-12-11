@@ -3,7 +3,7 @@
   "tool_id": "magic_wormhole",
   "toolkit_id": "file_system",
   "name": "Magic Wormhole",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Send a selected file securely over the internet without an account or cloud storage. Returns a one-time code and browser receiver link; the host stays online.",
   "icon_name": "file-cloud-line",
   "distribution": "built-in",
@@ -84,8 +84,17 @@
   "concurrency": "serial",
   "progressive_guidance": "Uses the upstream Rusty Wormhole CLI with end-to-end encryption and a single-use, four-word code. The sender must remain online; this is live transfer, not temporary cloud storage. Share only files selected for transfer. A staged snapshot is cleaned after completion, failure, expiry, stop or worker shutdown. Codes and links are bearer secrets. Use miniserve for LAN browser links. Browser reception relies on an independent hosted client: wormhole.page. Its fallback is capped at 512 MiB; larger browser transfers require supported disk saving in Chrome/Edge. Upstream prebuilt binaries currently cover Linux x86_64, macOS arm64 and Windows x86_64.",
   "binaries": {
-    "linux-x86_64": "https://github.com/magic-wormhole/magic-wormhole.rs/releases/download/0.8.1/magic-wormhole-cli-x86_64-unknown-linux-gnu.tgz",
-    "macosx-arm64": "https://github.com/magic-wormhole/magic-wormhole.rs/releases/download/0.8.1/magic-wormhole-cli-aarch64-apple-darwin.tgz",
-    "win-amd64": "https://github.com/magic-wormhole/magic-wormhole.rs/releases/download/0.8.1/magic-wormhole-cli-x86_64-pc-windows-gnu.tgz"
+    "linux-x86_64": {
+      "url": "https://github.com/magic-wormhole/magic-wormhole.rs/releases/download/0.8.1/magic-wormhole-cli-x86_64-unknown-linux-gnu.tgz",
+      "sha256": "bc5f2491fa483237a7f2b194b1083a21c47b76513a72695dc8cefd55602db1a4"
+    },
+    "macosx-arm64": {
+      "url": "https://github.com/magic-wormhole/magic-wormhole.rs/releases/download/0.8.1/magic-wormhole-cli-aarch64-apple-darwin.tgz",
+      "sha256": "5b857c3221bd5a2aa8ca5a80489cfce04c28a657596510657613503b5e240a2c"
+    },
+    "win-amd64": {
+      "url": "https://github.com/magic-wormhole/magic-wormhole.rs/releases/download/0.8.1/magic-wormhole-cli-x86_64-pc-windows-gnu.tgz",
+      "sha256": "67898966c1d88778f04ab77b6bdedc98ec35de0b11c5410e32b85aaa47b08c66"
+    }
   }
 }

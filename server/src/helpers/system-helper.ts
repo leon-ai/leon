@@ -48,6 +48,7 @@ export enum BinaryFolderNames {
   MacOS64Bit = 'macosx-x86_64', // Apple 64-bit (Intel)
   MacOSARM64 = 'macosx-arm64', // Apple silicon (64-bit) (ARM - M1)
   Windows64Bit = 'win-amd64', // Windows 64-bit
+  WindowsARM64 = 'win-arm64',
   Unknown = 'unknown'
 }
 
@@ -183,14 +184,17 @@ export class SystemHelper {
   /**
    * Get binaries folder name based on the platform and CPU architecture
    * Comply with the naming convention of Python sysconfig.get_platform()
+   * Pass the target architecture when selecting an exact runtime asset.
+   * Omitting it preserves the tool cache folder convention.
    * @see https://github.com/python/cpython/blob/main/Lib/sysconfig.py
    * @example getBinariesFolderName() // 'linux-x86_64'
    */
-  public static getBinariesFolderName(): BinaryFolderNames {
+  public static getBinariesFolderName(architecture?: CPUArchitectures): BinaryFolderNames {
     const { type, cpuArchitecture } = this.getInformation()
+    const targetArchitecture = architecture ?? cpuArchitecture
 
     if (type === OSTypes.Linux) {
-      if (cpuArchitecture === CPUArchitectures.X64) {
+      if (targetArchitecture === CPUArchitectures.X64) {
         return BinaryFolderNames.Linux64Bit
       }
 
@@ -198,10 +202,8 @@ export class SystemHelper {
     }
 
     if (type === OSTypes.MacOS) {
-      const cpuCores = os.cpus()
-      const isM1 = cpuCores[0]?.model.includes('Apple')
-
-      if (isM1 || cpuArchitecture === CPUArchitectures.ARM64) {
+      const isAppleSilicon = architecture === undefined && os.cpus()[0]?.model.includes('Apple')
+      if (isAppleSilicon || targetArchitecture === CPUArchitectures.ARM64) {
         return BinaryFolderNames.MacOSARM64
       }
 
@@ -209,6 +211,10 @@ export class SystemHelper {
     }
 
     if (type === OSTypes.Windows) {
+      if (architecture === CPUArchitectures.ARM64) {
+        return BinaryFolderNames.WindowsARM64
+      }
+
       return BinaryFolderNames.Windows64Bit
     }
 
