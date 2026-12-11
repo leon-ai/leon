@@ -50,7 +50,10 @@
   ol
     list-style: decimal
 
-  li + li, li > * + *
+  li + li
+    margin-top: var(--space-sm)
+
+  li > * + *
     margin-top: var(--space-xs)
 
   li > ul, li > ol
