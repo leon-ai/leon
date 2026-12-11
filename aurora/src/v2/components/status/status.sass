@@ -16,6 +16,10 @@
   white-space: nowrap
   transition: opacity var(--transition-duration-sidebar) var(--transition-timing-sidebar)
 
+  &:has(> .status-dot)
+    justify-content: flex-start
+    min-width: 0
+
   .status-dot
     display: inline-block
     flex: 0 0 4px
