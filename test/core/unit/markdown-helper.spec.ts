@@ -18,4 +18,14 @@ describe('Markdown speech text', () => {
     expect(text).not.toContain('```')
     expect(text).not.toContain('|')
   })
+
+  it('separates nested list items from their parent and siblings', () => {
+    const text = markdownToText('- Parent **idea**\n  - Child idea\n- Next idea')
+    expect(text).toBe('Parent idea\nChild idea\nNext idea')
+  })
+
+  it('separates a fenced code block from the paragraph that follows it', () => {
+    const text = markdownToText('First paragraph\n\n```\nsample code\n```\nLast paragraph')
+    expect(text).toBe('First paragraph\n\nsample code\nLast paragraph')
+  })
 })
