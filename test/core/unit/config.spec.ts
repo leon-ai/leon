@@ -91,9 +91,11 @@ describe('ConfigManager', () => {
     const validate = ajv.compile(configSchemaObject)
 
     expect(validate(manager.getConfig()), JSON.stringify(validate.errors)).toBe(true)
+    expect(manager.getConfig().server.local_only).toBe(true)
 
     fs.writeFileSync(profilePaths.configPath, fs.readFileSync('config.sample.yml', 'utf8'))
     expect(validate(manager.reload()), JSON.stringify(validate.errors)).toBe(true)
+    expect(manager.getConfig().server.local_only).toBe(true)
   })
 
   it('enables usage sharing by default and reads the sharing preference from YAML', async () => {
@@ -219,7 +221,8 @@ describe('ConfigManager', () => {
       language: 'fr-FR',
       server: {
         host: 'http://127.0.0.1',
-        port: 5_499
+        port: 5_499,
+        local_only: false
       },
       client_interface: {
         allowed_origins: ['http://localhost:1420'],

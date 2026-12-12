@@ -6,8 +6,12 @@
 language: en-US
 
 server:
+  # Base URL used by clients and internal requests, without the port.
   host: http://localhost
   port: 5366
+  # Set to false to listen on all IPv4 interfaces and require a profile token
+  # from every client, including clients on this machine.
+  local_only: true
 
 routing:
   # Routing mode: smart | controlled | agent
@@ -172,7 +176,7 @@ client_interface:
   # - https://desktop.example.com # Remote browser-like client
   allowed_origins: []
   auth:
-    # Enable this when exposing Leon to clients outside your local machine.
+    # Require a profile token even when server.local_only is true.
     enabled: false
     token:
       # The value is read from LEON_PROFILE_TOKEN in your profile .env file.

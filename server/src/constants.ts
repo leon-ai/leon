@@ -448,10 +448,13 @@ export const LANG = PROFILE_CONFIG.language as LongLanguageCode
 
 export const HOST = PROFILE_CONFIG.server.host
 export const PORT = PROFILE_CONFIG.server.port
+const NETWORK_ACCESS_ENABLED = PROFILE_CONFIG.server.local_only === false
+export const HTTP_LISTEN_HOST = NETWORK_ACCESS_ENABLED ? '0.0.0.0' : 'localhost'
 export const CLIENT_INTERFACE_ALLOWED_ORIGINS =
   PROFILE_CONFIG.client_interface.allowed_origins
+// HTTP and Socket.IO share the same listener and authentication policy.
 export const IS_CLIENT_INTERFACE_AUTH_ENABLED =
-  PROFILE_CONFIG.client_interface.auth.enabled
+  NETWORK_ACCESS_ENABLED || PROFILE_CONFIG.client_interface.auth.enabled
 export const PROFILE_TOKEN = CONFIG_MANAGER.resolveSecretReference(
   PROFILE_CONFIG.client_interface.auth.token
 )

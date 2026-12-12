@@ -26,7 +26,8 @@ const DEFAULT_CONFIG: LeonConfig = {
   language: 'en-US',
   server: {
     host: 'http://localhost',
-    port: 5_366
+    port: 5_366,
+    local_only: true
   },
   client_interface: {
     allowed_origins: [],

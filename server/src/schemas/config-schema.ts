@@ -127,12 +127,15 @@ export const configSchemaObject = strictObject({
     })),
     host: Type.String({
       minLength: 1,
-      description: 'HTTP or HTTPS origin of the Leon server, without its separately configured port.'
+      description: 'HTTP or HTTPS origin used by clients and internal requests, without the server port.'
     }),
     port: Type.Integer({
       minimum: 1,
       maximum: 65_535,
       description: 'Port the HTTP server listens on.'
+    }),
+    local_only: Type.Boolean({
+      description: 'Listen on localhost only. Set to false to listen on all IPv4 interfaces and require profile authentication for every client.'
     })
   }, 'HTTP server address and public callback configuration.'),
   client_interface: strictObject({

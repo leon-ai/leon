@@ -13,6 +13,7 @@ import { getOAuthCompletionPath } from '@@/bridges/runtime/contracts/oauth-popup
 import {
   CODEBASE_PATH,
   API_VERSION,
+  HTTP_LISTEN_HOST,
   LEON_VERSION,
   LEON_NODE_ENV,
   OWNER_ATTACHMENT_BODY_LIMIT,
@@ -271,10 +272,10 @@ export default class HTTPServer {
   }
 
   /**
-   * Launch server
+   * Keep the shared HTTP and Socket.IO listener separate from the client URL.
    */
   private async listen(): Promise<void> {
-    await this.fastify.listen({ port: this.port, host: '0.0.0.0' })
+    await this.fastify.listen({ port: this.port, host: HTTP_LISTEN_HOST })
 
     LogHelper.title('Initialization')
     LogHelper.success(`Server is available at ${this.host}:${this.port}`)
