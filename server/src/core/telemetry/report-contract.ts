@@ -327,7 +327,10 @@ const pulseReportSchema = Type.Object({
   at: Type.Integer({ minimum: 0, maximum: 100_000 * TELEMETRY_DAY_MS }),
   os: Type.Optional(serverOS),
   buildCommit: Type.Optional(buildCommit),
-  counters: Type.Partial(Type.Object(Object.fromEntries(PULSE_COUNTERS.map((key) => [key, count])), { additionalProperties: false })),
+  counters: Type.Object(
+    Object.fromEntries(PULSE_COUNTERS.map((key) => [key, Type.Optional(count)])),
+    { additionalProperties: false }
+  ),
   failures: Type.Optional(Type.Array(pulseFailureSchema, { maxItems: TELEMETRY_MAX_PULSE_BUCKETS })),
   usage: Type.Array(Type.Object({ ...modelProperties, stage: Type.Enum(PulseStage), costMicros: count, costSamples: count },
     { additionalProperties: false }), { maxItems: TELEMETRY_MAX_PULSE_BUCKETS }),
