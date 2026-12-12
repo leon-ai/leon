@@ -165,7 +165,7 @@ describe('agent context budget', () => {
     expect(projectCommandOutput(original, true)).toBe(original)
   })
 
-  it('bounds implicit source reads while preserving explicit ranges, continuation and repository instructions', () => {
+  it('keeps short sources whole and previews long ones with a precise continuation and repository instructions', () => {
     const content = 'Source evidence. '.repeat(1_400)
     const original = { result: { success: true, data: {
       content, offsetChars: 0, totalChars: content.length, nextOffsetChars: null,
@@ -174,8 +174,14 @@ describe('agent context budget', () => {
     } } }
     const output = projectImplicitSourcePage(original) as typeof original
     const page = output.result.data
+    const shortContent = content.slice(0, 10_000)
+    const shortSource = { result: { success: true, data: {
+      content: shortContent, offsetChars: 0, totalChars: shortContent.length
+    } } }
 
-    expect(page.content.length).toBeLessThan(content.length)
+    expect(projectImplicitSourcePage(shortSource)).toBe(shortSource)
+    expect(page.content.length).toBeLessThan(shortContent.length)
+    expect(page).toMatchObject({ truncated: true })
     expect(page.content).toBe(content.slice(0, page.nextOffsetChars!))
     expect(page.returnedChars).toBe(page.content.length)
     expect(page.totalChars).toBe(content.length)

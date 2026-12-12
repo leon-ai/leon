@@ -30,7 +30,7 @@ const SUMMARY_RECENT_EXCHANGES = 8
 const OLDER_UI_OBSERVATION_MAX_CHARS = 1_500
 const RETAINED_RESULT_PREVIEW_MAX_CHARS = 4_096
 const ARCHIVED_RESULT_REPLAY_MAX_CHARS = TOOL_RESULT_INLINE_MAX_CHARS
-const IMPLICIT_SOURCE_PAGE_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 3)
+const IMPLICIT_SOURCE_INLINE_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 3)
 const COMMAND_OUTPUT_PREVIEW_MAX_CHARS = RETAINED_RESULT_PREVIEW_MAX_CHARS
 const MAX_RETAINED_TOOL_IMAGE_BYTES = 1_024 * 1_024
 
@@ -360,11 +360,12 @@ export function projectImplicitSourcePage(
   const text = data?.[field]
   if (!result || !data || typeof offset !== 'number' || offset !== 0 ||
     typeof total !== 'number' || typeof text !== 'string' ||
-    text.length <= IMPLICIT_SOURCE_PAGE_MAX_CHARS || total < text.length) {
+    text.length <= IMPLICIT_SOURCE_INLINE_MAX_CHARS || total < text.length) {
     return output
   }
 
-  const preview = text.slice(0, IMPLICIT_SOURCE_PAGE_MAX_CHARS)
+  // Keep short reads intact. For larger sources, limit the excerpt replayed on each model call.
+  const preview = text.slice(0, RETAINED_RESULT_PREVIEW_MAX_CHARS)
   const projected: Record<string, unknown> = {
     ...data,
     [field]: preview,
