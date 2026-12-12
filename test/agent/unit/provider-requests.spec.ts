@@ -65,6 +65,7 @@ vi.mock('@/core/llm-manager/llm-accounts', () => ({
 }))
 vi.mock('@/core/config-states/config-state', () => ({
   CONFIG_STATE: {
+    getRoutingModeState: (): object => ({ getRoutingMode: (): string => 'agent' }),
     getModelState: (): object => ({
       getAgentTarget: mocks.target
     }),
@@ -202,6 +203,41 @@ describe('profile provider requests', () => {
     }
   })
 
+  it('scopes retrieval depth to each search and rejects unknown depths before dispatch', async () => {
+    const server = Fastify()
+    const counts: Array<number | undefined> = []
+
+    await server.register(providerRequestsPlugin, { apiVersion: 'v1' })
+    mocks.target.mockReturnValue({ provider: LLMProviders.DeepSeek, model: 'deepseek-flash' })
+    mocks.credentials.mockResolvedValue({ auth_kind: 'api_key', api_key: 'bound-key' })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      counts.push(JSON.parse(String(init?.body)).count)
+
+      return Response.json({ results: [] })
+    })
+
+    try {
+      for (const depth of ['high', 'medium', 'low', undefined, 'unknown']) {
+        const response = await server.inject({
+          method: 'POST',
+          url: '/api/v1/inference/hosted-web',
+          payload: { operation: 'search', input: 'release dates', options: { depth } }
+        })
+
+        expect(response.statusCode).toBe(depth === 'unknown' ? 400 : 200)
+      }
+
+      const [high, medium, low, defaultCount] = counts
+
+      expect(counts).toHaveLength(4)
+      expect(high).toBeGreaterThan(medium!)
+      expect(medium).toBeGreaterThan(low!)
+      expect(defaultCount).toBeUndefined()
+    } finally {
+      await server.close()
+    }
+  })
+
   it('reads hosted URLs through the server with the bound account and preserves native evidence', async () => {
     const url = 'https://example.com/weather'
     const output = [
@@ -220,19 +256,21 @@ describe('profile provider requests', () => {
       `data: ${JSON.stringify({ type: 'response.completed',
         response: { status: 'completed', output: [] } })}\n\n`
     ].join(''), { headers: { 'content-type': 'text/event-stream' } }))
+    mocks.target.mockReturnValue({ provider: LLMProviders.OpenAI, model: 'gpt-6' })
+    const server = Fastify()
+    await server.register(providerRequestsPlugin, { apiVersion: 'v1' })
+
     const coreFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       if (String(input).startsWith('https://chatgpt.com/')) {
         return mocks.fetch(input, init)
       }
       expect(new Headers(init?.headers).get('x-leon-profile-token')).toBe('profile-token')
-      if (String(input).includes('/target')) {
-        return Response.json({ provider: 'openai', model: 'gpt-6', currentDateTime: '2026-10-05' })
-      }
-      const request = JSON.parse(String(init?.body))
-
-      return requestProvider(request.provider, request.endpoint, request.payload, {
-        headers: request.headers
+      const response = await server.inject({
+        method: 'POST', url: new URL(String(input)).pathname,
+        payload: JSON.parse(String(init?.body))
       })
+
+      return new Response(response.body, { status: response.statusCode })
     })
     const tool = new HostedTool()
     await tool.prepareExecution({
@@ -241,10 +279,10 @@ describe('profile provider requests', () => {
       leonService: { baseURL: 'http://localhost/api/v1', token: 'profile-token' }
     })
 
-    const result = await tool.fetchUrl(url)
+    const result = await tool.fetchUrl(url).finally(() => server.close())
     expect(result.content).toBe('A complete forecast.')
     expect(result.provider).toBe('openai')
-    expect(coreFetch).toHaveBeenCalledTimes(3)
+    expect(coreFetch).toHaveBeenCalledTimes(2)
     const init = mocks.fetch.mock.calls[0]![1] as RequestInit
     const body = JSON.parse(String(init.body))
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer account-token')

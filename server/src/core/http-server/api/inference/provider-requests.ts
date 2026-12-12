@@ -5,8 +5,10 @@ import type { APIOptions } from '@/core/http-server/http-server'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { CONVERSATION_SESSION_MANAGER } from '@/core/session-manager'
 import { runWithConversationSession } from '@/core/session-manager/session-context'
+import type { ResolvedLLMTarget } from '@/core/llm-manager/llm-routing'
+import type { HostedWebOptions } from '@/core/llm-manager/llm-providers/native-web-tools'
 import { requestProvider } from '@/core/llm-manager/provider-requests'
-import { LLMProviders } from '@/core/llm-manager/types'
+import { LLMProviders, WebSearchDepth } from '@/core/llm-manager/types'
 import { DateHelper } from '@/helpers/date-helper'
 import { formatPromptErrorForLog } from '@/core/llm-manager/llm-provider/llm-provider-errors'
 
@@ -17,6 +19,17 @@ interface ProviderRequestBody {
   payload: Record<string, unknown>
   headers?: Record<string, string>
   anthropicCompatibility?: boolean
+}
+
+/**
+ * Resolve the model in the requesting session, including workflow mode.
+ */
+function getInferenceTarget(): ResolvedLLMTarget {
+  const models = CONFIG_STATE.getModelState()
+
+  return CONFIG_STATE.getRoutingModeState().getRoutingMode() === 'agent'
+    ? models.getAgentTarget()
+    : models.getWorkflowTarget()
 }
 
 /**
@@ -43,12 +56,7 @@ export const providerRequestsPlugin: FastifyPluginAsync<APIOptions> = async (
           sessionId: sessionId || '',
           ...(session?.modelTarget ? { modelTarget: session.modelTarget } : {})
         },
-        () => {
-          const models = CONFIG_STATE.getModelState()
-          return CONFIG_STATE.getRoutingModeState().getRoutingMode() === 'agent'
-            ? models.getAgentTarget()
-            : models.getWorkflowTarget()
-        }
+        getInferenceTarget
       )
 
       return {
@@ -58,6 +66,76 @@ export const providerRequestsPlugin: FastifyPluginAsync<APIOptions> = async (
       }
     }
   )
+  // Stream activity back to the tool worker without passing profile credentials
+  // or provider-specific request payloads across the tool boundary.
+  fastify.post<{ Body: {
+    session_id?: string
+    operation: 'search' | 'fetch'
+    input: string
+    options?: HostedWebOptions
+  } }>(
+    `${root}/hosted-web`,
+    {
+      schema: {
+        body: Type.Object({
+          session_id: Type.Optional(Type.String({ minLength: 1 })),
+          operation: Type.Union([Type.Literal('search'), Type.Literal('fetch')]),
+          input: Type.String({ minLength: 1 }),
+          options: Type.Optional(Type.Object({
+            provider: Type.Optional(Type.Union([Type.Literal('auto'), Type.Enum(LLMProviders)])),
+            model: Type.Optional(Type.String()),
+            depth: Type.Optional(Type.Enum(WebSearchDepth)),
+            max_output_tokens: Type.Optional(Type.Number()),
+            temperature: Type.Optional(Type.Number()),
+            max_chars: Type.Optional(Type.Integer())
+          }, { additionalProperties: false }))
+        }, { additionalProperties: false })
+      }
+    },
+    async (request, reply) => {
+      const { session_id: sessionId, operation, input, options } = request.body
+      const session = sessionId ? CONVERSATION_SESSION_MANAGER.getSession(sessionId) : null
+      if (sessionId && !session) {
+        throw new Error('Conversation session does not exist.')
+      }
+
+      const { runHostedWeb } = await import('@/core/llm-manager/llm-providers/native-web-tools')
+      const controller = new AbortController()
+      const { signal } = controller
+      const stream = new ReadableStream<Uint8Array>({
+        async start(writer): Promise<void> {
+          const encoder = new TextEncoder()
+          const send = (event: unknown): void => {
+            if (!signal.aborted) {
+              writer.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
+            }
+          }
+
+          try {
+            const result = await runWithConversationSession({
+              sessionId: sessionId || '',
+              ...(session?.modelTarget ? { modelTarget: session.modelTarget } : {})
+            }, () => runHostedWeb(
+              getInferenceTarget(), operation, input, options ?? {}, signal, send
+            ))
+            send({ result })
+          } catch (error) {
+            send({ error: formatPromptErrorForLog(error) })
+          } finally {
+            if (!signal.aborted) {
+              writer.close()
+            }
+          }
+        },
+        cancel(): void {
+          controller.abort()
+        }
+      })
+
+      return reply.type('application/x-ndjson').header('cache-control', 'no-store').send(stream)
+    }
+  )
+
   fastify.post<{ Body: ProviderRequestBody }>(
     `${root}/provider-request`,
     {

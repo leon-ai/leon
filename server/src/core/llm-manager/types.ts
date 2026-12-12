@@ -26,6 +26,12 @@ export enum LLMProviders {
   Celeris = 'celeris'
 }
 
+export enum WebSearchDepth {
+  Low = 'low',
+  Medium = 'medium',
+  High = 'high'
+}
+
 export enum ActionCallingStatus {
   Success = 'success',
   MissingParams = 'missing_params',
