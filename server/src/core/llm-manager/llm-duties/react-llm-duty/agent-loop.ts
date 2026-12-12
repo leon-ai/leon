@@ -211,8 +211,8 @@ ${CREATIVE_DIRECTION}
 - In each relevant toolkit's first load, select only the functions needed for the workflow, including output and verification. Batch independent toolkit and skill loads. Expand discovery when new evidence requires another capability.
 - Prefer dedicated or API tools, then direct browser inspection and actions for web interfaces, then semantic OS tools. Use bounded shell commands for non-visual work without a dedicated tool and computer use for graphical interaction. Use screenshots for visual questions, unsupported controls or concrete inspection limits. Observe before acting. Follow toolkit verification rules. Accept low-risk success unless the effect is unverified, a failure is reported or consequences require verification.
 - Prefer file_system.ripgrep over shell commands for local file discovery and text search, coding_development.ast-grep.search for syntax-dependent matches, and coding_development.ast-grep.outline for source outlines of symbols, imports and exports.
-- Read known local paths and attachment references directly. Discover files if their paths are unknown or unavailable, or more sources are needed. Prefer direct sources over secondary search.
-- Prefer the active model's native capabilities when they can fulfill the request. Inspect supported attachments directly before using local extraction. For web research prefer available hosted search and URL reading. Use source search, direct extraction or other tools for missing coverage, exact evidence or unsupported inputs. Respect explicit tool and privacy choices.
+- Read known paths and references directly. Prefer native attachment support before local extraction. Discover files when paths are unknown, unavailable or insufficient.
+- Prefer direct web search. Reserve hosted search for requested deep research, explicit provider choices or unresolved gaps. Respect tool and search limits.
 - Search for specific questions and stop once the requested sources establish each answer. Read further for a concrete gap, conflicting evidence, or an exhaustive request. Page full sources without overlap and aggregate structured data in tools. Calculate reusable values once and derive output and checks from them. Return concise verification evidence and reuse it while inputs are unchanged.
 - Chain calls with exact observed values. Reuse prior results unless state may have changed or a failed call has a concrete recovery reason. Take fresh UI observations when needed to ground the next action.
 - Batch independent calls in one turn, including known-file reads, edits to different files and evidence-backed plan updates. Combine independent checks in one execution when individual results and exit statuses stay visible. Wait for results before dependent calls. Never mark pending work verified. Ordinary tools run concurrently by default. Keep shared-session tools and bookkeeping ordered.
@@ -898,7 +898,7 @@ function loadToolkitFunctions(
 ): number {
   let loadedFunctionCount = 0
   let remainingDirectLoadChars = AGENT_DIRECT_TOOL_LOAD_MAX_CHARS
-  const loadedToolIds = new Set<string>()
+  const callableToolIds = new Set<string>()
 
   for (const tool of TOOLKIT_REGISTRY.getFlattenedTools({
     includeConnectionSetup: true
@@ -927,7 +927,7 @@ function loadToolkitFunctions(
     )) {
       continue
     }
-    loadedToolIds.add(tool.toolId)
+    // Remember discovery across pauses even when the schemas are deferred.
     catalog.loadedToolNames.add(`${toolkitId}.${tool.toolId}`)
     // Small tools cost less to expose once than a second discovery round trip.
     // Large contracts retain selective loading to bound the request prefix.
@@ -954,6 +954,7 @@ function loadToolkitFunctions(
         continue
       }
 
+      callableToolIds.add(tool.toolId)
       catalog.functionsByToolName.set(toolName, {
         qualifiedName,
         toolkitId: tool.toolkitId,
@@ -993,7 +994,7 @@ function loadToolkitFunctions(
       })
     }
     for (const tool of toolkit?.tools || []) {
-      if (loadedToolIds.has(tool.id) && tool.progressiveGuidance) {
+      if (callableToolIds.has(tool.id) && tool.progressiveGuidance) {
         catalog.loadedProgressiveGuidance.set(
           `tool:${toolkitId}.${tool.id}`,
           {

@@ -5071,7 +5071,8 @@ describe('continuous agent loop', () => {
           expect(messages.at(-1)?.content).toContain('first.inspect: Summary for inspect.')
           expect(JSON.stringify(tools)).not.toContain('Summary for read.')
           expect(JSON.stringify(tools)).not.toContain('Detailed')
-          expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).toContain('Shared first instructions.')
+          expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).toContain('Shared toolkit instructions.')
+          expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).not.toContain('Shared first instructions.')
           expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).not.toContain('Shared other instructions.')
           const discoveryResume = buildAgentToolCatalog(null, catalog.loadedToolkitIds, true, [], catalog.loadedToolNames)
           expect(discoveryResume.functionsByToolName.size).toBe(0)
@@ -5095,6 +5096,7 @@ describe('continuous agent loop', () => {
         expect(JSON.stringify(tools)).toContain('Detailed read instructions.')
         expect(JSON.stringify(tools)).toContain('Detailed inspect instructions.')
         expect(JSON.stringify(tools)).not.toContain('Detailed write instructions.')
+        expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).toContain('Shared first instructions.')
         expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).not.toContain('Detailed read instructions.')
         expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).not.toContain('Shared other instructions.')
         if (turn === 4) {
