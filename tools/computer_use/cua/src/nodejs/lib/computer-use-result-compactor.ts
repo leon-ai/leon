@@ -11,7 +11,7 @@ import {
   COMPUTER_USE_APP_WINDOW_LIMIT,
   COMPUTER_USE_WINDOW_RESULT_LIMIT
 } from './constants'
-import { asRecord, hasText } from './utils'
+import { asRecord, getApplicationIdentity, hasText } from './utils'
 
 /**
  * Compacts driver payloads into bounded, model-facing observations.
@@ -32,8 +32,11 @@ export class ComputerUseResultCompactor {
     if (action === 'list_windows' && Array.isArray(result['windows'])) {
       return this.compactWindowResult(result)
     }
-    if (action === 'get_window_state' &&
-        (Array.isArray(result['elements']) || hasText(result['tree_markdown']))) {
+    if (action === 'get_window_state' && (
+      Array.isArray(result['elements']) ||
+      hasText(result['tree_markdown']) ||
+      hasText(result['tree_diff'])
+    )) {
       return this.compactWindowState(input, result)
     }
     return { result, changed: false }
@@ -227,7 +230,8 @@ export class ComputerUseResultCompactor {
         ['pid', 'window_id', 'app_name', 'window_title', 'snapshot_id', 'invalidated_snapshot_ids', 'window_bounds', 'screenshot_width',
           'screenshot_height', 'screenshot_scale', 'screenshot_frame_valid', 'screenshot_error',
           'elements_complete', 'total_element_count', 'background_input',
-          'capture_coverage', 'degraded', 'effect', 'escalation', 'off_space',
+          'capture_coverage', 'degraded', 'degraded_reason', 'ax_host_window_id', 'effect', 'escalation', 'off_space',
+          'since', 'since_status', 'diff_counts', 'focused_element',
           'truncated', 'truncation_reason', 'nodes_visited', 'nodes_pending',
           'bounds_complete', 'walk_elapsed_ms', 'timeout_ms'].includes(key)
       )
@@ -238,14 +242,15 @@ export class ComputerUseResultCompactor {
         width: windowFrame['w'], height: windowFrame['h']
       }
     }
-    if (!Array.isArray(result['elements']) && hasText(result['tree_markdown'])) {
+    const diff = result['tree_diff']
+    if (hasText(diff) || (!Array.isArray(result['elements']) && hasText(result['tree_markdown']))) {
       // Markdown trees already retain roles, values and supported actions.
       // Keep that evidence once instead of repeating it in the native summary.
       return {
         result: {
           ...metadata,
           tree_format: result['tree_format'],
-          tree_markdown: result['tree_markdown'],
+          ...(hasText(diff) ? { tree_diff: diff } : { tree_markdown: result['tree_markdown'] }),
           ...(hasText(result['snapshot_id']) ? {
             element_token_format: `${result['snapshot_id']}:N for row [N]`
           } : {}),
@@ -323,11 +328,7 @@ export class ComputerUseResultCompactor {
           : app
       })
       .filter((app) => {
-        const identity = JSON.stringify([
-          app['name'],
-          app['bundle_id'],
-          app['launch_path']
-        ])
+        const identity = getApplicationIdentity(app)
         if (seenApps.has(identity)) {
           return false
         }

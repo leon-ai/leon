@@ -70,7 +70,7 @@ import {
 import { createCuaDriverAdapter } from './cua/cua-driver-adapter'
 import { CuaDesktopSetupPendingError, CuaDesktopSetupState } from './cua/cua-desktop-setup'
 import {
-  asRecord, getApplicationWindows, hasCuaError, hasText,
+  asRecord, getApplicationIdentity, getApplicationWindows, hasCuaError, hasText,
   isComputerUseEffectUncertain, parseJsonRecord
 } from './utils'
 
@@ -87,6 +87,32 @@ interface ActionObservationOptions {
 const DIALOG_OPENING_ACTIONS = new Set(['click', 'hotkey', 'press_key'])
 const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value'])
 const ACT_FOCUS_PARAMETERS = new Set(['x', 'y', 'expect', 'settle_ms'])
+const SURFACE_IDENTITY_UNPROVEN = 'surface_identity_unproven'
+const LATEST_SNAPSHOT = 'latest'
+
+/**
+ * Wayland can reject the pixels while AT-SPI still identifies the exact window.
+ * An application-wide tree or an empty search cannot replace a screenshot.
+ */
+function hasWindowTree(
+  state: Record<string, unknown> | null,
+  parameters: Record<string, unknown>
+): boolean {
+  if (!state || state['degraded'] === true || state['refusal'] ||
+      state['success'] === false || state['status'] === 'error') {
+    return false
+  }
+  if (!isWindowId(state['pid']) || state['pid'] !== parameters['pid'] ||
+      !isWindowId(state['window_id']) || state['window_id'] !== parameters['window_id']) {
+    return false
+  }
+
+  const count = state['returned_element_count'] ?? state['element_count']
+
+  return hasText(state['snapshot_id']) &&
+    (hasText(state['tree_markdown']) || hasText(state['tree_diff'])) &&
+    typeof count === 'number' && count > 0
+}
 
 function isVisibleWindow(window: Record<string, unknown>): boolean {
   return window['is_on_screen'] === true && window['minimized'] !== true &&
@@ -126,6 +152,7 @@ export type {
 export class CuaRuntime {
   private readonly visualTransforms = new Map<string, ComputerUseImageTransform>()
   private readonly visualStateIds = new Map<string, string>()
+  private readonly snapshotViews = new Map<string, string>()
   private readonly artifactStore = new ComputerUseArtifactStore()
   private readonly applicationLauncher = new ComputerUseApplicationLauncher()
   private readonly resultCompactor: ComputerUseResultCompactor
@@ -188,6 +215,7 @@ export class CuaRuntime {
     await this.executionTail
     this.visualTransforms.clear()
     this.visualStateIds.clear()
+    this.snapshotViews.clear()
     await this.runtimeManager.dispose()
   }
 
@@ -380,6 +408,24 @@ export class CuaRuntime {
         // Cua's generic menu wait and let that check establish readiness.
         actionParameters[CUA_POST_ACTION_WAIT_PARAMETER] = CUA_SKIP_POST_ACTION_WAIT
       }
+
+      const since = actionParameters['since']
+
+      if (action === 'get_window_state' && hasText(since)) {
+        // Cua's history is process-wide. Only compare against a view that
+        // Leon returned in this conversation, even for a "latest" request.
+        const view = this.getSnapshotView(input, actionParameters)
+        const baseline = since === LATEST_SNAPSHOT
+          ? [...this.snapshotViews].findLast(([, key]) => key === view)?.[0]
+          : since
+
+        if (baseline && this.snapshotViews.get(baseline) === view) {
+          actionParameters['since'] = baseline
+        } else {
+          delete actionParameters['since']
+        }
+      }
+
       const previousVisualStateId = this.visualStateIds.get(
         this.getVisualTransformKey(input, actionParameters)
       )
@@ -421,7 +467,8 @@ export class CuaRuntime {
       })
       let structuredResult =
         parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
-      if (hasCuaError(result) && COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action)) {
+      const driverFailed = hasCuaError(result)
+      if (driverFailed && COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action)) {
         this.forgetVisualState(input, actionParameters)
       }
       const launchResolution =
@@ -438,7 +485,21 @@ export class CuaRuntime {
         structuredResult = launchResolution.result
       }
       const structuredFailure = this.resultCompactor.getStructuredFailure(structuredResult)
-      const actionFailed = hasCuaError(result) || structuredFailure !== null
+      const treeOnly = action === 'get_window_state' && !recording && !driverFailed &&
+        parameters['include_screenshot'] === undefined &&
+        parameters['include_accessibility_tree'] !== false &&
+        structuredFailure?.code === SURFACE_IDENTITY_UNPROVEN &&
+        structuredResult?.['screenshot_frame_valid'] === false &&
+        hasWindowTree(structuredResult, actionParameters)
+      const actionFailed = driverFailed || (structuredFailure !== null && !treeOnly)
+
+      if (!actionFailed && action === 'get_window_state' && structuredResult) {
+        if (hasText(since) && !actionParameters['since']) {
+          structuredResult['since_status'] = 'no_baseline'
+        }
+        this.rememberSnapshot(input, actionParameters, structuredResult)
+      }
+
       if (structuredResult?.['screenshot_frame_valid'] === false) {
         // Never establish a pixel transform from a frame the backend rejected.
         result.images = []
@@ -603,8 +664,9 @@ export class CuaRuntime {
       const successMessage = visualStateUnchanged
         ? 'Computer input was delivered, but the captured interface did not change. Treat the intended effect as unverified.'
         : this.getSuccessMessage(primaryResult)
-      const recovery = capturedState?.result['recovery'] ||
-        this.getActionRecovery(primaryResult, actionParameters, failureCode)
+      const recovery = treeOnly
+        ? 'Use the current accessibility tree and element tokens. Window pixels are unavailable.'
+        : capturedState?.result['recovery'] || this.getActionRecovery(primaryResult, actionParameters, failureCode)
 
       return {
         success: succeeded,
@@ -656,7 +718,7 @@ export class CuaRuntime {
                 error_code: failureCode
               }
             : {}),
-          degraded: result.degraded
+          degraded: result.degraded || treeOnly
         }),
         ...(modelFiles.length > 0 ? { modelFiles } : {})
       }
@@ -691,66 +753,106 @@ export class CuaRuntime {
     const applications = await this.readApplicationInventory(runtime, input)
     const normalized = requested.trim().toLowerCase()
     const matches = applications.filter((app) => String(app[selector] ?? '').toLowerCase() === normalized)
-    const application = matches.length === 1 ? matches[0] : undefined
+    const linux = process.platform === 'linux'
+    const application = matches[0]
     const name = application?.['name']
+    const bundleId = application?.['bundle_id']
+
     if (!application || !hasText(name)) {
-      return this.failure(matches.length > 1
-        ? 'The app name matches more than one installed application. Use list_apps to find the exact bundle ID.'
-        : 'No registered application matched. Use list_apps to find the exact application name.')
+      return this.failure('No registered application matched. Use list_apps to find the exact application name.')
     }
-    const bundleId = application['bundle_id']
-    const launchIdentity = hasText(bundleId) ? { bundle_id: bundleId } : { name }
+
+    // Linux lists a desktop entry once per process. Its helpers can run
+    // without windows, so keep their PIDs until we can check window ownership.
+    const registration = linux && hasText(bundleId) ? getApplicationIdentity(application) : null
+    if (matches.length > 1 &&
+        (!registration || matches.some((app) => getApplicationIdentity(app) !== registration))) {
+      return this.failure('The app name matches more than one installed application. Use list_apps to find the exact bundle ID.')
+    }
+
+    const launchPath = application['launch_path']
+    const registeredIdentity = hasText(bundleId) ? { bundle_id: bundleId } : { name }
     const visible = this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible
+
     input.signal?.throwIfAborted()
     if (visible && hasText(bundleId) && runtime.driver.openRegisteredApplication) {
       await runtime.driver.openRegisteredApplication(bundleId, input.signal)
     } else {
       const action = 'launch_app'
-      const args = await this.runtimeManager.prepareParameters(runtime, input, action, launchIdentity)
+      // Linux desktop IDs identify inventory entries, but the launcher ignores them.
+      const linuxIdentity = hasText(launchPath) ? { launch_path: launchPath } : { name }
+      const args = await this.runtimeManager.prepareParameters(
+        runtime,
+        input,
+        action,
+        linux ? linuxIdentity : registeredIdentity
+      )
       const result = await this.callAction(runtime.driver, input, action, args)
+
       if (hasCuaError(result)) {
         return this.failure(result.text || 'The application open request failed.')
       }
     }
 
-    const receipt = { app_name: name, ...launchIdentity, open_requested: true }
+    const receipt = { app_name: name, ...registeredIdentity, open_requested: true }
     if (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false) {
       return { success: true, message: `Opened ${name}.`, output: { result: receipt } }
     }
 
-    const identity = hasText(bundleId) ? 'bundle_id' : hasText(application['launch_path']) ? 'launch_path' : 'name'
+    const identity = hasText(bundleId) ? 'bundle_id' : hasText(launchPath) ? 'launch_path' : 'name'
     const deadline = performance.now() + COMPUTER_USE_OPEN_APP_WAIT_MS
-    let running = application
+    let running = matches
+
     do {
-      const pid = running['pid']
-      if (isWindowId(pid)) {
-        const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true, pid }).catch(() => null)
+      const pids = running.map((app) => app['pid']).filter(isWindowId)
+
+      if (pids.length === 1 || (registration && pids.length > 1)) {
+        const windows = await this.readWindowInventory(runtime, input, {
+          on_screen_only: !linux,
+          ...(pids.length === 1 ? { pid: pids[0] } : {})
+        }).catch(() => null)
+
         if (!windows) {
           break
         }
-        const window = getFrontWindow(windows.filter((item) => item['pid'] === pid &&
-          isVisibleWindow(item) && isWindowId(item['window_id'])))
+
+        // A Linux background launch may expose a single accessible window
+        // before the compositor reports it on screen.
+        const owned = windows.filter((item) => {
+          const pid = item['pid']
+
+          return isWindowId(pid) && pids.includes(pid) && isWindowId(item['window_id'])
+        })
+        const window = linux && owned.length === 1
+          ? owned[0]
+          : getFrontWindow(owned.filter(isVisibleWindow))
+
         if (window) {
-          const observation = await this.observeExactWindow(input, { pid, window_id: window['window_id'] })
-          if (observation.success && observation.modelFiles?.length) {
+          const target = { pid: window['pid'], window_id: window['window_id'] }
+          const observation = await this.observeExactWindow(input, target)
+
+          if (observation.success && (observation.modelFiles?.length ||
+              hasWindowTree(asRecord(observation.output['result']), target))) {
             return {
               ...observation,
-              message: `Opened ${name} and captured its window.`,
+              message: `Opened ${name} and inspected its window.`,
               output: { ...observation.output, open_requested: true, window_ready: true }
             }
           }
         }
       }
+
       await delay(COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+
       // A launcher or updater can exit before the real app registers. Refresh
       // its process by registered identity instead of reusing the launch PID.
       const currentApplications = await this.readApplicationInventory(runtime, input).catch(() => null)
       if (!currentApplications) {
         break
       }
-      const matches = currentApplications.filter((app) =>
-        app[identity] === application[identity] && isWindowId(app['pid']))
-      running = matches.length === 1 ? matches[0]! : {}
+      running = currentApplications.filter((app) =>
+        registration ? getApplicationIdentity(app) === registration : app[identity] === application[identity]
+      )
     } while (performance.now() < deadline)
 
     input.signal?.throwIfAborted()
@@ -792,6 +894,7 @@ export class CuaRuntime {
     }
     const options = {
       ...(hasText(parameters['query']) ? { query: parameters['query'] } : {}),
+      ...(hasText(parameters['since']) ? { since: parameters['since'] } : {}),
       ...(typeof screenshot === 'boolean' ? { include_screenshot: screenshot } : {})
     }
     if (exact) {
@@ -885,7 +988,7 @@ export class CuaRuntime {
     if (failureCode === 'delivery_failed') {
       return 'Input delivery failed or was partial. Inspect the resulting field before retrying. Target the actual dialog if one is open. For unreliable character entry, use type_text with method=paste and mode=replace on the verified field; do not append another copy or start a shell clipboard helper.'
     }
-    if (failureCode === 'surface_identity_unproven') {
+    if (failureCode === SURFACE_IDENTITY_UNPROVEN) {
       return 'The compositor cannot establish this window\'s pixel geometry. Do not repeat the same window capture or use its reported bounds for clicks. If foreground interaction is permitted, capture get_desktop_state and use its capture_target and attached-image coordinates; semantic window tokens remain a separate option.'
     }
     if (failureCode === CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE) {
@@ -1795,6 +1898,36 @@ export class CuaRuntime {
     )
   }
 
+  /**
+   * Accessibility rows are comparable only for the same window and walk limits.
+   */
+  private getSnapshotView(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>
+  ): string {
+    return JSON.stringify([
+      this.getVisualTransformKey(input, parameters),
+      parameters['query'],
+      parameters['max_elements'],
+      parameters['max_depth']
+    ])
+  }
+
+  /**
+   * Keep only the scope of each snapshot. Cua owns the rows and their expiry.
+   */
+  private rememberSnapshot(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>,
+    state: Record<string, unknown>
+  ): void {
+    const id = state['snapshot_id']
+
+    if (hasText(id) && hasWindowTree(state, parameters)) {
+      this.rememberVisualState(this.snapshotViews, id, this.getSnapshotView(input, parameters))
+    }
+  }
+
   private rememberVisualState<T>(
     store: Map<string, T>,
     key: string,
@@ -2029,9 +2162,13 @@ export class CuaRuntime {
         COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE,
         'The resulting interface has no valid screenshot. Refresh the current target before using its pixels or element tokens.')
     }
+    if (!isDesktop && structuredResult) {
+      this.rememberSnapshot(input, captureParameters, structuredResult)
+    }
+
     const compactedResult = structuredResult
-        ? this.resultCompactor.compact(input, captureAction, structuredResult)
-        : null
+      ? this.resultCompactor.compact(input, captureAction, structuredResult)
+      : null
     const persistedImages = await this.artifactStore.persistImages(
       input,
       captureAction,
