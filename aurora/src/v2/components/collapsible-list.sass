@@ -1,0 +1,44 @@
+.aurora-collapsible-list
+  min-width: 0
+
+.aurora-collapsible-list-trigger
+  display: flex
+  align-items: center
+  gap: var(--space-sm)
+  max-width: 100%
+  min-height: 25px
+  padding: 0
+  color: var(--color-text-secondary)
+  font-size: var(--font-size-md)
+  line-height: var(--line-height-md)
+  text-align: start
+  overflow-wrap: anywhere
+  transition: color var(--transition-duration-main) var(--transition-timing-main)
+
+  &:hover
+    color: var(--color-text)
+
+  &:focus-visible
+    outline: 1px solid var(--color-accent)
+    outline-offset: var(--space-xs)
+
+  &[aria-expanded='true'] .aurora-collapsible-list-chevron
+    transform: rotate(90deg)
+
+.aurora-collapsible-list-chevron
+  position: relative
+  top: 1px
+  display: flex
+  flex: 0 0 auto
+  font-size: var(--font-size-xl)
+  transition: transform var(--transition-duration-main) var(--transition-timing-main)
+
+.aurora-collapsible-list-items
+  display: grid
+  gap: var(--space-lg)
+  padding-top: var(--space-lg)
+
+@media (prefers-reduced-motion: reduce)
+  .aurora-collapsible-list-trigger,
+  .aurora-collapsible-list-chevron
+    transition: none

@@ -16,6 +16,7 @@ export const AURORA_CATALOG = [
   { id: 'search-select', kind: 'component', title: 'Searchable selection', description: 'Find one or several options without leaving the keyboard.' },
   { id: 'loader', kind: 'component', title: 'Loaders', description: 'Small and medium indeterminate indicators.' },
   { id: 'progress', kind: 'component', title: 'Progress', description: 'Measured progress and unknown totals.' },
+  { id: 'collapsible-list', kind: 'component', title: 'Collapsible lists', description: 'Show or hide related details under one label.' },
   { id: 'surface', kind: 'component', title: 'Surfaces', description: 'Containers for related information.' },
   { id: 'boolean', kind: 'widget', title: 'Boolean choice', description: 'Answer yes or no without a second confirmation.' },
   { id: 'single-choice', kind: 'widget', title: 'Single choice', description: 'Activate an option to continue; arrow keys only browse.' },

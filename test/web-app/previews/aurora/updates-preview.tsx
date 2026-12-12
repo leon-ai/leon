@@ -5,7 +5,7 @@ import { UpdateDialog } from '@/components/update-dialog/update-dialog'
 import { DesktopSetupView, SetupPhase, type SetupState } from '@/components/desktop-setup/desktop-setup'
 import { DesktopStartupView } from '@/components/desktop-setup/desktop-startup'
 import { UpdatePhase, UpdateStage, type UpdateState, type DesktopUpdateSnapshot } from '../../../../bridges/runtime/contracts/updates'
-import { UPDATE_FIXTURE } from '../../../fixtures/updates'
+import { PREVIEW_UPDATE } from './release-preview'
 
 const STAGES: string[] = Object.values(UpdateStage)
 const DESKTOP_PHASES: DesktopUpdateSnapshot['phase'][] = ['idle', 'checking', 'available', 'downloading', 'ready', 'installing', 'failed']
@@ -30,7 +30,7 @@ export default function UpdatesPreview() {
   const current = stage === 'failed' ? 1 : STAGES.indexOf(stage)
   const state: UpdateState | null = stage === 'available' ? null : {
     id: 'preview', phase: stage === 'failed' ? UpdatePhase.Failed : stage === 'completed' ? UpdatePhase.Completed : UpdatePhase.Installing,
-    version: UPDATE_FIXTURE.check!.release!.version, error: stage === 'failed' ? 'I could not verify this archive. My previous version is still available.' : null,
+    version: PREVIEW_UPDATE.release.version, error: stage === 'failed' ? 'I could not verify this archive. My previous version is still available.' : null,
     steps: STAGES.slice(0, stage === 'completed' ? STAGES.length : current + 1).map((id, index) => ({
       id, status: stage === 'completed' || index < current ? 'completed' : stage === 'failed' ? 'failed' : 'running',
       downloadedBytes: id === 'downloading' ? (stage === 'downloading' ? 64 : 128) * 1_024 ** 2 : null,
@@ -39,7 +39,8 @@ export default function UpdatesPreview() {
     }))
   }
   const desktop: DesktopUpdateSnapshot = { supported, currentVersion: '0.1.0', phase: desktopPhase,
-    version: desktopPhase === 'idle' || desktopPhase === 'checking' ? null : '0.1.1', releaseNotes: 'Native clipboard improvements and Electron updates.',
+    version: desktopPhase === 'idle' || desktopPhase === 'checking' ? null : PREVIEW_UPDATE.release.version,
+    releaseNotes: PREVIEW_UPDATE.release.markdown,
     progress: desktopPhase === 'downloading' ? { downloadedBytes: 32 * 1_024 ** 2, totalBytes: 128 * 1_024 ** 2 } : null,
     error: desktopPhase === 'failed' ? 'I could not verify my desktop update. Check again to retry.' : null, reason: supported ? null : 'Automatic desktop updates are unavailable for this installation.' }
   const setup: SetupState = { phase: setupPhase, external, service: false, logAvailable: true,
@@ -75,7 +76,7 @@ export default function UpdatesPreview() {
     {releaseView && <Button variant="primary" onClick={() => setOpen(true)}>
       Preview Leon update
     </Button>}
-    {releaseView && <UpdateDialog key={view} check={view === 'core' || includeCore ? UPDATE_FIXTURE.check! : null}
+    {releaseView && <UpdateDialog key={view} check={view === 'core' || includeCore ? PREVIEW_UPDATE : null}
       state={view === 'core' || includeCore ? state : null} desktop={view === 'desktop' ? desktop : null}
       open={open} reconnecting={(view === 'core' || includeCore) && stage === 'reconnecting'}
       updating={(view === 'core' || includeCore) && running}

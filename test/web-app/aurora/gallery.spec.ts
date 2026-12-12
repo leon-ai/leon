@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
+import release from '../../../release.json' with { type: 'json' }
+import { UPDATE_CHANGELOG_SECTIONS } from '../../../bridges/runtime/contracts/updates'
 import { AURORA_QUERY_EXAMPLES } from '../../fixtures/aurora'
 import { createConnectionPreview } from '../../fixtures/connections'
 import { finishFiniteAnimations, expectTrailingSelection } from '../e2e/fixtures'
@@ -492,6 +494,28 @@ for (const theme of ['dark', 'light'] as const) {
 }
 
 for (const [theme, reducedMotion] of [['light', 'reduce'], ['dark', 'no-preference']] as const) {
+  test(`opens and closes a collapsible list from the keyboard (${theme}, ${reducedMotion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion })
+    await page.goto('/aurora.html')
+    if (theme === 'light') {
+      await page.getByRole('button', { name: 'Apply light theme', exact: true }).click()
+    }
+
+    const list = page.getByRole('region', { name: 'Collapsible lists', exact: true })
+    const show = list.getByRole('button', { name: 'Show release notes' })
+    const hide = list.getByRole('button', { name: 'Hide release notes' })
+    const title = list.getByRole('heading', { name: release.title, exact: true })
+
+    await expect(show).toHaveAttribute('aria-expanded', 'false')
+    await expect(title).toBeHidden()
+    await show.press('Enter')
+    await expect(hide).toHaveAttribute('aria-expanded', 'true')
+    await expect(title).toBeVisible()
+    await hide.press('Space')
+    await expect(show).toBeFocused()
+    await expect(title).toBeHidden()
+  })
+
   test(`previews shared components in wide and narrow layouts (${theme}, ${reducedMotion})`, async ({ page }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
@@ -581,10 +605,9 @@ for (const [theme, reducedMotion] of [['light', 'reduce'], ['dark', 'no-preferen
     await updateCheck.hover()
     await expect(page.getByRole('tooltip', { name: 'Check for updates', exact: true })).toBeVisible()
 
-    await buttons.getByRole('button', { name: 'Preview release notes', exact: true }).click()
-    const releaseDialog = page.getByRole('dialog', { name: 'A little more room for your projects', exact: true })
-    await expect(releaseDialog.getByRole('heading', { name: 'Full changelog', exact: true })).toBeVisible()
-    await expect(releaseDialog.getByRole('region', { name: 'New', exact: true }).getByRole('listitem')).toHaveCount(1)
+    await updateCheck.click()
+    const releaseDialog = page.getByRole('dialog', { name: release.title, exact: true })
+    await expect(releaseDialog.getByText(release.version, { exact: true })).toBeVisible()
     await releaseDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(releaseDialog).toHaveCount(0)
 
@@ -1103,8 +1126,12 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(dialog.getByRole('list', { name: 'Server update progress' })).toBeVisible()
     await dialog.getByText('Details', { exact: true }).click()
     await expect(dialog.getByText('Applying pending profile migrations.', { exact: true })).toBeVisible()
-    await dialog.getByText('Release notes', { exact: true }).click()
-    await expect(dialog.getByRole('region', { name: 'New', exact: true }).getByRole('listitem')).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: release.title, exact: true })).toBeVisible()
+    for (const { id, label } of UPDATE_CHANGELOG_SECTIONS) {
+      if (release.changes[id].length) {
+        await expect(dialog.getByRole('region', { name: label, exact: true })).toBeVisible()
+      }
+    }
     await expect(dialog).toHaveCSS('opacity', '1')
     await dialog.screenshot({ path: testInfo.outputPath(`core-update-${theme}.png`) })
     await dialog.getByLabel('Server update state', { exact: true }).selectOption('completed')

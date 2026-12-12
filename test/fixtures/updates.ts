@@ -1,4 +1,15 @@
-import { UPDATE_CHANGELOG_SECTIONS, type UpdateSnapshot } from '../../bridges/runtime/contracts/updates'
+import { UPDATE_CHANGELOG_SECTIONS, type UpdateRelease, type UpdateSnapshot } from '../../bridges/runtime/contracts/updates'
+
+/**
+ * Gives previews and HTTP fixtures the same Markdown as their categorized notes.
+ */
+export function formatUpdateMarkdown(highlights: string, changelog: UpdateRelease['changelog']): string {
+  const sections = UPDATE_CHANGELOG_SECTIONS
+    .filter(({ id }) => changelog[id])
+    .map(({ id, label }) => `### ${label}\n\n${changelog[id]}`)
+
+  return [highlights.trimEnd(), '## Full changelog', ...sections].join('\n\n') + '\n'
+}
 
 const highlights = `Keep your projects close, with shared context and a calmer place to pick up your work.
 
@@ -24,7 +35,7 @@ export const UPDATE_FIXTURE: UpdateSnapshot = {
       tag: 'v1.0.0-beta.11', version: '1.0.0-beta.11', title: 'A little more room for your projects',
       publishedAt: '2026-11-17T04:00:00Z', url: 'https://github.com/leon-ai/leon/releases/tag/v1.0.0-beta.11',
       highlights, changelog,
-      markdown: `${highlights}\n## Full changelog\n\n${UPDATE_CHANGELOG_SECTIONS.map((scope) => `### ${scope.label}\n\n${changelog[scope.id]}\n`).join('\n')}`
+      markdown: formatUpdateMarkdown(highlights, changelog)
     }
   },
   state: null

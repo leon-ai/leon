@@ -8,10 +8,11 @@ import {
   AURORA_CATALOG, Status, Chip, BooleanChoiceWidget, Button, ChoiceWidget,
   FormWidget, Input, Loader, PreparationStatus, PreparationWidget, Progress,
   Selection, Range, Surface, Switch, Segmented, Tabs, NumberStepper, SearchSelect,
-  DataTableWidget, ComparisonWidget
+  DataTableWidget, ComparisonWidget, CollapsibleList
 } from '../../../../aurora/src/v2'
 import { SidebarUpdateButton } from '@/layout/sidebar/sidebar-update-button'
 import { UpdateDialog } from '@/components/update-dialog/update-dialog'
+import { UpdateReleaseNotes } from '@/components/update-dialog/update-release-notes'
 import { Button as AppButton } from '@/components/button'
 import { Callout } from '@/components/callout/callout'
 import { ArtifactFiles } from '@/components/artifact-attachments/artifact-files'
@@ -32,7 +33,7 @@ import documentURL from '../../../fixtures/documents/attention-is-all-you-need.p
 
 import './aurora-preview.sass'
 import { ConnectionsPreview } from './connection-preview'
-import { UPDATE_FIXTURE } from '../../../fixtures/updates'
+import { PREVIEW_UPDATE } from './release-preview'
 
 const COLLECTIONS = [
   { value: 'component', label: 'Components' }, { value: 'widget', label: 'Widgets' },
@@ -234,6 +235,7 @@ function ButtonDemo() {
   const [layout, setLayout] = useState('cards')
   const [selected, setSelected] = useState(false)
   const [disabled, setDisabled] = useState(true)
+  const [showUpdate, setShowUpdate] = useState(false)
 
   return <div className="demo-stack">
     <div className="aurora-actions">
@@ -246,7 +248,8 @@ function ButtonDemo() {
         onClick={() => setSelected((value) => !value)}>{selected ? 'Pinned' : 'Pin'}</Button>
       <CopyButton text="A little more than words." label="Copy example" />
       <AppButton compact feedback="color" iconName="more-2" ariaLabel="Compact action" />
-      <SidebarUpdateButton available /><SidebarUpdateButton />
+      <SidebarUpdateButton available onClick={() => setShowUpdate(true)} />
+      <SidebarUpdateButton onClick={() => setShowUpdate(true)} />
     </div>
     <div className="aurora-actions">
       <Button variant="primary" disabled={disabled}>Ready when you are</Button>
@@ -254,8 +257,10 @@ function ButtonDemo() {
       <DropdownDemo />
       <DropdownPicker label="Layout" value={layout} onChange={setLayout}
         options={[{ value: 'cards', label: 'Cards' }, { value: 'list', label: 'List' }]} />
-      <UpdateDialogDemo />
+      <Button variant="secondary" onClick={() => setShowUpdate(true)}>Preview release notes</Button>
     </div>
+    <UpdateDialog check={PREVIEW_UPDATE} open={showUpdate} updating={false}
+      onClose={() => setShowUpdate(false)} onAfterClose={() => undefined} onUpdate={() => setShowUpdate(false)} />
   </div>
 }
 
@@ -270,16 +275,6 @@ function DropdownDemo() {
     {(open, contentId) => <AppButton iconName="folder" ariaExpanded={open} ariaHasPopup="menu"
       ariaControls={open ? contentId : undefined}>Choose a view</AppButton>}
   </Dropdown>
-}
-
-function UpdateDialogDemo() {
-  const [open, setOpen] = useState(false)
-
-  return <>
-    <Button variant="secondary" onClick={() => setOpen(true)}>Preview release notes</Button>
-    <UpdateDialog check={UPDATE_FIXTURE.check!} open={open} updating={false} onClose={() => setOpen(false)}
-      onAfterClose={() => undefined} onUpdate={() => setOpen(false)} />
-  </>
 }
 
 function InputDropdownDemo() {
@@ -400,6 +395,18 @@ function Example({ id }: { id: string }) {
       return <div className="aurora-actions"><Loader size="xs" label="A moment…" /><Loader size="sm" label="Getting ready…" /><Loader size="md" label="Getting things ready…" /></div>
     case 'progress':
       return <div className="demo-stack"><Progress label="Preparing a workspace" /><Progress label="Files downloaded" value={64} /></div>
+    case 'collapsible-list': {
+      const { tag, title, version, date, highlights, changelog } = PREVIEW_UPDATE.release
+
+      return <CollapsibleList
+        collapsedLabel="Show release notes"
+        expandedLabel="Hide release notes"
+        chevron={<Icon name="arrow-right-s-line" />}
+      >
+        <UpdateReleaseNotes id={tag} title={title} version={version} date={date}
+          summary={highlights} changelog={changelog} />
+      </CollapsibleList>
+    }
     case 'surface':
       return <Surface title="A place for your ideas" description="Small pieces can make something useful."
         footer={<Button variant="primary">Keep this idea</Button>}><p>Start wherever feels right.</p></Surface>

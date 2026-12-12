@@ -64,7 +64,7 @@ export function UpdateDialog({ children, check, open, updating, progress, state,
       {desktop?.phase === 'ready' && <p className="update-description">My app update is ready. I’ll restart after any server update finishes.</p>}
       {desktop?.error && <Callout variant="warning">{desktop.error}</Callout>}
       {!release && !nativeAvailable && !nativeBusy && <p className="update-description">I have no update ready to install.</p>}
-      {notes && (updating ? <details className="update-release-history"><summary>Release notes</summary>{notes}</details> : notes)}
+      {notes}
     </section>
   </Dialog>
 }
