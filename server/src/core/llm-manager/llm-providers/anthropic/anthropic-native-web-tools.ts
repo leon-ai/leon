@@ -1,6 +1,6 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { generateText, stepCountIs } from 'ai'
-import { samePage } from '../native-web-response-reader'
+import { samePage } from '@@/bridges/runtime/nodejs/web-response-reader'
 import {
   webClient, streamSearch, searchBudget, FETCH_PROMPT, MAX_OUTPUT_TOKENS,
   type WebContext, type HostedPage, type HostedWebOptions, type HostedSearchResult, MAX_CONTENT_TOKENS

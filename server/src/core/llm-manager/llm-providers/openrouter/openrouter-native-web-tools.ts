@@ -1,5 +1,5 @@
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
-import { samePage, type WebResponse } from '../native-web-response-reader'
+import { samePage, type WebResponse } from '@@/bridges/runtime/nodejs/web-response-reader'
 import {
   webClient, streamSearch, FETCH_PROMPT, MAX_OUTPUT_TOKENS,
   type WebContext, type HostedPage, type HostedWebOptions, type HostedSearchResult,

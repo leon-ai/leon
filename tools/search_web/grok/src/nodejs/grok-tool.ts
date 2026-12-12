@@ -1,7 +1,7 @@
 import { Tool } from '@sdk/base-tool'
 import { ToolkitConfig } from '@sdk/toolkit-config'
 
-import { readFetchedSummary, type WebResponse } from '../../../hosted/src/nodejs/lib/response-reader'
+import { readFetchedSummary, type WebResponse } from '@@/bridges/runtime/nodejs/web-response-reader'
 
 /**
  * xAI Grok Tool with Server-Side Agentic Search
