@@ -3,7 +3,7 @@
   "tool_id": "grok",
   "toolkit_id": "search_web",
   "name": "Grok",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Search the web and X with Grok.",
   "icon_name": "grok-ai-line",
   "distribution": "extension",

@@ -1,6 +1,6 @@
 import type { ToolSet } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
-import { readFetchedSummary, type WebResponse } from '../native-web-response-reader'
+import { readFetchedSummary, type WebResponse } from '@@/bridges/runtime/nodejs/web-response-reader'
 import {
   webClient, streamSearch, FETCH_PROMPT, MAX_OUTPUT_TOKENS,
   type WebContext, type HostedPage, type HostedWebOptions, type HostedSearchResult, postWebRequest
