@@ -74,6 +74,7 @@ const STREAM_OUTPUT_EVENTS = new Set([
 ])
 
 const REMOTE_STREAM_IDLE_TIMEOUT_MS = 30_000
+const REMOTE_REASONING_CONTINUATION_TIMEOUT_MS = 90_000
 const REMOTE_REQUEST_ACCEPTANCE_TIMEOUT_MS = 12_000
 const PROVIDER_CANCELLATION_CLEANUP_TIMEOUT_MS = 1_000
 
@@ -135,6 +136,14 @@ export async function runCompletionAttempt(
       ? Math.min(REMOTE_STREAM_IDLE_TIMEOUT_MS, completionParams.timeout)
       : completionParams.timeout
   )
+  const reasoningContinuationTimeout = isRemoteProvider
+    ? Math.min(
+        completionParams.streamIdleTimeout ?? REMOTE_REASONING_CONTINUATION_TIMEOUT_MS,
+        completionParams.timeout
+      )
+    : idleTimeout
+  let streamIdleTimeoutMs = idleTimeout
+
   const logAttempt = (outcome: string, error?: unknown): void => {
     const failed = outcome !== 'started' && outcome !== 'completed'
     const failureKind = error ? getCompletionFailureKind(error, providerName) : undefined
@@ -188,7 +197,7 @@ export async function runCompletionAttempt(
       ...(promptProcessingMs === undefined ? {} : { promptProcessingMs }),
       elapsedMs: Date.now() - completionStartedAt,
       inferenceTimeoutMs: completionParams.timeout,
-      streamIdleTimeoutMs: idleTimeout,
+      streamIdleTimeoutMs,
       generationStartMs: generationStartedAt === null
         ? undefined
         : generationStartedAt - completionStartedAt,
@@ -263,10 +272,9 @@ export async function runCompletionAttempt(
     }
   }
   const resetStreamStallTimeout = (
-    delay = isReasoning || isCompacting || pendingHostedTools.size > 0 ||
-      (isAwaitingContinuation && !isAwaitingReasoningContinuation)
+    delay = isReasoning || isCompacting || pendingHostedTools.size > 0 || isAwaitingContinuation
       ? completionParams.timeout
-      : idleTimeout,
+      : isAwaitingReasoningContinuation ? reasoningContinuationTimeout : idleTimeout,
     errorName = STREAM_IDLE_TIMEOUT_ERROR_NAME
   ): void => {
     if (!shouldStreamOutput || !completionParams.timeout) {
@@ -275,9 +283,16 @@ export async function runCompletionAttempt(
 
     clearStreamStallTimeout()
     streamStallTimeoutHandle = setTimeout(() => {
-      const stage = errorName === REQUEST_ACCEPTANCE_TIMEOUT_ERROR_NAME
+      const awaitingAcceptance = errorName === REQUEST_ACCEPTANCE_TIMEOUT_ERROR_NAME
+      if (!awaitingAcceptance) {
+        streamIdleTimeoutMs = delay
+      }
+
+      const stage = awaitingAcceptance
         ? 'before the provider accepted the request'
-        : 'after streaming stalled'
+        : isAwaitingReasoningContinuation
+          ? 'while waiting for output after reasoning'
+          : 'after streaming stalled'
       const error = new Error(
         `Timeout (${delay}ms) for "${completionParams.dutyType}" duty ${stage}`
       )
@@ -462,14 +477,14 @@ export async function runCompletionAttempt(
       resetStreamStallTimeout()
     } else if (event.type === 'reasoning-start') {
       isReasoning = true
+      isAwaitingContinuation = false
       isAwaitingReasoningContinuation = false
       markStreamStarted()
       resetStreamStallTimeout()
     } else if (event.type === 'reasoning-end') {
       isReasoning = false
-      // Completed reasoning uses the ordinary idle limit. Another summary's
-      // reasoning-start restores the longer allowance for active computation.
-      isAwaitingReasoningContinuation = true
+      // A summary can end well before the first answer or tool arguments arrive.
+      isAwaitingReasoningContinuation = !hasNonReasoningOutput
       resetStreamStallTimeout()
     } else if (STREAM_OUTPUT_EVENTS.has(event.type)) {
       isAwaitingContinuation = false
@@ -492,6 +507,12 @@ export async function runCompletionAttempt(
     onToolCall: (call: OpenAIToolCall): void => {
       if (!abortController.signal.aborted) {
         hasNonReasoningOutput = true
+        // Some adapters report a call without streaming its arguments first.
+        if (isAwaitingReasoningContinuation && streamStallTimeoutHandle) {
+          isAwaitingReasoningContinuation = false
+          resetStreamStallTimeout()
+        }
+
         completionParams.onToolCall?.(call)
       }
     },

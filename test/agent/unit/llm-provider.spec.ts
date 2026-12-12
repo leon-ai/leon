@@ -1587,7 +1587,7 @@ describe('LLMProvider', () => {
       expect(params.signal?.aborted).toBe(false)
       params.onReasoningToken?.('Verifying the result.')
       params.onStreamEvent?.({ type: 'reasoning-end' })
-      await vi.advanceTimersByTimeAsync(29_999)
+      await vi.advanceTimersByTimeAsync(89_999)
       expect(params.signal?.aborted).toBe(false)
       params.onStreamEvent?.({ type: 'text-start' })
       params.onToken?.('Verified answer.')
@@ -1644,7 +1644,7 @@ describe('LLMProvider', () => {
         onAttempt, onToken
       })
 
-      await vi.advanceTimersByTimeAsync(29_999)
+      await vi.advanceTimersByTimeAsync(89_999)
       expect(attempts).toHaveLength(1)
       expect(attempts[0]!.signal?.aborted).toBe(false)
       attempts[0]!.onStreamEvent?.({ type: 'transport-activity' })
@@ -1658,7 +1658,7 @@ describe('LLMProvider', () => {
       }
       attempts[0]!.onToken?.('Late discarded output.')
       if (!recovers && !recoverWithContext) {
-        await vi.advanceTimersByTimeAsync(30_000)
+        await vi.advanceTimersByTimeAsync(90_000)
       }
       const result = await pending
 
@@ -1667,7 +1667,7 @@ describe('LLMProvider', () => {
       expect(runChatCompletion.mock.calls.every(([prompt]) => prompt === 'Finish the original task.')).toBe(true)
       expect(onToken).not.toHaveBeenCalledWith('Late discarded output.')
       expect(onAttempt.mock.calls[1]![0]).toMatchObject({
-        outcome: 'LLMStreamIdleTimeout', elapsedMs: 30_000,
+        outcome: 'LLMStreamIdleTimeout', elapsedMs: 90_000, streamIdleTimeoutMs: 90_000,
         reasoningOnly: true, replaySafe: true,
         retryDecision: recoverWithContext ? 'stop' : 'retry',
         retryReason: 'reasoning_only_timeout'
@@ -1738,8 +1738,11 @@ describe('LLMProvider', () => {
           owner.abort(cancellation)
           await canceled
         } else {
-          await vi.advanceTimersByTimeAsync(30_001)
+          await vi.advanceTimersToNextTimerAsync()
           expect(await pending).toBeNull()
+          if (blocker === 'tool callback') {
+            expect(onAttempt.mock.calls.at(-1)?.[0].streamIdleTimeoutMs).toBe(30_000)
+          }
         }
         expect(runChatCompletion).toHaveBeenCalledOnce()
         expect(onAttempt.mock.calls.at(-1)?.[0]).toMatchObject({ retryDecision: 'stop' })

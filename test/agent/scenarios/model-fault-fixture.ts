@@ -143,10 +143,13 @@ export function createModelFaultScenario(fault: ModelFault): RealAgentScenario {
         }
 
         try {
-          const turn = await context.runTurn(`Use the file tool to create evidence.txt containing exactly ${MARKER}. Read it back to verify it. Your final answer must quote its exact contents.`)
+          const evidencePath = path.join(workspace, 'evidence.txt')
+          const turn = await context.runTurn(
+            `Use the file tool to create ${evidencePath} containing exactly ${MARKER}. Read it back to verify it. Your final answer must quote its exact contents.`
+          )
           assert.ok(injected, 'The failure must occur after a real write, before successful completion.')
           assert.equal(turn.finalIntent, 'answer', turn.output)
-          assert.equal((await fs.readFile(path.join(workspace, 'evidence.txt'), 'utf8')).trim(), MARKER)
+          assert.equal((await fs.readFile(evidencePath, 'utf8')).trim(), MARKER)
           assert.ok(turn.output.includes(MARKER))
           assert.equal(turn.executionHistory.filter((execution) => execution.function === 'file_system.file.write').length, 1,
             'Recovery must preserve the completed write rather than replay its side effect.')

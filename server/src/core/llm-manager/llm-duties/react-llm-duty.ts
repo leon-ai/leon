@@ -251,7 +251,6 @@ export class ReActLLMDuty extends LLMDuty {
   private completionCount = 0
   private continuationSummaryFailed = false
   private automaticCompactionFailed = false
-  private useOpenAIHttpForTurn = false
   private lastDispatchedInputTokens: number | undefined
   private rejectedContextBudgetTokens: number | undefined
   private totalInputTokens = 0
@@ -397,7 +396,6 @@ export class ReActLLMDuty extends LLMDuty {
     this.completionCount = 0
     this.continuationSummaryFailed = false
     this.automaticCompactionFailed = false
-    this.useOpenAIHttpForTurn = false
     this.lastDispatchedInputTokens = undefined
     this.rejectedContextBudgetTokens = undefined
     this.totalInputTokens = 0
@@ -1367,9 +1365,6 @@ export class ReActLLMDuty extends LLMDuty {
           timeout: this.runBudget?.capTimeout(AGENT_CONTINUATION_SUMMARY_TIMEOUT_MS) ?? AGENT_CONTINUATION_SUMMARY_TIMEOUT_MS,
           maxRetries: 0,
           remoteProviderErrorRetries: 0,
-          ...(this.useOpenAIHttpForTurn && getLLMProviderName() === LLMProviders.OpenAI
-            ? { responseTransport: 'http' as const }
-            : {}),
           shouldStream: false,
           disableThinking: true,
           trackProviderErrors: false,
@@ -1433,13 +1428,18 @@ export class ReActLLMDuty extends LLMDuty {
       ? AbortSignal.any([options.signal, ...(turnSignal ? [turnSignal] : [])])
       : turnSignal
     executionSignal?.throwIfAborted()
-    if (options.isContextRecoveryAttempt || options.isStallRecoveryAttempt) {
+    // A reduced context budget can persist across productive iterations.
+    // Only rebuild the checkpoint when this attempt also requests a reduction.
+    const compactStalledRequest = options.isStallRecoveryAttempt &&
+      options.isContextRecoveryAttempt && options.isRecoveryAttempt
+
+    if (options.isContextRecoveryAttempt) {
       // An opaque window can itself exceed the wire budget. Rebuild from its
       // saved sources rather than carrying the same window into recovery.
       const sources = restoreCompactionSources(transcript, null)
       transcript.splice(0, transcript.length, ...sources)
     }
-    if (options.isStallRecoveryAttempt) {
+    if (compactStalledRequest) {
       // Recovery must not depend on another summary request to the stalled
       // model. Exact results remain in execution history and tool artifacts.
       const compacted = await buildAgentContinuationTranscript(
@@ -1483,7 +1483,7 @@ export class ReActLLMDuty extends LLMDuty {
       promptCachePhase = AgentPromptPhase.Finalization
     } else if (
       options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
-      options.isOutputRecoveryAttempt || options.isStallRecoveryAttempt
+      options.isOutputRecoveryAttempt
     ) {
       promptCachePhase = AgentPromptPhase.Recovery
     } else if (systemPrompt === LOOKUP_SYSTEM_PROMPT) {
@@ -1510,10 +1510,8 @@ export class ReActLLMDuty extends LLMDuty {
       appendLlamaCPPToolDefinitions(transcript, tools)
     }
 
-    const useOpenAIHttp = providerName === LLMProviders.OpenAI &&
-      (options.isStallRecoveryAttempt || this.useOpenAIHttpForTurn)
     if (!options.isCompletionReview && providerName === LLMProviders.OpenAI &&
-      (options.isContextRecoveryAttempt || options.isStallRecoveryAttempt)) {
+      options.isContextRecoveryAttempt && !compactStalledRequest) {
       this.automaticCompactionFailed = true
     }
     const { contextWindowTokens: nativeContextWindowTokens, reasoningEffortLevels, inputMediaTypes } =
@@ -1535,13 +1533,13 @@ export class ReActLLMDuty extends LLMDuty {
     const providerManagesContext = nativeContextAdmission || (
       providerName === LLMProviders.OpenAI &&
       resolveOpenAINativeCompactionTriggerTokens(agentTarget.model, 0, this.usesChatGPTSubscription) !== undefined &&
-      !this.automaticCompactionFailed && !options.hasPendingImages
+      !this.automaticCompactionFailed && !compactStalledRequest && !options.hasPendingImages
     )
     let contextCompactionTriggerTokens = resolveContextCompactionTriggerTokens(
       providerName, agentTarget.model, contextWindowTokens
     )
     let stallRecoveryAdmissionTokens: number | undefined
-    if (options.isStallRecoveryAttempt) {
+    if (compactStalledRequest) {
       const conversation = transcript.filter((message) =>
         message.role !== 'tool' &&
         !(message.role === 'assistant' && message.toolCalls?.length)
@@ -1978,7 +1976,6 @@ export class ReActLLMDuty extends LLMDuty {
             : Math.min(timeoutMs, Math.max(0, remaining - (this.runBudget?.finishingReserveMs ?? 0)))
         },
         ...(isFinishingCall ? { remoteProviderErrorRetries: 0, connectionErrorRetries: 0 } : {}),
-        ...(useOpenAIHttp ? { responseTransport: 'http' as const } : {}),
         // This loop executes local tools only after the whole response succeeds.
         retryInterruptedResponse: true,
         recoverReasoningStallWithContext: !isPrivateResponse && !options.isFinalizationAttempt,
@@ -2181,7 +2178,8 @@ export class ReActLLMDuty extends LLMDuty {
         ...(serviceTier ? { serviceTier } : {}),
         ...(disableThinking ? { disableThinking: true } : {}),
         // Review verdicts do not retain provider context for subsequent calls.
-        disableContextCompaction: isPrivateResponse || options.hasPendingImages || this.automaticCompactionFailed,
+        disableContextCompaction: isPrivateResponse || options.hasPendingImages ||
+          compactStalledRequest || this.automaticCompactionFailed,
         tools: preparedTools,
         toolChoice,
         signal: toolCallAbortController.signal,
@@ -2259,14 +2257,10 @@ export class ReActLLMDuty extends LLMDuty {
       return null
     }
 
-    if (options.isStallRecoveryAttempt) {
+    if (compactStalledRequest) {
       // Productive recovery makes the model available for later compaction.
       // A subsequent failed summary still suppresses repeated auxiliary calls.
       this.continuationSummaryFailed = false
-      if (useOpenAIHttp) {
-        // Reuse the working transport while this turn still has work to finish.
-        this.useOpenAIHttpForTurn = true
-      }
     }
 
     const completionEndedAt = Date.now()

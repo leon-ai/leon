@@ -133,7 +133,7 @@ export async function callWithDesktopFocus(
   closeProposal: (toolCallId: string, message: string) => void
 ): ReturnType<ModelCall> {
   const focusedTranscript = !options.isRecoveryAttempt && !options.isContextRecoveryAttempt &&
-    !options.isOutputRecoveryAttempt && !options.isStallRecoveryAttempt &&
+    !options.isOutputRecoveryAttempt &&
     !options.isFinalizationAttempt && !options.hasPendingImages && !options.requiresPlanReconciliation
     ? projectDesktopAgentContext(transcript)
     : null

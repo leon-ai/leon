@@ -808,7 +808,7 @@ describe('Responses connection lifecycle', () => {
       ))
       expect(onStreamEvent.mock.calls.filter(([event]) => event.type === 'reasoning-end'))
         .toHaveLength(1)
-      await vi.advanceTimersByTimeAsync(29_000)
+      await vi.advanceTimersByTimeAsync(89_000)
       expect(requests).toHaveLength(1)
       await vi.advanceTimersByTimeAsync(1_000)
       await vi.waitFor(() => expect(onAttempt.mock.calls.at(-1)?.[0].outcome).toBe('completed'))
@@ -820,7 +820,7 @@ describe('Responses connection lifecycle', () => {
       expect(failure).toMatchObject({
         outcome: 'LLMStreamIdleTimeout', reasoningOnly: true, replaySafe: true,
         retryDecision: 'retry', retryReason: 'reasoning_only_timeout',
-        idleMs: 30_000, estimatedInputTokens: 120,
+        idleMs: 90_000, estimatedInputTokens: 120,
         nativeCompactionThresholdTokens: expect.any(Number)
       })
       expect(failure.recentProviderEvents.at(-1)).toEqual({

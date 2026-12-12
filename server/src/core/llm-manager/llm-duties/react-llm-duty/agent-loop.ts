@@ -1275,13 +1275,12 @@ export async function runAgentLoop(
                 (error.diagnostics.retryReason === ProviderRetryReason.ReasoningTimeout ||
                   error.diagnostics.retryReason === ProviderRetryReason.Exhausted)))) {
             if (!isStallRecoveryAttempt) {
-              // Rebuild from retained evidence so completed actions stay settled.
+              // A quiet stream alone says nothing about context pressure. Retry
+              // the same evidence before spending another iteration on reduction.
               hasUsedStallRecovery = true
-              isRecoveryAttempt = true
               isStallRecoveryAttempt = true
-              isContextRecoveryAttempt = true
               await params.onProgressMessage?.(
-                'I am recovering from the model stall using compacted evidence and a fresh request.'
+                'I stopped receiving model output. I’m retrying with the same context.'
               )
               continue
             }
@@ -1312,7 +1311,7 @@ export async function runAgentLoop(
         if (
           error instanceof AgentModelProviderError &&
           error.canRetryWithCompaction &&
-          !hasUsedContextRecovery && !isStallRecoveryAttempt
+          !hasUsedContextRecovery && !isContextRecoveryAttempt
         ) {
           // Context pressure gets one smaller retry inside the same loop turn.
           hasUsedContextRecovery = true

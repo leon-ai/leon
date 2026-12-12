@@ -1156,7 +1156,7 @@ describe('continuous agent loop', () => {
       .mockResolvedValueOnce({ toolCalls: [toolCall('save-receipt', CALLABLE_TOOL_NAME, { query: 'release' })] })
       .mockRejectedValueOnce(timeout)
       .mockImplementationOnce(async (messages, _tools, options) => {
-        expect(options).toMatchObject({ isRecoveryAttempt: true, isStallRecoveryAttempt: true })
+        expect(options.isContextRecoveryAttempt).toBeFalsy()
         expect(messages.some((message: AgentToolTranscriptMessage) => message.content.includes('release-42'))).toBe(true)
         expect(onCheckpoint).toHaveBeenCalledOnce()
         if (!recovers) {
@@ -5984,7 +5984,7 @@ describe('agent automatic compaction', () => {
     expect(request[0]?.content).toBe(before[0]?.content)
   })
 
-  it('recovers a short stalled request with its instructions and checkpoint intact', async () => {
+  it('keeps a short request under a reduced budget intact until a repeated stall needs its checkpoint', async () => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
       provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol'
     })
@@ -5992,10 +5992,16 @@ describe('agent automatic compaction', () => {
     Object.assign(duty, {
       lastDispatchedInputTokens: 100, continuationSummaryFailed: true, writeAgentPromptLog: vi.fn()
     })
-    coreMocks.prompt.mockResolvedValueOnce({ output: 'Verified release-42.' })
+    coreMocks.prompt.mockResolvedValue({ output: 'Verified release-42.' })
     const transcript: AgentToolTranscriptMessage[] = [
       { role: 'user', content: 'Report the verified receipt.' }
     ]
+    const original = structuredClone(transcript)
+    await duty['callAgentModel'](transcript, 'Follow the request.', [], {
+      isRecoveryAttempt: false, isContextRecoveryAttempt: true, isStallRecoveryAttempt: true
+    })
+    expect(coreMocks.prompt.mock.calls[0]![0]).toEqual(original)
+
     await expect(duty['callAgentModel'](transcript, 'Follow the request.', [], {
       isRecoveryAttempt: true, isContextRecoveryAttempt: true, isStallRecoveryAttempt: true
     }, {
@@ -6004,11 +6010,11 @@ describe('agent automatic compaction', () => {
       executionHistory: [], loadedToolkitIds: [], activeSkillId: null
     })).resolves.toMatchObject({ textContent: 'Verified release-42.' })
 
-    expect(coreMocks.prompt).toHaveBeenCalledOnce()
-    const [history, params] = coreMocks.prompt.mock.calls[0]!
+    expect(coreMocks.prompt).toHaveBeenCalledTimes(2)
+    const [history, params] = coreMocks.prompt.mock.calls[1]!
     expect(JSON.stringify(history)).toContain('Verified release-42.')
     expect(params).toMatchObject({
-      responseTransport: 'http', systemPrompt: 'Follow the request.',
+      systemPrompt: 'Follow the request.',
       estimatedInputTokens: expect.any(Number),
       portableCompactionThresholdTokens: expect.any(Number)
     })
@@ -7629,7 +7635,7 @@ describe('model response status', () => {
     })
     const attempts: { params: CompletionParams, prompt: string }[] = []
     const sourceCount = 10
-    const stalledAttempts = 1
+    const stalledAttempts = output === 'reasoning' ? 2 : 1
     let requestedSources = 0
     const runChatCompletion = vi.fn((history, params: CompletionParams) => {
       attempts.push({ params, prompt: JSON.stringify(history) })
@@ -7716,7 +7722,14 @@ describe('model response status', () => {
         }
       )
     })
-    await vi.advanceTimersByTimeAsync(30_001)
+    await vi.advanceTimersByTimeAsync(output === 'reasoning' ? 90_000 : 30_000)
+    expect(attempts[1]!.prompt).toBe(attempts[0]!.prompt)
+    expect(attempts[1]!.params.promptCachePhase).toBe(attempts[0]!.params.promptCachePhase)
+    expect(attempts[1]!.params.disableContextCompaction).toBe(attempts[0]!.params.disableContextCompaction)
+    if (stalledAttempts > 1) {
+      await vi.advanceTimersByTimeAsync(90_000)
+      await vi.advanceTimersToNextTimerAsync()
+    }
     const result = await pending
 
     expect(result.intent).toBe('answer')
@@ -7725,10 +7738,13 @@ describe('model response status', () => {
     expect(summaries).toHaveLength(0)
     expect(attempts).toHaveLength(sourceCount + stalledAttempts + 2)
     expect(attempts[stalledAttempts]?.params).toMatchObject({
-      responseTransport: 'http', reasoningEffort: 'high', maxRetries: 0,
-      remoteProviderErrorRetries: 0, connectionErrorRetries: 0, disableContextCompaction: true
+      reasoningEffort: 'high', maxRetries: 0,
+      remoteProviderErrorRetries: 0, connectionErrorRetries: 0
     })
-    expect(attempts[stalledAttempts]!.prompt.length).toBeLessThan(attempts[stalledAttempts - 1]!.prompt.length)
+    if (stalledAttempts > 1) {
+      expect(attempts[stalledAttempts]!.prompt.length).toBeLessThan(attempts[0]!.prompt.length)
+      expect(attempts[stalledAttempts]!.params.disableContextCompaction).toBe(true)
+    }
     expect(attempts[stalledAttempts]!.prompt).toContain('release-42')
     expect(attempts[stalledAttempts]!.prompt).not.toContain('Unfinished receipt draft.')
     expect(attempts[stalledAttempts]!.prompt).not.toContain('"id":"unfinished"')
@@ -7738,10 +7754,7 @@ describe('model response status', () => {
     const followupAttempts = attempts.slice(stalledAttempts + 1).filter(({ params }) =>
       params.usagePurpose !== InferencePurpose.ContextCompaction
     )
-    expect(attempts[0]?.params.responseTransport).toBeUndefined()
-    expect(followupAttempts.map(({ params }) => params.responseTransport)).toEqual(
-      followupAttempts.map(() => 'http')
-    )
+    expect(attempts.every(({ params }) => params.responseTransport === undefined)).toBe(true)
     expect(followupAttempts.some(({ prompt }) => prompt.length > attempts[0]!.prompt.length)).toBe(true)
     expect(attempts.slice(0, stalledAttempts).every(({ params }) => params.signal?.aborted)).toBe(true)
     expect(coreMocks.emitToChatClients.mock.calls.some(([event]) => event === 'llm-token')).toBe(false)
