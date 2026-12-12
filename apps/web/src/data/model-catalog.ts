@@ -14,6 +14,7 @@ export type ModelSpeed = 'auto' | 'normal' | 'fast'
 export interface ModelOption {
   model: string
   label: string
+  supportedInputs?: readonly string[]
   recommended: boolean
   reasoning: readonly ModelReasoning[]
   speed: readonly ModelSpeed[]

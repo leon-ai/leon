@@ -17,6 +17,7 @@ import './model-settings-selector.sass'
 const SELECTOR_WIDTH_PX = 320
 const MAXIMUM_SELECTOR_HEIGHT_PX = 480
 const OPTION_HEIGHT_PX = 40
+const INPUTS_SECTION_HEIGHT_PX = 92
 // Mirrors the compact spacing in the shared list layout.
 const OPTION_GAP_PX = 1
 // Two section headings plus popup padding, borders and the section divider.
@@ -207,6 +208,12 @@ function ModelSettingsMenu({
           selected={getEffectiveSpeed(provider, settings)}
           onChange={(speed) => onChange({ speed })}
         />
+        {model.supportedInputs?.length ? (
+          <section className="model-settings-section">
+            <h3 className="model-settings-section-title">Supported attachments</h3>
+            <p className="model-settings-managed">{model.supportedInputs.join(' · ')}</p>
+          </section>
+        ) : null}
       </ScrollList>
     </div>
   )
@@ -239,7 +246,7 @@ export function ModelSettingsSelector({
     }))
   const menuHeight = Math.min(
     MAXIMUM_SELECTOR_HEIGHT_PX,
-    SECTIONS_HEIGHT_PX +
+    SECTIONS_HEIGHT_PX + (model.supportedInputs?.length ? INPUTS_SECTION_HEIGHT_PX : 0) +
       (Math.max(1, reasoningOptions.length) + Math.max(1, speedOptions.length)) * OPTION_HEIGHT_PX +
       (Math.max(0, reasoningOptions.length - 1) + Math.max(0, speedOptions.length - 1)) * OPTION_GAP_PX
   )

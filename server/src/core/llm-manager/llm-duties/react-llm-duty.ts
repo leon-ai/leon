@@ -564,7 +564,7 @@ export class ReActLLMDuty extends LLMDuty {
           ? ['observe', COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME].map((name) =>
               `${COMPUTER_USE_TOOLKIT_ID}.${COMPUTER_USE_TOOL_ID}.${name}`)
           : toolIds?.flatMap((toolId) =>
-              Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId) || {})
+              Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId, { forAgent: true }) || {})
                 .map((name) => `${matchedToolkitId}.${toolId}.${name}`))
         const candidateCatalog = conversationState
           ? buildAgentToolkitPreload(catalog, matchedToolkitId, selectedFunctions)
@@ -735,15 +735,13 @@ export class ReActLLMDuty extends LLMDuty {
         return ReActLLMDuty.sessionState.getContinuationStore().save(checkpoint) ? checkpoint.transcript : undefined
       }
 
-      let inspectHostedVideo = false
-      if (getLLMProviderName() === LLMProviders.OpenAI) {
-        const capabilities = await LLM_PROVIDER.getAgentNativeModelCapabilities()
-        this.usesChatGPTSubscription = capabilities.usesChatGPTSubscription === true
-        inspectHostedVideo = capabilities.inputMediaTypes?.some((type) => type.startsWith('video/')) === true
-      }
+      const target = CONFIG_STATE.getModelState().getAgentTarget()
+      // Local capabilities are resolved once the model has acquired its runtime.
+      const native = target.isLocal ? undefined : await LLM_PROVIDER.getAgentNativeModelCapabilities()
+      this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
       const result = await runAgentLoop({
-        inspectHostedVideo,
+        ...(native?.videoInspectionTool ? { videoInspectionTool: native.videoInspectionTool } : {}),
         turnStartedAt: this.executionStartedAt,
         onPresentUI: isVisible ? async (spec, purpose, surfaceId): Promise<string> => {
           const surface = await presentAurora(sessionId, traceId, spec, purpose, surfaceId)

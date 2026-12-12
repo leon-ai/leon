@@ -9,6 +9,7 @@ import type { LLMModelReasoning, LLMModelSpeed } from './llm-model-catalog'
 import type { LLMReasoningEffort } from './types'
 import { getLLMProviderAccountConfig } from './llm-provider-account-configs'
 import { getLocalLLMModelForFile } from './local-model-catalog'
+import { getNativeCapabilities } from './native-capabilities'
 import { LLMProviders } from './types'
 
 const LOCAL_MODEL_PROVIDER_LABELS: Partial<Record<LLMProviders, string>> = {
@@ -22,6 +23,7 @@ interface PublicModelProvider {
   models: {
     model: string
     label: string
+    supportedInputs?: string[]
     recommended: boolean
     reasoning: readonly LLMModelReasoning[]
     speed: readonly LLMModelSpeed[]
@@ -50,10 +52,19 @@ export function getPublicModelCatalog(localModels: readonly string[] = []): Publ
     label: modelProviderLabel(provider),
     models: getLLMModelCatalogEntries(provider).map((entry) => {
       const defaults = getLLMModelDefaultReasoning(provider, entry.model)
+      const { inputMediaTypes, hostedVideo } = getNativeCapabilities(provider, entry.model)
+      const supportedInputs = [
+        ...(inputMediaTypes?.some((type) => type.startsWith('image/')) ? ['Images'] : []),
+        ...(inputMediaTypes?.includes('application/pdf') ? ['PDF'] : []),
+        ...(inputMediaTypes?.some((type) => type.startsWith('audio/')) ? ['Audio'] : []),
+        ...(inputMediaTypes?.some((type) => type.startsWith('video/'))
+          ? [hostedVideo ? 'Video (API only)' : 'Video'] : [])
+      ]
 
       return {
         model: entry.model,
         label: entry.label,
+        ...(supportedInputs.length ? { supportedInputs } : {}),
         recommended: Boolean(entry.recommended),
         reasoning: entry.reasoning,
         speed: entry.speed,

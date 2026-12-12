@@ -1058,6 +1058,36 @@ describe('web conversation runtime', () => {
     })
   })
 
+  it('keeps hosted discovery scoped to the selected session when the registry is shared', async () => {
+    const { default: ToolkitRegistry } = await import('@/core/tool-manager/toolkit-registry')
+
+    await runWithProfileContext({ profileName: profile }, async () => {
+      const registry = new ToolkitRegistry()
+      const first = CONVERSATION_SESSION_MANAGER.createSession().id
+      const second = CONVERSATION_SESSION_MANAGER.createSession().id
+
+      await registry.load()
+      await CONVERSATION_SESSION_MANAGER.setSessionModelFromProvider(first, 'openai', 'gpt-6.3-astra')
+      await CONVERSATION_SESSION_MANAGER.setSessionModelFromProvider(second, 'groq', 'openai/gpt-oss-120b')
+
+      const discover = (id: string): Promise<string[]> => CONVERSATION_SESSION_MANAGER.runWithSession(id, () => {
+        const tools = registry.getFlattenedTools({ includeConnectionSetup: true })
+        const hosted = tools.some((tool) => tool.toolkitId === 'search_web' && tool.toolId === 'hosted')
+        const functions = registry.getToolFunctions('search_web', 'hosted', { forAgent: true })
+
+        expect(hosted).toBe(Boolean(functions))
+
+        return Object.keys(functions ?? {})
+      })
+
+      const supported = await discover(first)
+      expect(supported).toEqual(expect.arrayContaining(['searchWeb', 'fetchUrl', 'searchOpenAI']))
+      expect(supported).not.toContain('searchAnthropic')
+      expect(await discover(second)).toEqual([])
+      expect(await discover(first)).toEqual(supported)
+    })
+  })
+
   it('validates model capabilities and preserves settings per session', async () => {
     const id = await create()
     const catalog = (await request('GET', '/api/v1/sessions/models')).json()

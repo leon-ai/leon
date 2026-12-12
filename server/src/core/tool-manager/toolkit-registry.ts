@@ -4,6 +4,8 @@ import path from 'node:path'
 import { TOOLS_PATH } from '@/constants'
 import { CONFIG_MANAGER } from '@/config'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
+import { getNativeCapabilities } from '@/core/llm-manager/native-capabilities'
+import { MediaKind } from '@/core/llm-manager/media-generation/media-generation-types'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { LogHelper } from '@/helpers/log-helper'
 import { resolveToolDirectory } from '@/leon-roots'
@@ -29,13 +31,13 @@ import { getConversationDevice, getSelectedDevice, isSatelliteWorker } from '@/c
 
 const HOSTED_SEARCH_TOOLKIT_ID = 'search_web'
 const HOSTED_SEARCH_TOOL_ID = 'hosted'
-const HOSTED_SEARCH_PROVIDERS = new Set<LLMProviders>([
-  LLMProviders.OpenAI,
-  LLMProviders.Anthropic,
-  LLMProviders.DeepSeek,
-  LLMProviders.OpenRouter,
-  LLMProviders.ZAI,
-  LLMProviders.MoonshotAI
+const HOSTED_SHORTCUTS: Record<string, LLMProviders> = {
+  searchOpenAI: LLMProviders.OpenAI,
+  searchAnthropic: LLMProviders.Anthropic
+}
+const GENERATION_TOOLS = new Map([
+  ['media_production.image', MediaKind.Image],
+  ['document.document', MediaKind.Document]
 ])
 
 interface ToolkitToolDefinition {
@@ -403,9 +405,14 @@ export default class ToolkitRegistry {
     return null
   }
 
+  /**
+   * Filter discovery for the active model without changing direct tool calls,
+   * worker timeout lookup or the manifest shared by other sessions.
+   */
   public getToolFunctions(
     toolkitId: string,
-    toolId: string
+    toolId: string,
+    options: { forAgent?: boolean } = {}
   ): ToolkitToolDefinition['functions'] | null {
     const device = this.getToolSatelliteDevice(toolkitId, toolId)
     if (device && this.pairedDevices.has(device)) {
@@ -417,6 +424,40 @@ export default class ToolkitRegistry {
     const tool = toolkit?.tools?.[toolId]
     if (!tool) {
       return null
+    }
+
+    if (!options.forAgent) {
+      return tool.functions || null
+    }
+
+    if (toolkitId === HOSTED_SEARCH_TOOLKIT_ID && toolId === HOSTED_SEARCH_TOOL_ID) {
+      if (this.getDynamicUnavailableReason(toolkitId, toolId)) {
+        return null
+      }
+
+      const target = CONFIG_STATE.getModelState().getAgentTarget()
+
+      return Object.fromEntries(Object.entries(tool.functions).filter(([name]) =>
+        !Object.hasOwn(HOSTED_SHORTCUTS, name) || HOSTED_SHORTCUTS[name] === target.provider
+      ))
+    }
+
+    const kind = GENERATION_TOOLS.get(this.getQualifiedToolId(toolkitId, toolId))
+    if (kind && tool.functions['generate']) {
+      const settingsPath = this._toolAvailability.get(this.getQualifiedToolId(toolkitId, toolId))?.settingsPath
+      const selected = settingsPath && this.readSettingsSync(settingsPath)?.['provider']
+      const provider = typeof selected === 'string' && selected !== 'inherit'
+        ? selected as LLMProviders
+        : CONFIG_STATE.getModelState().getAgentTarget().provider
+
+      // Keep explicit model selection, configuration and local document creation
+      // accessible even when the inherited endpoint cannot generate this format.
+      if (!getNativeCapabilities(provider).generation.includes(kind)) {
+        const functions = { ...tool.functions }
+        delete functions['generate']
+
+        return functions
+      }
     }
 
     return tool.functions || null
@@ -1063,15 +1104,11 @@ export default class ToolkitRegistry {
       return 'active agent LLM target is not resolved'
     }
 
-    if (target.provider && this.supportsHostedSearch(target.provider)) {
+    if (getNativeCapabilities(target.provider, target.model).web) {
       return null
     }
 
     return `active agent LLM ${target.provider}/${target.model} does not support native hosted search`
-  }
-
-  private supportsHostedSearch(provider: LLMProviders): boolean {
-    return HOSTED_SEARCH_PROVIDERS.has(provider)
   }
 
   private async resolveToolAvailability(

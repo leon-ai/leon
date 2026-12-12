@@ -1,3 +1,4 @@
+import { getNativeCapabilities, type NativeCapabilities } from '../native-capabilities'
 import { ConversationHistoryHelper } from '@/helpers/conversation-history-helper'
 import type { GeneratedFile } from '@/core/llm-manager/media-generation/media-generation-types'
 import {
@@ -190,6 +191,7 @@ export default class AISDKRemoteLLMProvider {
   protected readonly model: string
 
   private readonly config: AISDKRemoteProviderConfig
+  private readonly nativeCapabilities: NativeCapabilities
   private languageModel: LanguageModelV4
   private responsesModel: LanguageModelV4 | undefined
   private hostedVideos: OpenAIHostedVideos | undefined
@@ -206,6 +208,9 @@ export default class AISDKRemoteLLMProvider {
       : CONFIG_MANAGER.getProviderAPIKey(config.providerName)
     this.apiKey = typeof apiKey === 'string' ? apiKey : undefined
     this.model = config.model
+    this.nativeCapabilities = getNativeCapabilities(
+      config.providerName as LLMProviders, this.model, this.usesChatGPTSubscription
+    )
 
     LogHelper.title(this.name)
     LogHelper.success('New instance')
@@ -707,18 +712,17 @@ export default class AISDKRemoteLLMProvider {
   }
 
   /**
+   * Select a private provider inspection only for connections that can execute it.
+   */
+  public get videoInspectionTool(): string | undefined {
+    return this.nativeCapabilities.hostedVideo?.name
+  }
+
+  /**
    * Reports media accepted by the selected provider and model.
    */
   public get inputMediaTypes(): readonly string[] | undefined {
-    const types = getLLMModelCatalogEntry(
-      this.config.providerName as LLMProviders, this.model
-    )?.inputMediaTypes
-
-    // The Codex connection accepts direct media inputs but does not advertise
-    // the Responses API video tool.
-    return this.usesChatGPTSubscription
-      ? types?.filter((type) => !type.startsWith('video/'))
-      : types ?? undefined
+    return this.nativeCapabilities.inputMediaTypes
   }
 
   /**
@@ -743,7 +747,7 @@ export default class AISDKRemoteLLMProvider {
       }
       const files = message.files.filter((file) =>
         supported?.includes(file.mediaType) &&
-        (!file.ownerVideoId || this.config.flavor === 'openai-responses')
+        (!file.ownerVideoId || this.nativeCapabilities.hostedVideo)
       )
       if (files.length === message.files.length) {
         return message
@@ -1798,7 +1802,7 @@ export default class AISDKRemoteLLMProvider {
   ): Promise<LanguageModelV4CallOptions> {
     const options = this.buildCallOptions(prompt, params)
 
-    if (this.config.flavor === 'openai-responses' && !this.usesChatGPTSubscription) {
+    if (this.nativeCapabilities.hostedVideo) {
       this.hostedVideos ??= new OpenAIHostedVideos(this.apiKey!, this.config.baseURL)
       await this.hostedVideos.prepare(options, params.signal)
     }

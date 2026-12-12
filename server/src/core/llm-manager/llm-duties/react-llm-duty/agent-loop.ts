@@ -476,7 +476,7 @@ interface AgentCompletionReview {
 type AgentFunctionExecutionResult = ToolExecutionResult
 
 export interface AgentLoopParams {
-  inspectHostedVideo?: boolean
+  videoInspectionTool?: string
   turnStartedAt?: number
   onPresentUI?: PresentAgentUI | undefined
   signal?: AbortSignal
@@ -912,7 +912,8 @@ function loadToolkitFunctions(
 
     const functions = TOOLKIT_REGISTRY.getToolFunctions(
       tool.toolkitId,
-      tool.toolId
+      tool.toolId,
+      { forAgent: true }
     )
     if (!functions) {
       continue
@@ -1226,7 +1227,7 @@ export async function runAgentLoop(
         if (setupTool) {
           params.catalog.tools.push(setupTool)
         }
-        imageBatch = prepareAgentImageBatch(transcript, params.inspectHostedVideo)
+        imageBatch = prepareAgentImageBatch(transcript, params.videoInspectionTool)
         isImageInspection = imageBatch !== null && !pendingOwnerReassessment
         // Decide before streaming so the same draft is either delivered live or held for review.
         const elapsedMs = Date.now() - startedAt
@@ -1235,7 +1236,7 @@ export async function runAgentLoop(
           imageBatch
             ? projectAgentImageBatch(transcript, imageBatch, pendingOwnerReassessment)
             : transcript,
-          isImageInspection && imageBatch?.video ? [] : params.catalog.tools,
+          isImageInspection && imageBatch?.videoTool ? [] : params.catalog.tools,
           {
             isRecoveryAttempt,
             elapsedMs,
@@ -1402,7 +1403,7 @@ export async function runAgentLoop(
       reviewRevisionPending = false
       await params.onCheckpoint?.({ transcript, executionHistory, trackedSteps })
       await params.onProgressMessage?.(
-        imageBatch.video
+        imageBatch.videoTool
           ? 'I saved my findings from the video.'
           : `Saved findings for this image batch. Images inspected: ${imageBatch.entries.length}; remaining: ${imageBatch.remainingImages}.`
       )
@@ -2938,7 +2939,7 @@ async function executeAgentToolCall(
     const names = args?.['functions']
     if (toolId !== undefined && (typeof toolId !== 'string' || !toolkit.tools.some((tool) => tool.id === toolId))) {
       const selection = toolkit.tools.flatMap((tool) =>
-        Object.keys(TOOLKIT_REGISTRY.getToolFunctions(toolkitId, tool.id) || {}).map((name) => ({
+        Object.keys(TOOLKIT_REGISTRY.getToolFunctions(toolkitId, tool.id, { forAgent: true }) || {}).map((name) => ({
           toolId: tool.id, functionName: `${tool.id}.${name}`
         }))
       ).find((entry) => entry.functionName === toolId)
@@ -2969,7 +2970,7 @@ async function executeAgentToolCall(
       return { content: 'I could not load this MCP server’s functions. Check its connection in Settings → Tools and connections, then retry.', trackedSteps, rejected: true }
     }
     const availableFunctions = new Set(selectedTools.flatMap((tool) =>
-      Object.keys(TOOLKIT_REGISTRY.getToolFunctions(toolkitId, tool.id) || {})
+      Object.keys(TOOLKIT_REGISTRY.getToolFunctions(toolkitId, tool.id, { forAgent: true }) || {})
         .map((name) => `${tool.id}.${name}`)
     ))
     if (availableFunctions.size === 0) {
@@ -3412,7 +3413,7 @@ function describeToolkitFunctions(
   toolId: string,
   catalog: AgentToolCatalog
 ): string {
-  const functions = TOOLKIT_REGISTRY.getToolFunctions(toolkitId, toolId) || {}
+  const functions = TOOLKIT_REGISTRY.getToolFunctions(toolkitId, toolId, { forAgent: true }) || {}
   return Object.entries(functions)
     .filter(([name]) => !catalog.functionsByToolName.has([toolkitId, toolId, name].join(AGENT_TOOL_NAME_SEPARATOR)))
     .map(([name, config]) => `${toolId}.${name}: ${config.description}`)
@@ -3447,7 +3448,7 @@ function createToolkitLoaderTool(
   const functionIndex = toolkits.flatMap((toolkit) =>
     toolkit.tools.flatMap((tool) => {
       const names = Object.keys(
-        TOOLKIT_REGISTRY.getToolFunctions(toolkit.id, tool.id) || {}
+        TOOLKIT_REGISTRY.getToolFunctions(toolkit.id, tool.id, { forAgent: true }) || {}
       ).map((name) => `${tool.id}.${name}`)
       const entry = `${toolkit.id}: ${names.join(', ')}`
 

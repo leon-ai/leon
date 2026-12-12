@@ -5,13 +5,13 @@ import { readArtifact } from '@/core/artifacts/artifact-store'
 import type { Artifact } from '@/core/artifacts/artifact-types'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { LLM_PROVIDER } from '@/core'
-import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
+import { getNativeCapabilities } from '@/core/llm-manager/native-capabilities'
 import { getInstalledLocalLLMProjector } from '@/core/llm-manager/llm-routing'
 import { LLAMACPP_IMAGE_INPUTS } from '@/core/llm-manager/local-model-catalog'
 import { LLMProviders, type AgentModelFile } from '@/core/llm-manager/types'
 import { withOwnerAttachmentReferences } from './owner-attachments'
 import {
-  OWNER_ATTACHMENT_SOURCE, OWNER_ATTACHMENT_MAX_COUNT, OPENAI_VIDEO_MAX_BYTES,
+  OWNER_ATTACHMENT_SOURCE, OWNER_ATTACHMENT_MAX_COUNT,
   getOwnerAttachmentFormat, getOwnerAttachmentSizeLimit
 } from './owner-attachment-contract'
 
@@ -53,12 +53,13 @@ export async function prepareStoredOwnerAttachments(query: string, sessionId: st
   }
   const attachments = await resolveOwnerAttachments(sessionId, ids)
   const target = CONFIG_STATE.getModelState().getAgentTarget()
+  const capabilities = getNativeCapabilities(target.provider, target.model)
   const checkConnection =
     (target.provider === LLMProviders.LlamaCPP && attachments.some(({ mime_type }) => mime_type.startsWith('image/'))) ||
-    (target.provider === LLMProviders.OpenAI && attachments.some(({ mime_type }) => mime_type.startsWith('video/')))
+    (capabilities.hostedVideo && attachments.some(({ mime_type }) => mime_type.startsWith('video/')))
   let supported = checkConnection
     ? (await LLM_PROVIDER.getAgentNativeModelCapabilities()).inputMediaTypes
-    : target.provider && getLLMModelCatalogEntry(target.provider, target.model)?.inputMediaTypes
+    : capabilities.inputMediaTypes
   if (!supported && target.provider === LLMProviders.LlamaCPP &&
       getInstalledLocalLLMProjector(target.model)) {
     // A different profile can hold the shared local server until this turn
@@ -70,9 +71,9 @@ export async function prepareStoredOwnerAttachments(query: string, sessionId: st
   let nativeBytes = 0
   for (const artifact of attachments) {
     const { path: filename } = await readArtifact(sessionId, artifact.id)
-    const hostedVideo = target.provider === LLMProviders.OpenAI && artifact.mime_type.startsWith('video/')
+    const hostedVideo = artifact.mime_type.startsWith('video/') && capabilities.hostedVideo
     const nativeInput = Boolean(supported?.includes(artifact.mime_type) && (hostedVideo
-      ? artifact.size_bytes <= OPENAI_VIDEO_MAX_BYTES
+      ? artifact.size_bytes <= hostedVideo.maxBytes
       : nativeBytes + artifact.size_bytes <= MAX_ATTACHMENT_BYTES))
     references.push({ name: artifact.filename, path: filename, mediaType: artifact.mime_type, nativeInput })
     if (nativeInput && hostedVideo) {

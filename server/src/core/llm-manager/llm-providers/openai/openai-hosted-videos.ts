@@ -9,12 +9,12 @@ import type {
   LanguageModelV4FilePart
 } from '@ai-sdk/provider'
 
+import { OPENAI_VIDEO } from './openai-policy'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
 import {
   OWNER_ATTACHMENT_FORMATS,
-  OWNER_ATTACHMENT_SOURCE,
-  OPENAI_VIDEO_MAX_BYTES
+  OWNER_ATTACHMENT_SOURCE
 } from '@/core/owner-attachments/owner-attachment-contract'
 
 const FILE_TTL_SECONDS = 3_600
@@ -41,7 +41,7 @@ async function videoData(
   const { readArtifact } = await import('@/core/artifacts/artifact-store')
   const { artifact, path } = await readArtifact(sessionId, id)
   if (artifact.source !== OWNER_ATTACHMENT_SOURCE || artifact.mime_type !== part.mediaType ||
-    artifact.size_bytes > OPENAI_VIDEO_MAX_BYTES) {
+    artifact.size_bytes > OPENAI_VIDEO.maxBytes) {
     throw new Error('I cannot upload this video to OpenAI.')
   }
 
@@ -92,7 +92,7 @@ export class OpenAIHostedVideos {
       // The agent resumes with its full catalog after the private inspection.
       options.toolChoice = { type: 'auto' }
       options.tools = [
-        { type: 'provider', id: 'openai.video_read', name: 'video_read', args: { execution: 'server' } }
+        { type: 'provider', id: 'openai.video_read', name: OPENAI_VIDEO.name, args: { execution: 'server' } }
       ]
     }
   }

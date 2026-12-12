@@ -83,6 +83,7 @@ export default class LLMProvider {
    */
   public async getAgentNativeModelCapabilities(): Promise<{
     usesChatGPTSubscription: boolean
+    videoInspectionTool: string | undefined
     contextWindowTokens: number | undefined
     reasoningEffortLevels: readonly string[] | undefined
     inputMediaTypes: readonly string[] | undefined
@@ -91,6 +92,7 @@ export default class LLMProvider {
 
     return {
       usesChatGPTSubscription: provider?.usesChatGPTSubscription === true,
+      videoInspectionTool: provider?.videoInspectionTool,
       contextWindowTokens: provider?.nativeContextWindowTokens,
       reasoningEffortLevels: provider?.nativeReasoningEffortLevels,
       inputMediaTypes: provider?.inputMediaTypes

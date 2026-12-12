@@ -625,7 +625,7 @@ test('shares keyboard navigation across virtual model results and reasoning/serv
   const provider = ui.models.providers[0]!
   const model = provider.models[0]!
   ui.models.providers = [{ ...provider, models: [model, ...Array.from({ length: 60 }, (_, index) => ({
-    ...model, model: `test-model-${index}`, label: `Model ${index}`
+    ...model, supportedInputs: ['Images', 'Audio'], model: `test-model-${index}`, label: `Model ${index}`
   }))] }]
   await page.goto('/web-app/')
   const trigger = page.getByRole('button', { name: 'Choose model, current: OpenAI, GPT-6.1 Sol', exact: true })
@@ -665,6 +665,7 @@ test('shares keyboard navigation across virtual model results and reasoning/serv
   const settingsTrigger = page.getByRole('button', { name: /^Model settings,/ })
   await settingsTrigger.press('Enter')
   const settings = page.getByRole('dialog', { name: 'Model settings', exact: true })
+  await expect(settings.getByText('Images · Audio', { exact: true })).toBeVisible()
   const effort = settings.getByRole('radiogroup', { name: 'Reasoning effort', exact: true })
   await expect(effort.getByRole('radio', { name: 'High', exact: true })).toBeFocused()
   await expectTrailingSelection(effort.getByRole('radio', { name: 'High', exact: true }))

@@ -1,69 +1,13 @@
 import { hasProviderConnection } from '../provider-requests'
-import { getRequiredLLMProviderAccountConfig } from '@/core/llm-manager/llm-provider-account-configs'
 import { CONFIG_MANAGER } from '@/config'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { MediaKind } from './media-generation-types'
 import { getModelAccountCredentials } from '../llm-accounts'
 
-/**
- * Endpoint capabilities are distinct from the text-model catalog. Model access
- * is still checked by the provider; image understanding never implies output.
- */
-export const MEDIA_PROVIDERS: Partial<
-  Record<
-    LLMProviders,
-    {
-      base_url: string
-      kinds: MediaKind[]
-      models: Partial<Record<MediaKind, string[]>>
-    }
-  >
-> = {
-  [LLMProviders.OpenAI]: {
-    base_url: getRequiredLLMProviderAccountConfig(LLMProviders.OpenAI).baseURL,
-    kinds: [MediaKind.Image, MediaKind.Document],
-    models: {
-      image: ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'],
-      document: ['gpt-6-astra']
-    }
-  },
-  [LLMProviders.Anthropic]: {
-    base_url: getRequiredLLMProviderAccountConfig(LLMProviders.Anthropic).baseURL,
-    kinds: [MediaKind.Document],
-    models: { document: ['claude-opus-5-5'] }
-  },
-  [LLMProviders.OpenRouter]: {
-    base_url: getRequiredLLMProviderAccountConfig(LLMProviders.OpenRouter).baseURL,
-    kinds: [MediaKind.Image],
-    models: {
-      image: ['google/gemini-3.1-flash-image']
-    }
-  },
-  [LLMProviders.ZAI]: {
-    base_url: getRequiredLLMProviderAccountConfig(LLMProviders.ZAI).baseURL,
-    kinds: [MediaKind.Image],
-    models: { image: ['glm-image'] }
-  },
-  [LLMProviders.MiniMax]: {
-    base_url: getRequiredLLMProviderAccountConfig(LLMProviders.MiniMax).baseURL,
-    kinds: [MediaKind.Image],
-    models: {
-      image: ['image-01']
-    }
-  },
-  [LLMProviders.HuggingFace]: {
-    base_url: new URL(
-      getRequiredLLMProviderAccountConfig(LLMProviders.HuggingFace).baseURL
-    ).origin,
-    kinds: [MediaKind.Image],
-    models: {}
-  },
-  [LLMProviders.SGLang]: {
-    base_url: '',
-    kinds: [MediaKind.Image],
-    models: {}
-  }
-}
+import { MEDIA_PROVIDERS } from './media-providers'
+import { getNativeCapabilities } from '../native-capabilities'
+
+export { MEDIA_PROVIDERS }
 
 /**
  * Resolves operations for the selected credential rather than a spare API key.
@@ -76,7 +20,7 @@ export async function getMediaProviderCapabilities(provider: LLMProviders): Prom
   requirement?: string
 }> {
   const capabilities = {
-    kinds: MEDIA_PROVIDERS[provider]?.kinds || [],
+    kinds: getNativeCapabilities(provider).generation,
     models: MEDIA_PROVIDERS[provider]?.models || {},
     configured:
       provider === LLMProviders.SGLang
@@ -91,7 +35,7 @@ export async function getMediaProviderCapabilities(provider: LLMProviders): Prom
     const credentials = await getModelAccountCredentials(provider)
     if (credentials?.['auth_kind'] === 'chatgpt') {
       return {
-        kinds: [MediaKind.Image],
+        kinds: getNativeCapabilities(provider, undefined, true).generation,
         models: {
           // Auto follows the same maintained image catalog for either auth method.
           image: capabilities.models.image || []

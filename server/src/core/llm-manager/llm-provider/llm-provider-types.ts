@@ -75,6 +75,7 @@ export interface PromptAbortError extends Error {
 export interface Provider {
   modelName?: string
   usesChatGPTSubscription?: boolean
+  videoInspectionTool?: string | undefined
   nativeContextWindowTokens?: number | undefined
   nativeReasoningEffortLevels?: readonly string[] | undefined
   inputMediaTypes?: readonly string[] | undefined

@@ -1,5 +1,11 @@
+import { OPENAI_VIDEO_MAX_BYTES } from '../../../owner-attachments/owner-attachment-contract'
 import { CompletionFailureKind } from '../../types'
 import type { ProviderPolicy } from '../provider-policy'
+
+export const OPENAI_VIDEO = {
+  name: 'video_read',
+  maxBytes: OPENAI_VIDEO_MAX_BYTES
+} as const
 
 const BILLING_ERRORS = new Set([
   'insufficient_quota',
