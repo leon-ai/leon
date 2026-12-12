@@ -92,7 +92,7 @@
     "@ai-sdk/minimax": "3.0.96",
     "@ai-sdk/moonshotai": "3.0.103",
     "@ai-sdk/open-responses": "2.0.97",
-    "@ai-sdk/openai": "4.0.133",
+    "@ai-sdk/openai": "4.0.134",
     "@ai-sdk/openai-compatible": "3.0.103",
     "@ai-sdk/provider": "4.0.40",
     "@ai-sdk/zai": "3.0.67",

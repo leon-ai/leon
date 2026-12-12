@@ -65,7 +65,8 @@ const websocketMocks = vi.hoisted(() => ({
   close: vi.fn()
 }))
 
-vi.mock('@/core/llm-manager/llm-providers/openai-responses-websocket', () => ({
+vi.mock('@/core/llm-manager/llm-providers/openai-responses-websocket', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/core/llm-manager/llm-providers/openai-responses-websocket')>(),
   OpenAIResponsesWebSocket: class {
     constructor(url: string, headers: Record<string, string>) {
       return websocketMocks.create({ url, headers })
@@ -2424,8 +2425,33 @@ describe('AISDKRemoteLLMProvider', () => {
     provider.dispose()
   })
 
-  it.each(['audio/wav', 'video/mp4'])('preserves %s only for a cataloged native-media endpoint', (mediaType) => {
-    const options = createOpenRouterProvider('meta/muse-spark-1.3').buildCallOptions([
+  it('uses subscription audio directly and leaves video to local tools', () => {
+    const provider = new OpenAILLMProvider({
+      provider: LLMProviders.OpenAI, model: 'gpt-6.3-astra', label: 'OpenAI',
+      isEnabled: true, isLocal: false, isResolved: true,
+      accountCredentials: { auth_kind: 'chatgpt', auth_flow: 'codex', access_token: 'fixture' }
+    }) as unknown as ProviderWithPrivateCallOptions
+    const options = provider.buildCallOptions([{
+      role: 'user', content: 'Source: /local/clip.mp4',
+      files: [
+        { mediaType: 'audio/mpeg', dataBase64: 'YXVkaW8=' },
+        { mediaType: 'video/mp4', dataBase64: 'dmlkZW8=' }
+      ]
+    }], createCompletionParams(null))
+
+    expect(JSON.stringify(options['prompt'])).toContain('YXVkaW8=')
+    expect(JSON.stringify(options['prompt'])).toContain('/local/clip.mp4')
+    expect(JSON.stringify(options)).not.toContain('dmlkZW8=')
+    expect(JSON.stringify(options)).not.toContain('video_read')
+  })
+
+  it.each([
+    ['meta/muse-spark-1.3', 'audio/wav'],
+    ['meta/muse-spark-1.3', 'video/mp4'],
+    ['openai/gpt-6.3-astra', 'audio/wav'],
+    ['openai/gpt-6.3-astra', 'audio/mpeg']
+  ] as const)('preserves native media for %s (%s)', (model, mediaType) => {
+    const options = createOpenRouterProvider(model).buildCallOptions([
       { role: 'user', content: 'Describe the attachment.', files: [{ dataBase64: 'bWVkaWE=', mediaType }] }
     ], createCompletionParams(null))
     expect(options['prompt']).toContainEqual({ role: 'user', content: [

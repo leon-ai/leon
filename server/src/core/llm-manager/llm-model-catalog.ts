@@ -74,7 +74,8 @@ const AUTO_REASONING = ['auto'] as const satisfies readonly LLMModelReasoning[]
 const IMAGE_INPUTS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
 const DOCUMENT_INPUTS = [...IMAGE_INPUTS, 'application/pdf'] as const
 const VIDEO_INPUTS = [...IMAGE_INPUTS, 'video/mp4', 'video/webm'] as const
-const AUDIO_VIDEO_INPUTS = [...VIDEO_INPUTS, 'audio/wav', 'audio/mpeg'] as const
+const AUDIO_INPUTS = ['audio/wav', 'audio/mpeg'] as const
+const AUDIO_VIDEO_INPUTS = [...VIDEO_INPUTS, ...AUDIO_INPUTS] as const
 const MULTIMODAL_INPUTS = [...AUDIO_VIDEO_INPUTS, 'application/pdf'] as const
 const TOGGLE_REASONING = [
   'auto',
@@ -238,6 +239,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     ...GPT_ASTRA_SOL_CAPABILITIES,
     provider: LLMProviders.OpenRouter,
     model: 'openai/gpt-6.3-astra',
+    inputMediaTypes: [...DOCUMENT_INPUTS, ...AUDIO_INPUTS],
     label: 'openai/gpt-6.3-astra',
     recommended: true,
     defaultReasoningEffort: 'medium',
@@ -915,6 +917,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     ...GPT_ASTRA_SOL_CAPABILITIES,
     provider: LLMProviders.OpenAI,
     model: 'gpt-6.3-astra',
+    inputMediaTypes: [...MULTIMODAL_INPUTS, 'audio/ogg', 'audio/mp4', 'video/quicktime'],
     codexDefaultContextWindowTokens: 272_000,
     deferredToolLoading: DeferredToolLoading.AdditionalTools,
     label: 'GPT-6.3 Astra',

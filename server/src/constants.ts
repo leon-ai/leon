@@ -45,13 +45,13 @@ export const TOOL_EXECUTION_MAX_WAIT_MS = 30_000
 export const WEB_APP_DEV_SERVER_PORT = 5_173
 export const REMIX_ICON_NAME_PATTERN = '^(?!.*-fill$).+$'
 export const PROGRESSIVE_GUIDANCE_MAX_LENGTH = 4_096
-export const OWNER_ATTACHMENT_MAX_BYTES = 8 * 1_024 * 1_024
+export const OWNER_ATTACHMENT_MAX_BYTES = 32 * 1_024 * 1_024
 export const AGENT_IMAGE_BATCH_MAX_BYTES = 12 * 1_024 * 1_024
 export const MAXIMUM_EXPERIENCES = 196
 export const MEMORY_EXTRACTION_MAX_BATCH_TURNS = 3
-// Base64 plus JSON framing for the same bounded payload accepted over sockets.
 export const MAX_GENERATED_ARTIFACT_BYTES = 512 * 1_024 * 1_024
-export const OWNER_ATTACHMENT_BODY_LIMIT = 12 * 1_024 * 1_024
+// Allow for base64 and the message envelope. Streamed uploads bypass JSON.
+export const OWNER_ATTACHMENT_BODY_LIMIT = Math.ceil(OWNER_ATTACHMENT_MAX_BYTES / 3) * 4 + 1_024 * 1_024
 
 export { LANG_CONFIGS }
 
