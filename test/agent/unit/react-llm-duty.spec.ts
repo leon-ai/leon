@@ -7525,7 +7525,7 @@ describe('model response status', () => {
         expect(LogHelper.warning).not.toHaveBeenCalled()
         await vi.advanceTimersByTimeAsync(1)
         expect(LogHelper.warning).toHaveBeenCalledWith(
-          'callAgentModel: no model progress for 20000ms'
+          `callAgentModel: no model progress for ${AGENT_TOOL_CALL_WAIT_NOTICE_DELAY_MS}ms`
         )
         await vi.advanceTimersByTimeAsync(
           AGENT_TOOL_CALL_DIAGNOSIS_DELAY_MS - AGENT_TOOL_CALL_WAIT_NOTICE_DELAY_MS

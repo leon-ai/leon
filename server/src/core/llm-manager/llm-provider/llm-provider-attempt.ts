@@ -123,6 +123,8 @@ export async function runCompletionAttempt(
   let promptProcessingMs: number | undefined
   let isReasoning = false
   let isAwaitingReasoningContinuation = false
+  let reasoningWaitStartedAt: number | undefined
+  let longestReasoningWait: CompletionAttemptTiming['longestReasoningWait']
   let hasNonReasoningOutput = false
   let isCompacting = false
   let isAwaitingContinuation = false
@@ -144,7 +146,23 @@ export async function runCompletionAttempt(
     : idleTimeout
   let streamIdleTimeoutMs = idleTimeout
 
+  // Summaries may arrive in several bursts. Only uninterrupted waits can
+  // trigger recovery, and a heartbeat does not end a wait.
+  const finishReasoningWait = (endedBy: string): void => {
+    if (reasoningWaitStartedAt === undefined) {
+      return
+    }
+
+    const durationMs = Math.max(0, Date.now() - reasoningWaitStartedAt)
+    if (!longestReasoningWait || durationMs >= longestReasoningWait.durationMs) {
+      longestReasoningWait = { durationMs, endedBy }
+    }
+
+    reasoningWaitStartedAt = undefined
+  }
+
   const logAttempt = (outcome: string, error?: unknown): void => {
+    finishReasoningWait(outcome)
     const failed = outcome !== 'started' && outcome !== 'completed'
     const failureKind = error ? getCompletionFailureKind(error, providerName) : undefined
     const connectionErrorCode = getConnectionErrorCode(error)
@@ -198,6 +216,7 @@ export async function runCompletionAttempt(
       elapsedMs: Date.now() - completionStartedAt,
       inferenceTimeoutMs: completionParams.timeout,
       streamIdleTimeoutMs,
+      ...(longestReasoningWait ? { longestReasoningWait } : {}),
       generationStartMs: generationStartedAt === null
         ? undefined
         : generationStartedAt - completionStartedAt,
@@ -332,6 +351,7 @@ export async function runCompletionAttempt(
     }
 
     if (chunk.length > 0) {
+      finishReasoningWait('text-delta')
       hasNonReasoningOutput = true
       isAwaitingReasoningContinuation = false
       firstTokenAt ??= Date.now()
@@ -350,6 +370,7 @@ export async function runCompletionAttempt(
     }
 
     if (reasoningChunk.length > 0) {
+      finishReasoningWait('reasoning-delta')
       isAwaitingReasoningContinuation = false
       firstReasoningTokenAt ??= Date.now()
       activity.outputStarted()
@@ -452,6 +473,7 @@ export async function runCompletionAttempt(
     }
 
     if (event.type === 'finish') {
+      finishReasoningWait(event.type)
       // The model has finished; artifact persistence is local post-processing.
       clearStreamStallTimeout()
 
@@ -460,6 +482,7 @@ export async function runCompletionAttempt(
         timeoutHandle = null
       }
     } else if (event.type === 'text-start') {
+      finishReasoningWait(event.type)
       // A progress update may be followed by silent planning before tools or
       // the final answer. It retains the bounded reasoning allowance.
       isAwaitingContinuation = event.preliminary === true
@@ -468,6 +491,7 @@ export async function runCompletionAttempt(
         resetStreamStallTimeout()
       }
     } else if (event.type === 'compaction-start') {
+      finishReasoningWait(event.type)
       // Context maintenance may continue silently after the answer is drafted.
       isCompacting = true
       markStreamStarted()
@@ -476,17 +500,23 @@ export async function runCompletionAttempt(
       isCompacting = false
       resetStreamStallTimeout()
     } else if (event.type === 'reasoning-start') {
+      finishReasoningWait(event.type)
       isReasoning = true
       isAwaitingContinuation = false
       isAwaitingReasoningContinuation = false
       markStreamStarted()
       resetStreamStallTimeout()
     } else if (event.type === 'reasoning-end') {
+      finishReasoningWait(event.type)
       isReasoning = false
       // A summary can end well before the first answer or tool arguments arrive.
       isAwaitingReasoningContinuation = !hasNonReasoningOutput
+      if (isAwaitingReasoningContinuation && !isCompacting) {
+        reasoningWaitStartedAt = Date.now()
+      }
       resetStreamStallTimeout()
     } else if (STREAM_OUTPUT_EVENTS.has(event.type)) {
+      finishReasoningWait(event.type)
       isAwaitingContinuation = false
       isAwaitingReasoningContinuation = false
       hasNonReasoningOutput = true
@@ -508,6 +538,7 @@ export async function runCompletionAttempt(
       if (!abortController.signal.aborted) {
         hasNonReasoningOutput = true
         // Some adapters report a call without streaming its arguments first.
+        finishReasoningWait('tool-call')
         if (isAwaitingReasoningContinuation && streamStallTimeoutHandle) {
           isAwaitingReasoningContinuation = false
           resetStreamStallTimeout()

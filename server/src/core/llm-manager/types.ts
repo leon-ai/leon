@@ -374,6 +374,11 @@ export interface CompletionAttemptTiming extends ProviderActivitySnapshot {
   firstEventMs?: number | undefined
   firstTokenMs?: number | undefined
   firstReasoningTokenMs?: number | undefined
+  /**
+   * Longest silent interval after reasoning ends before ordinary output begins.
+   * The next stream event or attempt outcome distinguishes progress from timeout.
+   */
+  longestReasoningWait?: { durationMs: number, endedBy: string }
   firstToolInputMs?: number | undefined
   lastEvent: string
   idleMs?: number | undefined

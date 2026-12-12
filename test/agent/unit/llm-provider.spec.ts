@@ -1562,6 +1562,7 @@ describe('LLMProvider', () => {
     try {
       let params!: CompletionParams
       let complete!: (value: unknown) => void
+      const onAttempt = vi.fn()
       const runChatCompletion = vi.fn((_prompt, options: CompletionParams) => {
         params = options
         params.onStreamEvent?.({ type: 'reasoning-start' })
@@ -1578,7 +1579,7 @@ describe('LLMProvider', () => {
       state.agentLLMProviderTargetLabel = celerisTarget.label
       const pending = manager.prompt('Complete the task.', {
         dutyType: LLMDuties.ReAct, systemPrompt: '', shouldStream: true,
-        timeout: 180_000, retryInterruptedResponse: true
+        timeout: 180_000, retryInterruptedResponse: true, onAttempt
       })
 
       await vi.advanceTimersByTimeAsync(20_000)
@@ -1595,6 +1596,10 @@ describe('LLMProvider', () => {
       complete({ data: { choices: [{ message: { content: 'Verified answer.' } }] } })
 
       expect((await pending)?.output).toBe('Verified answer.')
+      expect(onAttempt.mock.calls.at(-1)?.[0].longestReasoningWait).toEqual({
+        durationMs: 89_999,
+        endedBy: 'text-start'
+      })
       expect(runChatCompletion).toHaveBeenCalledOnce()
       expect(vi.getTimerCount()).toBe(0)
     } finally {
@@ -1668,6 +1673,7 @@ describe('LLMProvider', () => {
       expect(onToken).not.toHaveBeenCalledWith('Late discarded output.')
       expect(onAttempt.mock.calls[1]![0]).toMatchObject({
         outcome: 'LLMStreamIdleTimeout', elapsedMs: 90_000, streamIdleTimeoutMs: 90_000,
+        longestReasoningWait: { durationMs: 90_000, endedBy: 'LLMStreamIdleTimeout' },
         reasoningOnly: true, replaySafe: true,
         retryDecision: recoverWithContext ? 'stop' : 'retry',
         retryReason: 'reasoning_only_timeout'
