@@ -12,7 +12,7 @@ import {
 import {
   listLlamaCPPDevices,
   readLlamaCPPInstallation
-} from '@/core/llm-manager/llm-providers/llamacpp-context'
+} from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 import { FileHelper } from '@/helpers/file-helper'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'

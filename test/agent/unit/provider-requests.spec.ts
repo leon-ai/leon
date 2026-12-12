@@ -78,8 +78,8 @@ vi.mock('@/core/llm-manager/media-generation/media-generation-settings', async (
   readGenerationSettings: mocks.settings
 }))
 vi.mock('@/core/artifacts/artifact-store', () => ({ readArtifact: mocks.artifact }))
-vi.mock('@/core/llm-manager/llm-providers/openai-responses-websocket', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/core/llm-manager/llm-providers/openai-responses-websocket')>(),
+vi.mock('@/core/llm-manager/llm-providers/openai/openai-responses-websocket', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/core/llm-manager/llm-providers/openai/openai-responses-websocket')>(),
   OpenAIResponsesWebSocket: class {
     public busy = false
     public constructor() {

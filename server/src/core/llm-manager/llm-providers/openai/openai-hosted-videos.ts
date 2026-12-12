@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { openAsBlob } from 'node:fs'
+import { createOpenAI } from '@ai-sdk/openai'
 import type {
+  LanguageModelV4CallOptions,
   FilesV4,
   FilesV4UploadFileCallOptions,
   FilesV4UploadFileResult,
@@ -61,13 +63,44 @@ export class OpenAIHostedVideos {
     expiresAt: number
   }>()
 
-  constructor(private readonly files: FilesV4) {
+  private files: FilesV4 | undefined
+
+  constructor(private readonly apiKey: string, private readonly baseURL: string) {
+  }
+
+  /**
+   * Resolve videos after filtering the transcript. Multipart uploads bypass
+   * the JSON-only Responses transport and use the same endpoint and key.
+   */
+  public async prepare(options: LanguageModelV4CallOptions, signal?: AbortSignal): Promise<void> {
+    let hasVideo = false
+    for (const message of options.prompt) {
+      if (message.role !== 'user') {
+        continue
+      }
+      for (const part of message.content) {
+        if (part.type !== 'file' || !part.mediaType.startsWith('video/')) {
+          continue
+        }
+
+        await this.preparePart(part, signal)
+        hasVideo = true
+      }
+    }
+    if (hasVideo) {
+      // Hosted video cannot share a Responses request with local functions.
+      // The agent resumes with its full catalog after the private inspection.
+      options.toolChoice = { type: 'auto' }
+      options.tools = [
+        { type: 'provider', id: 'openai.video_read', name: 'video_read', args: { execution: 'server' } }
+      ]
+    }
   }
 
   /**
    * Replace the request-local video part with its Files API reference.
    */
-  public async prepare(part: LanguageModelV4FilePart, signal?: AbortSignal): Promise<void> {
+  private async preparePart(part: LanguageModelV4FilePart, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted()
     const sessionId = getActiveConversationSessionId()
     const source = part.data.type === 'data'
@@ -85,7 +118,8 @@ export class OpenAIHostedVideos {
     let entry = this.uploads.get(key)
     if (!entry) {
       const extension = OWNER_ATTACHMENT_FORMATS.find((format) => format.mediaType === part.mediaType)?.extensions[0]
-      const result = videoData(part, sessionId).then((data) => this.files.uploadFile({
+      const files = this.files ??= createOpenAI({ apiKey: this.apiKey, baseURL: this.baseURL }).files()
+      const result = videoData(part, sessionId).then((data) => files.uploadFile({
         data,
         mediaType: part.mediaType,
         filename: `video${extension ?? ''}`,
@@ -113,7 +147,7 @@ export class OpenAIHostedVideos {
    */
   public close(): void {
     for (const { result } of this.uploads.values()) {
-      void result.then(({ providerReference }) => this.files.deleteFile?.({
+      void result.then(({ providerReference }) => this.files?.deleteFile?.({
         file: providerReference,
         abortSignal: AbortSignal.timeout(DELETE_TIMEOUT_MS)
       })).catch(() => {

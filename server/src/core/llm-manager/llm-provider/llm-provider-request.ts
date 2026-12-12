@@ -1,3 +1,4 @@
+import { getProviderPolicy } from '../llm-providers/provider-policy'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { getLLMModelCatalogEntry, getLLMModelDefaultReasoning } from '@/core/llm-manager/llm-model-catalog'
 import { LOCAL_SERVER_PROVIDERS } from '@/core/llm-manager/llm-provider/llm-provider-constants'
@@ -233,77 +234,6 @@ function normalizeToolSchemasForCompatibility(
 }
 
 /**
- * Adapt tool-choice hints to the selected provider protocol.
- */
-function normalizeToolChoiceForCompatibility(
-  providerName: LLMProviders,
-  toolChoice: CompletionParams['toolChoice'],
-  tools: CompletionParams['tools']
-): CompletionParams['toolChoice'] {
-  if (toolChoice === undefined) {
-    return toolChoice
-  }
-
-  if (!Array.isArray(tools) || tools.length === 0) {
-    return toolChoice
-  }
-
-  // OpenRouter routes across many upstream providers. Forced/named tool_choice
-  // values are not consistently supported across routed endpoints and can fail
-  // with 404 "No endpoints found...". Omit tool_choice and keep the tool list
-  // constrained for maximum routing compatibility.
-  if (providerName === LLMProviders.OpenRouter) {
-    if (toolChoice === 'required') {
-      LogHelper.title('LLM Provider')
-      LogHelper.debug(
-        'OpenRouter compatibility: omitted tool_choice="required" (tool list remains constrained).'
-      )
-      return undefined
-    }
-
-    if (typeof toolChoice !== 'string') {
-      LogHelper.title('LLM Provider')
-      LogHelper.debug(
-        'OpenRouter compatibility: omitted named tool_choice (tool list remains constrained).'
-      )
-      return undefined
-    }
-  }
-
-  // Z.AI currently supports tool_choice="auto". Omit unsupported values
-  // (named/required/none) to preserve compatibility.
-  if (providerName === LLMProviders.ZAI) {
-    if (typeof toolChoice !== 'string') {
-      LogHelper.title('LLM Provider')
-      LogHelper.debug(
-        'Z.AI compatibility: omitted named tool_choice; using provider default.'
-      )
-      return undefined
-    }
-
-    if (toolChoice !== 'auto') {
-      LogHelper.title('LLM Provider')
-      LogHelper.debug(
-        `Z.AI compatibility: omitted unsupported tool_choice="${toolChoice}".`
-      )
-      return undefined
-    }
-  }
-
-  if (providerName === LLMProviders.LlamaCPP) {
-    if (typeof toolChoice !== 'string') {
-      LogHelper.title('LLM Provider')
-      LogHelper.debug(
-        'llama.cpp compatibility: converted named tool_choice to "required".'
-      )
-      return 'required'
-    }
-  }
-
-  return toolChoice
-}
-
-/**
  * Copy a request without the tool-choice hint rejected by a provider.
  */
 export function withOmittedToolChoice(
@@ -318,25 +248,6 @@ export function withOmittedToolChoice(
   }
 
   return nextParams
-}
-
-/**
- * Identify local requests that cannot combine thinking with forced tool calls.
- */
-function shouldDisableThinkingForForcedToolChoice(
-  providerName: LLMProviders,
-  completionParams: CompletionParams
-): boolean {
-  if (providerName !== LLMProviders.LlamaCPP) {
-    return false
-  }
-
-  return (
-    Array.isArray(completionParams.tools) &&
-    completionParams.tools.length > 0 &&
-    completionParams.toolChoice !== undefined &&
-    completionParams.toolChoice !== 'auto'
-  )
 }
 
 /**
@@ -388,29 +299,7 @@ export function prepareCompletionRequest(
     delete completionParams.tools
   }
 
-  const normalizedToolChoice = normalizeToolChoiceForCompatibility(
-    providerName,
-    completionParams.toolChoice,
-    completionParams.tools
-  )
-  if (normalizedToolChoice !== undefined) {
-    completionParams.toolChoice = normalizedToolChoice
-  } else if ('toolChoice' in completionParams) {
-    delete completionParams.toolChoice
+  if (completionParams.tools?.length && completionParams.toolChoice !== undefined) {
+    getProviderPolicy(providerName).prepareTools?.(completionParams)
   }
-
-  if (
-    shouldDisableThinkingForForcedToolChoice(
-      providerName,
-      completionParams
-    ) &&
-    completionParams.disableThinking !== true
-  ) {
-    completionParams.disableThinking = true
-    LogHelper.title('LLM Provider')
-    LogHelper.debug(
-      'llama.cpp compatibility: disabled thinking because tool_choice is forced.'
-    )
-  }
-
 }

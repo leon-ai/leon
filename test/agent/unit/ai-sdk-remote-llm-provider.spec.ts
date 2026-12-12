@@ -9,18 +9,18 @@ import type {
   PromptOrChatHistory
 } from '@/core/llm-manager/types'
 import { InferencePurpose, LLMDuties, LLMProviders, ProviderConnectionErrorCode } from '@/core/llm-manager/types'
-import OpenRouterLLMProvider from '@/core/llm-manager/llm-providers/openrouter-llm-provider'
-import OpenAILLMProvider from '@/core/llm-manager/llm-providers/openai-llm-provider'
-import CelerisLLMProvider from '@/core/llm-manager/llm-providers/celeris-llm-provider'
-import MiniMaxLLMProvider from '@/core/llm-manager/llm-providers/minimax-llm-provider'
-import ZAILLMProvider from '@/core/llm-manager/llm-providers/z-ai-llm-provider'
-import GroqLLMProvider from '@/core/llm-manager/llm-providers/groq-llm-provider'
-import DeepSeekLLMProvider from '@/core/llm-manager/llm-providers/deepseek-llm-provider'
-import AnthropicLLMProvider from '@/core/llm-manager/llm-providers/anthropic-llm-provider'
-import HuggingFaceLLMProvider from '@/core/llm-manager/llm-providers/huggingface-llm-provider'
+import OpenRouterLLMProvider from '@/core/llm-manager/llm-providers/openrouter/openrouter-llm-provider'
+import OpenAILLMProvider from '@/core/llm-manager/llm-providers/openai/openai-llm-provider'
+import CelerisLLMProvider from '@/core/llm-manager/llm-providers/celeris/celeris-llm-provider'
+import MiniMaxLLMProvider from '@/core/llm-manager/llm-providers/minimax/minimax-llm-provider'
+import ZAILLMProvider from '@/core/llm-manager/llm-providers/zai/zai-llm-provider'
+import GroqLLMProvider from '@/core/llm-manager/llm-providers/groq/groq-llm-provider'
+import DeepSeekLLMProvider from '@/core/llm-manager/llm-providers/deepseek/deepseek-llm-provider'
+import AnthropicLLMProvider from '@/core/llm-manager/llm-providers/anthropic/anthropic-llm-provider'
+import HuggingFaceLLMProvider from '@/core/llm-manager/llm-providers/huggingface/huggingface-llm-provider'
 import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
-import LlamaCPPLLMProvider from '@/core/llm-manager/llm-providers/llamacpp-llm-provider'
-import { appendLlamaCPPToolDefinitions, prepareLlamaCPPToolDispatch } from '@/core/llm-manager/llm-providers/llamacpp-tool-dispatch'
+import LlamaCPPLLMProvider from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-llm-provider'
+import { appendLlamaCPPToolDefinitions, prepareLlamaCPPToolDispatch } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-tool-dispatch'
 import { ProviderPromptCache } from '@/core/llm-manager/llm-providers/prompt-cache'
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { AgentPromptPhase } from '@/core/llm-manager/inference-contract'
@@ -41,7 +41,7 @@ import {
 import { AgentAnswerStream } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-answer-stream'
 import { normalizeCompletionResultForOpenAICompatibleProvider } from '@/core/llm-manager/llm-provider/llm-provider-response'
 import { ProviderRequestActivity } from '@/core/llm-manager/llm-provider/provider-request-activity'
-import { describeLlamaCPPContextPlan, getLlamaCPPModelArguments, LlamaCPPExecutionMode, resolveLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp-context'
+import { describeLlamaCPPContextPlan, getLlamaCPPModelArguments, LlamaCPPExecutionMode, resolveLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 import { CPUArchitectures } from '@/types'
@@ -65,8 +65,8 @@ const websocketMocks = vi.hoisted(() => ({
   close: vi.fn()
 }))
 
-vi.mock('@/core/llm-manager/llm-providers/openai-responses-websocket', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/core/llm-manager/llm-providers/openai-responses-websocket')>(),
+vi.mock('@/core/llm-manager/llm-providers/openai/openai-responses-websocket', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/core/llm-manager/llm-providers/openai/openai-responses-websocket')>(),
   OpenAIResponsesWebSocket: class {
     constructor(url: string, headers: Record<string, string>) {
       return websocketMocks.create({ url, headers })

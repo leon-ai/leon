@@ -39,6 +39,8 @@ export default class DeepSeekLLMProvider extends AISDKRemoteLLMProvider {
       ...(baseURL.replace(/\/$/, '') === PROVIDER_CONFIG.baseURL
         ? { messagesBaseURL: DEEPSEEK_MESSAGES_BASE_URL } : {}),
       flavor: 'deepseek',
+      // The native Chat endpoint downgrades JSON schemas. Responses preserves them.
+      useResponses: (params) => Boolean(params.data),
       supportsToolResultFiles: true,
       shouldOmitTemperature: (params) => !isThinkingDisabled(params),
       buildProviderOptions: ({ completionParams, reasoningMode }) => {

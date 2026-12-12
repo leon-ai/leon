@@ -9,7 +9,7 @@ import { LLMProviders, LLMDuties, type CompletionAttemptTiming } from '@/core/ll
 import { getTurnTimings, recordTurnInference, runOutsideTurnTiming, runTurnPhase,
   runWithTurnTiming, setTurnPhaseGoal, setTurnTimingSession, TurnPhase, observeTurnActivities } from '@/core/turn-lifecycle/observability/timing'
 import type { InferenceActivity } from '@/core/turn-lifecycle/observability/timing-contract'
-import { createLlamaCPPPromptProgress } from '@/core/llm-manager/llm-providers/llamacpp-progress'
+import { createLlamaCPPPromptProgress } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-progress'
 
 const fixture = vi.hoisted(() => ({ root: '' }))
 vi.mock('@/core/profile-runtime/profile-paths', async (importOriginal) => {

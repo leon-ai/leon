@@ -43,6 +43,11 @@ export function classifyInferenceFailure(
   }
   const code = classifyTurnFailure(error)
 
+  // Providers can report a permanent plan rejection with the rate-limit status.
+  if (code === 'rate_limit' && kind === CompletionFailureKind.Provider) {
+    return MODEL_FAILURE_CODES[kind]
+  }
+
   if (code !== 'unknown' && code !== 'no_output') {
     return code
   }

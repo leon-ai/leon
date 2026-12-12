@@ -2,6 +2,7 @@ import { Readable } from 'node:stream'
 
 import { type AxiosResponse } from 'axios'
 
+import { getProviderPolicy } from '../llm-providers/provider-policy'
 import {
   extractOpenAICompatibleReasoningFragments,
   extractOpenAIResponsesReasoningFragments,
@@ -67,10 +68,7 @@ export async function normalizeStreamingCompletionResult(
   const toolCallsById: Record<string, OpenAIToolCall> = {}
   const toolCallOrder: string[] = []
   const reasoningChunkCache = new Set<string>()
-  const isResponsesAPIProvider = [
-    LLMProviders.OpenAI,
-    LLMProviders.OpenRouter
-  ].includes(providerName)
+  const isResponsesAPIProvider = getProviderPolicy(providerName).supportsResponses
 
   const appendReasoningChunk = (reasoningChunk: string, incremental = false): void => {
     if (!reasoningChunk) {

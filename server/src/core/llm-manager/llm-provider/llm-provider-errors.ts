@@ -4,6 +4,7 @@ import { inspect } from 'node:util'
 import { APICallError } from '@ai-sdk/provider'
 import axios from 'axios'
 
+import { getProviderPolicy, type ProviderRejection } from '../llm-providers/provider-policy'
 import { BRAIN } from '@/core'
 import { withOmittedToolChoice } from '@/core/llm-manager/llm-provider/llm-provider-request'
 import type {
@@ -54,16 +55,6 @@ const REMOTE_PROVIDER_ERROR_RETRY_DELAY_MS = 5_000
 const MAX_PROVIDER_RETRY_DELAY_MS = 60_000
 
 const RETRY_JITTER_RATIO = 0.25
-const OPENROUTER_BUSY_REASON = 'in_flight_budget_exhausted'
-const BILLING_ERRORS = new Set([
-  'insufficient_quota', 'credit_balance_exhausted', 'organization_spend_limit_exceeded',
-  'project_spend_limit_exceeded', 'api_key_spend_limit_exceeded', 'enforced_spend_limit_reached'
-])
-// Z.AI reports entitlement failures and exhausted plan windows with HTTP 429.
-const ZAI_PLAN_ERRORS = new Set([
-  '1113', '1308', '1309', '1310', '1311', '1313', '1314', '1315',
-  '1316', '1317', '1318', '1319', '1320', '1321'
-])
 const MAX_TRANSIENT_FAILURE_RETRY_ELAPSED_MS = 15_000
 const MAX_PROVIDER_CONNECTION_RETRIES = 5
 const CONTEXT_ERROR_CODES = new Set([
@@ -104,7 +95,10 @@ function isRequestSizeError(error: unknown): boolean {
 /**
  * Preserve structured provider failures so recovery does not confuse availability with context.
  */
-export function getCompletionFailureKind(error: unknown): CompletionFailureKind {
+export function getCompletionFailureKind(
+  error: unknown,
+  provider: LLMProviders
+): CompletionFailureKind {
   if (isRequestSizeError(error)) {
     return CompletionFailureKind.Context
   }
@@ -128,8 +122,11 @@ export function getCompletionFailureKind(error: unknown): CompletionFailureKind 
     const details = current as Record<string, unknown>
     const status = details['statusCode'] ?? details['status']
 
-    if (typeof status === 'number' && (status >= 500 || status === 429)) {
-      return CompletionFailureKind.Unavailable
+    if (typeof status === 'number' && status >= 400) {
+      const kind = classifyRejection(provider, status, details)
+      if (kind) {
+        return kind
+      }
     }
     if (CONTEXT_ERROR_CODES.has(String(details['code'])) ||
       details['param'] === COMPACTION_PARAMETER) {
@@ -256,14 +253,10 @@ export function truncateForLog(input: string): string {
  * SDK schemas can omit the provider's billing details. Prefer the original
  * bounded error envelope when deciding whether another request could succeed.
  */
-function readRejection(details: Record<string, unknown>): {
-  code?: string | number
-  type?: string
-  details?: { error_code?: string }
-  metadata?: { reason?: string }
-} {
+function readRejection(details: Record<string, unknown>): ProviderRejection {
   const body = details['responseBody']
-  let data = details['data']
+  const response = details['response'] as { data?: unknown } | undefined
+  let data = details['data'] ?? response?.data ?? details
 
   if (typeof body === 'string' && Buffer.byteLength(body) <= MAX_PROVIDER_ERROR_BODY_BYTES) {
     try {
@@ -276,6 +269,24 @@ function readRejection(details: Record<string, unknown>): {
   const rejection = data && typeof data === 'object' && 'error' in data ? data.error : data
 
   return rejection && typeof rejection === 'object' ? rejection : {}
+}
+
+/**
+ * Use the same provider exceptions for recovery and owner-facing diagnostics.
+ */
+function classifyRejection(
+  provider: LLMProviders,
+  status: number,
+  details: Record<string, unknown>
+): CompletionFailureKind | undefined {
+  const kind = getProviderPolicy(provider).classifyRejection?.(status, readRejection(details))
+  if (kind) {
+    return kind
+  }
+
+  return status >= 500 || status === 429 || status === 408
+    ? CompletionFailureKind.Unavailable
+    : undefined
 }
 
 /**
@@ -355,23 +366,8 @@ function getPromptRetryDelay(
         return undefined
       }
 
-      if (status === 402 && provider === LLMProviders.OpenRouter) {
-        return readRejection(details).metadata?.reason === OPENROUTER_BUSY_REASON
-          ? readRetryDelay(headers) ?? fallback
-          : undefined
-      }
-      if (status < 500 && status !== 408 && status !== 429) {
+      if (classifyRejection(provider, status, details) !== CompletionFailureKind.Unavailable) {
         return undefined
-      }
-
-      if (status === 429) {
-        const rejection = readRejection(details)
-        const code = String(rejection.details?.error_code ?? rejection.code)
-
-        if (BILLING_ERRORS.has(code) || BILLING_ERRORS.has(rejection.type ?? '') ||
-          (provider === LLMProviders.ZAI && ZAI_PLAN_ERRORS.has(code))) {
-          return undefined
-        }
       }
 
       return remote ? readRetryDelay(headers) ?? fallback : fallback

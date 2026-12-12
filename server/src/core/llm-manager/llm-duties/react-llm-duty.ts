@@ -71,7 +71,7 @@ import { getActiveConversationSessionId, runWithConversationResponse } from '@/c
 import { LLAMACPP_MAX_OUTPUT_TOKENS } from '@/constants'
 import { ToolCompletionReview } from '@/types'
 import { AgentPromptPhase } from '../inference-contract'
-import { appendLlamaCPPToolDefinitions, supportsLlamaCPPToolDispatch } from '../llm-providers/llamacpp-tool-dispatch'
+import { appendLlamaCPPToolDefinitions, supportsLlamaCPPToolDispatch } from '../llm-providers/llamacpp/llamacpp-tool-dispatch'
 
 const TRACE_SAVE_INTERVAL_MS = 1_000
 const MODEL_ACTIVITY_UPDATE_INTERVAL_MS = 1_000

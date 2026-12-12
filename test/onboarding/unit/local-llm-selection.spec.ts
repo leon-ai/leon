@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { planLocalLLMs, selectLocalLLM, rankLocalLLMPlans } from '@@/scripts/setup/local-llm-selection'
 import { getLocalLLMWeightFiles, LOCAL_LLM_MODELS } from '@/core/llm-manager/local-model-catalog'
-import { LlamaCPPBackendError, LlamaCPPCapacityError, LlamaCPPExecutionMode } from '@/core/llm-manager/llm-providers/llamacpp-context'
+import { LlamaCPPBackendError, LlamaCPPCapacityError, LlamaCPPExecutionMode } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 
 const fixture = await vi.hoisted(async () => {
   const fs = await import('node:fs/promises')
@@ -39,7 +39,7 @@ vi.mock('@/helpers/system-helper', () => ({ SystemHelper: {
 vi.mock('@/helpers/network-helper', () => ({ NetworkHelper: { setHuggingFaceURL: fixture.selectEndpoint } }))
 vi.mock('axios', () => ({ default: { get: fixture.get } }))
 vi.mock('node-llama-cpp', () => ({ readGgufFileInfo: fixture.read }))
-vi.mock('@/core/llm-manager/llm-providers/llamacpp-context', () => ({
+vi.mock('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context', () => ({
   LlamaCPPCapacityError: class extends Error {},
   LlamaCPPBackendError: class extends Error {},
   LlamaCPPExecutionMode: { GPU: 'gpu', CPUOffload: 'cpu_offload', CPUOnly: 'cpu_only' },

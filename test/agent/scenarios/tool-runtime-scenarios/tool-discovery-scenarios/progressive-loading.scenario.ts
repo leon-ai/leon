@@ -27,7 +27,7 @@ const scenario: RealAgentScenario = {
       const { CONFIG_STATE } = await import('@/core/config-states/config-state')
       const { DeferredToolLoading, getLLMModelCatalogEntry } = await import('@/core/llm-manager/llm-model-catalog')
       const { LLMProviders } = await import('@/core/llm-manager/types')
-      const { supportsLlamaCPPToolDispatch } = await import('@/core/llm-manager/llm-providers/llamacpp-tool-dispatch')
+      const { supportsLlamaCPPToolDispatch } = await import('@/core/llm-manager/llm-providers/llamacpp/llamacpp-tool-dispatch')
       const { provider, model } = CONFIG_STATE.getModelState().getAgentTarget()
       const toolLoading = getLLMModelCatalogEntry(provider, model)?.deferredToolLoading
       const prompts = turn.responseTrace.inferences?.flatMap((inference) =>

@@ -9,7 +9,7 @@ import {
   RETRY_AFTER_HEADER,
   RETRY_AFTER_MS_HEADER,
   SHOULD_RETRY_HEADER
-} from '../llm-provider/llm-provider-constants'
+} from '../../llm-provider/llm-provider-constants'
 import type { CompletionParams } from '@/core/llm-manager/types'
 import { ProviderConnectionErrorCode } from '@/core/llm-manager/types'
 

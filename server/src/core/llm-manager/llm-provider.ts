@@ -40,22 +40,6 @@ const LLM_PROVIDER_NOT_READY_MESSAGE =
 const NO_LLM_ENABLED_MESSAGE =
   'I need an AI engine before I can answer. Use the built-in command "/model <provider> <model name>" to configure a model. Just press "/" to open built-in commands.'
 
-const LLM_PROVIDERS_MAP = {
-  [LLMProviders.LlamaCPP]: 'llamacpp-llm-provider',
-  [LLMProviders.SGLang]: 'sglang-llm-provider',
-  [LLMProviders.Groq]: 'groq-llm-provider',
-  [LLMProviders.OpenRouter]: 'openrouter-llm-provider',
-  [LLMProviders.ZAI]: 'z-ai-llm-provider',
-  [LLMProviders.DeepSeek]: 'deepseek-llm-provider',
-  [LLMProviders.MiniMax]: 'minimax-llm-provider',
-  [LLMProviders.OpenAI]: 'openai-llm-provider',
-  [LLMProviders.Anthropic]: 'anthropic-llm-provider',
-  [LLMProviders.MoonshotAI]: 'moonshotai-llm-provider',
-  [LLMProviders.Cerebras]: 'cerebras-llm-provider',
-  [LLMProviders.HuggingFace]: 'huggingface-llm-provider',
-  [LLMProviders.Celeris]: 'celeris-llm-provider'
-}
-
 export default class LLMProvider {
   private workflowLLMProvider: Provider | undefined = undefined
   private agentLLMProvider: Provider | undefined = undefined
@@ -336,7 +320,7 @@ export default class LLMProvider {
     if (accountCredentials?.['auth_kind'] === 'claude_code') {
       // The linked account selects Anthropic's CLI adapter rather than its API client.
       const { default: AnthropicClaudeCodeAdapter } = await import(
-        './llm-providers/anthropic-claude-code-adapter'
+        './llm-providers/anthropic/anthropic-claude-code-adapter'
       )
 
       return new AnthropicClaudeCodeAdapter(target, accountCredentials)
@@ -348,10 +332,7 @@ export default class LLMProvider {
       throw new Error('Cannot create an LLM provider for a disabled target.')
     }
 
-    const providerFileName =
-      LLM_PROVIDERS_MAP[providerName as keyof typeof LLM_PROVIDERS_MAP]
-
-    if (!providerFileName) {
+    if (!Object.values(LLMProviders).includes(providerName)) {
       throw new Error(
         `The LLM provider "${providerName}" is not supported.`
       )
@@ -362,7 +343,8 @@ export default class LLMProvider {
         SERVER_CORE_PATH,
         'llm-manager',
         'llm-providers',
-        `${providerFileName}.js`
+        providerName,
+        `${providerName}-llm-provider.js`
       )
     )
 

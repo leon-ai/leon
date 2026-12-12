@@ -13,14 +13,16 @@ import { FileHelper } from '@/helpers/file-helper'
 import { getModelAccountCredentials } from '@/core/llm-manager/llm-accounts'
 
 import LLMProvider from '@/core/llm-manager/llm-provider'
-import LlamaCPPLLMProvider from '@/core/llm-manager/llm-providers/llamacpp-llm-provider'
+import LlamaCPPLLMProvider from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-llm-provider'
 import { normalizeStreamingCompletionResult } from '@/core/llm-manager/llm-provider/llm-provider-stream'
 import {
   attachProviderFailureDiagnostics,
   formatPromptErrorForLog,
+  getCompletionFailureKind,
   getProviderFailureReason,
   prepareCompletionRetry
 } from '@/core/llm-manager/llm-provider/llm-provider-errors'
+import { classifyInferenceFailure } from '@/core/turn-lifecycle/observability/failure'
 import { ProviderRequestActivity } from '@/core/llm-manager/llm-provider/provider-request-activity'
 import { CompletionFailureKind, InferencePurpose, LLMDuties, LLMProviders, ProviderConnectionErrorCode, type CompletionParams } from '@/core/llm-manager/types'
 import { appendInferenceUsage } from '@/core/llm-manager/llm-usage/usage-ledger'
@@ -454,7 +456,7 @@ describe('LLMProvider', () => {
     vi.spyOn(CONFIG_MANAGER, 'getProviderBaseURL').mockReturnValue('')
     // Load the configured adapter from source, with the local model already running.
     vi.spyOn(FileHelper, 'dynamicImportFromFile').mockImplementation((file) =>
-      import(`../../../server/src/core/llm-manager/llm-providers/${path.basename(file, '.js')}.ts`)
+      import(`../../../server/src/core/llm-manager/llm-providers/${path.basename(path.dirname(file))}/${path.basename(file, '.js')}.ts`)
     )
     vi.spyOn(LlamaCPPLLMProvider.prototype as unknown as {
       ensureServerReady(): Promise<void>
@@ -1155,18 +1157,27 @@ describe('LLMProvider', () => {
   it.each([
     [LLMProviders.OpenAI, 429, { type: 'insufficient_quota' }, 'stop'],
     [LLMProviders.Anthropic, 429, { details: { error_code: 'enforced_spend_limit_reached' } }, 'stop'],
-    [LLMProviders.ZAI, 429, { code: '1113' }, 'stop'],
+    [LLMProviders.OpenAI, 429, { code: 'organization_usage_limit_exceeded' }, 'stop'],
+    [LLMProviders.OpenAI, 429, { code: '1113' }, 'retry'],
+    [LLMProviders.ZAI, 429, { code: 1_113 }, 'stop'],
     [LLMProviders.ZAI, 429, { code: '1302' }, 'retry'],
     [LLMProviders.OpenRouter, 402, { metadata: { reason: 'in_flight_budget_exhausted' } }, 'retry'],
     [LLMProviders.OpenRouter, 402, {}, 'stop']
   ] as const)('distinguishes busy providers from billing failures on %s (%s, %j)', (provider, statusCode, error, decision) => {
-    const result = prepareCompletionRetry({
+    const failure = {
       statusCode, responseBody: JSON.stringify({ error }), responseHeaders: { 'retry-after': '2' }
-    }, {
+    }
+    const result = prepareCompletionRetry(failure, {
       dutyType: LLMDuties.ReAct, systemPrompt: '', temperature: 0, data: null,
       timeout: 30_000, maxRetries: 1, remoteProviderErrorRetries: 1
     }, provider)
 
+    const kind = getCompletionFailureKind(failure, provider)
+
+    expect(kind).toBe(decision === 'retry' ? CompletionFailureKind.Unavailable : CompletionFailureKind.Provider)
+    expect(classifyInferenceFailure(failure, kind)).toBe(
+      decision === 'stop' ? 'provider_error' : statusCode === 429 ? 'rate_limit' : 'provider_unavailable'
+    )
     expect(result.retryDecision).toBe(decision)
     expect(result.delayMs).toBe(decision === 'retry' ? 2_000 : 0)
   })

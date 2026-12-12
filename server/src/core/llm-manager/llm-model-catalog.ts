@@ -1733,3 +1733,18 @@ export function getLLMModelDefaultReasoning(
     label: 'provider default (unspecified)'
   }
 }
+
+/**
+ * Preserves the intent of legacy minimal settings on models that start at low.
+ */
+export function resolveMinimalReasoningEffort(
+  requested: LLMReasoningEffort | undefined,
+  supported: readonly LLMModelReasoning[] | undefined
+): LLMReasoningEffort | undefined {
+  if (requested === 'minimal' && supported?.includes('low') &&
+      !supported.includes('minimal')) {
+    return 'low'
+  }
+
+  return requested
+}

@@ -23,7 +23,7 @@ import {
   LlamaCPPExecutionMode,
   LlamaCPPBackendError,
   LlamaCPPCapacityError
-} from '@/core/llm-manager/llm-providers/llamacpp-context'
+} from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 
 import {
   getLocalLLMModelForFile, getLocalLLMWeightFiles, LOCAL_LLM_MODELS,

@@ -406,7 +406,7 @@ describe('managed llama.cpp installation', () => {
       version: 'fixture-release', runtimePath: path.relative(legacySourcePath, legacyDirectory)
     }))
     const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
-    const { getLlamaCPPServerBinaryPath } = await import('@/core/llm-manager/llm-providers/llamacpp-context')
+    const { getLlamaCPPServerBinaryPath } = await import('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context')
 
     expect(getLlamaCPPServerBinaryPath()).toBe(path.join(legacyDirectory, 'llama-server'))
     expect(await setup()).toBe(true)

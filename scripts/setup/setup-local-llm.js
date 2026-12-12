@@ -15,7 +15,7 @@ import {
   resolveConfiguredLLMTarget
 } from '@/core/llm-manager/llm-routing'
 import { LLMProviders } from '@/core/llm-manager/types'
-import { describeLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp-context'
+import { describeLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 
 import inspectLocalAICapability from './local-ai-capability'
 import {

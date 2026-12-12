@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebSocket, { WebSocketServer } from 'ws'
 
-import { OpenAIResponsesTransport } from '@/core/llm-manager/llm-providers/openai-responses-transport'
+import { OpenAIResponsesTransport } from '@/core/llm-manager/llm-providers/openai/openai-responses-transport'
 import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
 import { runCompletionAttempt } from '@/core/llm-manager/llm-provider/llm-provider-attempt'
 import { formatPromptErrorForLog } from '@/core/llm-manager/llm-provider/llm-provider-errors'

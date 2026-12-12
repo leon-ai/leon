@@ -3,7 +3,7 @@ import { PassThrough, Readable } from 'node:stream'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import AnthropicClaudeCodeAdapter from '@/core/llm-manager/llm-providers/anthropic-claude-code-adapter'
+import AnthropicClaudeCodeAdapter from '@/core/llm-manager/llm-providers/anthropic/anthropic-claude-code-adapter'
 import { LLMDuties, LLMProviders } from '@/core/llm-manager/types'
 
 const cli = vi.hoisted(() => vi.fn())

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { type AxiosResponse } from 'axios'
 
+import { getProviderPolicy } from '../llm-providers/provider-policy'
 import {
   LOCAL_SERVER_PROVIDERS,
   REQUEST_ACCEPTANCE_TIMEOUT_ERROR_NAME,
@@ -59,8 +60,6 @@ import { getTurnTimingContext, recordTurnInference } from '../../turn-lifecycle/
 import { classifyInferenceFailure, InferenceDiagnosticError } from '../../turn-lifecycle/observability/failure'
 import { recordInferenceAttempt, recordInferenceUsageOutcome } from '@/core/llm-manager/llm-usage/usage-context'
 import { describeProviderConnectionFailure, ProviderRequestActivity } from './provider-request-activity'
-
-const LEADING_EMPTY_THINKING_BLOCK_PATTERN = /^(?:\s*<think>\s*<\/think>)+\s*/i
 
 const EMPTY_COMPLETION_RETRY_DELAY_MS = 750
 
@@ -138,7 +137,7 @@ export async function runCompletionAttempt(
   )
   const logAttempt = (outcome: string, error?: unknown): void => {
     const failed = outcome !== 'started' && outcome !== 'completed'
-    const failureKind = error ? getCompletionFailureKind(error) : undefined
+    const failureKind = error ? getCompletionFailureKind(error, providerName) : undefined
     const connectionErrorCode = getConnectionErrorCode(error)
     const diagnosticCode = outcome === 'canceled' || callerAbortSignal?.aborted ||
       (outcome === 'AbortError' && failureKind !== CompletionFailureKind.Timeout)
@@ -747,6 +746,9 @@ export async function runCompletionAttempt(
       )
     }
 
+    const policy = getProviderPolicy(providerName)
+    let normalized: NormalizedCompletionResult
+
     if (shouldUseRemoteStreaming) {
       const streamResponse =
         remoteRawData !== null
@@ -755,7 +757,7 @@ export async function runCompletionAttempt(
               data: remoteStreamCandidate
             } as AxiosResponse)
       resetStreamStallTimeout()
-      const normalized = (await Promise.race([
+      normalized = (await Promise.race([
         normalizeStreamingCompletionResult(
           streamResponse,
           completionParamsWithAbort,
@@ -764,111 +766,35 @@ export async function runCompletionAttempt(
         streamStallTimeoutPromise,
         callerAbortPromise
       ])) as NormalizedCompletionResult
-
-      rawResult = normalized.rawResult
-      accounting = normalized.accounting
-      usedInputTokens = normalized.usedInputTokens
-      usedOutputTokens = normalized.usedOutputTokens
-      providerDecodeDurationMs = normalized.providerDecodeDurationMs
-      providerTokensPerSecond = normalized.providerTokensPerSecond
-      generationDurationMs =
-        normalized.generationDurationMs ??
-        Math.max(Date.now() - (generationStartedAt ?? completionStartedAt), 0)
-      toolCalls = normalized.toolCalls
-      reasoning = normalized.reasoning
-      reasoningItems = normalized.reasoningItems
-      compactionContext = normalized.compactionContext
-      providerMessage = normalized.providerMessage
-      finishReason = normalized.finishReason
-    } else if (
-      [
-        LLMProviders.Groq,
-        LLMProviders.LlamaCPP,
-        LLMProviders.SGLang,
-        LLMProviders.ZAI,
-        LLMProviders.DeepSeek,
-        LLMProviders.MiniMax,
-        LLMProviders.Anthropic,
-        LLMProviders.MoonshotAI,
-        LLMProviders.Cerebras,
-        LLMProviders.HuggingFace,
-        LLMProviders.Celeris
-      ].includes(providerName)
-    ) {
-      const normalized = normalizeCompletionResultForOpenAICompatibleProvider(
-        rawResult as AxiosResponse
-      )
-
-      rawResult = normalized.rawResult
-      accounting = normalized.accounting
-      usedInputTokens = normalized.usedInputTokens
-      usedOutputTokens = normalized.usedOutputTokens
-      providerDecodeDurationMs = normalized.providerDecodeDurationMs
-      generationDurationMs = Math.max(
-        Date.now() - (generationStartedAt ?? completionStartedAt),
-        0
-      )
-      providerTokensPerSecond = normalized.providerTokensPerSecond
-      toolCalls = normalized.toolCalls
-      reasoning = normalized.reasoning
-      reasoningItems = normalized.reasoningItems
-      compactionContext = normalized.compactionContext
-      providerMessage = normalized.providerMessage
-      finishReason = normalized.finishReason
-    } else if (
-      [LLMProviders.OpenAI, LLMProviders.OpenRouter].includes(
-        providerName
-      )
-    ) {
-      const parsedResponseData = parseProviderResponseData(
-        (rawResult as AxiosResponse).data
-      )
-      const normalized = Array.isArray(parsedResponseData['choices'])
-        ? normalizeCompletionResultForOpenAICompatibleProvider(
-            rawResult as AxiosResponse
-          )
-        : normalizeCompletionResultForOpenAIResponsesProvider(
-            rawResult as AxiosResponse
-          )
-
-      rawResult = normalized.rawResult
-      accounting = normalized.accounting
-      usedInputTokens = normalized.usedInputTokens
-      usedOutputTokens = normalized.usedOutputTokens
-      providerDecodeDurationMs = normalized.providerDecodeDurationMs
-      providerTokensPerSecond = normalized.providerTokensPerSecond
-      generationDurationMs = Math.max(
-        Date.now() - (generationStartedAt ?? completionStartedAt),
-        0
-      )
-      toolCalls = normalized.toolCalls
-      reasoning = normalized.reasoning
-      reasoningItems = normalized.reasoningItems
-      compactionContext = normalized.compactionContext
-      providerMessage = normalized.providerMessage
-      finishReason = normalized.finishReason
     } else {
-      LogHelper.error(`The LLM provider "${providerName}" is not yet supported`)
-      removeCallerAbortListener()
-      return null
+      const response = rawResult as AxiosResponse
+      const usesResponses = policy.supportsResponses &&
+        !Array.isArray(parseProviderResponseData(response.data)['choices'])
+
+      normalized = usesResponses
+        ? normalizeCompletionResultForOpenAIResponsesProvider(response)
+        : normalizeCompletionResultForOpenAICompatibleProvider(response)
     }
 
-    rawResultString = rawResult as string
+    rawResult = normalized.rawResult
+    accounting = normalized.accounting
+    usedInputTokens = normalized.usedInputTokens
+    usedOutputTokens = normalized.usedOutputTokens
+    providerDecodeDurationMs = normalized.providerDecodeDurationMs
+    providerTokensPerSecond = normalized.providerTokensPerSecond
+    generationDurationMs =
+      normalized.generationDurationMs ??
+      Math.max(Date.now() - (generationStartedAt ?? completionStartedAt), 0)
+    toolCalls = normalized.toolCalls
+    reasoning = normalized.reasoning
+    reasoningItems = normalized.reasoningItems
+    compactionContext = normalized.compactionContext
+    providerMessage = normalized.providerMessage
+    finishReason = normalized.finishReason
 
-    if (typeof rawResult === 'string') {
-      // Some llama.cpp templates leave empty reasoning blocks with thinking disabled.
-      if (
-        providerName === LLMProviders.LlamaCPP &&
-        completionParams.disableThinking === true
-      ) {
-        rawResultString = rawResultString.replace(
-          LEADING_EMPTY_THINKING_BLOCK_PATTERN,
-          ''
-        )
-      }
-
-      rawResultString = cleanUpResult(rawResultString)
-    }
+    rawResultString = typeof rawResult === 'string'
+      ? cleanUpResult(policy.cleanOutput?.(rawResult, completionParams) ?? rawResult)
+      : rawResult as string
 
     if (reasoning && reasoning.trim()) {
       LogHelper.title('LLM Provider')

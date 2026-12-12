@@ -25,10 +25,9 @@ import { createDeepSeek } from '@ai-sdk/deepseek'
 import { createMoonshotAI } from '@ai-sdk/moonshotai'
 import { createCerebras } from '@ai-sdk/cerebras'
 import { createGroq } from '@ai-sdk/groq'
-import { OpenAIHostedVideos } from './openai-hosted-videos'
-import { OpenAIResponsesTransport } from './openai-responses-transport'
+import { OpenAIHostedVideos } from './openai/openai-hosted-videos'
+import { OpenAIResponsesTransport } from './openai/openai-responses-transport'
 import { ProviderPromptCache } from './prompt-cache'
-import { CHATGPT_CODEX_BASE_URL } from '../llm-accounts/chatgpt-account-config'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 
 import { CONFIG_MANAGER } from '@/config'
@@ -40,7 +39,6 @@ import {
 import type { LLMProviderAccountConfig } from '@/core/llm-manager/llm-provider-account-configs'
 import type {
   CompletionParams,
-  LLMReasoningEffort,
   LLMReasoningMode,
   AgentToolTranscriptMessage,
   OpenAITool,
@@ -53,24 +51,25 @@ import type {
 } from '@/core/llm-manager/types'
 import { LLMDuties, LLMProviders, ProviderConnectionErrorCode } from '@/core/llm-manager/types'
 import {
-  canDisableLLMModelReasoning,
   DeferredToolLoading,
   getLLMModelCatalogEntry,
-  type LLMModelReasoning
+  type LLMModelCatalogEntry
 } from '@/core/llm-manager/llm-model-catalog'
 import { mergeStreamingChunk } from '@/core/llm-manager/streaming-chunk'
 import { LogHelper } from '@/helpers/log-helper'
 import type { CompletionAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
 import { readProviderUsage, recordInferenceUsage } from '@/core/llm-manager/llm-usage/usage-context'
-import {
-  replayCompactionWindows,
-  restoreCompactionSources
-} from '@/core/llm-manager/provider-compaction'
+import { restoreCompactionSources } from '@/core/llm-manager/provider-compaction'
 import {
   CHARS_PER_TOKEN,
   AGENT_MODEL_IMAGE_ESTIMATED_TOKENS
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
-import { resolveOpenAINativeCompactionTriggerTokens } from '@/core/llm-manager/model-context-windows'
+import { buildMessagesOptions } from './anthropic/anthropic-options'
+import { buildCerebrasOptions } from './cerebras/cerebras-options'
+import { buildGroqOptions, useGroqResponses } from './groq/groq-options'
+import { buildMoonshotOptions } from './moonshotai/moonshotai-options'
+import { buildOpenAIOptions } from './openai/openai-options'
+import { buildOpenRouterOptions, getOpenRouterToolLoading, openRouterRouting } from './openrouter/openrouter-options'
 
 type AISDKFlavor =
   | 'openai-responses'
@@ -85,7 +84,11 @@ type AISDKFlavor =
   | 'cerebras'
   | 'groq'
 
-interface AISDKProviderOptionsContext {
+export interface AISDKProviderOptionsContext {
+  model: string
+  catalogEntry: LLMModelCatalogEntry | null
+  usesChatGPTSubscription: boolean
+  textOnly: boolean
   completionParams: CompletionParams
   reasoningMode: LLMReasoningMode | null
 }
@@ -101,6 +104,7 @@ interface AISDKRemoteProviderConfig {
   flavor: AISDKFlavor
   requiresApiKey?: boolean
   sendApiKeyAsBearer?: boolean
+  useResponses?: (params: CompletionParams) => boolean
   supportsToolResultFiles?: boolean
   supportsStructuredOutputs?: boolean
   headers?: (apiKey: string) => Record<string, string>
@@ -141,23 +145,43 @@ interface CallState {
   messageParts: ProviderMessageMetadata['parts']
 }
 
+const SDK_CLIENTS = {
+  zai: createZai,
+  deepseek: createDeepSeek,
+  moonshotai: createMoonshotAI,
+  cerebras: createCerebras,
+  groq: createGroq
+}
 
 const STRUCTURED_OUTPUT_JSON_INSTRUCTION =
   'Return only valid JSON matching the requested schema.'
 
-/**
- * Preserves the intent of legacy minimal settings on models that start at low.
- */
-function resolveMinimalReasoningEffort(
-  requested: LLMReasoningEffort | undefined,
-  supported: readonly LLMModelReasoning[] | undefined
-): LLMReasoningEffort | undefined {
-  if (requested === 'minimal' && supported?.includes('low') &&
-      !supported.includes('minimal')) {
-    return 'low'
-  }
+// A concrete provider can override the defaults of the SDK protocol it uses.
+const SDK_DEFAULTS: Partial<Record<AISDKFlavor, Pick<
+  AISDKRemoteProviderConfig, 'buildProviderOptions' | 'useResponses' | 'shouldOmitTemperature'
+>>> = {
+  'openai-responses': { buildProviderOptions: buildOpenAIOptions },
+  openrouter: { buildProviderOptions: buildOpenRouterOptions },
+  cerebras: { buildProviderOptions: buildCerebrasOptions },
+  groq: { buildProviderOptions: buildGroqOptions, useResponses: useGroqResponses },
+  moonshotai: { buildProviderOptions: buildMoonshotOptions, shouldOmitTemperature: () => true },
+  'openai-compatible': {
+    buildProviderOptions({ completionParams: params, reasoningMode, catalogEntry }) {
+      // Auto-only gateways rely on the endpoint's reasoning defaults.
+      if (catalogEntry?.reasoning.length === 1) {
+        return {}
+      }
 
-  return requested
+      const effort = reasoningMode ? params.reasoningEffort : params.disableThinking ? 'low' : 'high'
+
+      return {
+        openaiCompatible: {
+          ...(effort ? { reasoningEffort: effort } : {}),
+          ...(params.textVerbosity ? { textVerbosity: params.textVerbosity } : {})
+        }
+      }
+    }
+  }
 }
 
 export default class AISDKRemoteLLMProvider {
@@ -175,7 +199,7 @@ export default class AISDKRemoteLLMProvider {
   constructor(
     config: AISDKRemoteProviderConfig
   ) {
-    this.config = config
+    this.config = { ...SDK_DEFAULTS[config.flavor], ...config }
     this.name = config.name
     const apiKey = config.credentials
       ? config.credentials['api_key'] || config.credentials['access_token']
@@ -198,15 +222,7 @@ export default class AISDKRemoteLLMProvider {
     credentials?: Record<string, unknown>
   ): string {
     if (credentials) {
-      // Browser-linked accounts use official endpoints. Imported keys stay with
-      // their fellow endpoint and never inherit a previous profile's proxy.
-      if (credentials['auth_kind'] === 'chatgpt') {
-        return CHATGPT_CODEX_BASE_URL
-      }
-      if (credentials['auth_kind'] === LLMProviders.OpenRouter) {
-        return provider.baseURL
-      }
-
+      // Imported keys stay with their fellow endpoint, independent of profile defaults.
       return String(credentials['base_url'] || provider.baseURL)
     }
 
@@ -317,19 +333,21 @@ export default class AISDKRemoteLLMProvider {
     const apiKey = this.apiKey || ''
     const headers = this.config.headers?.(apiKey)
     const openRouterMessages = flavor === 'anthropic' && this.config.flavor === 'openrouter'
-    const originalCalls = new Map<string, OpenAIToolCall>()
 
-    for (const call of toolCalls) {
-      try {
-        JSON.parse(call.function.arguments)
-        originalCalls.set(call.id, call)
-      } catch {
-        // Invalid arguments keep the SDK's structured recovery representation.
-      }
+    if (flavor === 'openai-responses') {
+      const provider = createOpenAI({
+        apiKey,
+        baseURL: this.config.baseURL,
+        fetch: this.getOpenAITransport().createFetch(
+          contexts, toolCalls, onStreamEvent, responseTransport, cacheContext?.phase
+        ),
+        ...(headers ? { headers } : {})
+      })
+
+      return provider.responses(this.model)
     }
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      let response: Response
 
+    const fetch: typeof globalThis.fetch = async (input, init) => {
       if (this.config.prepareRequestBody && typeof init?.body === 'string') {
         const body = await this.config.prepareRequestBody(
           JSON.parse(init.body) as Record<string, unknown>,
@@ -338,53 +356,24 @@ export default class AISDKRemoteLLMProvider {
         init = { ...init, body: JSON.stringify(body) }
       }
 
-      if (this.config.flavor === 'openai-responses') {
-        if (contexts.length > 0 || originalCalls.size > 0) {
-          const body = JSON.parse(String(init?.body)) as Record<string, unknown>
-          const items = body['input'] as Record<string, unknown>[]
-
-          // SDK object conversion changes whitespace in accepted arguments.
-          // Replay the canonical transcript's bytes, including any host redaction.
-          body['input'] = replayCompactionWindows(items.map((item) => {
-            const call = originalCalls.get(String(item['call_id']))
-
-            return item['type'] === 'function_call' && call &&
-              call.function.name === item['name']
-              ? { ...item, arguments: call.function.arguments }
-              : item
-          }), contexts)
+      init?.signal?.throwIfAborted()
+      if ((onStreamEvent || toolReferences || openRouterMessages) && typeof init?.body === 'string') {
+        const body = JSON.parse(init.body) as Record<string, unknown>
+        if (toolReferences) {
+          this.addToolReferences(body, toolReferences)
+        }
+        if (openRouterMessages) {
+          Object.assign(body, openRouterRouting(cacheContext?.serviceTier))
+        }
+        if (toolReferences || openRouterMessages) {
           init = { ...init, body: JSON.stringify(body) }
         }
-
-        return this.getOpenAITransport().fetch(
-          input, init, onStreamEvent, responseTransport, cacheContext?.phase
-        )
-      } else {
-        init?.signal?.throwIfAborted()
-        if ((onStreamEvent || toolReferences || openRouterMessages) && typeof init?.body === 'string') {
-          const body = JSON.parse(init.body) as Record<string, unknown>
-          if (toolReferences) {
-            this.addToolReferences(body, toolReferences)
-          }
-          if (openRouterMessages) {
-            const sessionId = getActiveConversationSessionId()
-            if (sessionId) {
-              body['session_id'] = sessionId
-            }
-            if (cacheContext?.serviceTier === 'priority') {
-              body['provider'] = { sort: 'throughput' }
-            }
-          }
-          if (toolReferences || openRouterMessages) {
-            init = { ...init, body: JSON.stringify(body) }
-          }
-          this.observePromptCache(body, onStreamEvent, cacheContext)
-        }
-        this.recordInference(input instanceof Request ? input.url : String(input))
-        onStreamEvent?.({ type: 'request-dispatched', transport: this.transport })
-
-        response = await globalThis.fetch(input, init)
+        this.observePromptCache(body, onStreamEvent, cacheContext)
       }
+      this.recordInference(input instanceof Request ? input.url : String(input))
+      onStreamEvent?.({ type: 'request-dispatched', transport: this.transport })
+
+      const response = await globalThis.fetch(input, init)
 
       onStreamEvent?.({
         type: 'response-headers',
@@ -420,17 +409,6 @@ export default class AISDKRemoteLLMProvider {
       })
     }
 
-    if (this.config.flavor === 'openai-responses') {
-      const provider = createOpenAI({
-        apiKey,
-        baseURL: this.config.baseURL,
-        fetch,
-        ...(headers && Object.keys(headers).length > 0 ? { headers } : {})
-      })
-
-      return provider.responses(this.model)
-    }
-
     if (flavor === 'open-responses') {
       const provider = createOpenResponses({
         name: this.config.providerName,
@@ -443,7 +421,7 @@ export default class AISDKRemoteLLMProvider {
       return provider(this.model)
     }
 
-    if (this.config.flavor === 'openai-compatible') {
+    if (flavor === 'openai-compatible') {
       const provider = createOpenAICompatible({
         fetch,
         name: this.config.providerName,
@@ -497,63 +475,16 @@ export default class AISDKRemoteLLMProvider {
       return provider(this.model)
     }
 
-    if (this.config.flavor === 'zai') {
-      const provider = createZai({
-        fetch,
-        apiKey,
-        baseURL: this.config.baseURL,
-        ...(headers && Object.keys(headers).length > 0 ? { headers } : {})
-      })
+    const createProvider = SDK_CLIENTS[flavor]
 
-      return provider(this.model)
-    }
-
-    if (this.config.flavor === 'deepseek') {
-      const provider = createDeepSeek({
-        fetch,
-        apiKey,
-        baseURL: this.config.baseURL,
-        ...(headers ? { headers } : {})
-      })
-
-      return provider(this.model)
-    }
-
-    if (this.config.flavor === 'moonshotai') {
-      const provider = createMoonshotAI({
-        fetch,
-        apiKey,
-        baseURL: this.config.baseURL,
-        ...(headers && Object.keys(headers).length > 0 ? { headers } : {})
-      })
-
-      return provider(this.model)
-    }
-
-    if (this.config.flavor === 'cerebras') {
-      const provider = createCerebras({
-        fetch,
-        apiKey,
-        baseURL: this.config.baseURL,
-        ...(headers && Object.keys(headers).length > 0 ? { headers } : {})
-      })
-
-      return provider(this.model)
-    }
-
-    if (this.config.flavor === 'groq') {
-      const provider = createGroq({
-        fetch,
-        apiKey,
-        baseURL: this.config.baseURL,
-        ...(headers && Object.keys(headers).length > 0 ? { headers } : {})
-      })
-
-      return provider(this.model)
-    }
-
-    throw new Error(`Unsupported AI SDK flavor: ${this.config.flavor}`)
+    return createProvider({
+      fetch,
+      apiKey,
+      baseURL: this.config.baseURL,
+      ...(headers ? { headers } : {})
+    })(this.model)
   }
+
   private getLanguageModel(
     completionParams: CompletionParams,
     prompt: PromptOrChatHistory,
@@ -562,24 +493,9 @@ export default class AISDKRemoteLLMProvider {
     let flavor = this.config.flavor
     const toolLoading = this.getToolLoadingMode(completionParams)
 
-    // The dedicated DeepSeek SDK only exposes Chat Completions and downgrades
-    // JSON schemas there. Responses retains Leon's schema-constrained calls.
-    if (this.config.flavor === 'deepseek' && completionParams.data) {
-      flavor = 'open-responses'
-    }
-
     if (toolLoading === DeferredToolLoading.ToolReferences && this.config.messagesBaseURL) {
       flavor = 'anthropic'
-    }
-
-    // Groq Responses supports streaming and tool calls, but has no seed or
-    // hidden-reasoning format. Keep its native SDK for those explicit controls.
-    if (
-      this.config.flavor === 'groq' && completionParams.seed === undefined &&
-      completionParams.disableThinking !== true &&
-      completionParams.reasoningMode !== 'off' &&
-      completionParams.reasoningEffort !== 'none'
-    ) {
+    } else if (this.config.useResponses?.(completionParams)) {
       flavor = 'open-responses'
     }
 
@@ -620,8 +536,8 @@ export default class AISDKRemoteLLMProvider {
   private getOpenAITransport(): OpenAIResponsesTransport {
     this.openAITransport ??= new OpenAIResponsesTransport(
       this.config.baseURL,
-      this.config.credentials?.['auth_kind'] === 'chatgpt'
-        ? String(this.config.credentials['account_id'] || '')
+      this.usesChatGPTSubscription
+        ? String(this.config.credentials?.['account_id'] || '')
         : undefined,
       (endpoint) => {
         this.recordInference(endpoint)
@@ -1134,19 +1050,19 @@ export default class AISDKRemoteLLMProvider {
     }
 
     const provider = this.config.providerName as LLMProviders
-    if (provider === LLMProviders.OpenRouter && params.promptCachePhase && this.config.messagesBaseURL &&
-      this.model.startsWith('anthropic/')) {
-      // OpenRouter's Messages route passes references through to Claude.
-      const model = this.model.slice('anthropic/'.length).replaceAll('.', '-')
-      return getLLMModelCatalogEntry(LLMProviders.Anthropic, model)?.deferredToolLoading
-        ? DeferredToolLoading.ToolReferences : undefined
+    if (this.config.messagesBaseURL && params.promptCachePhase && provider === LLMProviders.OpenRouter) {
+      return getOpenRouterToolLoading(this.model)
     }
 
-    if (provider === LLMProviders.DeepSeek && (!params.promptCachePhase || !this.config.messagesBaseURL)) {
+    const mode = getLLMModelCatalogEntry(provider, this.model)?.deferredToolLoading
+    // Native Claude uses Messages directly. Gateways need a separate route
+    // and a cacheable turn before Leon can send tool references.
+    if (mode === DeferredToolLoading.ToolReferences && this.config.flavor !== 'anthropic' &&
+      (!params.promptCachePhase || !this.config.messagesBaseURL)) {
       return undefined
     }
 
-    return getLLMModelCatalogEntry(provider, this.model)?.deferredToolLoading
+    return mode
   }
 
   /**
@@ -1268,273 +1184,6 @@ export default class AISDKRemoteLLMProvider {
     }
   }
 
-  private resolveManagedReasoningMode(
-    completionParams: CompletionParams
-  ): LLMReasoningMode | null {
-    if (!completionParams.reasoningMode) {
-      return null
-    }
-
-    return completionParams.disableThinking === true
-      ? 'off'
-      : completionParams.reasoningMode
-  }
-
-  private getReasoningBudget(
-    completionParams: CompletionParams,
-    minimum = 0
-  ): number | null {
-    const budget = completionParams.thoughtTokensBudget
-    if (typeof budget !== 'number' || !Number.isFinite(budget)) {
-      return minimum > 0 ? minimum : null
-    }
-
-    return Math.max(minimum, Math.floor(budget))
-  }
-
-  private getOpenAIReasoningEffort(
-    reasoningMode: LLMReasoningMode,
-    completionParams: CompletionParams
-  ): LLMReasoningEffort {
-    if (
-      (reasoningMode === 'off' || completionParams.reasoningEffort === 'none') &&
-      !canDisableLLMModelReasoning(LLMProviders.OpenAI, this.model)
-    ) {
-      return 'low'
-    }
-
-    const requestedEffort = resolveMinimalReasoningEffort(
-      completionParams.reasoningEffort,
-      getLLMModelCatalogEntry(LLMProviders.OpenAI, this.model)?.reasoning
-    )
-    if (requestedEffort) {
-      return requestedEffort
-    }
-
-    if (reasoningMode === 'off') {
-      return 'none'
-    }
-
-    return reasoningMode === 'guarded' ? 'low' : 'medium'
-  }
-
-  private buildOpenAICommonProviderOptions(
-    completionParams: CompletionParams
-  ): Record<string, unknown> {
-    const compactThreshold = resolveOpenAINativeCompactionTriggerTokens(
-      this.model,
-      completionParams.maxTokens,
-      this.usesChatGPTSubscription
-    )
-
-    return {
-      // Configure storage before SDK serialization so encrypted reasoning is included.
-      store: false,
-      ...(completionParams.dutyType === LLMDuties.ReAct &&
-        !completionParams.disableContextCompaction && compactThreshold !== undefined
-        ? {
-            contextManagement: [
-              {
-                type: 'compaction',
-                compactThreshold
-              }
-            ]
-          }
-        : {}),
-      ...(completionParams.promptCacheKey
-        ? { promptCacheKey: completionParams.promptCacheKey }
-        : {}),
-      ...(completionParams.promptCacheRetention
-        ? { promptCacheRetention: completionParams.promptCacheRetention }
-        : {}),
-      ...(completionParams.textVerbosity
-        ? { textVerbosity: completionParams.textVerbosity }
-        : {}),
-      ...(completionParams.serviceTier
-        ? { serviceTier: completionParams.serviceTier }
-        : {})
-    }
-  }
-
-  private buildManagedProviderOptions(
-    reasoningMode: LLMReasoningMode,
-    completionParams: CompletionParams
-  ): Record<string, unknown> {
-    if (this.config.flavor === 'openai-responses') {
-      return {
-        openai: {
-          ...this.buildOpenAICommonProviderOptions(completionParams),
-          reasoningEffort: this.getOpenAIReasoningEffort(
-            reasoningMode,
-            completionParams
-          ),
-          ...(reasoningMode !== 'off' && completionParams.reasoningSummary
-            ? { reasoningSummary: completionParams.reasoningSummary }
-            : {})
-        }
-      }
-    }
-
-    if (this.config.flavor === 'openrouter') {
-      // OpenRouter's equivalent of Fast Mode is provider routing optimized for
-      // throughput, not an OpenAI-style service tier.
-      const routing = completionParams.serviceTier === 'priority'
-        ? { provider: { sort: 'throughput' } }
-        : {}
-      const catalogEntry = getLLMModelCatalogEntry(LLMProviders.OpenRouter, this.model)
-      const reasoningEffort = resolveMinimalReasoningEffort(
-        completionParams.reasoningEffort,
-        catalogEntry?.reasoning
-      )
-
-      if (catalogEntry?.reasoning.includes('on')) {
-        const enabled = reasoningMode !== 'off' &&
-          completionParams.reasoningEffort !== 'none'
-        const reasoningBudget = this.getReasoningBudget(completionParams)
-
-        return {
-          openrouter: {
-            ...routing,
-            reasoning: {
-              enabled,
-              ...(!enabled ? { exclude: true } : {}),
-              ...(enabled && typeof reasoningBudget === 'number'
-                ? { max_tokens: reasoningBudget }
-                : {})
-            }
-          }
-        }
-      }
-
-      if (reasoningMode === 'off' || completionParams.reasoningEffort === 'none') {
-        const reasoning = canDisableLLMModelReasoning(
-          LLMProviders.OpenRouter,
-          this.model
-        )
-          ? {
-              enabled: false,
-              effort: 'none',
-              exclude: true
-            }
-          : { effort: 'low' }
-
-        return {
-          openrouter: {
-            ...routing,
-            reasoning
-          }
-        }
-      }
-
-      if (reasoningMode === 'guarded') {
-        return {
-          openrouter: {
-            ...routing,
-            reasoning: {
-              effort: reasoningEffort || 'low'
-            }
-          }
-        }
-      }
-
-      if (completionParams.reasoningUseDefaultEffort) {
-        return {
-          openrouter: {
-            ...routing,
-            reasoning: { enabled: true }
-          }
-        }
-      }
-
-      const reasoningBudget = this.getReasoningBudget(completionParams)
-      // With no explicit effort, let the provider choose its model default.
-      return {
-        openrouter: {
-          ...routing,
-          reasoning: {
-            ...(typeof reasoningBudget === 'number'
-              ? { max_tokens: reasoningBudget }
-              : reasoningEffort
-                ? { effort: reasoningEffort }
-                : { enabled: true })
-          }
-        }
-      }
-    }
-
-    if (this.config.flavor === 'openai-compatible') {
-      return {
-        openaiCompatible: {
-          ...(completionParams.reasoningEffort
-            ? { reasoningEffort: completionParams.reasoningEffort }
-            : {}),
-          ...(completionParams.textVerbosity
-            ? { textVerbosity: completionParams.textVerbosity }
-            : {})
-        }
-      }
-    }
-
-    if (this.config.flavor === 'moonshotai') {
-      // Moonshot's supported models always reason. Short and recovery calls
-      // use the lowest effort instead of attempting to disable reasoning.
-      const reasoningEffort = reasoningMode === 'off' ||
-        reasoningMode === 'guarded' || completionParams.reasoningEffort === 'none'
-        ? 'low'
-        : completionParams.reasoningEffort
-
-      return reasoningEffort
-        ? { moonshotai: { reasoningEffort } }
-        : {}
-    }
-
-    if (this.config.flavor === 'cerebras') {
-      const entry = getLLMModelCatalogEntry(LLMProviders.Cerebras, this.model)
-      const disabled = completionParams.disableThinking === true ||
-        reasoningMode === 'off' || completionParams.reasoningEffort === 'none'
-
-      return {
-        cerebras: {
-          reasoningEffort: disabled
-            ? entry?.reasoning.includes('none')
-              ? 'none'
-              : 'low'
-            : completionParams.reasoningEffort ||
-              (reasoningMode === 'on' ? 'medium' : 'low')
-        }
-      }
-    }
-
-    if (this.config.flavor === 'groq') {
-      if (reasoningMode === 'off') {
-        const entry = getLLMModelCatalogEntry(LLMProviders.Groq, this.model)
-
-        // Hiding reasoning is supported without inventing an effort value for
-        // an uncataloged model whose reasoning may be mandatory.
-        return {
-          groq: {
-            ...(entry?.reasoning.includes('none')
-              ? { reasoningEffort: 'none' }
-              : entry?.reasoning.includes('low')
-                ? { reasoningEffort: 'low' }
-                : {}),
-            reasoningFormat: 'hidden'
-          }
-        }
-      }
-
-      return {
-        groq: {
-          reasoningEffort: completionParams.reasoningEffort ||
-            (reasoningMode === 'guarded' ? 'low' : 'medium'),
-          reasoningFormat: 'parsed'
-        }
-      }
-    }
-
-    return {}
-  }
-
   /**
    * Builds SDK options while allowing provider-specific compatibility policies.
    */
@@ -1578,8 +1227,7 @@ export default class AISDKRemoteLLMProvider {
       ...(typeof completionParams.seed === 'number'
         ? { seed: completionParams.seed }
         : {}),
-      ...(this.config.flavor !== 'moonshotai' &&
-        !shouldOmitTemperature &&
+      ...(!shouldOmitTemperature &&
         typeof completionParams.temperature === 'number'
         ? { temperature: completionParams.temperature }
         : {})
@@ -1637,167 +1285,20 @@ export default class AISDKRemoteLLMProvider {
       }
     }
 
-    const providerOptions: Record<string, unknown> = {}
-    const managedReasoningMode = this.resolveManagedReasoningMode(
-      completionParams
-    )
-    const customProviderOptions = this.config.buildProviderOptions?.({
+    const reasoningMode = completionParams.reasoningMode && completionParams.disableThinking
+      ? 'off'
+      : completionParams.reasoningMode ?? null
+    const context: AISDKProviderOptionsContext = {
+      model: this.model,
       completionParams,
-      reasoningMode: managedReasoningMode
-    })
-
-    if (usesAnthropicMessages) {
-      const disabled = completionParams.disableThinking || managedReasoningMode === 'off' ||
-        managedReasoningMode === 'guarded'
-      const effort = completionParams.reasoningEffort
-      providerOptions['anthropic'] = {
-        thinking: { type: disabled ? 'disabled' : 'adaptive' },
-        ...(!disabled && (effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'max')
-          ? { effort } : {})
-      }
-    } else if (customProviderOptions) {
-      Object.assign(providerOptions, customProviderOptions)
-    } else if (catalogEntry?.reasoning.length === 1) {
-      // Auto-only entries use the provider's reasoning defaults. Do not invent
-      // an effort level for gateways with undocumented model-specific controls.
-      if (
-        this.config.flavor === 'openrouter' &&
-        completionParams.serviceTier === 'priority'
-      ) {
-        providerOptions['openrouter'] = { provider: { sort: 'throughput' } }
-      }
-    } else if (managedReasoningMode) {
-      Object.assign(
-        providerOptions,
-        this.buildManagedProviderOptions(managedReasoningMode, completionParams)
-      )
-    } else if (this.config.flavor === 'openai-responses') {
-      const openAIOptions = this.buildOpenAICommonProviderOptions(
-        completionParams
-      )
-      if (
-        completionParams.disableThinking === true ||
-        completionParams.reasoningEffort
-      ) {
-        providerOptions['openai'] = {
-          ...openAIOptions,
-          reasoningEffort: this.getOpenAIReasoningEffort(
-            completionParams.disableThinking === true ? 'off' : 'on',
-            completionParams
-          )
-        }
-      } else {
-        providerOptions['openai'] = {
-          ...openAIOptions,
-          ...(completionParams.reasoningSummary
-            ? { reasoningSummary: completionParams.reasoningSummary }
-            : {})
-        }
-      }
-    } else if (this.config.flavor === 'openrouter') {
-      const routing = completionParams.serviceTier === 'priority'
-        ? { provider: { sort: 'throughput' } }
-        : {}
-
-      if (completionParams.disableThinking === true || completionParams.reasoningEffort) {
-        Object.assign(
-          providerOptions,
-          this.buildManagedProviderOptions(
-            completionParams.disableThinking === true ? 'off' : 'on',
-            completionParams
-          )
-        )
-      } else if (Object.keys(routing).length > 0) {
-        providerOptions['openrouter'] = routing
-      }
-    } else if (this.config.flavor === 'openai-compatible') {
-      if (completionParams.disableThinking === true) {
-        providerOptions['openaiCompatible'] = {
-          reasoningEffort: 'low',
-          ...(completionParams.textVerbosity
-            ? { textVerbosity: completionParams.textVerbosity }
-            : {})
-        }
-      } else {
-        providerOptions['openaiCompatible'] = {
-          reasoningEffort: 'high',
-          ...(completionParams.textVerbosity
-            ? { textVerbosity: completionParams.textVerbosity }
-            : {})
-        }
-      }
-    } else if (this.config.flavor === 'moonshotai') {
-      Object.assign(
-        providerOptions,
-        this.buildManagedProviderOptions(
-          completionParams.disableThinking === true ? 'off' : 'on',
-          completionParams
-        )
-      )
-    } else if (this.config.flavor === 'cerebras') {
-      Object.assign(
-        providerOptions,
-        this.buildManagedProviderOptions(
-          completionParams.disableThinking === true ? 'off' : 'on',
-          {
-            ...completionParams,
-            reasoningEffort: completionParams.reasoningEffort || 'high'
-          }
-        )
-      )
-    } else if (this.config.flavor === 'groq') {
-      Object.assign(
-        providerOptions,
-        this.buildManagedProviderOptions(
-          completionParams.disableThinking === true ? 'off' : 'on',
-          completionParams
-        )
-      )
+      reasoningMode,
+      catalogEntry,
+      usesChatGPTSubscription: this.usesChatGPTSubscription,
+      textOnly: toolChoice?.type === 'none' && !omitTools
     }
-
-    // OpenRouter's SDK omits tool_choice when the tool list is empty. Preserve
-    // an explicit text-only request even if the transcript contains tool calls.
-    if (
-      this.config.flavor === 'openrouter' &&
-      toolChoice?.type === 'none' && !omitTools
-    ) {
-      providerOptions['openrouter'] = {
-        ...(providerOptions['openrouter'] as Record<string, unknown> | undefined),
-        tool_choice: 'none'
-      }
-    }
-
-    if (this.config.flavor === 'openrouter') {
-      const sessionId = getActiveConversationSessionId()
-
-      // Cache the growing conversation as well as the stable system prefix.
-      if (completionParams.promptCacheKey) {
-        providerOptions['openrouter'] = {
-          ...(providerOptions['openrouter'] as Record<string, unknown> | undefined),
-          cacheControl: { type: 'ephemeral' }
-        }
-      }
-
-      if (sessionId) {
-        // Stable session routing lets gateway providers reuse their prompt cache.
-        providerOptions['openrouter'] = {
-          ...(providerOptions['openrouter'] as Record<string, unknown> | undefined),
-          session_id: sessionId
-        }
-      }
-    }
-
-    if (this.config.flavor === 'cerebras' && completionParams.promptCacheKey) {
-      const sessionId = getActiveConversationSessionId()
-
-      // Routing hints belong to one conversation, not the shared agent prefix.
-      if (sessionId) {
-        providerOptions['cerebras'] = {
-          ...(providerOptions['cerebras'] as Record<string, unknown> | undefined),
-          promptCacheKey: sessionId
-        }
-      }
-    }
+    const providerOptions = usesAnthropicMessages
+      ? buildMessagesOptions(context)
+      : this.config.buildProviderOptions?.(context) ?? {}
 
     if (Object.keys(providerOptions).length > 0) {
       options.providerOptions = providerOptions as SharedV4ProviderOptions
@@ -2291,45 +1792,15 @@ export default class AISDKRemoteLLMProvider {
     state.text += `\nGenerated artifacts: ${result.artifacts.map((artifact) => artifact.filename).join(', ')}`
   }
 
-  /**
-   * Resolve videos only after filtering the transcript for the active model.
-   * The Files API uses the same credential and endpoint as Responses, but
-   * multipart uploads bypass the JSON-only Responses transport.
-   */
   private async prepareCallOptions(
     prompt: PromptOrChatHistory,
     params: CompletionParams
   ): Promise<LanguageModelV4CallOptions> {
     const options = this.buildCallOptions(prompt, params)
-    if (this.config.flavor !== 'openai-responses' || this.usesChatGPTSubscription) {
-      return options
-    }
 
-    let hasVideo = false
-    for (const message of options.prompt) {
-      if (message.role !== 'user') {
-        continue
-      }
-      for (const part of message.content) {
-        if (part.type !== 'file' || !part.mediaType.startsWith('video/')) {
-          continue
-        }
-
-        this.hostedVideos ??= new OpenAIHostedVideos(createOpenAI({
-          apiKey: this.apiKey!,
-          baseURL: this.config.baseURL
-        }).files())
-        await this.hostedVideos.prepare(part, params.signal)
-        hasVideo = true
-      }
-    }
-    if (hasVideo) {
-      // Hosted video cannot share a Responses request with local functions.
-      // The agent resumes with its full catalog after the private inspection.
-      options.toolChoice = { type: 'auto' }
-      options.tools = [
-        { type: 'provider', id: 'openai.video_read', name: 'video_read', args: { execution: 'server' } }
-      ]
+    if (this.config.flavor === 'openai-responses' && !this.usesChatGPTSubscription) {
+      this.hostedVideos ??= new OpenAIHostedVideos(this.apiKey!, this.config.baseURL)
+      await this.hostedVideos.prepare(options, params.signal)
     }
 
     return options

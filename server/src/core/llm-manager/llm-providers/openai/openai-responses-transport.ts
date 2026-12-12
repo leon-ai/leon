@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
 
+import { replayCompactionWindows } from '../../provider-compaction'
+import type { OpenAIToolCall, ProviderCompactionContext, CompletionParams, PromptCacheObservation  } from '../../types'
+
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
 import {
@@ -10,10 +13,9 @@ import {
 import { CONFIG_MANAGER } from '@/config'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
-import { requestChatGPTAccount } from '../llm-accounts/chatgpt-account-request'
-import { ProviderPromptCache } from './prompt-cache'
+import { requestChatGPTAccount } from '../../llm-accounts/chatgpt-account-request'
+import { ProviderPromptCache } from '../prompt-cache'
 import { getActiveInferencePurpose, readProviderUsage } from '@/core/llm-manager/llm-usage/usage-context'
-import type { CompletionParams, PromptCacheObservation } from '@/core/llm-manager/types'
 import { InferencePurpose, LLMProviders } from '@/core/llm-manager/types'
 import { LogHelper } from '@/helpers/log-helper'
 
@@ -74,6 +76,51 @@ export class OpenAIResponsesTransport {
     private readonly accountId?: string,
     private readonly onDispatch?: (endpoint: string) => void
   ) {
+  }
+
+  /**
+   * Restore the original Responses transcript after SDK serialization.
+   */
+  public createFetch(
+    contexts: ProviderCompactionContext[],
+    toolCalls: OpenAIToolCall[],
+    onStreamEvent?: CompletionParams['onStreamEvent'],
+    responseTransport?: CompletionParams['responseTransport'],
+    cachePhase?: string
+  ): typeof globalThis.fetch {
+    const originalCalls = new Map<string, OpenAIToolCall>()
+
+    for (const call of toolCalls) {
+      try {
+        JSON.parse(call.function.arguments)
+        originalCalls.set(call.id, call)
+      } catch {
+        // Invalid arguments keep the SDK's structured recovery representation.
+      }
+    }
+
+    return async (input, init) => {
+      if (contexts.length > 0 || originalCalls.size > 0) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        const items = body['input'] as Record<string, unknown>[]
+
+        // SDK object conversion changes whitespace in accepted arguments.
+        // Replay the canonical transcript's bytes, including any host redaction.
+        body['input'] = replayCompactionWindows(items.map((item) => {
+          const call = originalCalls.get(String(item['call_id']))
+
+          return item['type'] === 'function_call' && call &&
+            call.function.name === item['name']
+            ? { ...item, arguments: call.function.arguments }
+            : item
+        }), contexts)
+        init = { ...init, body: JSON.stringify(body) }
+      }
+
+      return this.fetch(
+        input, init, onStreamEvent, responseTransport, cachePhase
+      )
+    }
   }
 
   /**

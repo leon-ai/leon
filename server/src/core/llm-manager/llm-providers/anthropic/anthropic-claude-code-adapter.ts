@@ -15,17 +15,17 @@ import {
   InferenceCredentialSource
 } from '@/core/llm-manager/inference-metadata'
 import { recordTurnInference } from '@/core/session-manager/session-context'
-import { getClaudeSubscriptionEnvironment } from '../fellows/fellow-catalog'
-import type { ResolvedLLMTarget } from '../llm-routing'
-import { readCompletionAccounting } from '../llm-usage/usage-accounting'
-import { recordInferenceUsage } from '../llm-usage/usage-context'
+import { getClaudeSubscriptionEnvironment } from '../../fellows/fellow-catalog'
+import type { ResolvedLLMTarget } from '../../llm-routing'
+import { readCompletionAccounting } from '../../llm-usage/usage-accounting'
+import { recordInferenceUsage } from '../../llm-usage/usage-context'
 import {
   LLMProviders,
   type CompletionParams,
   type PromptOrChatHistory,
   type OpenAIToolCall,
   type AgentModelFile
-} from '../types'
+} from '../../types'
 
 const CLI_MAX_BUFFER = 16_777_216
 const CLI_MAX_TURNS = '3'

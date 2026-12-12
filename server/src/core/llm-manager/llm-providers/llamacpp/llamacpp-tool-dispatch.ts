@@ -1,8 +1,8 @@
 import path from 'node:path'
 
-import { getLocalLLMModelForFile, QWEN4_LOCAL_MODEL_ID } from '../local-model-catalog'
-import { restoreCompactionSources } from '../provider-compaction'
-import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall, OpenAIToolFunction } from '../types'
+import { getLocalLLMModelForFile, QWEN4_LOCAL_MODEL_ID } from '../../local-model-catalog'
+import { restoreCompactionSources } from '../../provider-compaction'
+import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall, OpenAIToolFunction } from '../../types'
 
 const DISPATCH_TOOL: OpenAITool = {
   type: 'function',
