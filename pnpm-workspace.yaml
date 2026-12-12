@@ -22,11 +22,6 @@ permissions:
     skills:
       - ai-sdk
 
-# Leon's QMD store works with the TypeScript package pinned by the workspace.
-peerDependencyRules:
-  allowedVersions:
-    '@tobilu/qmd@2.9.0>typescript': '6.0.2'
-
 # Electron's packaging and update tooling pulls these versions into the lockfile.
 allowedDeprecatedVersions:
   boolean: '3.2.0'

@@ -4,7 +4,10 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-pnpmfileChecksum: sha256-8I0c9hAjhvXSvx9ZVqSR/SkrvIsa0Gex242EixL4HC0=
+overrides:
+  '@tobilu/qmd@2.9.0>typescript:peer': ^5.9.3 || 6.0.2
+
+pnpmfileChecksum: sha256-zIVf3jTlYJmqtP8RNwTQ/gARG9ZNKJgFtpB0+QkOwFY=
 
 importers:
 
@@ -1595,7 +1598,7 @@ packages:
     engines: {node: '>=22.0.0'}
     hasBin: true
     peerDependencies:
-      typescript: ^5.9.3
+      typescript: ^5.9.3 || 6.0.2
 
   '@tsconfig/node16@16.1.8':
     resolution: {integrity: sha512-T/CfdwFry660WjZor56z0F3pxeCllt8KOxWcHFW6ZEuULKUObTDEMdgtctyuJPxwqyWDsvHRfxHaJ4FIICyoqQ==}
