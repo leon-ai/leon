@@ -349,7 +349,7 @@ async function inspectCandidate(candidate, { modelPath, info }, binary, settings
     }
 
     // Dense layers run sequentially across devices. Bound the catalog estimate
-    // by the time spent on each native weight share at its respective speed.
+    // by the time each device needs to process its share of the weights.
     estimatedTPS = Math.min(estimatedTPS,
       1 / ((1 - cpuShare) / gpuTPS + cpuShare / cpuTPS))
   }
@@ -477,7 +477,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   }
   if (plans.length === 0) {
     const context = (settings?.context_size ?? MINIMUM_LOCAL_CONTEXT_TOKENS).toLocaleString('en-US')
-    throw new LlamaCPPCapacityError(`I could not fit a supported local model with at least ${context} tokens of context in the currently available memory. Close other applications and retry.`)
+    throw new LlamaCPPCapacityError(`I couldn’t fit a supported local model with at least ${context} tokens of context in the available memory. Close other applications and retry.`)
   }
 
   await fs.promises.mkdir(LLM_DIR_PATH, { recursive: true })

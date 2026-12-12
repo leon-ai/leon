@@ -21,7 +21,7 @@ for (const [theme, reducedMotion] of [['dark', 'no-preference'], ['light', 'redu
     await expect(checking.locator('.loader')).toHaveCount(0)
     await route.fulfill({ json: ui.updates })
     await expect(page.getByText('I’m already up to date', { exact: true })).toBeVisible()
-    await expect(page.getByText(`I’m running v${ui.updates.check!.currentVersion}, with my latest improvements in place.`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`I’m running v${ui.updates.check!.currentVersion}.`, { exact: true })).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await page.getByRole('button', { name: 'Close notification', exact: true }).click()
 

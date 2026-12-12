@@ -105,7 +105,7 @@ export function ActivityDetailsProvider({ entries, sessionId, children }: {
 }
 
 /**
- * Opens the feed-owned inspector with the invocation's existing response identity.
+ * Opens the feed-owned inspector with the invocation's response identity.
  */
 export function useOpenToolDetails(toolCall: FeedToolCall, technicalTitle: string): () => void {
   const open = useContext(ActivityDetailsContext)

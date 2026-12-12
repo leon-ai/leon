@@ -84,9 +84,9 @@ pnpm start
 - Downloads select supported Chinese mirrors when the downloading machine is in China. See [download sources and overrides](docs/reference/DOWNLOADS.md).
 - Use the [`master` branch](https://github.com/leon-ai/leon/tree/master) for the previous, pre-agentic version.
 
-## A little look inside
+## A look inside
 
-There is already plenty you can do with Leon. Try it with something you actually need help with and get a feel for it yourself.
+Try asking Leon for help with a task of your own.
 
 Aurora is Leon's component library, crafted to bring interactive charts, forms, and visual answers into your conversations.
 
@@ -131,7 +131,7 @@ While the new documentation is being written, these generated context files are 
 
 We are building Leon to push the state of the art in personal AI. In our published comparisons, Leon leads the overall scores on selected WildClawBench and PinchBench tasks.
 
-Explore the results across different dimensions, along with the methods and limitations, at **[benchmarks.getleon.ai](https://benchmarks.getleon.ai/)**.
+Explore the results, methods, and limitations at **[benchmarks.getleon.ai](https://benchmarks.getleon.ai/)**.
 
 ## Philosophy
 
@@ -161,13 +161,13 @@ If you have been following Leon for years, thank you for sticking around. If you
 
 For a long time, I kept contributions limited because I was rewriting Leon and making frequent breaking changes. That's why the contributor count is still small. I wanted to get the foundations into a better place before asking people to invest their time.
 
-**More than 100 people have already expressed interest in actively contributing to Leon AI.** That means a lot to me.
+**More than 130 people have expressed interest in contributing to Leon AI.** That means a lot to me.
 
 After the first 2.0 alpha release, we'll bring this community together and work on improving Leon. We'll share ideas, have community calls, build useful things, and help each other along the way. I want people to feel comfortable asking questions and sharing work they care about.
 
 A place where you know the people behind the usernames. Where we respect each other's time and opinions. Where it's nice to hang out, even when we're just figuring things out.
 
-You can already **[join our Discord](https://discord.gg/MNQqqKg)** to meet us and follow what's happening.
+You can **[join our Discord](https://discord.gg/MNQqqKg)** to meet us and follow what's happening.
 
 And if you would like to take part in building Leon, fill out the **[Leon AI contributor interest form](https://forms.gle/6PCG2D5rYo1q8tKMA)**. It helps me get to know you and organize the next steps while we prepare the alpha.
 

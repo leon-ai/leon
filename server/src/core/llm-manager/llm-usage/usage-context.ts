@@ -57,7 +57,7 @@ function tokenCount(...values: unknown[]): number | undefined {
 }
 
 /**
- * Attributes usage to the binding that actually dispatched this attempt.
+ * Attributes usage to the binding that dispatched this attempt.
  */
 export function recordInferenceUsageMetadata(inference: InferenceMetadata): void {
   const context = inferenceUsageStorage.getStore()

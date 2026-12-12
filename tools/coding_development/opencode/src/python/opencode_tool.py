@@ -209,8 +209,8 @@ class OpenCodeTool(BaseTool):
         """Scan available toolkits and their tools (optionally filtered)"""
         toolkits_dir = Path("tools")
         toolkit_info = "# Available Leon Tools & Toolkits\n\n"
-        toolkit_info += "**IMPORTANT**: You must USE existing tools instead of creating duplicate functionality.\n"
-        toolkit_info += "You can EXTEND existing tools with new methods OR create NEW tools when necessary.\n\n"
+        toolkit_info += "Reuse tools that already provide the functionality you need.\n"
+        toolkit_info += "Add methods or create tools only when needed.\n\n"
 
         if not toolkits_dir.exists():
             toolkit_info += "Could not scan available toolkits. Use existing tools when possible.\n\n"
@@ -437,19 +437,19 @@ class OpenCodeTool(BaseTool):
         """Get tool creation and extension guidelines"""
         guidelines = ""
 
-        guidelines += "# Creating New Tools or Extending Existing Tools\n\n"
-        guidelines += "You have the ability to create NEW tools or EXTEND existing tools with new methods.\n\n"
+        guidelines += "# Creating or extending tools\n\n"
+        guidelines += "You can create tools or add methods to them.\n\n"
 
         guidelines += "## Decision: When to Create vs Extend\n\n"
-        guidelines += "- **Use existing tools**: If a tool already provides the functionality needed\n"
-        guidelines += "- **Extend existing tools**: If a tool exists in the right domain but lacks a specific method\n"
-        guidelines += "- **Create new tools**: When no existing toolkit/tool covers the domain\n\n"
+        guidelines += "- **Use existing tools**: If a tool already does what you need\n"
+        guidelines += "- **Extend existing tools**: If a tool covers the domain but lacks a method\n"
+        guidelines += "- **Create new tools**: When no tool or toolkit covers the domain\n\n"
 
         guidelines += "## Creating a New Tool\n\n"
 
         if bridge == "nodejs":
             guidelines += "### TypeScript Tool Structure\n\n"
-            guidelines += "Create a new file at `tools/{toolkit_name}/{tool_name}/src/nodejs/{tool_name}-tool.ts`:\n\n"
+            guidelines += "Create a file at `tools/{toolkit_name}/{tool_name}/src/nodejs/{tool_name}-tool.ts`:\n\n"
             guidelines += "```typescript\n"
             guidelines += "import { Tool } from '@sdk/base-tool'\n"
             guidelines += "import { ToolkitConfig } from '@sdk/toolkit-config'\n\n"
@@ -485,7 +485,7 @@ class OpenCodeTool(BaseTool):
             guidelines += "```\n\n"
         else:
             guidelines += "### Python Tool Structure\n\n"
-            guidelines += "Create a new file at `tools/{toolkit_name}/{tool_name}/src/python/{tool_name}_tool.py`:\n\n"
+            guidelines += "Create a file at `tools/{toolkit_name}/{tool_name}/src/python/{tool_name}_tool.py`:\n\n"
             guidelines += "```python\n"
             guidelines += "from bridges.python.src.sdk.base_tool import BaseTool\n"
             guidelines += "from bridges.python.src.sdk.toolkit_config import ToolkitConfig\n\n"
@@ -527,7 +527,7 @@ class OpenCodeTool(BaseTool):
         guidelines += '  "tool_id": "mynew",\n'
         guidelines += '  "toolkit_id": "{toolkit_name}",\n'
         guidelines += '  "name": "My New Tool",\n'
-        guidelines += '  "description": "My new tool description",\n'
+        guidelines += '  "description": "Tool description",\n'
         guidelines += '  "author": { "name": "Your Name" },\n'
         guidelines += '  "binaries": {\n'
         guidelines += '    "linux-x86_64": "https://url-to-binary.tar.gz"\n'
@@ -542,14 +542,14 @@ class OpenCodeTool(BaseTool):
         guidelines += "```\n\n"
 
         guidelines += "## Extending an Existing Tool\n\n"
-        guidelines += "To add a new method to an existing tool:\n\n"
+        guidelines += "To add a method to a tool:\n\n"
 
         if bridge == "nodejs":
-            guidelines += "1. Open the existing tool file (e.g., `tools/video_streaming/ytdlp/src/nodejs/ytdlp-tool.ts`)\n"
-            guidelines += "2. Add your new method to the class:\n\n"
+            guidelines += "1. Open the tool file (e.g., `tools/video_streaming/ytdlp/src/nodejs/ytdlp-tool.ts`)\n"
+            guidelines += "2. Add your method to the class:\n\n"
             guidelines += "```typescript\n"
             guidelines += "  /**\n"
-            guidelines += "   * My new method description\n"
+            guidelines += "   * Method description\n"
             guidelines += "   */\n"
             guidelines += "  async myNewMethod(param: string): Promise<string> {\n"
             guidelines += "    // Use this.executeCommand() for binary tools\n"
@@ -562,11 +562,11 @@ class OpenCodeTool(BaseTool):
             guidelines += "  }\n"
             guidelines += "```\n\n"
         else:
-            guidelines += "1. Open the existing tool file (e.g., `tools/video_streaming/ytdlp/src/python/ytdlp_tool.py`)\n"
-            guidelines += "2. Add your new method to the class:\n\n"
+            guidelines += "1. Open the tool file (e.g., `tools/video_streaming/ytdlp/src/python/ytdlp_tool.py`)\n"
+            guidelines += "2. Add your method to the class:\n\n"
             guidelines += "```python\n"
             guidelines += "    def my_new_method(self, param: str) -> str:\n"
-            guidelines += '        """My new method description"""\n'
+            guidelines += '        """Method description"""\n'
             guidelines += "        # Use self.execute_command() for binary tools\n"
             guidelines += "        result = self.execute_command(\n"
             guidelines += "            binary_name='yt-dlp',\n"
@@ -576,7 +576,7 @@ class OpenCodeTool(BaseTool):
             guidelines += "```\n\n"
 
         guidelines += "## Important Notes\n\n"
-        guidelines += "- **Never duplicate**: Check existing tools first before creating new ones\n"
+        guidelines += "- **Never duplicate**: Check for a matching tool before creating one\n"
         guidelines += "- **Toolkit placement**: Choose the right toolkit (e.g., audio tools go in music_audio)\n"
         guidelines += "- **Binary tools**: If your tool wraps a CLI binary, use `executeCommand()`\n"
         guidelines += "- **Pure code tools**: If no binary is needed, implement the logic directly\n"
@@ -1034,8 +1034,8 @@ class OpenCodeTool(BaseTool):
         context += "3. Always end skill folder name with `_skill` suffix\n"
         context += f"4. CRITICAL: ALL source files use {file_extension} - actions, widgets, utilities (bridge={bridge})\n\n"
 
-        context += f"## Bridge Consistency - ABSOLUTELY CRITICAL\n\n"
-        context += f'**VERY IMPORTANT**: When bridge is set to "{bridge}", ALL skill source code MUST be in {language}.\n\n'
+        context += "## Bridge language\n\n"
+        context += f'When the bridge is "{bridge}", write all skill source code in {language}.\n\n'
         context += "**This means:**\n"
         context += f"- Actions: {file_extension} ({language})\n"
         context += f"- Widgets: {file_extension} ({language})\n"
@@ -1067,8 +1067,8 @@ class OpenCodeTool(BaseTool):
 
         context += "## Required Schema References\n\n"
 
-        context += "### skill.json - COMPLETE STRUCTURE (Based on schemas/skill-schemas/skill.json)\n\n"
-        context += "**CRITICAL**: Understanding skill.json structure is essential for creating skills correctly.\n\n"
+        context += "### skill.json structure\n\n"
+        context += "Follow schemas/skill-schemas/skill.json.\n\n"
 
         context += "## When to Use Flow vs Direct Actions\n\n"
         context += "### Use Direct Actions (No Flow) When:\n"
@@ -1334,9 +1334,9 @@ class OpenCodeTool(BaseTool):
         context += '9. **Cross-skill format**: Use `"skill_name:action_name"` for toolkit actions in flows\n'
         context += "10. **Read toolkit READMEs**: They contain usage examples and parameter requirements\n\n"
 
-        context += "### locales/en.json - CRITICAL STRUCTURE\n"
-        context += "**VERY IMPORTANT**: The locale file has a specific structure with top-level properties.\n"
-        context += "DO NOT put action names directly at the root level!\n\n"
+        context += "### locales/en.json structure\n"
+        context += "Place action names under `actions`.\n"
+        context += "Keep action names out of the root object.\n\n"
         context += "```json\n"
         context += "{\n"
         context += (

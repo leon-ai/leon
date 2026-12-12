@@ -3,8 +3,8 @@
   "name": "Video Translator",
   "icon_name": "translate-ai-2",
   "bridge": "nodejs",
-  "version": "1.0.0",
-  "description": "Download videos from any URL and extract audio for translation purposes.",
+  "version": "1.0.1",
+  "description": "Download videos, translate transcripts and dub the audio.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [
@@ -42,7 +42,7 @@
   "actions": {
     "download_video": {
       "type": "logic",
-      "description": "Download a video from a URL for translation processing.",
+      "description": "Download a video from a URL for translation.",
       "parameters": {
         "video_url": {
           "type": "string",
@@ -62,19 +62,19 @@
     },
     "extract_audio": {
       "type": "logic",
-      "description": "Extract audio from a downloaded video file for translation processing."
+      "description": "Extract audio from a downloaded video for translation."
     },
     "translate_transcription": {
       "type": "logic",
-      "description": "Translate a transcription file from one language to another using OpenRouter and LLM."
+      "description": "Translate a transcript with a language model via OpenRouter."
     },
     "merge_audio": {
       "type": "logic",
-      "description": "Replace the original video audio with the dubbed audio to create a translated video."
+      "description": "Replace the video’s original audio with the dubbed track."
     },
     "get_speakers_references": {
       "type": "logic",
-      "description": "Extract speaker reference audio clips from the transcribed audio for voice cloning purposes."
+      "description": "Extract reference clips for voice cloning from the transcribed audio."
     },
     "detect_genders": {
       "type": "logic",
@@ -82,7 +82,7 @@
     },
     "create_new_audio": {
       "type": "logic",
-      "description": "Generate new dubbed audio segments using Chatterbox ONNX with speaker voice cloning and intelligent grouping."
+      "description": "Group segments and generate dubbed audio with Chatterbox ONNX voice cloning."
     }
   }
 }

@@ -3,8 +3,8 @@
   "tool_id": "inference",
   "toolkit_id": "communication",
   "name": "Inference",
-  "version": "1.0.0",
-  "description": "A generic Leon workflow inference tool backed by the active workflow LLM provider.",
+  "version": "1.0.1",
+  "description": "Generate text or structured responses with the active workflow model provider.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [

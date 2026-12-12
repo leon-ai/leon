@@ -44,7 +44,7 @@ export function SidebarFooter({
 }: SidebarFooterProps) {
   const ambient = useAmbientConditions()
   const currentMood = ambient.data?.mood
-  // Leon's upbeat default uses the existing happy artwork.
+  // Leon's upbeat default uses the happy artwork.
   const mood = previewMood ?? (currentMood === 'default' ? 'happy' : currentMood)
   const moodLabel = mood ? `${mood.charAt(0).toUpperCase()}${mood.slice(1)} mood` : 'Mood unavailable'
   const moodIconStyle: MoodIconStyle | undefined = mood ? {

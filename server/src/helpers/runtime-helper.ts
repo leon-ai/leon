@@ -392,8 +392,7 @@ export class RuntimeHelper {
   }
 
   /**
-   * Build a shell-safe command string for execa/spawn call sites that currently
-   * rely on `shell: true`.
+   * Build a shell-safe command string for execa/spawn calls with `shell: true`.
    */
   public static buildShellCommand(
     executablePath: string,

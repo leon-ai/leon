@@ -282,9 +282,9 @@ export async function createBootstrap({ dependencies = {}, origin }: {
         }
         node = managed?.node ?? path.join(home, 'bin/node', process.platform === 'win32' ? 'node.exe' : 'bin/node')
         pnpm = managed?.pnpm ?? path.join(home, 'bin/pnpm', process.platform === 'win32' ? 'pnpm.exe' : 'pnpm')
-        await step('source', 'Checking my existing installation', async () => {
+        await step('source', 'Checking my installation', async () => {
           const source = JSON.parse(await readFile(path.join(codebase, 'package.json'), 'utf8'))
-          // The running endpoint also verifies the actual compiled protocol.
+          // The running endpoint also verifies the compiled protocol.
           assertCoreCompatibility({ version: source.version, desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION })
           if (mismatch?.coreVersion && semver.gt(mismatch.coreVersion, source.version)) {
             throw mismatch

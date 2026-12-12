@@ -1442,7 +1442,7 @@ for (const { theme, motion, width } of [
   { theme: 'dark', motion: 'no-preference', width: 1_512 },
   { theme: 'light', motion: 'reduce', width: 390 }
 ] as const) {
-  test(`reveals message copy, dates and recorded token information without shifting text (${theme})`, async ({ page, ui }, testInfo) => {
+  test(`reveals message copy, dates and token metrics without shifting text (${theme})`, async ({ page, ui }, testInfo) => {
     await page.emulateMedia({ reducedMotion: motion })
     await page.clock.setFixedTime(new Date(2026, 10, 6, 17))
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -1641,7 +1641,7 @@ test('keeps absent accounting unknown and updates recorded turn info from live e
   await info.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Turn info', exact: true })
   await expect(dialog.locator('dd')).toHaveText(['Unavailable', 'Unavailable'])
-  await expect(dialog.getByLabel('Recorded token metrics', { exact: true })).toBeFocused()
+  await expect(dialog.getByLabel('Token metrics', { exact: true })).toBeFocused()
   await ui.emit([{ type: 'metrics', sequence: 1, session_id: SESSION_ID, turn_id: 'live-metrics',
     response_id: response.messageId, created_at: Date.now(),
     data: { metrics: { inputTokens: 0, outputTokens: 18, totalTokens: 18, tokensPerSecond: 12.5,

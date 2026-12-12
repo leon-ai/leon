@@ -437,7 +437,7 @@ export class ReActLLMDuty extends LLMDuty {
       }, { sessionId, activity: true })
     }
     // Background duties without a bound conversation must not consume messages
-    // addressed to the profile's currently selected chat session.
+    // addressed to the profile's selected chat session.
     const activeSessionId = getActiveConversationSessionId()
     const agentTurn = activeSessionId && !this.backgroundTools
       ? CONVERSATION_SESSION_MANAGER.openAgentTurn(activeSessionId, isVisible)

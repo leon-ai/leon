@@ -7,8 +7,8 @@ import { UPDATE_STAGE_LABELS } from '../../../../../bridges/runtime/contracts/up
 const STAGE_LABELS: Record<string, string> = UPDATE_STAGE_LABELS
 
 /**
- * Renders actual host receipts. Only measured work gets a percentage; other
- * stages retain an indeterminate loader and bounded, expandable details.
+ * Shows a percentage only when the host reports progress. Other stages
+ * show an indeterminate loader with expandable details.
  */
 export function UpdateProgress({ state }: { state: UpdateState }) {
   const steps = state.steps?.length ? state.steps : state.progress ? [{

@@ -22,15 +22,15 @@
           "Download progress: {{ percentage }}% complete. Speed: {{ speed }}. ETA: {{ eta }}. Size: {{ size }}."
         ],
         "download_completed": [
-          "✅ Video downloaded successfully! File size: {{ file_size }}. Ready to process for {{ target_language }} translation. Saved folder path: {{ file_path }}.",
-          "Download complete! The video ({{ file_size }}) is ready for {{ target_language }} translation processing. Saved folder path: {{ file_path }}."
+          "✅ I downloaded the video ({{ file_size }}) to {{ file_path }}. I’m ready to translate it into {{ target_language }}.",
+          "I saved the video ({{ file_size }}) to {{ file_path }} for translation into {{ target_language }}."
         ],
         "download_failed": [
           "❌ Failed to download the video from {{ video_url }}. Error: {{ error }}",
           "Sorry, I couldn't download the video. Please check if the URL is valid and accessible."
         ],
         "download_error": [
-          "❌ An error occurred while downloading: {{ error }}",
+          "❌ I couldn’t download the video. {{ error }}",
           "There was a problem downloading the video from {{ video_url }}: {{ error }}"
         ]
       }
@@ -49,7 +49,7 @@
       "answers": {
         "no_video_info": [
           "❌ No video information found in memory. Please download a video first using the 'download_video' action.",
-          "I couldn't find any video to process. Please download a video first before extracting audio."
+          "I need a video before I can extract audio. Please download one first."
         ],
         "video_file_not_found": [
           "❌ I couldn't find the video file at {{ video_path }}. Please check the file path.",
@@ -57,18 +57,18 @@
         ],
         "extraction_started": [
           "🎵 Extracting audio from {{ video_path }} ({{ video_size }}) in {{ audio_format }} format for {{ target_language }} translation...",
-          "Starting audio extraction for {{ target_language }} translation processing..."
+          "I’m extracting the audio for translation into {{ target_language }}..."
         ],
         "extraction_completed": [
-          "✅ Audio extracted successfully into: {{ folder_path }}! Output: {{ audio_size }} {{ audio_format }} file ready for {{ target_language }} translation.",
-          "Audio extraction complete and saved in {{ folder_path }}! The {{ audio_format }} file ({{ audio_size }}) is ready for {{ target_language }}."
+          "✅ I extracted the {{ audio_format }} audio ({{ audio_size }}) to {{ folder_path }} for translation into {{ target_language }}.",
+          "I saved the {{ audio_format }} audio ({{ audio_size }}) in {{ folder_path }}. I’m ready to translate it into {{ target_language }}."
         ],
         "extraction_failed": [
           "❌ Failed to extract audio from {{ video_path }}. Error: {{ error }}",
           "Sorry, I couldn't extract the audio. Please check if the video file is valid."
         ],
         "extraction_error": [
-          "❌ An error occurred during audio extraction: {{ error }}",
+          "❌ I couldn’t extract the audio. {{ error }}",
           "There was a problem extracting audio from {{ video_path }}: {{ error }}"
         ]
       }
@@ -110,11 +110,11 @@
           "Failed to translate batch {{ batch_number }}. Error: {{ error }}"
         ],
         "translation_completed": [
-          "✅ Translation completed successfully! {{ segment_count }} segments translated to {{ target_language }}. File saved at {{ translated_path }}",
-          "Translation to {{ target_language }} complete! Translated {{ segment_count }} segments and saved to {{ translated_path }}"
+          "✅ I translated {{ segment_count }} segments into {{ target_language }} and saved them to {{ translated_path }}.",
+          "I saved the {{ target_language }} translation of {{ segment_count }} segments to {{ translated_path }}."
         ],
         "translation_error": [
-          "❌ An error occurred during translation: {{ error }}",
+          "❌ I couldn’t translate the transcript. {{ error }}",
           "Translation failed with error: {{ error }}"
         ]
       }
@@ -161,14 +161,14 @@
         ],
         "speaker_references_created": [
           "✅ Speaker {{ speaker }} references created: {{ reference1_path }} and {{ reference2_path }}",
-          "Voice references for speaker {{ speaker }} saved successfully."
+          "I saved voice references for speaker {{ speaker }}."
         ],
         "extraction_completed": [
           "✅ Speaker reference extraction completed! Created references for {{ speaker_count }} speakers in {{ folder_path }}",
           "All speaker voice references have been extracted and saved to {{ folder_path }}"
         ],
         "extraction_error": [
-          "❌ An error occurred during speaker reference extraction: {{ error }}",
+          "❌ I couldn’t extract the speaker references. {{ error }}",
           "Failed to extract speaker references: {{ error }}"
         ]
       }
@@ -189,11 +189,11 @@
       "answers": {
         "translated_transcription_not_found": [
           "❌ I couldn't find the translated transcription file. Please run the translate_transcription action first.",
-          "The translated transcription file is missing. Please ensure the translation step completed successfully."
+          "I couldn’t find the translated transcript. Check that the translation finished."
         ],
         "audio_not_found": [
           "❌ I couldn't find the original audio file needed for reference.",
-          "The original audio file is missing. Please ensure the extract_audio step completed successfully."
+          "I couldn’t find the original audio. Check that extract_audio finished."
         ],
         "speaker_references_missing": [
           "❌ Speaker references are missing. Please run the get_speakers_references action first.",
@@ -212,11 +212,11 @@
           "Beginning dubbed audio generation with {{ speaker_count }} voices for {{ target_language }} translation (Provider: {{ provider }})..."
         ],
         "grouping_segments": [
-          "📊 Analyzing and grouping segments for efficient processing...",
+          "📊 I’m analyzing and grouping segments...",
           "Organizing transcript segments into natural speech groups..."
         ],
         "segments_grouped": [
-          "✅ Optimized from {{ original_count }} segments into {{ grouped_count }} efficient groups for better quality.",
+          "✅ I combined {{ original_count }} segments into {{ grouped_count }} groups.",
           "Grouped {{ original_count }} segments into {{ grouped_count }} natural speech units."
         ],
         "preparing_synthesis_tasks": [
@@ -229,7 +229,7 @@
         ],
         "batch_synthesis_completed": [
           "✅ Batch synthesis completed! Generated {{ task_count }} audio segments.",
-          "Successfully synthesized {{ task_count }} audio segments in batch mode."
+          "I synthesized {{ task_count }} audio segments in a batch."
         ],
         "batch_synthesis_failed": [
           "❌ Batch synthesis failed: {{ error }}",
@@ -260,12 +260,12 @@
           "Tempo adjustment failed for segment {{ group_number }}. Keeping original timing."
         ],
         "assembling_audio": [
-          "🎼 Assembling final dubbed audio track with precise timing synchronization...",
-          "Creating final audio track from all processed segments..."
+          "🎼 I’m assembling and syncing the dubbed audio...",
+          "I’m combining the segments into one track..."
         ],
         "audio_assembly_completed": [
-          "✅ Audio assembly completed successfully! Final dubbed audio: {{ output_path }}",
-          "Final audio track assembled with precise timing at {{ output_path }}"
+          "✅ I saved the dubbed audio to {{ output_path }}.",
+          "I assembled the audio track and saved it to {{ output_path }}."
         ],
         "audio_assembly_failed": [
           "❌ Failed to assemble audio segments: {{ error }}",
@@ -273,11 +273,11 @@
         ],
         "audio_assembly_note": ["ℹ️ Note: {{ note }}", "Info: {{ note }}"],
         "synthesis_completed": [
-          "✅ Audio synthesis completed! Processed {{ processed_count }} segments. Final output: {{ output_path }}. Segments folder: {{ output_folder }}. Manifest: {{ manifest_path }}. Target language: {{ target_language }}.",
-          "Dubbed audio generation complete for {{ target_language }}! {{ processed_count }} segments processed. Final audio: {{ output_path }}."
+          "✅ I synthesized {{ processed_count }} segments in {{ target_language }}. I saved the audio to {{ output_path }}, the segments to {{ output_folder }} and the manifest to {{ manifest_path }}.",
+          "I dubbed {{ processed_count }} segments in {{ target_language }} and saved the audio to {{ output_path }}."
         ],
         "synthesis_error": [
-          "❌ An error occurred during audio synthesis: {{ error }}",
+          "❌ I couldn’t synthesize the audio. {{ error }}",
           "Failed to generate dubbed audio: {{ error }}"
         ]
       }
@@ -304,7 +304,7 @@
         ],
         "no_dubbed_audio_path": [
           "❌ No dubbed audio path found. Please run the create_new_audio action first or provide a dubbed_audio_path parameter.",
-          "I couldn't find the dubbed audio file. Please ensure the audio synthesis (create_new_audio) has completed successfully."
+          "I couldn’t find the dubbed audio. Check that create_new_audio finished."
         ],
         "video_file_not_found": [
           "❌ I couldn't find the video file at {{ video_path }}. Please check the file path.",
@@ -319,19 +319,19 @@
           "Starting audio replacement process{{ target_language ? ' to create ' + target_language + ' version' : '' }}..."
         ],
         "merging_with_instrumental": [
-          "🎵 Merging dubbed audio with the original instrumental track for better quality...",
+          "🎵 I’m combining the dubbed audio with the original instrumental track...",
           "Combining dubbed vocals with the instrumental background..."
         ],
         "merge_completed": [
-          "✅ Video with {{ target_language }} audio created successfully! Saved to: {{ folder_path }}. File: {{ merged_video_path }} ({{ merged_size }}). Original video: {{ original_video }}, Dubbed audio: {{ dubbed_audio }}.",
-          "Audio merge complete! Your {{ target_language }} video ({{ merged_size }}) is ready at {{ folder_path }}. File: {{ merged_video_path }}."
+          "✅ I saved the video with {{ target_language }} audio in {{ folder_path }}. I combined the original video {{ original_video }} and the dubbed audio {{ dubbed_audio }} into {{ merged_video_path }} ({{ merged_size }}).",
+          "I saved the {{ target_language }} video ({{ merged_size }}) in {{ folder_path }}. The file is {{ merged_video_path }}."
         ],
         "merge_failed": [
           "❌ Failed to merge audio with video {{ video_path }}. Error: {{ error }}",
           "Sorry, I couldn't merge the audio with the video. Please check if both files are valid."
         ],
         "merge_error": [
-          "❌ An error occurred during audio merging: {{ error }}",
+          "❌ I couldn’t merge the audio. {{ error }}",
           "There was a problem merging the audio with the video: {{ error }}"
         ]
       }
@@ -340,7 +340,7 @@
   "common_answers": {
     "processing_started": [
       "🚀 Starting video translation workflow for {{ target_language }}...",
-      "Beginning video translation process to {{ target_language }}."
+      "I’m translating the video into {{ target_language }}."
     ],
     "workflow_info": [
       "📋 Video Translation Workflow: 1) Download video → 2) Extract audio → 3) Transcribe → 4) Translate → 5) Merge",

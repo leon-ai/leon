@@ -136,7 +136,7 @@ for (const [theme, reducedMotion] of [['light', 'reduce'], ['dark', 'no-preferen
     const actions = feed.getByRole('group', { name: 'Answer actions', exact: true })
     await actions.hover()
     await actions.getByRole('button', { name: 'Turn info', exact: true }).click()
-    await expect(page.getByLabel('Recorded token metrics', { exact: true })).toContainText('2,400 in')
+    await expect(page.getByLabel('Token metrics', { exact: true })).toContainText('2,400 in')
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Narrow preview', exact: true }).click()
     await page.setViewportSize({ width: 390, height: 844 })

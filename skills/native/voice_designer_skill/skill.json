@@ -3,8 +3,8 @@
   "name": "Voice Designer",
   "icon_name": "voice-recognition-line",
   "bridge": "nodejs",
-  "version": "1.0.0",
-  "description": "Design a custom voice from a description and generate speech audio.",
+  "version": "1.0.1",
+  "description": "Design a voice from a description and generate speech.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [
@@ -28,11 +28,11 @@
       "parameters": {
         "voice_description": {
           "type": "string",
-          "description": "Description of the desired voice style or persona."
+          "description": "Voice style or persona."
         },
         "speech_text": {
           "type": "string",
-          "description": "The text that should be spoken by the designed voice."
+          "description": "Text to speak."
         }
       }
     }

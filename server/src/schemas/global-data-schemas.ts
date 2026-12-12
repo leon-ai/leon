@@ -24,7 +24,7 @@ export const globalEntitySchemaObject = Type.Strict(
     },
     {
       description:
-        'Global entities can hold data that can directly be reused in skills.'
+        'Entity data shared across skills.'
     }
   )
 )

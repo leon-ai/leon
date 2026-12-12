@@ -6,7 +6,7 @@ export const CONNECTION_SETUP_TOOL_NAME = 'setup_connection'
 const MAXIMUM_CREDENTIAL_LENGTH = 4_096
 
 /**
- * Exposes the existing connection service without browser-specific machinery.
+ * Exposes the connection service without browser-specific machinery.
  */
 export function createConnectionSetupTool(providers: string[]): OpenAITool | undefined {
   if (providers.length === 0) {

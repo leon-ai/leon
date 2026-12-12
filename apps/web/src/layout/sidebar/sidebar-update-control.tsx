@@ -154,7 +154,7 @@ export function SidebarUpdateControl() {
         }
       } else if (snapshot.check) {
         showToast({ type: 'success', title: 'I’m already up to date',
-          description: `I’m running v${snapshot.check.currentVersion}, with my latest improvements in place.` })
+          description: `I’m running v${snapshot.check.currentVersion}.` })
       }
     } })
   }

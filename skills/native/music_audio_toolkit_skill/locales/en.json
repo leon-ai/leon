@@ -47,7 +47,7 @@
           "❌ Failed to download dubbed file for project {{ dubbing_id }}: {{ error }}"
         ],
         "dubbing_completed": [
-          "✅ Dubbing completed successfully! Dubbed file ({{ file_size }}) saved at {{ dubbed_path }} for language {{ target_language }}. Project ID: {{ dubbing_id }}"
+          "✅ I saved the {{ target_language }} dub ({{ file_size }}) to {{ dubbed_path }}. The project ID is {{ dubbing_id }}."
         ],
         "dubbing_error": [
           "❌ An error occurred during dubbing: {{ error }}"

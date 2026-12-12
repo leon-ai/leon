@@ -482,16 +482,16 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const storyCopy = [
     'We first met 3 years ago, on May 15, 2023.',
     'I spent 2h working on your queries.',
-    'I’ve been fed with 150,000 input tokens.',
+    'I’ve processed 150,000 input tokens.',
     'You sent me 52 queries.',
     'I used my-longest-serving-model-with-a-long-name from Anthropic most often.',
-    'We worked together on 24 different days.'
+    'We worked together on 24 days.'
   ]
   await expect(storyCards).toHaveText(storyCopy)
   await expect(story.getByRole('heading')).toHaveCount(0)
   await expect(story.locator('.insights-story-icon')).toHaveCount(storyCopy.length)
   await expect(storyCards.filter({ hasText: 'We first met' }).locator('.app-icon')).toHaveCSS('mask-image', /icons\/cake-2\.svg/)
-  await expect(storyCards.filter({ hasText: 'I’ve been fed with' }).locator('.app-icon')).toHaveAttribute('data-icon', 'copper-coin')
+  await expect(storyCards.filter({ hasText: 'I’ve processed' }).locator('.app-icon')).toHaveAttribute('data-icon', 'copper-coin')
   await expect(storyCards.filter({ hasText: 'We worked together' }).locator('.app-icon')).toHaveCSS('mask-image', /icons\/user-community\.svg/)
   await expect(story.locator('.llm-provider-icon')).toHaveCount(1)
   await expect(story.locator('.insights-story-icon .llm-provider-icon')).toHaveCSS('mask-image', /providers\/anthropic\.svg/)
@@ -664,26 +664,26 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await expect(cache).toContainText('2 of 3 requests measured')
   await expectChart(page.getByRole('figure', { name: 'Context occupancy over time' }))
   await expect(turnInspector).toContainText('estimated occupancy using the Codex default of 35,000 tokens')
-  await expectChart(page.getByRole('figure', { name: 'Prepared prompt composition', exact: true }))
-  await expectChart(page.getByRole('figure', { name: 'Context window used and available', exact: true }))
+  await expectChart(page.getByRole('figure', { name: 'Prompt composition', exact: true }))
+  await expectChart(page.getByRole('figure', { name: 'Context window usage', exact: true }))
   await expect(page.getByRole('table', { name: 'Context component breakdown' }).getByRole('row', {
     name: 'Tool definitions 3,000 21.4% 8.6%'
   })).toBeVisible()
 
   await section('Repeated first turns').click()
-  const firstTurnSearch = page.getByLabel('Find a first-turn query')
+  const firstTurnSearch = page.getByLabel('Find a query')
   await firstTurnSearch.fill('  WEATHER-LIKE  IN SHEN-ZHEN?  ')
-  await expect(insights.getByRole('button', { name: /^Repeated wording ·/ })).toContainText(ownerQuery)
-  await expectChart(page.getByRole('figure', { name: 'Tokens for the same query', exact: true }))
-  await expectChart(page.getByRole('figure', { name: 'Output rate for the same query', exact: true }))
+  await expect(insights.getByRole('button', { name: /^Query ·/ })).toContainText(ownerQuery)
+  await expectChart(page.getByRole('figure', { name: 'Tokens per turn', exact: true }))
+  await expectChart(page.getByRole('figure', { name: 'Output rate', exact: true }))
   await expect(page.getByText(/baseline 15,000 tokens · \+33\.3%/u)).toBeVisible()
-  await insights.getByRole('button', { name: /^Baseline occurrence ·/ }).click()
-  const baselineOptions = page.getByRole('menu', { name: 'Baseline occurrence', exact: true })
+  await insights.getByRole('button', { name: /^Baseline ·/ }).click()
+  const baselineOptions = page.getByRole('menu', { name: 'Baseline', exact: true })
   await baselineOptions.getByRole('menuitemradio', { checked: false }).click()
   await expect(baselineOptions).toBeHidden()
   await expect(page.getByText(/baseline 20,000 tokens · 0%/u)).toBeVisible()
   await firstTurnSearch.fill('weather like in Shenzhen!')
-  await expect(insights.getByRole('button', { name: /^Repeated wording ·/ })).toHaveCount(0)
+  await expect(insights.getByRole('button', { name: /^Query ·/ })).toHaveCount(0)
 
   await section('Evaluations').click()
   await expect(page).toHaveURL(/\/insights\/evaluations$/)

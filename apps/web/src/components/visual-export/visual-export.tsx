@@ -91,7 +91,7 @@ export function VisualExportActions({ capture, disabled = false }: VisualExportA
 
   return <div className="visual-export-actions" data-image-export-ignore>
     <CopyButton onCopy={copy} iconName="multi-image" label="Copy image" tone="muted" disabled={disabled} busy={pending}
-      errorTitle="I couldn’t copy this image" errorDescription="Try Download image instead. Very large visuals may need to be made smaller." />
+      errorTitle="I couldn’t copy this image" errorDescription="Try Download image or reduce the image size." />
     <Button icon={<Icon name="image-download" state={downloaded ? 'confirmed' : 'idle'} />}
       tooltipMessage={downloaded ? 'Download started' : 'Download image'} tone="muted" disabled={disabled || pending}
       onClick={() => void download()} />

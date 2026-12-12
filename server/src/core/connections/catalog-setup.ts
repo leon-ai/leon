@@ -63,7 +63,7 @@ export async function prepareCatalogConnection(
           : !entry.enabled ? Step.Disabled : continued ? Step.Continued : Step.Connected
       },
       description: !entry.installed ? `${entry.name} is in my catalog, but hasn’t been added to this profile.`
-        : !entry.enabled ? `${entry.name} is added but currently disabled.` : `${entry.name} is ready to use.`,
+        : !entry.enabled ? `${entry.name} is installed but disabled.` : `${entry.name} is ready to use.`,
       ...(restricted ? { notice: 'This profile uses an allow-only list. Update it with /tool to permit this tool.' }
         : !entry.installed ? { notice: entry.canConnect
           ? 'Adding makes its tools available. Account access still requires a separate connection.'

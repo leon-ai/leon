@@ -3,8 +3,8 @@
   "name": "Video Summarizer",
   "icon_name": "file-list-3-line",
   "bridge": "nodejs",
-  "version": "1.0.0",
-  "description": "Summarize videos from a URL or local path into key points and new knowledge.",
+  "version": "1.0.1",
+  "description": "Summarize videos from a URL or local path.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [
@@ -41,14 +41,14 @@
         },
         "summary_language": {
           "type": "string",
-          "description": "Language to use for the summary output (optional)."
+          "description": "Summary language (optional)."
         }
       },
       "optional_parameters": ["audio_format", "summary_language"]
     },
     "summarize_transcription": {
       "type": "logic",
-      "description": "Summarize a transcription into key points and new knowledge."
+      "description": "Extract key points and lessons from the transcript."
     }
   },
   "action_notes": [

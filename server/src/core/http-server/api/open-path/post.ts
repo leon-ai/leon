@@ -36,7 +36,7 @@ const openPath: FastifyPluginAsync = async (fastify) => {
 
         reply.send({
           success: true,
-          message: 'Path opened successfully'
+          message: 'Path opened'
         })
       } catch (error) {
         const errorMessage =

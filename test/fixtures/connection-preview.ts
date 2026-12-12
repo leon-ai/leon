@@ -92,7 +92,7 @@ export function connectionPreviewView(preview: ConnectionPreview, methodId: stri
     const adding = step === Step.Installation || step === 'adding'
     view.description = adding
       ? `${preview.name} is in my catalog, but hasn’t been added to this profile.`
-      : `${preview.name} is added but currently disabled.`
+      : `${preview.name} is installed but disabled.`
     view.actions.push({
       id: adding ? Action.Install : Action.Enable,
       label: `${adding ? 'Add' : 'Enable'} ${preview.name}`

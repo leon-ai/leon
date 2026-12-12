@@ -5,8 +5,8 @@
       "answers": {
         "help_introduction": [
           {
-            "text": "I'm Leon, your open-source personal assistant. Here are the skills currently available:<br><br><ul>{{ list }}</ul>",
-            "speech": "I'm Leon, your open-source personal assistant. Here are the skills currently available."
+            "text": "I'm Leon, your open-source personal assistant. Here are my available skills.<br><br><ul>{{ list }}</ul>",
+            "speech": "I'm Leon, your open-source personal assistant. Here are my available skills."
           }
         ]
       }

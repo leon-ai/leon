@@ -3,8 +3,8 @@
   "tool_id": "opencode",
   "toolkit_id": "coding_development",
   "name": "OpenCode",
-  "version": "1.0.1",
-  "description": "An AI-powered coding agent tool that generates skills using multiple LLM providers (Cerebras, MiniMax, Anthropic, OpenAI, Gemini).",
+  "version": "1.0.2",
+  "description": "Generate Leon skills with OpenCode using Cerebras, MiniMax, Anthropic, OpenAI or Gemini.",
   "icon_name": "code-box-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -74,7 +74,7 @@
       }
     },
     "getConfiguredProviders": {
-      "description": "List the providers currently configured with API keys.",
+      "description": "List providers with configured API keys.",
       "parameters": {
         "type": "object",
         "properties": {}
@@ -102,7 +102,7 @@
       }
     },
     "generateSkill": {
-      "description": "Generate a new skill using OpenCode CLI with an agentic loop.",
+      "description": "Generate a skill with the OpenCode CLI agent loop.",
       "parameters": {
         "type": "object",
         "properties": {

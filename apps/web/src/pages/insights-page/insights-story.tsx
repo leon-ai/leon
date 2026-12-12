@@ -43,7 +43,7 @@ export function InsightsStory() {
       </StoryCard>
       <StoryCard icon={<Icon name="copper-coin-line" />}>
         {data.inputTokens === null ? 'I haven’t recorded any input tokens yet.' : <>
-          I’ve been fed with <strong>{formatMetric(data.inputTokens)}</strong> input {data.inputTokens === 1 ? 'token' : 'tokens'}.
+          I’ve processed <strong>{formatMetric(data.inputTokens)}</strong> input {data.inputTokens === 1 ? 'token' : 'tokens'}.
         </>}
       </StoryCard>
       <StoryCard icon={<Icon name="chat-smile-2-line" />}>
@@ -61,7 +61,7 @@ export function InsightsStory() {
       </StoryCard>
       <StoryCard icon={<Icon name="user-community-line" />}>
         {data.activeDays === 0 ? 'I don’t have any days together to count yet.' : <>
-          We worked together on <strong>{formatMetric(data.activeDays)}</strong> {data.activeDays === 1 ? 'day' : 'different days'}.
+          We worked together on <strong>{formatMetric(data.activeDays)}</strong> {data.activeDays === 1 ? 'day' : 'days'}.
         </>}
       </StoryCard>
     </ul>}

@@ -42,7 +42,7 @@ export default function renderAuroraComponent(
       })
     }
 
-    // When children is a component, then wrap it in an array to render properly
+    // The renderer expects an array even for a single child component.
     const isComponent = !!component.props?.children?.component
     if (isComponent) {
       component.props.children = [component.props.children]

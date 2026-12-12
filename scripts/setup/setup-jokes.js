@@ -98,8 +98,7 @@ function bindSetupJokesToDownloadProgress() {
 }
 
 /**
- * Create a per-task joke scheduler so setup jokes only appear
- * when a task has actually been running for a while.
+ * Delay setup jokes so short tasks finish without interruption.
  */
 export function createSetupJokeScheduler() {
   bindSetupJokesToDownloadProgress()

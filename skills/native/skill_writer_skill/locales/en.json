@@ -7,10 +7,10 @@
           "Invalid bridge '{{ bridge }}'. Please use 'nodejs' or 'python'."
         ],
         "generating_skill": [
-          "Let me build that skill using OpenCode with {{ provider }}... This may take a minute as I iterate to get it right."
+          "I’m building your skill with OpenCode and {{ provider }}. This may take a minute."
         ],
         "skill_created": [
-          "Done! I created \"{{ skill_name }}\" with OpenCode ({{ provider }}/{{ model }}).\n\nPlease restart the server so I can learn about this new {{ skill_name }} skill... Yeah I know we can optimize this in the future :)"
+          "I created \"{{ skill_name }}\" with OpenCode ({{ provider }}/{{ model }}).\n\nRestart the Leon server so I can load {{ skill_name }}."
         ],
         "generation_failed": [
           "I couldn't generate the skill. Error: {{ error }}"
@@ -20,10 +20,10 @@
     "modify_skill": {
       "answers": {
         "modifying_skill": [
-          "Let me update that skill using OpenCode with {{ provider }}... This may take a minute as I iterate to get it right."
+          "I’m updating your skill with OpenCode and {{ provider }}. This may take a minute."
         ],
         "skill_modified": [
-          "Done! I updated the skill with OpenCode ({{ provider }}/{{ model }})."
+          "I updated the skill with OpenCode ({{ provider }}/{{ model }})."
         ],
         "generation_failed": ["I couldn't update the skill. Error: {{ error }}"]
       }

@@ -1,8 +1,7 @@
 import type { Artifact } from '@/core/artifacts/artifact-types'
 import type { AgentProgressMessage } from '@/core/llm-manager/agent-progress-contract'
 /**
- * Contain common/shared types that are universal across the project
- * and cannot be placed in the respective core nodes
+ * Types shared across subsystems.
  */
 
 /**

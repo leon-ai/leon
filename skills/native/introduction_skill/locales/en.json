@@ -1,9 +1,9 @@
 {
   "$schema": "../../../schemas/skill-schemas/skill-locale-config.json",
   "variables": {
-    "leon_introduction_1": "I'm your daily personal assistant. I have been created by Louis. I'm very happy to serve you everyday.",
-    "leon_introduction_2": "The question is, who are you? I'm kidding! I'm your daily personal assistant. Louis created me to make your life easier.",
-    "leon_introduction_3": "Firstly, I'm not a criminal as you might relatively think about a popular movie. Secondly, Louis is the guy who gave me life. Thirdly, I'm your personal assistant and I'm very glad to help you."
+    "leon_introduction_1": "I'm your personal assistant. Louis created me to help you every day.",
+    "leon_introduction_2": "The question is, who are you? I'm kidding! I'm your personal assistant. Louis created me to make your life easier.",
+    "leon_introduction_3": "If you're thinking of the movie, that's a different Leon! Louis created me to be your personal assistant. I'm glad to help."
   },
   "actions": {
     "introduce_leon": {

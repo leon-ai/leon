@@ -227,7 +227,7 @@ export class FileHelper {
   /**
    * Check whether a path exists on disk.
    * @param filePath The path to inspect
-   * @returns Whether the path currently exists
+   * @returns Whether the path exists
    */
   public static isExistingPath(filePath: string): boolean {
     return fs.existsSync(filePath)

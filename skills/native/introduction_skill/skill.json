@@ -3,8 +3,8 @@
   "name": "Introduction",
   "icon_name": "user-smile-line",
   "bridge": "python",
-  "version": "1.0.0",
-  "description": "Leon introduces himself and greets you.",
+  "version": "1.0.1",
+  "description": "Leon introduces himself.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [

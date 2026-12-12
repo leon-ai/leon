@@ -3,7 +3,7 @@
   "name": "Akinator",
   "icon_name": "magic-line",
   "bridge": "python",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Play a guessing game where Akinator tries to identify who or what you have in mind.",
   "distribution": "built-in",
   "maintenance": "official",
@@ -31,27 +31,27 @@
   "actions": {
     "start_game": {
       "type": "logic",
-      "description": "Start a new Akinator round for a selected thematic.",
+      "description": "Start an Akinator round with a theme.",
       "parameters": {
         "thematic": {
           "type": "string",
           "enum": ["characters", "objects", "animals"],
-          "description": "The thematic to play with for the new Akinator round."
+          "description": "Theme for the round."
         }
       }
     },
     "restart_game": {
       "type": "logic",
-      "description": "Restart Akinator with the previously selected thematic."
+      "description": "Restart Akinator with the same theme."
     },
     "guess": {
       "type": "logic",
-      "description": "Answer Akinator's current question to continue the round.",
+      "description": "Answer Akinator’s question to continue the round.",
       "parameters": {
         "answer": {
           "type": "string",
           "enum": ["yes", "no", "dont_know", "probably", "probably_not"],
-          "description": "The owner's answer to the current Akinator question."
+          "description": "The owner’s answer."
         }
       },
       "is_loop": true

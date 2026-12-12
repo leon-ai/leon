@@ -4,7 +4,7 @@ import path from 'node:path'
 const LICENSE_NAMES = ['LICENSE', 'LICENCE', 'COPYING', 'NOTICE']
 
 /**
- * Preserves notices from dependencies actually included in a bundled host leaf.
+ * Preserves notices from dependencies included in a bundled host leaf.
  */
 export async function writeBundleNotices(metafile, root, destination) {
   const packages = new Map()

@@ -937,7 +937,7 @@ test('preserves prose and source copying when the optional diagram download fail
   ui.history.get(SESSION_ID)!.at(-1)!.message = 'A quiet idea.\n\n```mermaid\nflowchart LR\n A --> B\n```\n\nThere is still room to create.'
   await page.goto(SESSION_URL)
   const answer = page.getByRole('region', { name: 'Leon’s final answer', exact: true }).last()
-  await expect(answer).toContainText('I couldn’t load this diagram. Check your connection; its source is available to copy.')
+  await expect(answer).toContainText('I couldn’t load this diagram. Check your connection. You can still copy the source.')
   await expect(answer).toContainText('A quiet idea.')
   await expect(answer).toContainText('There is still room to create.')
   await answer.locator('.markdown-diagram-block').hover()

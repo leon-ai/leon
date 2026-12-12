@@ -35,11 +35,11 @@ Device tools default to the computer running Leon Desktop. Desktop starts its lo
 
 When the browser opens the web app directly on localhost, computer use runs on the Leon server's desktop. On Linux the server needs a graphical session. Explicit profile routes and a chat's paired computer take precedence.
 
-Set `execution_target` in a tool manifest to `device` or `core` when placement is required. Omitted placement uses existing profile routing. A profile can assign individual device-bound tools through `satellite.tools`. The reserved value `$core` explicitly selects the server's own host, for example for a browser with an owner-configured CDP endpoint on the server host.
+Set `execution_target` in a tool manifest to `device` or `core` when placement is required. Otherwise, Leon uses profile routing. In the profile’s `satellite.tools` map, assign each tool to a paired device ID or use `$core` to run it on the server host. For example, choose `$core` for a browser whose CDP endpoint runs there.
 
-On macOS, grant Accessibility and Screen Recording to the responsible Leon process. On Windows, keep the device in the signed-in interactive desktop. On GNOME Wayland, Cua uses the WinRects helper for window discovery and capture. Fresh installs require a helper that lists the running Shell version. The bundled helper currently lists GNOME Shell 45–49.
+On macOS, grant Accessibility and Screen Recording to the responsible Leon process. On Windows, keep the device in the signed-in interactive desktop. On GNOME Wayland, Cua uses the WinRects helper for window discovery and capture. Fresh installs require a helper that lists the running Shell version. The bundled helper lists GNOME Shell 45–49.
 
-After normal repository setup, run `pnpm build:server`, `pnpm build:desktop`, then `pnpm start:desktop`. The repository launcher supplies its checkout through `LEON_CODEBASE_PATH`; `pnpm start:desktop --server http://127.0.0.1:5366` connects without managing that server. Desktop has its own workspace manifest and shares the root version/lockfile.
+After repository setup, run `pnpm build:server`, `pnpm build:desktop`, then `pnpm start:desktop`. The repository launcher supplies its checkout through `LEON_CODEBASE_PATH`; `pnpm start:desktop --server http://127.0.0.1:5366` connects without managing that server. Desktop has its own workspace manifest and shares the root version/lockfile.
 
 On Linux, if AppArmor prevents Electron from initializing its sandbox, run `pnpm start:desktop` from an interactive terminal. The launcher offers to install an AppArmor profile with `sudo` and retries as your regular user. The profile applies to the built executable's exact path and continues to work across rebuilds in the same checkout.
 

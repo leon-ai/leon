@@ -127,7 +127,7 @@ const toolFunctionSchemaObject = Type.Strict(
       )
     },
     {
-      description: 'Schema for a single callable function exposed by a tool.'
+      description: 'Schema for a tool function.'
     }
   )
 )
@@ -332,7 +332,7 @@ const toolManifestObject = Type.Object(
             description: 'Download URL for a required resource file.'
           }),
           {
-            description: 'List of resource URLs for the given resource group.'
+            description: 'Resource URLs for this group.'
           }
         ),
         {

@@ -25,7 +25,7 @@ interface FolderRow {
 }
 
 /**
- * Edits project context while preserving existing resources outside this form.
+ * Edits project context while preserving resources outside this form.
  * Attaching a folder registers its location without loading its contents.
  */
 export function WorkspaceDialog({ workspace, onClose, onCreated }: WorkspaceDialogProps) {

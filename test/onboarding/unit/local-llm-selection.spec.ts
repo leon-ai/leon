@@ -171,7 +171,7 @@ describe('local model selection', () => {
     expect(ranges).toEqual([`bytes=0-${12 * mib - 1}`, `bytes=0-${16 * mib - 1}`])
   })
 
-  it('rejects weights exceeding current available memory before fetching their headers', async () => {
+  it('rejects weights exceeding available memory before fetching their headers', async () => {
     const getMetadata = fixture.get.getMockImplementation()!
     fixture.get.mockImplementation(async (url: string) => {
       const result = await getMetadata(url)
@@ -180,7 +180,7 @@ describe('local model selection', () => {
       }
       return result
     })
-    await expect(selectLocalLLM()).rejects.toThrow('currently available memory')
+    await expect(selectLocalLLM()).rejects.toThrow('available memory')
     expect(fixture.read).not.toHaveBeenCalled()
   })
 

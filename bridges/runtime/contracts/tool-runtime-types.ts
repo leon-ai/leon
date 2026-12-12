@@ -46,7 +46,7 @@ export interface ToolRuntimeProgress {
   activity?: boolean
   phase?: ToolRuntimePhase
   /**
-   * All current asset-preparation scopes finished successfully.
+   * All asset preparation succeeded.
    */
   preparationComplete?: boolean
   /**

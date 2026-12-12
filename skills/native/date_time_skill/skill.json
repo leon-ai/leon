@@ -3,8 +3,8 @@
   "name": "Date/Time",
   "icon_name": "calendar-2-line",
   "bridge": "nodejs",
-  "version": "1.0.0",
-  "description": "Provide date and time related information.",
+  "version": "1.0.1",
+  "description": "Get the date and time.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [
@@ -38,7 +38,7 @@
     },
     "current_week_number": {
       "type": "logic",
-      "description": "Tell the current week number of the year."
+      "description": "Tell the current week number."
     },
     "days_countdown": {
       "type": "logic",
@@ -52,7 +52,7 @@
     },
     "current_date_time_with_time_zone": {
       "type": "logic",
-      "description": "Tell the local date and time for a requested place or time zone.",
+      "description": "Tell the local date and time for a place or time zone.",
       "parameters": {
         "time_zone": {
           "type": "string",
@@ -60,7 +60,7 @@
         },
         "location_name": {
           "type": "string",
-          "description": "A friendly label for the requested location, for example Paris or New York."
+          "description": "Location label, for example Paris or New York."
         }
       },
       "optional_parameters": ["location_name"]

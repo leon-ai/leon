@@ -142,7 +142,7 @@ export default function MarkdownMermaid({ text, incomplete, active, onReady, act
     dangerouslySetInnerHTML={{ __html: result.svg }} />, [result.svg])
 
   if (oversized || (result.key === key && result.failed)) {
-    return <p className="markdown-diagram-notice">I couldn’t draw this diagram. Its source is available to copy.</p>
+    return <p className="markdown-diagram-notice">I couldn’t draw this diagram. You can still copy the source.</p>
   }
   if (incomplete || result.key !== key) {
     return <div className="markdown-diagram-loading"><Loader size="sm" label="Drawing diagram…" /></div>

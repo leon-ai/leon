@@ -16,7 +16,7 @@ const Mermaid = lazy(() => import('./markdown-mermaid').catch(() => ({
   default: function UnavailableDiagram({ onReady }: { onReady?: (ready: boolean) => void }) {
     useLayoutEffect(() => onReady?.(true), [onReady])
 
-    return <p className="markdown-diagram-notice">I couldn’t load this diagram. Check your connection; its source is available to copy.</p>
+    return <p className="markdown-diagram-notice">I couldn’t load this diagram. Check your connection. You can still copy the source.</p>
   }
 })))
 

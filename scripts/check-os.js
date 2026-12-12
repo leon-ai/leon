@@ -47,7 +47,7 @@ export default () =>
         if (e.cmd) {
           const cmd = e.cmd.substr(0, e.cmd.indexOf(' '))
           LogHelper.error(
-            `The following command has failed: "${e.cmd}". "${cmd}" is maybe missing. To continue this setup, please install the required tool. More details about the failure: ${e}`
+            `"${e.cmd}" failed. Check that "${cmd}" is installed before continuing setup. ${e}`
           )
         } else {
           LogHelper.error(`Failed to prepare the environment: ${e}`)

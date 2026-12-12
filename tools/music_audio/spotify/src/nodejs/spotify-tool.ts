@@ -98,7 +98,7 @@ export default class SpotifyTool extends Tool {
   }
 
   /**
-   * Pauses the selected player or the currently active device.
+   * Pauses the selected player or the active device.
    */
   async pause(options: { deviceId?: string } = {}): Promise<unknown> {
     return this.playerRequest('pause', 'PUT', options.deviceId)

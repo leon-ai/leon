@@ -150,7 +150,7 @@ export async function downloadLocalLLM(selected) {
     FileHelper.createManifestFile(temporary, selected.name, selected.precision, metadata))
 
   // Keep the legacy shared default stable for profiles still using a bare
-  // provider name. Newly configured profiles pin their own selected filename.
+  // provider name. Newly configured profiles pin the selected filename.
   const previous = readLLMManifest(LLM_MANIFEST_PATH)
   if (selected.contextPlan &&
       (!previous?.defaultInstalledLLMPath || !fs.existsSync(previous.defaultInstalledLLMPath))) {
@@ -162,7 +162,7 @@ export async function downloadLocalLLM(selected) {
 }
 
 /**
- * Install a local model selected for this profile's currently available hardware.
+ * Install a local model that fits the available hardware.
  * Explicit owner choices and completed installations remain stable across setup.
  */
 export default async function setupLocalLLM(localAICapability, setupState = {}) {
@@ -191,7 +191,7 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
       for (const modelPath of new Set(llamaModels.map(({ model }) => model))) {
         await restoreExistingModelVision(modelPath)
       }
-      status.succeed('I will keep your configured local model.')
+      status.succeed('I will keep your local model.')
       return
     }
 

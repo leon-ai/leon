@@ -8,11 +8,11 @@ import { catalogMetadataProperties } from './catalog-metadata-schemas'
 import { SkillFormat } from '@/types'
 
 const SKILL_ACTION_ANSWERS_DESCRIPTION =
-  'Answers are the responses that Leon can give to the owners. They can be simple strings or objects with speech and text properties to differentiate between spoken and written responses.'
+  'A reply can be a string or an object with speech and optional display text.'
 const ACTION_PARAMETER_DESCRIPTION =
-  'Explanation of what the parameter means, supplied to the model when it selects action arguments.'
+  'Explains the parameter to the model when it selects action arguments.'
 const SKILL_ACTION_TYPE_DESCRIPTION =
-  'Whether the action runs skill code (logic) or replies directly from its configured answers (dialog).'
+  'Whether the action runs skill code (logic) or uses configured replies (dialog).'
 const SKILL_DATA_TYPE_DESCRIPTION =
   'Whether the expected input is an extracted entity or the full utterance.'
 
@@ -75,11 +75,11 @@ const skillBridges = [
 ]
 const skillActionTypes = [
   Type.Literal('logic', {
-    description: 'It runs the business logic implemented in actions via code.'
+    description: 'Runs the action code.'
   }),
   Type.Literal('dialog', {
     description:
-      'Action that don\'t need code to run. Leon actually just answers without any business logic.'
+      'Replies without running skill code.'
   })
 ]
 const skillDataTypes = [
@@ -104,7 +104,7 @@ const skillCustomEnumEntityType = Type.Object(
   {
     type: Type.Literal('enum', {
       description:
-        'Enum: define a bag of words and synonyms that should match your new entity.'
+        'Matches the entity against a list of values and their synonyms.'
     }),
     name: Type.String({ description: 'Name under which the action receives the matched entity.' }),
     options: Type.Record(
@@ -124,7 +124,7 @@ const skillCustomEnumEntityType = Type.Object(
 const skillCustomRegexEntityType = Type.Object(
   {
     type: Type.Literal('regex', {
-      description: 'Regex: you can create an entity based on a regex.'
+      description: 'Matches the entity with a regular expression.'
     }),
     name: Type.String({
       minLength: 1,
@@ -143,7 +143,7 @@ const skillCustomTrimEntityType = Type.Object(
   {
     type: Type.Literal('trim', {
       description:
-        'Trim: you can pick up a data from an utterance by clearly defining conditions (e.g: pick up what is after the last "with" word of the utterance).'
+        'Extracts text relative to a boundary, such as the last occurrence of "with".'
     }),
     name: Type.String({
       minLength: 1,
@@ -206,13 +206,13 @@ export const skillLocaleConfigObject = Type.Strict(
     variables: Type.Optional(
       Type.Record(Type.String(), Type.String(), {
         description:
-          'Variables are used to define dynamic values that can be used in the locale configuration.'
+          'Values for substitution in the locale configuration.'
       })
     ),
     common_answers: Type.Optional(
       Type.Record(Type.String(), Type.Array(answerTypes), {
         description:
-          'Common answers are used to avoid repeating the same answers across different actions. They can be used to define answers that can be reused in multiple actions.'
+          'Replies shared across actions.'
       })
     ),
     widget_contents: Type.Optional(
@@ -220,7 +220,7 @@ export const skillLocaleConfigObject = Type.Strict(
         Type.String(),
         Type.Union([Type.String(), Type.Array(Type.String())], {
           description:
-            'Widget contents are used to define the content of the widgets that will be displayed in the UI.'
+            'Content displayed in widgets.'
         }),
         { description: 'Localized text or lists of strings keyed by widget content name.' }
       )
@@ -243,7 +243,7 @@ export const skillLocaleConfigObject = Type.Strict(
             Type.String(),
             Type.Array(Type.String(), {
               description:
-                'Missing parameter follow-ups are used to ask the owner for more information when a required parameter is missing. They are used to be customized and to guide the owner to provide the necessary information to complete the action.'
+                'Questions Leon asks when a required parameter is missing.'
             }),
             { description: 'Localized follow-up questions keyed by missing action parameter.' }
           )
@@ -253,7 +253,7 @@ export const skillLocaleConfigObject = Type.Strict(
         suggestions: Type.Optional(
           Type.Array(Type.String(), {
             description:
-              'Suggestions are a simple way to suggest owners what can be answered next.'
+              'Suggested replies for the owner.'
           })
         )
       }),
@@ -280,13 +280,13 @@ export const skillSchemaObject = Type.Strict(
     }),
     description: Type.String({
       minLength: 1,
-      description: 'This helps people understand what your skill does.'
+      description: 'What the skill does.'
     }),
     ...catalogMetadataProperties,
     workflow: Type.Optional(
       Type.Array(Type.String(), {
         description:
-          'The workflow is a sequence of actions that will be executed in order. Only the first action in the workflow will be added to the action calling to avoid overloading the context with too many actions.'
+          'Actions run in order. Only the first is offered to the model to limit context usage.'
       })
     ),
     actions: Type.Record(
@@ -298,18 +298,18 @@ export const skillSchemaObject = Type.Strict(
             minLength: 12,
             maxLength: 156,
             description:
-              'This helps to understand what your action does. Also used by the LLM (Large Language Model) to match the action.'
+              'Explains what the action does so the model can match it to a request.'
           }),
           is_loop: Type.Optional(
             Type.Boolean({
               description:
-                'An action loop is a concept to keep Leon triggering the same skill action until the logic of the skill breaks the loop.'
+                'Repeats the action until the skill ends the loop.'
             })
           ),
           parameters: Type.Optional(
             Type.Record(Type.String(), actionParametersType, {
               description:
-                'Parameters are used to define the data that the action expects to receive. They can be used to pass data from the utterance to the action code.'
+                'Inputs the action accepts, including values from the utterance.'
             })
           ),
           optional_parameters: Type.Optional(
@@ -317,7 +317,7 @@ export const skillSchemaObject = Type.Strict(
               Type.String({
                 minLength: 1,
                 description:
-                  'By default, all parameters are required, but you can define optional parameters that can be used to pass data to the action code. They are not mandatory and can be omitted.'
+                  'Name of a parameter the caller may omit. Unlisted parameters are required.'
               }),
               { description: 'Names of action parameters that may be omitted.' }
             )
@@ -327,13 +327,13 @@ export const skillSchemaObject = Type.Strict(
       ),
       {
         description:
-          'Actions are the functions that are triggered within a skill, they define what Leon can do with this skill.'
+          'Actions Leon can perform with this skill.'
       }
     ),
     action_notes: Type.Optional(
       Type.Array(Type.String(), {
         description:
-          'Action notes are used to provide additional information about the action when prompting the LLM (Large Language Model).'
+          'Guidance for the model about the action.'
       })
     )
   })
@@ -358,14 +358,14 @@ export const skillConfigSchemaObject = Type.Strict(
                   },
                   {
                     description:
-                      'An item can be a entity, a resolver or an utterance.'
+                      'Input the action expects on each repetition.'
                   }
                 )
               },
               {
                 additionalProperties: false,
                 description:
-                  'The action loop is a concept to keep Leon triggering the same skill action until the logic of the skill breaks the loop according to new utterances content.'
+                  'Repeats the action on new utterances until the skill ends the loop.'
               }
             )
           ),
@@ -394,7 +394,7 @@ export const skillConfigSchemaObject = Type.Strict(
           utterance_samples: Type.Optional(
             Type.Array(Type.String(), {
               description:
-                'Utterance samples are used by the NLU (Natural Language Understanding) to train the skill. They are examples of what Leon owners can say to trigger the skill action.'
+                'Examples that train the NLU to recognize requests for this action.'
             })
           ),
           answers: Type.Optional(Type.Array(answerTypes, {
@@ -406,7 +406,7 @@ export const skillConfigSchemaObject = Type.Strict(
           suggestions: Type.Optional(
             Type.Array(Type.String(), {
               description:
-                'Suggestions are a simple way to suggest Leon owners what can be answered next.'
+                'Suggested replies for the owner.'
             })
           ),
           slots: Type.Optional(
@@ -430,19 +430,19 @@ export const skillConfigSchemaObject = Type.Strict(
                   suggestions: Type.Optional(
                     Type.Array(Type.String(), {
                       description:
-                        'Suggestions are a simple way to suggest Leon owners what can be answered next.'
+                        'Suggested answers to the slot question.'
                     })
                   )
                 },
                 {
                   additionalProperties: false,
                   description:
-                    'A slot expects a type of data called "item", and makes use of questions to let Leon owners knows what data they need to provide.'
+                    'The input to collect and the questions Leon can ask for it.'
                 }
               ),
               {
                 description:
-                  'Depending on how skill developers wants to design their skill, they have the possibility to ask for more information before to get to the meat of the skill. In this way, Leon can gather these information to operate the skill in a complete manner. These information are called "slots".'
+                  'Values Leon collects before running the action.'
               }
             )
           ),
@@ -452,7 +452,7 @@ export const skillConfigSchemaObject = Type.Strict(
           next_action: Type.Optional(
             Type.String({
               description:
-                'The next action property is useful when a skill needs to follow a specific order of actions, it helps to connect actions in a specific order to feed the context with data.'
+                'Action to run next using the conversation context.'
             })
           )
         },

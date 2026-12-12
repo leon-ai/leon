@@ -3,8 +3,8 @@
   "name": "Skill Writer",
   "icon_name": "code-box-line",
   "bridge": "nodejs",
-  "version": "1.0.0",
-  "description": "Create/generate new skills from natural language descriptions using OpenCode CLI with multiple LLM providers.",
+  "version": "1.0.1",
+  "description": "Create skills from a description using the OpenCode CLI and a choice of model providers.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [
@@ -31,7 +31,7 @@
   "actions": {
     "create_skill": {
       "type": "logic",
-      "description": "Generate a complete skill using OpenCode CLI with autonomous code generation, validation, and fixing.",
+      "description": "Generate, validate and fix a skill with the OpenCode CLI.",
       "parameters": {
         "bridge": {
           "type": "string",
@@ -42,7 +42,7 @@
     },
     "modify_skill": {
       "type": "logic",
-      "description": "Modify an existing skill using OpenCode CLI by updating or adding actions within the current skill."
+      "description": "Use the OpenCode CLI to add or update skill actions."
     }
   }
 }

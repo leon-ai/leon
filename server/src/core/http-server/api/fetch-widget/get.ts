@@ -95,7 +95,7 @@ export const fetchWidget: FastifyPluginAsync<APIOptions> = async (
             processedData.lastOutputFromSkill.widget
           )
 
-          message = 'Widget fetched successfully.'
+          message = 'Widget fetched.'
           LogHelper.title('GET /fetch-widget')
           LogHelper.success(message)
           return reply.send({

@@ -27,7 +27,7 @@ Set `desktop.minimumServerVersion` in `release.json` to the oldest compatible se
 
 Once the batch, version bump and notes are ready on `develop`, cut and push `release/<version>` from that reviewed `origin/develop` commit. Keep merging reviewed work into `develop` while the release proceeds from the frozen candidate.
 
-**Planned release media.** Keep draft screenshots and clips in local version folders outside the checkout. The planned publisher attaches them to the GitHub release draft for display in the update dialog before installation.
+**Planned release media.** Keep draft screenshots and clips in local version folders outside the checkout. The publisher will attach them to the GitHub release draft for display in the update dialog before installation.
 
 ## Publish a version
 

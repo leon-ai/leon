@@ -193,7 +193,7 @@ export interface FeedPrefillActivity extends FeedActivityTime {
 }
 
 // Preserve agent-loop chronology by representing each phase as its own node.
-// In particular, later reasoning must create another thinking activity.
+// Later reasoning must create another thinking activity.
 export type LeonFeedActivity =
   | FeedWorkingActivity
   | FeedThinkingActivity

@@ -11,7 +11,7 @@ import { ROOT, ARTIFACTS, launchDiagnostic, swiftHelper } from './native.mjs'
 import { createFixture } from '../test/fixture.mjs'
 
 const { values } = parseArgs({ options: { runs: { type: 'string', default: '3' }, page: { type: 'string', default: 'all' } } })
-assert.equal(process.platform, 'darwin', 'Native footprint sampling currently requires macOS')
+assert.equal(process.platform, 'darwin', 'Native footprint sampling requires macOS')
 const runs = Number(values.runs)
 assert(Number.isInteger(runs) && runs > 0 && runs <= 10, '--runs must be between 1 and 10')
 assert(['all', 'home', 'history', 'active'].includes(values.page), 'Unknown performance page')

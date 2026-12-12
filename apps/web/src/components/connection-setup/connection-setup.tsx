@@ -9,7 +9,7 @@ import { Tooltip } from '@/components/tooltip'
 import type { ConnectionAuthorizationPopup } from '@/data/connection-authorization'
 
 /**
- * Binds a trusted connection card to its actual authenticated conversation,
+ * Binds a trusted connection card to its authenticated conversation,
  * never to a session or request URL supplied inside a widget tree.
  */
 export default function ConnectionSetupCard({ connection, initialAuthorization }: { connection: ConnectionSetupDescriptor, initialAuthorization?: ConnectionAuthorizationPopup }) {

@@ -123,7 +123,7 @@ export class AgentResponseTraceCollector {
   }
 
   /**
-   * Keep only reasoning tokens that were actually displayed to the owner.
+   * Keep only reasoning tokens shown to the owner.
    */
   public recordReasoning(id: string, text: string, phase: string): NonNullable<AgentResponseTrace['reasoning']>[number] {
     const existing = this.reasoning.get(id)

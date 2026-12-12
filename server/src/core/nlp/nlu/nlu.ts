@@ -1017,7 +1017,7 @@ export default class NLU {
    * 4. Clean up.
    * This is the default case when an interaction is complete:
    * - No jump was requested.
-   * - A loop was successfully broken.
+   * - No action loop remains active.
    * - The end of a workflow was reached (or there was no workflow).
    */
   private async handleActionSuccess(

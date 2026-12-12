@@ -3,8 +3,8 @@
   "name": "Weather Forecast",
   "icon_name": "sun-cloudy-line",
   "bridge": "nodejs",
-  "version": "1.0.0",
-  "description": "Provide quick weather conditions for any location.",
+  "version": "1.0.1",
+  "description": "Check the weather for a location.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [

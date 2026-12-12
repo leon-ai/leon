@@ -84,9 +84,9 @@ pnpm start
 - Lancez `pnpm run check` pour vérifier votre installation.
 - Utilisez la branche [`master`](https://github.com/leon-ai/leon/tree/master) pour retrouver la version précédente, avant le fonctionnement agentique.
 
-## Un petit aperçu
+## Aperçu
 
-Il y a déjà pas mal de choses à faire avec Leon. Essayez de lui confier quelque chose pour lequel vous avez vraiment besoin d'un coup de main, et faites-vous votre propre idée.
+Essayez de confier à Leon une tâche pour laquelle vous aimeriez un coup de main.
 
 Aurora est la bibliothèque de composants de Leon. Elle permet d'afficher des graphiques interactifs, des formulaires et des réponses visuelles directement dans vos conversations.
 
@@ -161,13 +161,13 @@ Si vous suivez Leon depuis des années, merci d'être restés. Si vous venez de 
 
 Pendant longtemps, j'ai limité les contributions parce que je réécrivais Leon et que je faisais souvent des changements incompatibles avec ce qui existait déjà. C'est pour cela que le nombre de contributeurs est encore petit. Je voulais poser de meilleures bases avant de demander aux gens d'y investir leur temps.
 
-**Plus de 100 personnes ont déjà manifesté leur envie de contribuer activement à Leon AI.** Ça me touche beaucoup.
+**Plus de 130 personnes ont exprimé leur envie de contribuer à Leon AI.** Ça me touche beaucoup.
 
 Après la première alpha de la 2.0, on réunira cette communauté pour améliorer Leon ensemble. On échangera des idées, on se retrouvera en appel, on créera des choses utiles et on s'entraidera. J'ai envie que chacun se sente à l'aise pour poser des questions et partager ce qu'il aime faire.
 
 Un endroit où l'on connaît les gens derrière les pseudos. Où l'on respecte le temps et les opinions de chacun. Où il fait bon passer un moment, même quand on cherche encore comment s'y prendre.
 
-Vous pouvez déjà **[rejoindre notre Discord](https://discord.gg/MNQqqKg)** pour nous rencontrer et suivre ce qui se passe.
+Vous pouvez **[rejoindre notre Discord](https://discord.gg/MNQqqKg)** pour nous rencontrer et suivre ce qui se passe.
 
 Si vous avez envie de contribuer au projet, dites-le-moi en remplissant ce **[formulaire](https://forms.gle/6PCG2D5rYo1q8tKMA)**. Ça m'aide à mieux vous connaître et à organiser la suite pendant qu'on prépare l'alpha.
 

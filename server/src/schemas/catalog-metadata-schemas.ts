@@ -52,11 +52,11 @@ export const catalogContactSchema = Type.Object({
 export const catalogMetadataProperties = {
   author: Type.Object(catalogContactSchema.properties, {
     additionalProperties: false,
-    description: 'Original author credited for creating the package.'
+    description: 'Creator of the package.'
   }),
   maintainers: Type.Optional(Type.Array(catalogContactSchema, {
     maxItems: 32,
-    description: 'People or organizations currently responsible for maintaining the package or integration.'
+    description: 'People or organizations that maintain the package or integration.'
   })),
   distribution: Type.Optional(Type.Enum(CatalogDistribution, {
     description:

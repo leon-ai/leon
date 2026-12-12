@@ -62,7 +62,7 @@ const httpPluginDefinition = strictObject({
   root_routes: Type.Boolean({
     description: 'Allow this plugin to register routes outside its namespace when the profile permits root routes.'
   })
-}, 'Profile settings for an individual HTTP plugin.')
+}, 'Profile settings for an HTTP plugin.')
 
 const llmProviderAccount = Type.Optional(Type.String({
   minLength: 1,
@@ -113,7 +113,7 @@ const llmModelSetting = strictObject({
       description: 'Preferred inference speed or service tier for this model when supported.'
     })
   )
-}, 'Inference preferences for a specific model.')
+}, 'Inference preferences for a model.')
 
 export const configSchemaObject = strictObject({
   language: Type.String({

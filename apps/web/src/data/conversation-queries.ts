@@ -412,7 +412,7 @@ export function useConversationEvents(sessionId: string | undefined, snapshot: C
             notified.delete(notified.values().next().value!)
           }
           requestErrors.report(new Error(isNewError && typeof event.data['message'] === 'string'
-            ? event.data['message'] : 'Open this session to review the saved error and try again.'), {
+            ? event.data['message'] : 'Open this session to review the error and try again.'), {
             errorTitle: 'I could not finish the turn', profile
           })
         }

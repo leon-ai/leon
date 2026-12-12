@@ -127,9 +127,9 @@ export function ChartWidget({ title, description, kind, categories, series, unit
   return <Surface title={title} {...(description === undefined ? {} : { description })}>
     <div className="aurora-chart-frame">
       {status === 'loading' && <span className="aurora-chart-loading"><Loader size="sm" label="Drawing the chart…" /></span>}
-      <div className="aurora-chart" ref={element} role="img" aria-label={`${title}. Data is available below.`} />
+      <div className="aurora-chart" ref={element} role="img" aria-label={`${title}. Data is below.`} />
     </div>
-    {status === 'failed' && <p role="status" className="aurora-feedback">I couldn’t draw the chart. The data is available below.</p>}
+    {status === 'failed' && <p role="status" className="aurora-feedback">I couldn’t draw the chart. The data is below.</p>}
     <details className="aurora-chart-data" open={dataOpen || status === 'failed'} data-image-export-ignore
       onToggle={(event) => setDataOpen(event.currentTarget.open)}>
       <summary>View data</summary>

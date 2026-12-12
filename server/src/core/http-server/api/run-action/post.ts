@@ -77,7 +77,7 @@ export const runAction: FastifyPluginAsync<APIOptions> = async (
         )
 
         if (processedData.lastOutputFromSkill) {
-          message = 'Skill action executed successfully.'
+          message = 'Skill action completed.'
           LogHelper.title('POST /run-action')
           LogHelper.success(message)
           return reply.send({

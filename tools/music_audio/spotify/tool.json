@@ -3,8 +3,8 @@
   "tool_id": "spotify",
   "toolkit_id": "music_audio",
   "name": "Spotify",
-  "version": "1.0.0",
-  "description": "Search Spotify, browse playlists, and control playback on your Spotify Connect devices.",
+  "version": "1.0.1",
+  "description": "Search Spotify, browse playlists and control playback on Spotify Connect devices.",
   "icon_name": "spotify-line",
   "logo": "logo.svg",
   "logo_mask": "alpha",
@@ -196,7 +196,7 @@
       }
     },
     "getPlaybackState": {
-      "description": "Get the current playback state and device; active false means no active playback.",
+      "description": "Get the playback state and device. An active value of false means no active playback.",
       "parameters": {
         "type": "object",
         "properties": {},
@@ -215,7 +215,7 @@
               "deviceId": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Observed Spotify Connect device ID. Omit to use the currently active player."
+                "description": "Observed Spotify Connect device ID. Omit to use the active player."
               },
               "uris": {
                 "type": "array",
@@ -252,7 +252,7 @@
               "deviceId": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Observed Spotify Connect device ID. Omit to use the currently active player."
+                "description": "Observed Spotify Connect device ID. Omit to use the active player."
               }
             },
             "required": [],
@@ -276,7 +276,7 @@
               "deviceId": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Observed Spotify Connect device ID. Omit to use the currently active player."
+                "description": "Observed Spotify Connect device ID. Omit to use the active player."
               }
             },
             "required": [],
@@ -300,7 +300,7 @@
               "deviceId": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Observed Spotify Connect device ID. Omit to use the currently active player."
+                "description": "Observed Spotify Connect device ID. Omit to use the active player."
               }
             },
             "required": [],
@@ -324,7 +324,7 @@
               "deviceId": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Observed Spotify Connect device ID. Omit to use the currently active player."
+                "description": "Observed Spotify Connect device ID. Omit to use the active player."
               },
               "volumePercent": {
                 "type": "integer",
@@ -355,7 +355,7 @@
               "deviceId": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Observed Spotify Connect device ID. Omit to use the currently active player."
+                "description": "Observed Spotify Connect device ID. Omit to use the active player."
               },
               "play": {
                 "type": "boolean",

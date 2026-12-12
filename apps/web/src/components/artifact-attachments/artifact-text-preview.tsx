@@ -6,7 +6,7 @@ import { Loader } from '@/components/loader'
 import { ARTIFACT_PREVIEW_BYTES, readArtifactResource } from './artifact-resource'
 
 /**
- * Shows a bounded first-page text excerpt with the existing syntax worker.
+ * Shows a bounded first-page text excerpt with the syntax worker.
  * Text is never interpreted as HTML or executed as a document.
  */
 export default function ArtifactTextPreview({ item }: { item: ArtifactItem }) {

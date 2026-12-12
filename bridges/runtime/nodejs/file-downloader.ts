@@ -1436,7 +1436,7 @@ export class FileDownloader {
   }
 
   /**
-   * Abort every currently active remote download.
+   * Abort all active downloads.
    * @param reason The reason attached to the abort signal
    * @returns The number of downloads that were asked to stop
    */

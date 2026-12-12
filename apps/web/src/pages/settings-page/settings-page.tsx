@@ -187,7 +187,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
         section === 'skills' ? <SettingSection title="Skill catalog" id="settings-skill-catalog"><Suspense fallback={<Loader size="md" label="Getting your skills ready…" />}><SkillsSettings key={profile} /></Suspense></SettingSection> :
         section === 'privacy' ? <div id="settings-usage-sharing"><Suspense fallback={<Loader size="md" label="Opening privacy settings…" />}><PrivacySettings key={profile} /></Suspense></div> :
         section === 'general' ? <GeneralSettings /> :
-        section === 'appearance' ? <AppearanceSettings /> : <p className="settings-placeholder">This section is being prepared. Your current preferences haven’t changed.</p>}
+        section === 'appearance' ? <AppearanceSettings /> : <p className="settings-placeholder">I’m preparing this section. Your preferences haven’t changed.</p>}
     </ScrollContainer>
   </div>
 }

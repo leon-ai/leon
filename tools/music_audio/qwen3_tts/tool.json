@@ -3,8 +3,8 @@
   "tool_id": "qwen3_tts",
   "toolkit_id": "music_audio",
   "name": "Qwen3-TTS",
-  "version": "1.0.1",
-  "description": "A tool for text-to-speech, voice cloning, and voice design using Qwen3-TTS models.",
+  "version": "1.0.2",
+  "description": "Synthesize speech, clone voices and design voices with Qwen3-TTS.",
   "icon_name": "qwen-ai-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -253,7 +253,7 @@
       }
     },
     "designVoice": {
-      "description": "Design a new voice using Qwen3-TTS voice design model.",
+      "description": "Design a voice with Qwen3-TTS.",
       "parameters": {
         "type": "object",
         "properties": {

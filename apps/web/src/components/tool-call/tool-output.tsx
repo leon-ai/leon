@@ -33,7 +33,7 @@ class ToolContentBoundary extends Component<{ children: ReactNode, fallback: Rea
   public override render(): ReactNode {
     return this.state.failed ? (
       <>
-        <p className="tool-diff-notice">I couldn’t load the change view. Check your connection; the raw output is available below.</p>
+        <p className="tool-diff-notice">I couldn’t load the change view. Check your connection. The raw output is below.</p>
         {this.props.fallback}
       </>
     ) : this.props.children

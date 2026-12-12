@@ -36,7 +36,7 @@ export class AgentSessionState {
 
   /**
    * Stores reusable transcripts with their conversation so deletion removes both.
-   * Unbound background duties must not reuse the currently selected chat.
+   * Unbound background duties must not reuse the selected chat.
    */
   public getConversationStore(): ContextStateStore<AgentConversationState | null> | null {
     const sessionId = getActiveConversationSessionId()

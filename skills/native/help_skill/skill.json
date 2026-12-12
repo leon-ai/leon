@@ -3,8 +3,8 @@
   "name": "Help",
   "icon_name": "question-line",
   "bridge": "nodejs",
-  "version": "1.0.0",
-  "description": "Helps you get started with Leon.",
+  "version": "1.0.1",
+  "description": "List Leon’s available skills.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [

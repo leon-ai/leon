@@ -3,8 +3,8 @@
   "tool_id": "echarts",
   "toolkit_id": "document",
   "name": "Apache ECharts",
-  "version": "1.0.0",
-  "description": "Render styled Apache ECharts data charts locally as separate downloadable SVG and PNG artifacts, ready for PDF or Word documents.",
+  "version": "1.0.1",
+  "description": "Render Apache ECharts locally as downloadable SVG and PNG files for PDF or Word documents.",
   "icon_name": "pie-chart-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -34,7 +34,7 @@
     "render": {
       "description": "Render a batch of named charts as separate SVG/PNG artifacts using Apache ECharts.",
       "deduplicate_calls": false,
-      "progressive_guidance": "Use actual supplied/retrieved values and state their units. Never invent data. For bar/line: set xAxis.type=category with labels, yAxis.type=value and series with type and data. For pie: use series.type=pie with named values. Provide useful title.text, series names and labels; position legends away from titles and pie labels. Native ECharts dataset, grid, axis, label and series options are supported as JSON; formatter strings use ECharts template syntax, not executable functions. Animations are disabled for complete static exports. Image resources are unsupported. Request only the owner-selected formats, or both when SVG for documents and PNG for previews are useful. Inspect PNG or rasterized SVG with file.readImage before delivery; fix clipping, unreadable labels or misleading scales. Each chart-format pair returns its own path and artifact.",
+      "progressive_guidance": "Use supplied or retrieved values and state their units. Never invent data. For bar/line: set xAxis.type=category with labels, yAxis.type=value and series with type and data. For pie: use series.type=pie with named values. Provide useful title.text, series names and labels; position legends away from titles and pie labels. Native ECharts dataset, grid, axis, label and series options are supported as JSON; formatter strings use ECharts template syntax, not executable functions. Animations are disabled for complete static exports. Image resources are unsupported. Request only the owner-selected formats, or both when SVG for documents and PNG for previews are useful. Inspect PNG or rasterized SVG with file.readImage before delivery; fix clipping, unreadable labels or misleading scales. Each chart-format pair returns its own path and artifact.",
       "parameters": {
         "type": "object",
         "properties": {

@@ -3,8 +3,8 @@
   "tool_id": "cerebras",
   "toolkit_id": "communication",
   "name": "Cerebras",
-  "version": "1.0.0",
-  "description": "A tool for interacting with Cerebras LLM APIs (e.g., GLM 4.7).",
+  "version": "1.0.1",
+  "description": "List models and generate text or structured responses with the Cerebras API.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [

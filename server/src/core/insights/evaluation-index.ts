@@ -34,7 +34,7 @@ async function refreshIndex(): Promise<EvaluationIndex | undefined> {
 }
 
 /**
- * Combines cached public benchmarks with this profile's existing local reports.
+ * Combines cached public benchmarks with this profile's local reports.
  * The shared index is fetched at most once per refresh across active profiles.
  */
 export async function readEvaluationHistory(refresh: boolean): Promise<EvaluationRun[]> {

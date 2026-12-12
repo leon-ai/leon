@@ -78,7 +78,7 @@ async function ensurePythonRuntimeAvailable(name) {
     }
 
     throw new Error(
-      `${name}: unable to resolve Leon's managed Python runtime at "${PYTHON_RUNTIME_BIN_PATH}". Make sure the managed Python setup completed successfully, or set \`LEON_PYTHON_PATH\` to an explicit Python executable if you intentionally want to override it.`,
+      `${name}: unable to resolve Leon's managed Python runtime at "${PYTHON_RUNTIME_BIN_PATH}". Check the Python installation or set \`LEON_PYTHON_PATH\` to the Python executable.`,
       { cause: error }
     )
   }
@@ -96,7 +96,7 @@ async function ensureUVRuntimeAvailable(name) {
     }
 
     throw new Error(
-      `${name}: unable to resolve Leon's managed uv runtime at "${UV_RUNTIME_BIN_PATH}". Make sure the managed uv setup completed successfully, or set \`LEON_UV_PATH\` to an explicit uv executable if you intentionally want to override it.`,
+      `${name}: unable to resolve Leon's managed uv runtime at "${UV_RUNTIME_BIN_PATH}". Check the uv installation or set \`LEON_UV_PATH\` to the uv executable.`,
       { cause: error }
     )
   }

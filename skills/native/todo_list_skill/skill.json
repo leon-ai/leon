@@ -3,8 +3,8 @@
   "name": "Todo List",
   "icon_name": "task-line",
   "bridge": "python",
-  "version": "1.0.0",
-  "description": "Manage your lists and items they contain.",
+  "version": "1.0.1",
+  "description": "Manage lists and their items.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [
@@ -31,7 +31,7 @@
   "actions": {
     "create_list": {
       "type": "logic",
-      "description": "Create a new to-do list based on the given list name.",
+      "description": "Create a named to-do list.",
       "parameters": {
         "list_name": {
           "type": "string",
@@ -41,11 +41,11 @@
     },
     "get_all_lists": {
       "type": "logic",
-      "description": "Retrieve all existing to-do lists."
+      "description": "Show all to-do lists."
     },
     "get_list_items": {
       "type": "logic",
-      "description": "Retrieve all items from a specific to-do list.",
+      "description": "Show all items in a to-do list.",
       "parameters": {
         "list_name": {
           "type": "string",
@@ -55,7 +55,7 @@
     },
     "rename_list": {
       "type": "logic",
-      "description": "Rename an existing to-do list.",
+      "description": "Rename a to-do list.",
       "parameters": {
         "old_list_name": {
           "type": "string",
@@ -69,7 +69,7 @@
     },
     "delete_list": {
       "type": "logic",
-      "description": "Delete a specific to-do list.",
+      "description": "Delete a to-do list.",
       "parameters": {
         "list_name": {
           "type": "string",
@@ -79,7 +79,7 @@
     },
     "add_todos": {
       "type": "logic",
-      "description": "Add items to a specific to-do list.",
+      "description": "Add items to a to-do list.",
       "parameters": {
         "list_name": {
           "type": "string",
@@ -96,7 +96,7 @@
     },
     "complete_items": {
       "type": "logic",
-      "description": "Mark items as completed in a specific to-do list.",
+      "description": "Mark items as completed in a to-do list.",
       "parameters": {
         "list_name": {
           "type": "string",
@@ -113,7 +113,7 @@
     },
     "uncomplete_items": {
       "type": "logic",
-      "description": "Mark items as incomplete in a specific to-do list.",
+      "description": "Mark items as incomplete in a to-do list.",
       "parameters": {
         "list_name": {
           "type": "string",

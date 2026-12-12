@@ -3,8 +3,8 @@
   "name": "Podcast Generator",
   "icon_name": "mic-2-line",
   "bridge": "nodejs",
-  "version": "1.0.1",
-  "description": "Generate podcast conversations between two people on any topic with research.",
+  "version": "1.0.2",
+  "description": "Research a topic and generate a podcast with two speakers.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [
@@ -24,15 +24,15 @@
   "actions": {
     "generate": {
       "type": "logic",
-      "description": "Generate a podcast conversation on any topic with customizable duration and research.",
+      "description": "Research a topic and generate a podcast of the requested length.",
       "parameters": {
         "topic": {
           "type": "string",
-          "description": "The topic to discuss in the podcast episode."
+          "description": "Episode topic."
         },
         "duration": {
           "type": "number",
-          "description": "Duration in minutes (1-30 minutes)."
+          "description": "Duration in minutes (1–30)."
         }
       },
       "optional_parameters": ["duration"]

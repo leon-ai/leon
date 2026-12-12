@@ -13,7 +13,7 @@
           "Creating audio for the podcast conversation..."
         ],
         "success": [
-          "Podcast generated successfully! The conversation is about {{ topic }} and is approximately {{ duration }} minutes long. Audio file: {{ audio_file }}"
+          "I made a podcast about {{ topic }}. It runs about {{ duration }} minutes. I saved it to {{ audio_file }}."
         ],
         "error": ["Failed to generate podcast: {{ error }}"],
         "invalid_duration": [

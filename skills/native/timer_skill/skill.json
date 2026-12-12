@@ -3,8 +3,8 @@
   "name": "Timer",
   "icon_name": "timer-line",
   "bridge": "nodejs",
-  "version": "1.0.0",
-  "description": "Set timers to remind you of things.",
+  "version": "1.0.1",
+  "description": "Set, check and cancel timers.",
   "distribution": "built-in",
   "maintenance": "official",
   "maintainers": [
@@ -31,7 +31,7 @@
   "actions": {
     "set_timer": {
       "type": "logic",
-      "description": "Set a timer for a specified duration.",
+      "description": "Set a timer.",
       "parameters": {
         "duration": {
           "type": "object",
@@ -55,7 +55,7 @@
     },
     "check_timer": {
       "type": "logic",
-      "description": "Check the remaining time on the active timer."
+      "description": "Check how much time is left on the timer."
     }
   }
 }

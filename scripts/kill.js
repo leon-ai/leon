@@ -62,7 +62,7 @@ async function killLeonProcesses() {
   })
 
   if (leonProcesses.length === 0) {
-    console.log('No Leon process is currently running.')
+    console.log('No Leon process is running.')
     return
   }
 

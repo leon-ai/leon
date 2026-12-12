@@ -15,7 +15,7 @@ async function canvasImages(element: HTMLElement): Promise<ReadonlyMap<HTMLCanva
 }
 
 /**
- * Loads the shared engine only when an answer actually contains a chart.
+ * Loads the shared engine only when an answer contains a chart.
  */
 export default function NativeChartWidget(props: ChartData & { onReady?: () => void }) {
   return <ExportableVisual canvasImages={canvasImages}><ChartWidget {...props} createChart={createChart} /></ExportableVisual>

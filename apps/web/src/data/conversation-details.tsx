@@ -70,7 +70,7 @@ export function usePreviousTurnContext(enabled: boolean) {
 
 /**
  * Fetches bounded invocation previews separately from explicitly requested full bodies.
- * Both share the turn's existing event-driven invalidation and profile isolation.
+ * Both use the same profile and refresh on the same turn events.
  */
 export function useToolCallContents(toolId: string, enabled: boolean, complete = false) {
   const context = useContext(ConversationDetailsContext)

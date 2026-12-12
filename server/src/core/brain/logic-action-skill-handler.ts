@@ -139,7 +139,7 @@ export class LogicActionSkillHandler {
       })
 
       // stderr can contain regular progress logs from underlying tools, so do not
-      // surface it as a broken skill until the process has actually failed.
+      // surface it as a broken skill until the process has failed.
       skillProcess.stderr.on('data', (data: Buffer) => {
         const chunk = data.toString()
         stderrBuffer += chunk

@@ -154,7 +154,7 @@ function MessageInfo({ rows, context, open }: { rows: MetricRow[], context: Turn
       className="message-info"
       scrollRef={viewport}
       tabIndex={0}
-      aria-label="Recorded token metrics"
+      aria-label="Token metrics"
       style={{ '--message-info-row-height': `${METRIC_ROW_HEIGHT_PX}px` } as CSSProperties}
     >
       <dl className="message-info-list">

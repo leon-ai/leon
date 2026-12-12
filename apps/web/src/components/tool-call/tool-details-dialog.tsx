@@ -70,7 +70,7 @@ export function ToolDetailsDialog({ open, toolCall, technicalTitle, onClose, onA
       contentName={contentName} downloadFilename={`tool-${contentName}.txt`}
       canCopy={tab !== ToolDetailsTab.Changes} onClose={onClose} onAfterClose={onAfterClose}
       notice={contents.fetchStatus === 'paused' && (
-        <p className="tool-diff-notice" role="status">Check your network connection to load complete tool details.</p>
+        <p className="tool-diff-notice" role="status">Check your connection to load tool details.</p>
       )} toolbar={(
         <div className="tool-details-tabs" role="tablist" aria-label="Tool details" onKeyDown={handleTabsKeyDown}>
           {tabs.map((item) => (

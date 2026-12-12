@@ -53,7 +53,7 @@ export default async function setupPreferences(
 
   if (hasUsableExistingLLMChoice) {
     SetupUI.info(
-      `I found your current AI setup, so I will keep using it: ${existingLLMChoice.label}`
+      `I will keep using ${existingLLMChoice.label}.`
     )
   }
 
