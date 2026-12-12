@@ -1,7 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 
-import { QUICK_EVAL_RUN_ID, QUICK_EVAL_SCHEMA } from './evaluation-report.js'
+import { QUICK_EVAL_RUN_ID, QUICK_EVAL_SAMPLE_SIZE, QUICK_EVAL_SCHEMA } from './evaluation-report.js'
 
 const measure = Type.Number({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })
 export const metrics = Type.Object({
@@ -33,7 +33,10 @@ const evaluationIndex = Type.Object({
     cases: Type.Array(Type.Object({
       scenario: Type.String({ minLength: 1, maxLength: 256 }), status: evaluationStatus,
       baseline: Type.Union([metrics, Type.Null()]), measured: Type.Union([metrics, Type.Null()]),
-      samples: Type.Integer({ minimum: 0, maximum: 100 })
+      samples: Type.Integer({ minimum: 0, maximum: 100 }),
+      observations: Type.Optional(Type.Array(metrics, {
+        minItems: QUICK_EVAL_SAMPLE_SIZE, maxItems: QUICK_EVAL_SAMPLE_SIZE
+      }))
     }), { minItems: 1, maxItems: 100 })
   }))
 })

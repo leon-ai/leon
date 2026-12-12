@@ -310,6 +310,7 @@ export interface EvaluationRun {
     baseline: EvaluationMetrics | null
     measured: EvaluationMetrics | null
     samples: number
+    observations?: EvaluationMetrics[]
   }[]
 }
 
@@ -344,6 +345,7 @@ export interface EvaluationHistoryView {
     suite: string
     baseline: EvaluationMetrics | null
     measured: EvaluationMetrics | null
+    range?: { min: EvaluationMetrics, max: EvaluationMetrics }
     outcomes: Record<EvaluationStatus, number>
   }[]
   rows: (Pick<EvaluationRun,

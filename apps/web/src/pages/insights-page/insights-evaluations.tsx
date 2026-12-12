@@ -6,7 +6,7 @@ import { useInsightsEvaluations } from '@/data/insights'
 import { EVALUATION_STATUSES, EVALUATION_UNKNOWN_SUITE, type EvaluationMetrics, type EvaluationQuery }
   from '../../../../../server/src/core/insights/insights-contract'
 
-import { INSIGHTS_DATE, InsightsChart } from './insights-charts'
+import { formatMetric, INSIGHTS_DATE, InsightsChart } from './insights-charts'
 import { filterOptions, InsightsFilters, InsightsPeriod } from './insights-controls'
 
 const SOURCE_LABELS = { development: 'Development', release: 'Published releases', local: 'Local files' } as const
@@ -23,6 +23,8 @@ export default function InsightsEvaluations() {
   const { data, isFetching, isPending, isError } = useInsightsEvaluations(filters)
   const points = data?.points ?? []
   const scenario = data?.scenario
+  const hasRanges = points.some((point) => point.range)
+  const byRun = new Map(points.map((point) => [point.id, point]))
   const runsPerCommit = new Map<string, number>()
   for (const { sha } of points) {
     runsPerCommit.set(sha, (runsPerCommit.get(sha) ?? 0) + 1)
@@ -34,17 +36,25 @@ export default function InsightsEvaluations() {
     return (runsPerCommit.get(sha) ?? 0) > 1 ? `${sha.slice(0, 12)} · ${number}` : sha.slice(0, 12)
   })
   const details = points.map((point, index) =>
-    `${INSIGHTS_DATE.format(point.date)} · ${labels[index]} · Suite ${suiteLabel(point.suite)} · ${point.model} / ${point.reasoning}`)
-  const series = (label: string, key: keyof EvaluationMetrics, baseline = false) => ({
-    label, previous: baseline, values: points.map((point) => {
+    `${INSIGHTS_DATE.format(point.date)} · ${labels[index]} · Suite ${suiteLabel(point.suite)} · ${point.model} / ${point.reasoning}${point.range ? ' · Median (min–max)' : ''}`)
+  const series = (label: string, key: keyof EvaluationMetrics, baseline = false) => {
+    const scale = key === 'turnLatencyMs' ? 1_000 : 1
+    const values = points.map((point) => {
       const metrics = baseline ? point.baseline : point.measured
-      const value = metrics?.[key]
-      if (value === undefined) {
-        return null
-      }
-      return key === 'turnLatencyMs' ? value / 1_000 : value
+
+      return metrics ? metrics[key] / scale : null
     })
-  })
+
+    if (baseline || !hasRanges) {
+      return { label, previous: baseline, values }
+    }
+
+    const ranges = points.map(({ range }) =>
+      range ? { min: range.min[key] / scale, max: range.max[key] / scale } : null
+    )
+
+    return { label, values, ranges }
+  }
 
   return <div className="insights-panel" aria-busy={isFetching}>
     {isPending && <Loader size="md" label="Loading evaluations…" />}
@@ -78,7 +88,11 @@ export default function InsightsEvaluations() {
       ]} />
       {points.length === 0 ? <p className="insights-note">I found no matching evaluations.</p> : <>
         <DialogSection title="Evaluation trends">
-          <InsightsChart title="Evaluation token usage" labels={labels} details={details} series={[
+          <InsightsChart title="Evaluation token usage"
+            description={hasRanges
+              ? 'I show the median of three attempts and their range. Older runs keep their recorded values.'
+              : undefined}
+            labels={labels} details={details} series={[
             series('Input', 'inputTokens'), series('Baseline input', 'inputTokens', true),
             series('Output', 'outputTokens'), series('Peak input', 'peakInputTokens')
           ]} />
@@ -87,7 +101,7 @@ export default function InsightsEvaluations() {
           <InsightsChart title="Evaluation outcomes" kind="bar" stacked labels={labels} details={details} series={EVALUATION_STATUSES.map((label) => ({
             label, values: points.map(({ outcomes }) => outcomes[label])
           }))} />
-          <InsightsChart title="Evaluation cache usage" labels={labels} details={details} kind="bar" stacked series={[
+          <InsightsChart title="Evaluation cache usage" labels={labels} details={details} kind="bar" stacked={!hasRanges} series={[
             series('Cached input', 'cachedInputTokens'), series('Uncached input', 'uncachedInputTokens')
           ]} />
           <InsightsChart title="Evaluation model calls" labels={labels} details={details} series={[
@@ -98,28 +112,39 @@ export default function InsightsEvaluations() {
             series(scenario ? 'Scenario duration' : 'Median scenario duration', 'turnLatencyMs'),
             series(scenario ? 'Baseline duration' : 'Baseline median', 'turnLatencyMs', true)
           ]} />
-          <InsightsChart title="Foreground and maintenance input" labels={labels} details={details} kind="bar" stacked series={[
+          <InsightsChart title="Foreground and maintenance input" labels={labels} details={details} kind="bar" stacked={!hasRanges} series={[
             series('Foreground', 'foregroundInputTokens'),
             series('Maintenance', 'maintenanceInputTokens')
           ]} />
         </DialogSection>
         <DialogSection padded title="Evaluation runs">
           <DialogSectionTable label="Evaluation runs">
-            <thead><tr><th scope="col">Commit date</th><th scope="col">Commit</th><th scope="col">Source</th><th scope="col">Suite revision</th>
-              <th scope="col">Result</th><th scope="col">Samples</th></tr></thead>
-            <tbody>{data.rows.map((run) => <tr key={run.id}>
-              <th scope="row" title={`Evaluated ${INSIGHTS_DATE.format(run.recordedAt)}`}>
-                {INSIGHTS_DATE.format(run.committedAt ?? run.recordedAt)}{run.committedAt === undefined && <small>Run date</small>}
-              </th>
-              <td><code title={run.sha}>{run.sha.slice(0, 12)}</code></td>
-              <td>{run.source === 'release' && run.version ? `Leon ${run.version}` : SOURCE_LABELS[run.source ?? 'local']}
-                {run.runUrl && <small><a className="inline-link" href={run.runUrl} target="_blank" rel="noreferrer">CI run {run.runId}</a></small>}
-              </td>
-              <td><code title={run.suiteRevision}>{suiteLabel(run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE)}</code></td>
-              <td>{EVALUATION_STATUSES.flatMap((status) => run.outcomes[status]
-                ? [scenario ? status : `${run.outcomes[status]} ${status.toLowerCase()}`] : []).join(' · ')}</td>
-              <td>{run.samples}</td>
-            </tr>)}</tbody>
+            <thead><tr>
+              <th scope="col">Commit date</th><th scope="col">Commit</th>
+              {hasRanges && <th scope="col">Input tokens</th>}
+              <th scope="col">Source</th><th scope="col">Suite revision</th>
+              <th scope="col">Result</th><th scope="col">Samples</th>
+            </tr></thead>
+            <tbody>{data.rows.map((run) => {
+              const point = byRun.get(run.id)
+
+              return <tr key={run.id}>
+                <th scope="row" title={`Evaluated ${INSIGHTS_DATE.format(run.recordedAt)}`}>
+                  {INSIGHTS_DATE.format(run.committedAt ?? run.recordedAt)}{run.committedAt === undefined && <small>Run date</small>}
+                </th>
+                <td><code title={run.sha}>{run.sha.slice(0, 12)}</code></td>
+                {hasRanges && <td>{formatMetric(point?.measured?.inputTokens)}
+                  {point?.range && <small>Min–max {formatMetric(point.range.min.inputTokens)}–{formatMetric(point.range.max.inputTokens)}</small>}
+                </td>}
+                <td>{run.source === 'release' && run.version ? `Leon ${run.version}` : SOURCE_LABELS[run.source ?? 'local']}
+                  {run.runUrl && <small><a className="inline-link" href={run.runUrl} target="_blank" rel="noreferrer">CI run {run.runId}</a></small>}
+                </td>
+                <td><code title={run.suiteRevision}>{suiteLabel(run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE)}</code></td>
+                <td>{EVALUATION_STATUSES.flatMap((status) => run.outcomes[status]
+                  ? [scenario ? status : `${run.outcomes[status]} ${status.toLowerCase()}`] : []).join(' · ')}</td>
+                <td>{run.samples}</td>
+              </tr>
+            })}</tbody>
           </DialogSectionTable>
           <DialogSectionPagination label="Evaluation run" page={data.page} pages={data.pages} disabled={isFetching}
             onPageChange={(page) => setFilters({ ...filters, page })} />

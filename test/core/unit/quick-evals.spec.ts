@@ -51,20 +51,29 @@ describe('Quick Evals release budgets', () => {
     ])
   })
 
-  it('accepts one clean sample', async () => {
-    const { evaluation: { metrics: baseline } } = sample(100, 50)
-    const run = vi.fn().mockResolvedValue(sample(100, 50))
+  it('measures each metric across three attempts even when the first is within budget', async () => {
+    const baseline = sample(100, 50).evaluation.metrics
+    const run = vi.fn()
+      .mockResolvedValueOnce(sample(90, 30))
+      .mockResolvedValueOnce(sample(110, 75))
+      .mockResolvedValueOnce(sample(100, 45))
     const result = await evaluateQuickEvalCase(run, 15, 0, baseline)
 
-    expect(run).toHaveBeenCalledTimes(1)
-    expect(result).toMatchObject({ actual: baseline, failures: [], warnings: [] })
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(result).toMatchObject({
+      actual: { inputTokens: 100, cachedInputTokens: 45, uncachedInputTokens: 55 },
+      range: {
+        min: { inputTokens: 90, uncachedInputTokens: 35 },
+        max: { inputTokens: 110, uncachedInputTokens: 60 }
+      },
+      failures: [], warnings: []
+    })
   })
 
-  it('warns on a cold cache after one successful attempt', async () => {
-    const run = vi.fn().mockResolvedValue(sample(100, 35))
+  it('warns on a cold median cache', async () => {
+    const run = vi.fn().mockResolvedValueOnce(sample(100, 50)).mockResolvedValue(sample(100, 35))
     const result = await evaluateQuickEvalCase(run, 15, 0, sample(100, 50).evaluation.metrics)
 
-    expect(run).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({
       actual: { uncachedInputTokens: 65 }, failures: [],
       warnings: ['uncachedInputTokens grew from 50 to 65']
@@ -116,6 +125,8 @@ describe('Quick Evals release budgets', () => {
 
     expect(run).toHaveBeenCalledTimes(6)
     expect(result.samples.map(({ metrics }) => metrics.inputTokens)).toEqual([120, 100, 120, 100, 121, 121])
+    expect(result.actual?.inputTokens).toBe(120)
+    expect(result.range?.max.inputTokens).toBe(120)
     expect(result.failures).toEqual([
       'inputTokens grew from 100 to 121 (limit +15%)',
       'peakInputTokens grew from 100 to 121 (limit +15%)'
@@ -139,14 +150,13 @@ describe('Quick Evals release budgets', () => {
       failures: [],
       warnings: ['peakInputTokens budget breach was inconclusive'],
       notes: [
-        'Resampling triggered by peakInputTokens',
         'Confirmation batch triggered by peakInputTokens',
         'peakInputTokens exceeded its budget in 2/3 initial samples and 1/3 confirmation samples'
       ]
     })
   })
 
-  it.each([0, 4])('stops at a failed assertion after %i successful samples and retains its diagnostics',
+  it.each([0, 2, 4])('stops at a failed assertion after %i successful samples and retains its diagnostics',
     async (successfulSamples) => {
       const failedSample = {
         reason: 'AssertionError: expected the verification line', exitCode: 1, timedOut: false,
@@ -163,9 +173,8 @@ describe('Quick Evals release budgets', () => {
       expect(result.samples).toHaveLength(successfulSamples)
       expect(result).toMatchObject({
         failures: [failedSample.reason], warnings: [], failedSample, failedAttempt: successfulSamples + 1,
-        actual: successfulSamples ? { inputTokens: 120 } : undefined,
-        notes: successfulSamples ? [
-          'Resampling triggered by inputTokens, peakInputTokens',
+        actual: successfulSamples === 4 ? { inputTokens: 120 } : undefined,
+        notes: successfulSamples === 4 ? [
           'Confirmation batch triggered by inputTokens, peakInputTokens'
         ] : []
       })

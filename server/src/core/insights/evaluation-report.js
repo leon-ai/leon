@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 export const QUICK_EVAL_BRANCH = 'eval-history'
 export const QUICK_EVAL_ASSET = 'leon-quick-evals.json'
 export const QUICK_EVAL_SCHEMA = 1
+export const QUICK_EVAL_SAMPLE_SIZE = 3
 export const QUICK_EVAL_MAX_BYTES = 1_048_576
 export const QUICK_EVAL_SHA = /^[a-f0-9]{40}$/
 export const QUICK_EVAL_RUN_ID = /^[1-9][0-9]{0,15}$/
@@ -45,7 +46,10 @@ export function publicQuickEvalReport(report, provenance) {
   assert(typeof reasoning === 'string' && reasoning.length > 0 && reasoning.length <= 80, 'Invalid evaluation reasoning')
   assert(Array.isArray(results) && results.length > 0 && results.length <= 100, 'Invalid evaluation results')
 
+  assert(report.sampleSize === undefined || report.sampleSize === QUICK_EVAL_SAMPLE_SIZE, 'Invalid measurement batch size')
+
   return {
+    ...(report.sampleSize !== undefined ? { sampleSize: report.sampleSize } : {}),
     schemaVersion: QUICK_EVAL_SCHEMA, sha, version, recordedAt, durationMs, suiteRevision, model, reasoning, runId, attempt, source,
     ...(committedAt !== undefined ? { committedAt } : {}),
     results: results.map(({ scenario, status, baseline, measured, samples }) => {
@@ -70,7 +74,12 @@ export function summarizeQuickEvalReport(report) {
     id: `${sha}/${runId}-${attempt}`, sha, version, recordedAt, durationMs, suiteRevision, model, reasoning, runId, attempt, source,
     ...(committedAt !== undefined ? { committedAt } : {}),
     cases: report.results.map(({ scenario, status, baseline, measured, samples }) => ({
-      scenario, status, baseline: baseline ?? null, measured: measured ?? samples.at(-1)?.metrics ?? null, samples: samples.length
+      scenario, status, baseline: baseline ?? null, samples: samples.length,
+      // Older reports can also contain retries. Only fixed batches describe comparable rounds.
+      measured: measured ?? (report.sampleSize ? null : samples.at(-1)?.metrics ?? null),
+      ...(report.sampleSize && samples.length >= report.sampleSize
+        ? { observations: samples.slice(0, report.sampleSize).map((sample) => sample.metrics) }
+        : {})
     }))
   }
 }

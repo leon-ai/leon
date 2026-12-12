@@ -12,15 +12,21 @@ export const INSIGHTS_NUMBER = new Intl.NumberFormat(undefined, { maximumFractio
 const AXIS_NUMBER = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 export const INSIGHTS_DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
+interface MetricRange {
+  min: number
+  max: number
+}
+
 export interface InsightsSeries {
   label: string
   values: (number | null)[]
+  ranges?: (MetricRange | null)[]
   previous?: boolean
 }
 
 interface InsightsChartProps {
   title: string
-  description?: string
+  description?: string | undefined
   labels: string[]
   details?: string[]
   series: InsightsSeries[]
@@ -48,6 +54,10 @@ export function cacheShare(totals: UsageTotals): number | null {
 
 export function formatMetric(value: number | null | undefined, unit = ''): string {
   return value == null ? '—' : `${INSIGHTS_NUMBER.format(value)}${unit}`
+}
+
+function formatRange(range: MetricRange | null | undefined, unit: string): string {
+  return range ? `(${INSIGHTS_NUMBER.format(range.min)}–${INSIGHTS_NUMBER.format(range.max)}${unit})` : ''
 }
 
 export function metricSeconds(value: number | null | undefined): number | null {
@@ -90,9 +100,11 @@ export function InsightsChart({
     return {
       tooltip: {
         trigger: 'axis', confine: true, valueFormatter: (value: number | null) => formatMetric(value, unit),
-        ...(details ? { formatter: (points: { dataIndex: number, seriesName: string, value: number | null }[]) =>
+        ...(details ? { formatter: (points: { dataIndex: number, seriesIndex: number, seriesName: string, value: number | null }[]) =>
           [details[points[0]?.dataIndex ?? 0],
-            ...points.map(({ seriesName, value }) => `${seriesName}  ${formatMetric(value, unit)}`)].join('\n') } : {})
+            ...points.map(({ seriesName, seriesIndex, dataIndex, value }) =>
+              `${seriesName}  ${formatMetric(value, unit)} ${formatRange(series[seriesIndex]?.ranges?.[dataIndex], unit)}`
+            )].join('\n') } : {})
       },
       legend: { show: showLegend, type: 'scroll', bottom: 0 },
       grid: { left: 10, right: 18, top: 12, bottom: showLegend ? 36 : 12, containLabel: true },
@@ -185,7 +197,10 @@ export function InsightsChart({
           {pieValues && <th scope="col">Share</th>}</tr></thead>
         <tbody>{labels.map((label, index) => <tr key={`${label}-${index}`}>
           <th scope="row">{renderPeriod?.(label, index) ?? details?.[index] ?? label}</th>
-          {series.map((item) => <td key={item.label}>{formatMetric(item.values[index], unit)}</td>)}
+          {series.map((item) => <td key={item.label}>
+            {formatMetric(item.values[index], unit)}
+            {item.ranges?.[index] && <small>{formatRange(item.ranges[index], unit)}</small>}
+          </td>)}
           {pieValues && <td>{formatMetric(metricRatio((pieValues[index] ?? 0) * 100, pieTotal), '%')}</td>}
         </tr>)}</tbody>
       </InsightsDataDisclosure>}

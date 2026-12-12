@@ -4,11 +4,34 @@ import { EVALUATION_UNKNOWN_SUITE, type EvaluationRun, type EvaluationHistoryVie
 const RUNS_PER_PAGE = 25
 const DAY_MS = 86_400_000
 type Case = EvaluationRun['cases'][number]
-type CaseSummary = Pick<EvaluationHistoryView['points'][number], 'outcomes' | 'baseline' | 'measured'> & { samples: number }
+type CaseSummary = Pick<EvaluationHistoryView['points'][number], 'outcomes' | 'baseline' | 'measured' | 'range'> & { samples: number }
 
-function aggregateMetrics(cases: Case[], field: 'baseline' | 'measured'): EvaluationMetrics | null {
-  const first = cases[0]?.[field]
-  if (!first || cases.some((result) => result[field] === null)) {
+/**
+ * Summarizes each metric independently so a high-input run cannot select the latency or cache values.
+ */
+export function summarizeEvaluationBatch(rounds: EvaluationMetrics[]): {
+  measured: EvaluationMetrics
+  range: { min: EvaluationMetrics, max: EvaluationMetrics }
+} {
+  const measured = { ...rounds[0]! }
+  const min = { ...measured }
+  const max = { ...measured }
+  const keys = Object.keys(measured) as (keyof EvaluationMetrics)[]
+
+  for (const key of keys) {
+    const values = rounds.map((round) => round[key]).sort((a, b) => a - b)
+
+    min[key] = values[0]!
+    measured[key] = values[Math.floor(values.length / 2)]!
+    max[key] = values.at(-1)!
+  }
+
+  return { measured, range: { min, max } }
+}
+
+function aggregateMetrics(round: (EvaluationMetrics | null)[]): EvaluationMetrics | null {
+  const first = round[0]
+  if (!first || round.includes(null)) {
     return null
   }
 
@@ -16,8 +39,8 @@ function aggregateMetrics(cases: Case[], field: 'baseline' | 'measured'): Evalua
   const totals = { ...first }
   const durations = [first.turnLatencyMs]
   let peakInput = first.peakInputTokens
-  for (const entry of cases.slice(1)) {
-    const metrics = entry[field]!
+  for (const entry of round.slice(1)) {
+    const metrics = entry!
     for (const key of keys) {
       totals[key] += metrics[key]
     }
@@ -39,7 +62,20 @@ function summarize(cases: Case[]): CaseSummary {
     samples += entry.samples
   }
 
-  return { outcomes, samples, baseline: aggregateMetrics(cases, 'baseline'), measured: aggregateMetrics(cases, 'measured') }
+  const baseline = aggregateMetrics(cases.map((entry) => entry.baseline))
+  const observations = cases[0]?.observations
+
+  // Combine corresponding attempts before taking extrema. Independent scenario peaks
+  // need not occur in the same round.
+  if (observations?.length && cases.every((entry) => entry.observations?.length === observations.length)) {
+    const rounds = observations.map((_, index) =>
+      aggregateMetrics(cases.map((entry) => entry.observations![index]!))!
+    )
+
+    return { outcomes, samples, baseline, ...summarizeEvaluationBatch(rounds) }
+  }
+
+  return { outcomes, samples, baseline, measured: aggregateMetrics(cases.map((entry) => entry.measured)) }
 }
 
 // Public runs reuse the case arrays in the shared index until its ETag changes.
@@ -90,9 +126,9 @@ export function projectEvaluationHistory(
 
   const pages = Math.max(1, Math.ceil(selected.length / RUNS_PER_PAGE))
   const page = Math.min(query.page ?? 0, pages - 1)
-  const points = selected.toReversed().map(({ run, date, summary: { baseline, measured, outcomes } }) => ({
+  const points = selected.toReversed().map(({ run, date, summary: { baseline, measured, range, outcomes } }) => ({
     id: run.id, sha: run.sha, date, model: run.model, reasoning: run.reasoning,
-    suite: run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE, baseline, measured, outcomes
+    suite: run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE, baseline, measured, outcomes, ...(range ? { range } : {})
   }))
   const rows = selected.slice(page * RUNS_PER_PAGE, (page + 1) * RUNS_PER_PAGE).map(({
     run: { id, sha, recordedAt, committedAt, source, version, runId, runUrl, suiteRevision }, summary: { outcomes, samples }

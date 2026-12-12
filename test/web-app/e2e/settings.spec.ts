@@ -282,6 +282,42 @@ for (const theme of ['light', 'dark']) {
   })
 }
 
+test('shows evaluation medians and observed ranges alongside historical measurements', async ({ page, ui }) => {
+  const measured = {
+    inputTokens: 2_000, cachedInputTokens: 800, uncachedInputTokens: 1_200, peakInputTokens: 1_400,
+    outputTokens: 300, modelCalls: 2, failedCalls: 0, foregroundInputTokens: 1_900,
+    maintenanceInputTokens: 100, turnLatencyMs: 1_500
+  }
+  const observations = [1_800, 2_200, 2_000].map((inputTokens) => ({
+    ...measured, inputTokens, uncachedInputTokens: inputTokens - measured.cachedInputTokens,
+    foregroundInputTokens: inputTokens - measured.maintenanceInputTokens
+  }))
+  const lookup = { scenario: 'selected-lookup', status: 'Passed' as const, baseline: measured, measured, samples: 1 }
+  const previous: EvaluationRun = {
+    id: 'previous', sha: 'abcdef123456', recordedAt: Date.UTC(2030, 0, 30),
+    model: 'deepseek/deepseek-flash', reasoning: 'high', cases: [lookup]
+  }
+  const current: EvaluationRun = {
+    ...previous, id: 'current', sha: '1234abcdef56', recordedAt: Date.UTC(2030, 0, 31),
+    cases: [{ ...lookup, samples: observations.length, observations }]
+  }
+
+  await page.route('**/api/v1/insights/evaluations**', async (route) => {
+    expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
+    await route.fulfill({ json: projectEvaluationHistory([current, previous], {}) })
+  })
+  await page.goto('insights/evaluations')
+
+  const runs = page.getByRole('table', { name: 'Evaluation runs' })
+  const chart = page.getByRole('figure', { name: 'Evaluation token usage', exact: true })
+
+  await expect(runs.getByRole('row').filter({ hasText: current.sha })).toContainText('Min–max 1,800–2,200')
+  await expect(runs.getByRole('row').filter({ hasText: previous.sha })).not.toContainText('Min–max')
+  await chart.getByText('View data').click()
+  await expect(chart.getByRole('cell', { name: '2,000 (1,800–2,200)' })).toBeVisible()
+  await expect(chart.getByRole('cell', { name: '2,000', exact: true })).toHaveCount(3)
+})
+
 test('compares measured turns and controlled evaluations while sharing is off', async ({ page, ui }) => {
   const day = Date.UTC(2026, 10, 30)
   const summary = {

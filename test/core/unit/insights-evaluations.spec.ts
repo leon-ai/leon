@@ -6,8 +6,10 @@ import axios from 'axios'
 import { expect, it, vi } from 'vitest'
 
 import { runWithProfileContext, getActiveProfileName } from '@/core/profile-runtime/profile-context'
+import { isEvaluationIndex } from '@/core/insights/evaluation-index-schema'
+import { publicQuickEvalReport, summarizeQuickEvalReport } from '@/core/insights/evaluation-report.js'
 import { projectEvaluationHistory } from '@/core/insights/evaluation-view'
-import type { EvaluationRun } from '@/core/insights/insights-contract'
+import type { EvaluationMetrics, EvaluationRun } from '@/core/insights/insights-contract'
 
 const fixture = vi.hoisted(() => ({ directory: '' }))
 
@@ -57,6 +59,42 @@ it('returns filtered chart points and a bounded checkpoint page without case pay
   expect(scenario.points[0]).toMatchObject({ measured, outcomes: { Passed: 1, Warning: 0 } })
   expect(projectEvaluationHistory(runs, { suite: 'b'.repeat(64) }).points).toHaveLength(15)
   expect(projectEvaluationHistory(runs, { model: 'fixture', reasoning: 'high' }).points).toHaveLength(34)
+})
+
+it('computes ranges from matching scenario attempts and keeps confirmation samples out of trends', () => {
+  const metrics = (inputTokens: number): EvaluationMetrics => ({
+    inputTokens, outputTokens: 10, cachedInputTokens: 0, uncachedInputTokens: inputTokens,
+    peakInputTokens: inputTokens, modelCalls: 1, failedCalls: 0, foregroundInputTokens: inputTokens,
+    maintenanceInputTokens: 0, turnLatencyMs: 500
+  })
+  const result = (scenario: string, inputs: number[]): Record<string, unknown> => ({
+    scenario, status: 'Warning', measured: metrics(100),
+    samples: inputs.map((input) => ({ metrics: metrics(input) }))
+  })
+  const report = {
+    sha: 'a'.repeat(40), version: '2.0.0', recordedAt: Date.now(), durationMs: 1_500,
+    suiteRevision: 'b'.repeat(64), model: 'fixture', reasoning: 'high', sampleSize: 3,
+    results: [result('lookup', [90, 100, 200, 800, 900, 700]), result('recall', [150, 80, 100])]
+  }
+  const published = publicQuickEvalReport(report, { source: 'development', runId: '42', attempt: 1 })
+  const index: unknown = { schemaVersion: 1, runs: [summarizeQuickEvalReport(published)] }
+
+  if (!isEvaluationIndex(index)) {
+    throw new Error('Published evaluation index is invalid')
+  }
+
+  const suite = projectEvaluationHistory(index.runs, {})
+  const lookup = projectEvaluationHistory(index.runs, { scenario: 'lookup' })
+
+  expect(suite.points[0]).toMatchObject({
+    measured: { inputTokens: 240, peakInputTokens: 150 },
+    range: { min: { inputTokens: 180 }, max: { inputTokens: 300 } }
+  })
+  expect(lookup.points[0]).toMatchObject({
+    measured: { inputTokens: 100 },
+    range: { min: { inputTokens: 90 }, max: { inputTokens: 200 } }
+  })
+  expect(lookup.rows[0]?.samples).toBe(6)
 })
 
 it('shares one conditional evaluation-index refresh while retaining profile-specific history', async () => {
