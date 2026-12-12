@@ -135,9 +135,10 @@ describe('Anthropic Claude Code adapter', () => {
     }, { config_directory: '/example/claude' })
     const onToken = vi.fn()
     const onReasoningToken = vi.fn()
+    const onToolCall = vi.fn()
     const completion = provider.runChatCompletion('Read my note.', {
       dutyType: LLMDuties.ReAct, systemPrompt: 'Help the owner.', data: null,
-      shouldStream: true, onToken, onReasoningToken,
+      shouldStream: true, onToken, onReasoningToken, onToolCall,
       tools: [{ type: 'function', function: {
         name: 'read_note', description: 'Read a note',
         parameters: { type: 'object', properties: { name: { type: 'string' } } }
@@ -163,7 +164,13 @@ describe('Anthropic Claude Code adapter', () => {
         name: invalid ? 'unexpected_tool' : 'read_note', arguments: { name: 'todo' }
       }]
     }
-    stdout.write(event({ type: 'text_delta', text: JSON.stringify(output.tool_calls).slice(1) + '}' }))
+    const [call] = output.tool_calls
+    stdout.write(event({ type: 'text_delta', text: `{"name":"${call!.name}","arguments":{"name":"` }))
+    await vi.waitFor(() => expect(onToolCall).toHaveBeenCalledOnce())
+
+    for (const text of ['t', 'o', 'd', 'o', '"}}]}']) {
+      stdout.write(event({ type: 'text_delta', text }))
+    }
     stdout.end(JSON.stringify({ type: 'result', subtype: 'success', result: JSON.stringify(output) }))
     finish({ exitCode: 0 })
 
@@ -172,7 +179,12 @@ describe('Anthropic Claude Code adapter', () => {
     } else {
       const result = await completion
       expect(result.data.choices[0].message.content).toBe('Hello\n☺')
-      expect(result.data.choices[0].message.tool_calls[0].function.name).toBe('read_note')
+      const [completed] = result.data.choices[0].message.tool_calls
+
+      expect(completed.function).toEqual({ name: 'read_note', arguments: '{"name":"todo"}' })
+      expect(onToolCall).toHaveBeenCalledTimes(2)
+      expect(onToolCall.mock.calls[0]?.[0].id).toBe(completed.id)
+      expect(onToolCall).toHaveBeenLastCalledWith(completed)
     }
     expect(onReasoningToken).toHaveBeenCalledWith('Checking the note.')
     expect(onToken.mock.calls.map(([text]) => text).join('')).toBe('Hello\n☺')

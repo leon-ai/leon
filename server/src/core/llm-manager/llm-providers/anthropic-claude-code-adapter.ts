@@ -23,11 +23,13 @@ import {
   LLMProviders,
   type CompletionParams,
   type PromptOrChatHistory,
+  type OpenAIToolCall,
   type AgentModelFile
 } from '../types'
 
 const CLI_MAX_BUFFER = 16_777_216
 const CLI_MAX_TURNS = '3'
+const TOOL_PREVIEW_CHARS = 256
 const LEON_MODEL_INSTRUCTIONS =
   'You provide one model response for Leon. Leon executes the tools. Return the requested structured response; do not execute tools yourself.'
 const STREAM_OUTPUT_INSTRUCTIONS =
@@ -195,6 +197,7 @@ export default class AnthropicClaudeCodeAdapter {
       void command.catch(() => undefined)
       let streamedJSON = ''
       let streamedText = ''
+      let toolPreviewLength = 0
 
       if (!command.stdout) {
         throw new Error('Claude Code did not open its response stream.')
@@ -245,6 +248,7 @@ export default class AnthropicClaudeCodeAdapter {
           streamedJSON = ''
           streamedText = ''
           toolCallIds.length = 0
+          toolPreviewLength = 0
           params.onToken?.('')
           params.onStreamEvent?.({ type: 'stream-open' })
         }
@@ -255,6 +259,13 @@ export default class AnthropicClaudeCodeAdapter {
 
         if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
           streamedJSON += event.delta.text || ''
+
+          // Repairing partial JSON scans the whole response. Stream the answer and
+          // first tool immediately, then batch previews as the arguments grow.
+          if (toolPreviewLength && streamedJSON.length - toolPreviewLength < TOOL_PREVIEW_CHARS) {
+            continue
+          }
+
           const { value } = await parsePartialJson(streamedJSON)
           const text = value && typeof value === 'object' && 'text' in value
             ? value['text'] : undefined
@@ -276,6 +287,10 @@ export default class AnthropicClaudeCodeAdapter {
               for (const [index, call] of partialCalls.entries()) {
                 if (!call || typeof call !== 'object' || typeof call.name !== 'string') {
                   continue
+                }
+
+                if (typeof text === 'string' && 'arguments' in call) {
+                  toolPreviewLength = streamedJSON.length
                 }
 
                 toolCallIds[index] ??= randomUUID()
@@ -321,6 +336,19 @@ export default class AnthropicClaudeCodeAdapter {
         params.onToken?.(text)
       }
 
+      const toolCalls: OpenAIToolCall[] = (calls || []).map((call, index) => ({
+        id: toolCallIds[index] || randomUUID(),
+        type: 'function',
+        function: { name: call.name, arguments: JSON.stringify(call.arguments) }
+      }))
+
+      // Flush short trailing arguments and any additional calls using validated data.
+      if (toolPreviewLength && streamedJSON.length > toolPreviewLength) {
+        for (const call of toolCalls) {
+          params.onToolCall?.(call)
+        }
+      }
+
       const accounting = readCompletionAccounting(completed.usage)
       // Claude's raw input count excludes cache reads and writes, unlike SDK totals.
       const promptTokens = (completed.usage?.input_tokens || 0) +
@@ -331,11 +359,7 @@ export default class AnthropicClaudeCodeAdapter {
           finish_reason: calls?.length ? 'tool_calls' : 'stop',
           message: {
             content: text,
-            tool_calls: (calls || []).map((call, index) => ({
-              id: toolCallIds[index] || randomUUID(),
-              type: 'function',
-              function: { name: call.name, arguments: JSON.stringify(call.arguments) }
-            }))
+            tool_calls: toolCalls
           }
         }],
         usage: {
