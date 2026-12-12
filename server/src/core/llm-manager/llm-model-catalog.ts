@@ -125,7 +125,7 @@ const MANDATORY_XHIGH_REASONING = [
   'xhigh',
   'max'
 ] as const satisfies readonly LLMModelReasoning[]
-const GPT_62_CAPABILITIES = {
+const GPT_ASTRA_SOL_CAPABILITIES = {
   contextWindowTokens: 1_050_000,
   maxInputTokens: 922_000,
   reasoning: MANDATORY_XHIGH_REASONING,
@@ -232,14 +232,25 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
   },
 
   /**
+   * @see https://openrouter.ai/openai/gpt-6.3-astra
+   */
+  {
+    ...GPT_ASTRA_SOL_CAPABILITIES,
+    provider: LLMProviders.OpenRouter,
+    model: 'openai/gpt-6.3-astra',
+    label: 'openai/gpt-6.3-astra',
+    recommended: true,
+    defaultReasoningEffort: 'medium',
+    speed: ROUTABLE_SPEED
+  },
+  /**
    * @see https://openrouter.ai/openai/gpt-6.2-astra
    */
   {
-    ...GPT_62_CAPABILITIES,
+    ...GPT_ASTRA_SOL_CAPABILITIES,
     provider: LLMProviders.OpenRouter,
     model: 'openai/gpt-6.2-astra',
     label: 'openai/gpt-6.2-astra',
-    recommended: true,
     defaultReasoningEffort: 'medium',
     speed: ROUTABLE_SPEED
   },
@@ -247,7 +258,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
    * @see https://openrouter.ai/openai/gpt-6.2-sol
    */
   {
-    ...GPT_62_CAPABILITIES,
+    ...GPT_ASTRA_SOL_CAPABILITIES,
     provider: LLMProviders.OpenRouter,
     model: 'openai/gpt-6.2-sol',
     label: 'openai/gpt-6.2-sol',
@@ -898,16 +909,29 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
   },
 
   /**
+   * @see https://developers.openai.com/api/docs/models/gpt-6.3-astra
+   */
+  {
+    ...GPT_ASTRA_SOL_CAPABILITIES,
+    provider: LLMProviders.OpenAI,
+    model: 'gpt-6.3-astra',
+    codexDefaultContextWindowTokens: 272_000,
+    deferredToolLoading: DeferredToolLoading.AdditionalTools,
+    label: 'GPT-6.3 Astra',
+    recommended: true,
+    supportsPromptCacheOptions: true,
+    speed: ROUTABLE_SPEED
+  },
+  /**
    * @see https://developers.openai.com/api/docs/models/gpt-6.2-astra
    */
   {
-    ...GPT_62_CAPABILITIES,
+    ...GPT_ASTRA_SOL_CAPABILITIES,
     provider: LLMProviders.OpenAI,
     model: 'gpt-6.2-astra',
     codexDefaultContextWindowTokens: 272_000,
     deferredToolLoading: DeferredToolLoading.AdditionalTools,
     label: 'GPT-6.2 Astra',
-    recommended: true,
     supportsPromptCacheOptions: true,
     speed: ROUTABLE_SPEED
   },
@@ -915,7 +939,7 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
    * @see https://developers.openai.com/api/docs/models/gpt-6.2-sol
    */
   {
-    ...GPT_62_CAPABILITIES,
+    ...GPT_ASTRA_SOL_CAPABILITIES,
     provider: LLMProviders.OpenAI,
     model: 'gpt-6.2-sol',
     codexDefaultContextWindowTokens: 500_000,

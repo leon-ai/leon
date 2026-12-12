@@ -29,13 +29,24 @@ describe('LLM model catalog', () => {
     })
   })
 
+  it.each([
+    [LLMProviders.OpenAI, 'gpt-6.3-astra'],
+    [LLMProviders.OpenRouter, 'openai/gpt-6.3-astra']
+  ] as const)('lists Astra first with the full API window on %s', (provider, model) => {
+    const models = getPublicModelCatalog().find((entry) => entry.id === provider)!.models
+
+    expect(models[0]).toMatchObject({ model, recommended: true })
+    expect(resolveModelContextWindowTokens(provider, model)).toBe(1_050_000)
+  })
+
   it('budgets subscription compaction from the Codex default and reserves requested output', () => {
-    const model = 'gpt-6.2-astra'
+    const model = 'gpt-6.3-astra'
     const budget = LLM_MODEL_CATALOG.find((entry) =>
       entry.provider === LLMProviders.OpenAI && entry.model === model
     )!.codexDefaultContextWindowTokens!
     const threshold = resolveOpenAINativeCompactionTriggerTokens(model, 0, true)!
 
+    expect(budget).toBe(272_000)
     expect(threshold).toBeLessThan(budget)
     expect(threshold).toBeLessThan(resolveOpenAINativeCompactionTriggerTokens(model)!)
     expect(resolveOpenAINativeCompactionTriggerTokens(model, budget - 2_000, true)).toBe(2_000)
