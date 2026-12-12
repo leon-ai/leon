@@ -96,6 +96,31 @@ describe('Responses connection lifecycle', () => {
     return response.text()
   }
 
+  it('sends large inline media over HTTP without disabling subsequent socket calls', async () => {
+    server.removeAllListeners('request')
+    server.on('request', async (incoming, response) => {
+      incoming.resume()
+      await once(incoming, 'end')
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.end(`data: ${JSON.stringify({
+        type: 'response.completed', response: { id: 'media-http', output: OUTPUT }
+      })}\n\n`)
+    })
+    sockets.on('connection', (socket) => {
+      socket.on('message', () => {
+        socket.send(JSON.stringify({
+          type: 'response.completed', response: { id: 'small-socket', output: OUTPUT }
+        }))
+      })
+    })
+
+    const image = 'data:image/png;base64,' + 'A'.repeat(16 * 1_024 * 1_024)
+    expect(await request([{
+      role: 'user', content: [{ type: 'input_image', image_url: image }]
+    }])).toContain('media-http')
+    expect(await request()).toContain('small-socket')
+  })
+
   it('rejects oversized UTF-8 messages before upload and accepts a smaller request afterward', async () => {
     const received = vi.fn()
     const http = vi.fn()

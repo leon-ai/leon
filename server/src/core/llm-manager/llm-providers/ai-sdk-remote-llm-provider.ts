@@ -25,6 +25,7 @@ import { createDeepSeek } from '@ai-sdk/deepseek'
 import { createMoonshotAI } from '@ai-sdk/moonshotai'
 import { createCerebras } from '@ai-sdk/cerebras'
 import { createGroq } from '@ai-sdk/groq'
+import { OpenAIHostedVideos } from './openai-hosted-videos'
 import { OpenAIResponsesTransport } from './openai-responses-transport'
 import { ProviderPromptCache } from './prompt-cache'
 import { CHATGPT_CODEX_BASE_URL } from '../llm-accounts/chatgpt-account-config'
@@ -167,6 +168,7 @@ export default class AISDKRemoteLLMProvider {
   private readonly config: AISDKRemoteProviderConfig
   private languageModel: LanguageModelV4
   private responsesModel: LanguageModelV4 | undefined
+  private hostedVideos: OpenAIHostedVideos | undefined
   private openAITransport: OpenAIResponsesTransport | undefined
   private readonly promptCache = new ProviderPromptCache()
 
@@ -272,6 +274,8 @@ export default class AISDKRemoteLLMProvider {
   }
 
   public dispose(): void {
+    this.hostedVideos?.close()
+    this.hostedVideos = undefined
     this.openAITransport?.close()
   }
 
@@ -281,7 +285,7 @@ export default class AISDKRemoteLLMProvider {
     }
 
     this.config.baseURL = baseURL
-    this.openAITransport?.close()
+    this.dispose()
     this.openAITransport = undefined
     this.responsesModel = undefined
     this.languageModel = this.createLanguageModel()
@@ -790,9 +794,15 @@ export default class AISDKRemoteLLMProvider {
    * Reports media accepted by the selected provider and model.
    */
   public get inputMediaTypes(): readonly string[] | undefined {
-    return getLLMModelCatalogEntry(
+    const types = getLLMModelCatalogEntry(
       this.config.providerName as LLMProviders, this.model
-    )?.inputMediaTypes ?? undefined
+    )?.inputMediaTypes
+
+    // The Codex connection accepts direct media inputs but does not advertise
+    // the Responses API video tool.
+    return this.usesChatGPTSubscription
+      ? types?.filter((type) => !type.startsWith('video/'))
+      : types ?? undefined
   }
 
   /**
@@ -812,12 +822,17 @@ export default class AISDKRemoteLLMProvider {
     // A session can change models. Keep extracted text and source references,
     // but never replay unsupported binary inputs or claim they were observed.
     transcript = transcript.map((message) => {
-      if (message.role === 'assistant' || !message.files?.length) return message
-      const files = message.files.filter((file) => supported?.includes(file.mediaType) &&
-        (this.config.credentials?.['auth_kind'] !== 'chatgpt' ||
-          file.mediaType.startsWith('image/') || file.mediaType === 'application/pdf'))
-      if (files.length === message.files.length) return message
-      return { ...message, files, content: `${message.content}\n[Some media inputs were not sent: native support is unavailable or unverified for this model. Use the attached source paths with local document extraction/OCR or transcription tools. OCR/transcription cannot describe non-text visual content.]` }
+      if (message.role === 'assistant' || !message.files?.length) {
+        return message
+      }
+      const files = message.files.filter((file) =>
+        supported?.includes(file.mediaType) &&
+        (!file.ownerVideoId || this.config.flavor === 'openai-responses')
+      )
+      if (files.length === message.files.length) {
+        return message
+      }
+      return { ...message, files, content: `${message.content}\n[Some media inputs were not sent: native support is unavailable or unverified for this model. Use the attached source paths with local document extraction/OCR, transcription or FFmpeg tools. OCR/transcription cannot describe non-text visual content.]` }
     })
 
     for (let index = 0; index < transcript.length; index += 1) {
@@ -833,7 +848,9 @@ export default class AISDKRemoteLLMProvider {
             { type: 'text', text: message.content },
             ...(message.files || []).map((file) => ({
               type: 'file' as const,
-              data: { type: 'data' as const, data: file.dataBase64 },
+              data: file.ownerVideoId
+                ? { type: 'reference' as const, reference: { leon: file.ownerVideoId } }
+                : { type: 'data' as const, data: file.dataBase64 },
               mediaType: file.mediaType,
               ...(file.filename ? { filename: file.filename } : {}),
               ...this.getVisualFileProviderOptions(file.visualDetail)
@@ -2274,12 +2291,56 @@ export default class AISDKRemoteLLMProvider {
     state.text += `\nGenerated artifacts: ${result.artifacts.map((artifact) => artifact.filename).join(', ')}`
   }
 
+  /**
+   * Resolve videos only after filtering the transcript for the active model.
+   * The Files API uses the same credential and endpoint as Responses, but
+   * multipart uploads bypass the JSON-only Responses transport.
+   */
+  private async prepareCallOptions(
+    prompt: PromptOrChatHistory,
+    params: CompletionParams
+  ): Promise<LanguageModelV4CallOptions> {
+    const options = this.buildCallOptions(prompt, params)
+    if (this.config.flavor !== 'openai-responses' || this.usesChatGPTSubscription) {
+      return options
+    }
+
+    let hasVideo = false
+    for (const message of options.prompt) {
+      if (message.role !== 'user') {
+        continue
+      }
+      for (const part of message.content) {
+        if (part.type !== 'file' || !part.mediaType.startsWith('video/')) {
+          continue
+        }
+
+        this.hostedVideos ??= new OpenAIHostedVideos(createOpenAI({
+          apiKey: this.apiKey!,
+          baseURL: this.config.baseURL
+        }).files())
+        await this.hostedVideos.prepare(part, params.signal)
+        hasVideo = true
+      }
+    }
+    if (hasVideo) {
+      // Hosted video cannot share a Responses request with local functions.
+      // The agent resumes with its full catalog after the private inspection.
+      options.toolChoice = { type: 'auto' }
+      options.tools = [
+        { type: 'provider', id: 'openai.video_read', name: 'video_read', args: { execution: 'server' } }
+      ]
+    }
+
+    return options
+  }
+
   private async runNonStreamingCompletion(
     prompt: PromptOrChatHistory,
     completionParams: CompletionParams
   ): Promise<Record<string, unknown>> {
     const state = this.createCallState()
-    const callOptions = this.buildCallOptions(prompt, completionParams)
+    const callOptions = await this.prepareCallOptions(prompt, completionParams)
     const languageModel = this.getLanguageModel(
       completionParams,
       prompt,
@@ -2361,7 +2422,7 @@ export default class AISDKRemoteLLMProvider {
     onRawStreamChunk?: (chunk: Record<string, unknown>) => void
   ): Promise<Record<string, unknown>> {
     const state = this.createCallState()
-    const callOptions = this.buildCallOptions(prompt, completionParams)
+    const callOptions = await this.prepareCallOptions(prompt, completionParams)
     // Concurrent conversations can use different transports after fallback.
     let transport = this.transport
     const languageModel = this.getLanguageModel(

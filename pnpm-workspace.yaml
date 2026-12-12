@@ -47,6 +47,9 @@ saveExact: true
 # Allow time for newly published dependencies to receive community scrutiny.
 minimumReleaseAge: 2160
 minimumReleaseAgeStrict: true
+minimumReleaseAgeExclude:
+  - '@ai-sdk/openai@4.0.134'
+  - '@ai-sdk/provider-utils@5.0.92'
 
 # Do not let `pnpm run` auto-install dependencies before running scripts
 verifyDepsBeforeRun: false

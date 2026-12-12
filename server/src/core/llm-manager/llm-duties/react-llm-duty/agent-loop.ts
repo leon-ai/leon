@@ -212,7 +212,7 @@ ${CREATIVE_DIRECTION}
 - Prefer dedicated or API tools, then direct browser inspection and actions for web interfaces, then semantic OS tools. Use bounded shell commands for non-visual work without a dedicated tool and computer use for graphical interaction. Use screenshots for visual questions, unsupported controls or concrete inspection limits. Observe before acting. Follow toolkit verification rules. Accept low-risk success unless the effect is unverified, a failure is reported or consequences require verification.
 - Prefer file_system.ripgrep over shell commands for local file discovery and text search, coding_development.ast-grep.search for syntax-dependent matches, and coding_development.ast-grep.outline for source outlines of symbols, imports and exports.
 - Read known local paths and attachment references directly. Discover files if their paths are unknown or unavailable, or more sources are needed. Prefer direct sources over secondary search.
-- To find links or passages, use available source search such as Keenable and fetch only relevant sections. Use hosted synthesis when it adds evidence or direct discovery falls short.
+- Prefer the active model's native capabilities when they can fulfill the request. Inspect supported attachments directly before using local extraction. For web research prefer available hosted search and URL reading. Use source search, direct extraction or other tools for missing coverage, exact evidence or unsupported inputs. Respect explicit tool and privacy choices.
 - Search for specific questions and stop once the requested sources establish each answer. Read further for a concrete gap, conflicting evidence, or an exhaustive request. Page full sources without overlap and aggregate structured data in tools. Calculate reusable values once and derive output and checks from them. Return concise verification evidence and reuse it while inputs are unchanged.
 - Chain calls with exact observed values. Reuse prior results unless state may have changed or a failed call has a concrete recovery reason. Take fresh UI observations when needed to ground the next action.
 - Batch independent calls in one turn, including known-file reads, edits to different files and evidence-backed plan updates. Combine independent checks in one execution when individual results and exit statuses stay visible. Wait for results before dependent calls. Never mark pending work verified. Ordinary tools run concurrently by default. Keep shared-session tools and bookkeeping ordered.
@@ -476,6 +476,7 @@ interface AgentCompletionReview {
 type AgentFunctionExecutionResult = ToolExecutionResult
 
 export interface AgentLoopParams {
+  inspectHostedVideo?: boolean
   turnStartedAt?: number
   onPresentUI?: PresentAgentUI | undefined
   signal?: AbortSignal
@@ -1225,7 +1226,7 @@ export async function runAgentLoop(
         if (setupTool) {
           params.catalog.tools.push(setupTool)
         }
-        imageBatch = prepareAgentImageBatch(transcript)
+        imageBatch = prepareAgentImageBatch(transcript, params.inspectHostedVideo)
         isImageInspection = imageBatch !== null && !pendingOwnerReassessment
         // Decide before streaming so the same draft is either delivered live or held for review.
         const elapsedMs = Date.now() - startedAt
@@ -1234,7 +1235,7 @@ export async function runAgentLoop(
           imageBatch
             ? projectAgentImageBatch(transcript, imageBatch, pendingOwnerReassessment)
             : transcript,
-          params.catalog.tools,
+          isImageInspection && imageBatch?.video ? [] : params.catalog.tools,
           {
             isRecoveryAttempt,
             elapsedMs,
@@ -1401,7 +1402,9 @@ export async function runAgentLoop(
       reviewRevisionPending = false
       await params.onCheckpoint?.({ transcript, executionHistory, trackedSteps })
       await params.onProgressMessage?.(
-        `Saved findings for this image batch. Images inspected: ${imageBatch.entries.length}; remaining: ${imageBatch.remainingImages}.`
+        imageBatch.video
+          ? 'I saved my findings from the video.'
+          : `Saved findings for this image batch. Images inspected: ${imageBatch.entries.length}; remaining: ${imageBatch.remainingImages}.`
       )
       continue
     }
@@ -2061,7 +2064,8 @@ async function reviewAgentCompletion(
   const reviewImages = [...(desktopImage ? [desktopImage] : []), ...(creativePreview?.files ?? [])]
   const messages: AgentToolTranscriptMessage[] = [
     ...source.flatMap((message): AgentToolTranscriptMessage[] => {
-      if (message.role === 'user' && !message.runtimeContext) {
+      if (message.role === 'user' && (!message.runtimeContext ||
+        message.runtimeContext['visualInspectionBatch'])) {
         return [message]
       }
       if (message.role === 'assistant' && message.content && !message.toolCalls?.length) {

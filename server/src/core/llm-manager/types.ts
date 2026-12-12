@@ -40,6 +40,8 @@ export enum SlotFillingStatus {
  * Encoded evidence carried by owner messages or tool results.
  */
 export interface AgentModelFile {
+  // Hosted video keeps the session artifact ID in place of inline bytes.
+  ownerVideoId?: string
   dataBase64: string
   mediaType: string
   filename?: string

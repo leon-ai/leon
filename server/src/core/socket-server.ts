@@ -12,7 +12,8 @@ import {
   IS_CLIENT_INTERFACE_AUTH_ENABLED,
   API_VERSION,
   CLIENT_INTERFACE_ALLOWED_ORIGINS,
-  WEB_APP_DEV_SERVER_PORT
+  WEB_APP_DEV_SERVER_PORT,
+  OWNER_ATTACHMENT_BODY_LIMIT
 } from '@/constants'
 import {
   HTTP_SERVER,
@@ -1035,7 +1036,7 @@ export default class SocketServer {
 
   public async init(): Promise<void> {
     const io = new SocketIOServer(HTTP_SERVER.httpServer, {
-      maxHttpBufferSize: SATELLITE_MAX_MESSAGE_BYTES,
+      maxHttpBufferSize: Math.max(SATELLITE_MAX_MESSAGE_BYTES, OWNER_ATTACHMENT_BODY_LIMIT),
       cors: {
         origin: (origin, callback): void => {
           callback(null, this.isSocketOriginAllowed(origin))

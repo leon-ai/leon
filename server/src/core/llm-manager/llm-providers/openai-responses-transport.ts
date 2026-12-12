@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto'
 
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
-import { OpenAIResponsesWebSocket, UNSUPPORTED_WEBSOCKET_STATUSES } from './openai-responses-websocket'
+import {
+  MAXIMUM_REQUEST_BYTES,
+  OpenAIResponsesWebSocket,
+  UNSUPPORTED_WEBSOCKET_STATUSES
+} from './openai-responses-websocket'
 import { CONFIG_MANAGER } from '@/config'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
@@ -267,8 +271,19 @@ export class OpenAIResponsesTransport {
     const nativeCompactionThresholdTokens = typeof compactThreshold === 'number'
       ? compactThreshold
       : null
+    // Choose HTTP before dispatch for large inline attachments. Do not
+    // replay a failed generation or disable the socket for later requests.
+    const largeMedia = typeof init?.body === 'string' &&
+      Buffer.byteLength(init.body) > MAXIMUM_REQUEST_BYTES &&
+      Array.isArray(body['input']) && body['input'].some((item) =>
+        item?.role === 'user' && Array.isArray(item.content) &&
+        item.content.some((part: { type: string }) =>
+          part.type === 'input_audio' || part.type === 'input_image' || part.type === 'input_file'
+        )
+      )
+
     // Concurrent requests must not share one socket's event stream or lineage.
-    if (responseTransport !== 'http' && connection.signature === signature && !connection.http &&
+    if (!largeMedia && responseTransport !== 'http' && connection.signature === signature && !connection.http &&
       !connection.socket.busy && body['stream'] === true) {
       try {
         this.onDispatch?.(this.toOpenAIResponsesWebSocketURL(this.baseURL))

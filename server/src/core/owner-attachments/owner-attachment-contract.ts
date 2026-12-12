@@ -3,6 +3,8 @@ import { isPortableArtifactFilename } from '../artifacts/artifact-types'
 export const OWNER_ATTACHMENT_MAX_COUNT = 20
 export const OWNER_ATTACHMENT_SOURCE = 'owner-attachment'
 export const OWNER_ATTACHMENT_MAX_FILE_BYTES = 512 * 1_024 * 1_024
+// The Files API documents its per-file ceiling in decimal megabytes.
+export const OPENAI_VIDEO_MAX_BYTES = 512_000_000
 export const OWNER_ATTACHMENT_MAX_IMAGE_BYTES = 20 * 1_024 * 1_024
 export const OWNER_ATTACHMENT_MAX_SPREADSHEET_BYTES = 50 * 1_024 * 1_024
 export const OWNER_ATTACHMENT_TEXT_MEDIA_TYPES = new Set([

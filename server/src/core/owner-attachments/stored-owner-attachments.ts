@@ -11,7 +11,7 @@ import { LLAMACPP_IMAGE_INPUTS } from '@/core/llm-manager/local-model-catalog'
 import { LLMProviders, type AgentModelFile } from '@/core/llm-manager/types'
 import { withOwnerAttachmentReferences } from './owner-attachments'
 import {
-  OWNER_ATTACHMENT_SOURCE, OWNER_ATTACHMENT_MAX_COUNT,
+  OWNER_ATTACHMENT_SOURCE, OWNER_ATTACHMENT_MAX_COUNT, OPENAI_VIDEO_MAX_BYTES,
   getOwnerAttachmentFormat, getOwnerAttachmentSizeLimit
 } from './owner-attachment-contract'
 
@@ -44,8 +44,8 @@ export async function resolveOwnerAttachments(sessionId: string, ids: readonly s
 }
 
 /**
- * Loads only verified native inputs within the existing inference byte budget.
- * Large uploads stay on disk and remain available through Leon's bounded tools.
+ * Hosted video streams from session storage at provider dispatch. Only
+ * attachments included inline consume the aggregate inference byte budget.
  */
 export async function prepareStoredOwnerAttachments(query: string, sessionId: string, ids: readonly string[]): Promise<{ query: string, files: AgentModelFile[] }> {
   if (!ids.length) {
@@ -53,8 +53,10 @@ export async function prepareStoredOwnerAttachments(query: string, sessionId: st
   }
   const attachments = await resolveOwnerAttachments(sessionId, ids)
   const target = CONFIG_STATE.getModelState().getAgentTarget()
-  let supported = target.provider === LLMProviders.LlamaCPP &&
-    attachments.some(({ mime_type }) => mime_type.startsWith('image/'))
+  const checkConnection =
+    (target.provider === LLMProviders.LlamaCPP && attachments.some(({ mime_type }) => mime_type.startsWith('image/'))) ||
+    (target.provider === LLMProviders.OpenAI && attachments.some(({ mime_type }) => mime_type.startsWith('video/')))
+  let supported = checkConnection
     ? (await LLM_PROVIDER.getAgentNativeModelCapabilities()).inputMediaTypes
     : target.provider && getLLMModelCatalogEntry(target.provider, target.model)?.inputMediaTypes
   if (!supported && target.provider === LLMProviders.LlamaCPP &&
@@ -68,9 +70,19 @@ export async function prepareStoredOwnerAttachments(query: string, sessionId: st
   let nativeBytes = 0
   for (const artifact of attachments) {
     const { path: filename } = await readArtifact(sessionId, artifact.id)
-    const nativeInput = Boolean(supported?.includes(artifact.mime_type) && nativeBytes + artifact.size_bytes <= MAX_ATTACHMENT_BYTES)
+    const hostedVideo = target.provider === LLMProviders.OpenAI && artifact.mime_type.startsWith('video/')
+    const nativeInput = Boolean(supported?.includes(artifact.mime_type) && (hostedVideo
+      ? artifact.size_bytes <= OPENAI_VIDEO_MAX_BYTES
+      : nativeBytes + artifact.size_bytes <= MAX_ATTACHMENT_BYTES))
     references.push({ name: artifact.filename, path: filename, mediaType: artifact.mime_type, nativeInput })
-    if (nativeInput) {
+    if (nativeInput && hostedVideo) {
+      files.push({
+        filename: artifact.filename,
+        mediaType: artifact.mime_type,
+        ownerVideoId: artifact.id,
+        dataBase64: ''
+      })
+    } else if (nativeInput) {
       const buffer = await fs.readFile(filename)
       nativeBytes += buffer.length
       files.push({ filename: artifact.filename, mediaType: artifact.mime_type, dataBase64: buffer.toString('base64') })

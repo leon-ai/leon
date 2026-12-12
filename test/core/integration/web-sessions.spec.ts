@@ -34,6 +34,8 @@ import { artifactsPlugin } from '@/core/http-server/api/artifacts'
 import type { Artifact } from '@/core/artifacts/artifact-types'
 import { readArtifact } from '@/core/artifacts/artifact-store'
 import { OWNER_ATTACHMENT_MAX_IMAGE_BYTES, OWNER_ATTACHMENT_MAX_SPREADSHEET_BYTES, OWNER_ATTACHMENT_MAX_FILE_BYTES } from '@/core/owner-attachments/owner-attachment-contract'
+import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
+import { LLMDuties, LLMProviders } from '@/core/llm-manager/types'
 import { prepareStoredOwnerAttachments } from '@/core/owner-attachments/stored-owner-attachments'
 import { prepareOwnerAttachments } from '@/core/owner-attachments/owner-attachments'
 import { presentAurora } from '@/core/aurora/answer-presentation'
@@ -536,10 +538,94 @@ describe('web conversation runtime', () => {
       CONVERSATION_SESSION_MANAGER.setSessionModelFromProvider(sessionId, 'openai', 'gpt-6.1-sol'))
     const prepared = await runWithProfileContext({ profileName: profile }, () => CONVERSATION_SESSION_MANAGER.runWithSession(sessionId, () =>
       prepareStoredOwnerAttachments('Inspect this.', sessionId, [attachment.id])))
-    expect(prepared.files).toEqual([])
-    expect(prepared.query).toContain('"nativeInput":false')
+    expect(prepared.files).toHaveLength(1)
+    expect(Buffer.byteLength(prepared.files[0]!.dataBase64, 'base64')).toBe(image.length)
+    expect(prepared.query).toContain('"nativeInput":true')
     expect(prepared.query).toContain('Limit.png')
     expect(await fs.readdir(path.join(fixture.root, profile, 'sessions', sessionId, 'attachments'))).toEqual([])
+  })
+
+  it('streams a session video once and sends only its hosted reference on replay', async () => {
+    const sessionId = await create()
+    const clip = Buffer.from('00000018667479706d703432', 'hex')
+    const uploaded = await upload(sessionId, 'Private.mp4', 'video/mp4', clip)
+    const id = uploaded.json().attachment.id
+    const model = 'gpt-6.3-astra'
+    const provider = new AISDKRemoteLLMProvider({
+      name: 'Fixture', providerName: LLMProviders.OpenAI, credentials: { api_key: 'fixture' },
+      apiKeyEnv: 'LEON_OPENAI_API_KEY', model, flavor: 'openai-responses',
+      baseURL: 'https://openai.example/v1'
+    })
+    const uploads: FormData[] = []
+    const requests: Array<{ tools: unknown[], input: unknown[] }> = []
+    const deleted = vi.fn()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (init?.method === 'DELETE') {
+        deleted(String(input))
+        return Response.json({ id: 'file-clip', deleted: true })
+      }
+      if (String(input).endsWith('/files')) {
+        const body = new Response(init?.body, { headers: new Headers(init?.headers) })
+        uploads.push(await body.formData())
+        return Response.json({ id: 'file-clip' })
+      }
+
+      requests.push(JSON.parse(String(init?.body)))
+      return Response.json({
+        id: 'response', model, created_at: 1, status: 'completed',
+        output: [{
+          type: 'message', role: 'assistant', id: 'msg',
+          content: [{ type: 'output_text', text: 'Ready.', annotations: [] }]
+        }],
+        usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 }
+      })
+    })
+
+    try {
+      await runWithProfileContext({ profileName: profile }, async () => {
+        await CONVERSATION_SESSION_MANAGER.setSessionModelFromProvider(sessionId, 'openai', model)
+        await CONVERSATION_SESSION_MANAGER.runWithSession(sessionId, async () => {
+          fixture.getNativeCapabilities.mockResolvedValueOnce({ inputMediaTypes: ['video/mp4'] })
+          const { files } = await prepareStoredOwnerAttachments('Inspect this.', sessionId, [id])
+          expect(files[0]?.dataBase64).toBe('')
+
+          for (const content of ['Inspect the clip.', 'Check the ending.']) {
+            await provider.runChatCompletion([{ role: 'user', content, files }], {
+              dutyType: LLMDuties.ReAct, systemPrompt: '', data: null, shouldStream: false
+            })
+          }
+
+          fixture.getNativeCapabilities.mockResolvedValueOnce({ inputMediaTypes: ['audio/wav'] })
+          const unsupported = await prepareStoredOwnerAttachments('Inspect this.', sessionId, [id])
+          expect(unsupported.files).toEqual([])
+          expect(unsupported.query).toContain('"nativeInput":false')
+        })
+      })
+
+      expect(uploads).toHaveLength(1)
+      const form = uploads[0]!
+      expect(form.get('purpose')).toBe('user_data')
+      expect(form.get('expires_after[anchor]')).toBe('created_at')
+      expect(Number(form.get('expires_after[seconds]'))).toBeGreaterThan(0)
+      expect(Buffer.from(await (form.get('file') as File).arrayBuffer())).toEqual(clip)
+      expect(requests).toHaveLength(2)
+      for (const request of requests) {
+        expect(request.tools).toEqual([{ type: 'video_read', execution: 'server' }])
+        expect(request.input).toContainEqual(expect.objectContaining({
+          role: 'user',
+          content: expect.arrayContaining([{
+            type: 'input_video_reference', execution: 'server', file_id: 'file-clip'
+          }])
+        }))
+        expect(JSON.stringify(request)).not.toContain(clip.toString('base64'))
+      }
+
+      provider.dispose()
+      await vi.waitFor(() => expect(deleted).toHaveBeenCalledWith('https://openai.example/v1/files/file-clip'))
+    } finally {
+      provider.dispose()
+      fetch.mockRestore()
+    }
   })
 
   it.each([false, true])('loads uploaded images only when the local session model accepts them (%s)', async (vision) => {

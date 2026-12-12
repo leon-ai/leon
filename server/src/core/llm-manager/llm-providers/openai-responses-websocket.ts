@@ -39,7 +39,7 @@ const CONNECTION_HANDSHAKE_TIMEOUT_MS = 10_000
 const CONNECTION_IDLE_TIMEOUT_MS = 10_000
 const UPLOAD_FRAGMENT_BYTES = 64 * 1_024
 // Leave headroom below the authenticated route's observed 16 MiB boundary.
-const MAXIMUM_REQUEST_BYTES = 15 * 1_024 * 1_024
+export const MAXIMUM_REQUEST_BYTES = 15 * 1_024 * 1_024
 const CONNECTION_LIMIT_ERROR_CODE = 'websocket_connection_limit_reached'
 const ERROR_STATUSES = new Map([
   ['server_is_overloaded', 503],

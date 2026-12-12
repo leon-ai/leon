@@ -735,12 +735,15 @@ export class ReActLLMDuty extends LLMDuty {
         return ReActLLMDuty.sessionState.getContinuationStore().save(checkpoint) ? checkpoint.transcript : undefined
       }
 
+      let inspectHostedVideo = false
       if (getLLMProviderName() === LLMProviders.OpenAI) {
         const capabilities = await LLM_PROVIDER.getAgentNativeModelCapabilities()
         this.usesChatGPTSubscription = capabilities.usesChatGPTSubscription === true
+        inspectHostedVideo = capabilities.inputMediaTypes?.some((type) => type.startsWith('video/')) === true
       }
 
       const result = await runAgentLoop({
+        inspectHostedVideo,
         turnStartedAt: this.executionStartedAt,
         onPresentUI: isVisible ? async (spec, purpose, surfaceId): Promise<string> => {
           const surface = await presentAurora(sessionId, traceId, spec, purpose, surfaceId)
