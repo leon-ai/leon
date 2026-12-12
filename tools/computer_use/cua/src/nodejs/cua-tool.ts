@@ -66,8 +66,12 @@ export default class CuaTool extends Tool {
   /**
    * Execute list windows through the retained Cua runtime.
    */
-  public async list_windows(on_screen_only?: unknown, pid?: unknown): Promise<Record<string, unknown>> {
-    return this.invoke('list_windows', { on_screen_only, pid })
+  public async list_windows(
+    on_screen_only?: unknown,
+    pid?: unknown,
+    app?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.invoke('list_windows', { on_screen_only, pid, app })
   }
 
   /**
@@ -78,9 +82,17 @@ export default class CuaTool extends Tool {
     app_name?: unknown,
     pid?: unknown,
     window_id?: unknown,
-    include_screenshot?: unknown
+    include_screenshot?: unknown,
+    since?: unknown
   ): Promise<Record<string, unknown>> {
-    return this.invoke('observe', { query, app_name, pid, window_id, include_screenshot })
+    return this.invoke('observe', {
+      query,
+      app_name,
+      pid,
+      window_id,
+      include_screenshot,
+      since
+    })
   }
 
   /**
@@ -102,7 +114,8 @@ export default class CuaTool extends Tool {
     window_id?: unknown,
     settle_ms?: unknown,
     include_accessibility_tree?: unknown,
-    timeout_ms?: unknown
+    timeout_ms?: unknown,
+    since?: unknown
   ): Promise<Record<string, unknown>> {
     return this.invoke('get_window_state', {
       include_screenshot,
@@ -113,7 +126,8 @@ export default class CuaTool extends Tool {
       window_id,
       settle_ms,
       include_accessibility_tree,
-      timeout_ms
+      timeout_ms,
+      since
     })
   }
 

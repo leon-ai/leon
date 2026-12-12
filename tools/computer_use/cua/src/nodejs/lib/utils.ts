@@ -5,6 +5,14 @@ export { isComputerUseEffectUncertain } from './action-contract'
 const WINDOW_SHARING_INDICATOR_KIND = 'window_sharing_indicator'
 
 /**
+ * Groups processes belonging to one registered launcher without conflating
+ * distinct installations that share a display name.
+ */
+export function getApplicationIdentity(app: Record<string, unknown>): string {
+  return JSON.stringify([app['name'], app['bundle_id'], app['launch_path']])
+}
+
+/**
  * Returns candidates for app window selection. macOS also lists capture
  * indicators owned by the app, which have their own window IDs.
  */

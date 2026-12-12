@@ -3,7 +3,7 @@
   "tool_id": "cua",
   "toolkit_id": "computer_use",
   "name": "Cua Driver",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
   "progressive_guidance": "Extract exact text in this order: accessibility text, the source app's Copy action with copy_text, then OCR only if neither works. After locating the source, inspect accessibility or its context menu before transcribing links. Empty accessibility is not a failed Copy attempt; zoom can help target Copy but is not the first text-extraction step.\nUse current observations: window images establish window pixels; desktop/menu images establish desktop pixels. Pass attached-image pixels directly, including zoom crops; Leon maps them. Use only element_token from the latest matching window snapshot; a newer read replaces its tokens. Application menu-bar entries may appear in a window tree but are outside that window; use invoke_menu with an exact observed menu path rather than clicking their window tokens.\nRespect the configured interaction mode. Visible mode forces foreground input; background support depends on the target. Remember background_unavailable and retry foreground only when permitted. Input returns a final observation by default: reuse it, and inspect uncertain delivery before retrying. Dispatch success is not proof of the intended effect. Resolve a modal using its own target before returning to the parent.\nResolve item identity before changing a collection; do not add/remove candidates merely to inspect them. Preserve verified outcomes and update the existing plan at verified milestones. Identify field meaning before editing and verify resulting values; ask about unresolved choices and preserve no-submit constraints. Playback controls must be verified against actual playback state, not a title or stationary progress position.\nUse act for predictable inputs on one observed target and verify its final state. Put the only pixel click in focus; steps use semantic controls or keys. Every input shares the explicit target: kind=window with pid/window_id or kind=desktop with display_id. A new pixel target needs a new call grounded in the returned observation.",
@@ -40,7 +40,7 @@
         "additionalProperties": false,
         "properties": {
           "query": {
-            "description": "Case-insensitive search for a control or text in the current window. The accessibility walk counts matching rows toward its element limit.",
+            "description": "Case-insensitive substring search for controls or text. Use a|b to match either term.",
             "type": "string",
             "minLength": 1
           },
@@ -60,8 +60,13 @@
             "minimum": 1
           },
           "include_screenshot": {
-            "description": "Default true. Set false when only accessibility information is needed.",
+            "description": "Omit to accept a verified accessibility tree if Wayland cannot capture the window. Set true to require a screenshot or false for accessibility only.",
             "type": "boolean"
+          },
+          "since": {
+            "description": "For a repeat read, supply the prior snapshot_id or latest. Returns tree_diff or a full tree if the view changed or expired. Use the new snapshot_id for current rows.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "type": "object"
@@ -120,7 +125,7 @@
       }
     },
     "list_windows": {
-      "description": "List a compact set of native desktop windows. Use this before launching when the request may continue in an existing workspace. Filter by pid when the destination process is already known, and use on_screen_only when only visible windows matter. Skip windows marked window_sharing_indicator when choosing an app window.",
+      "description": "List native windows. Filter by app name or pid before choosing a window. Use on_screen_only for visible windows. Skip window_sharing_indicator entries.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -131,6 +136,11 @@
           },
           "pid": {
             "type": "integer"
+          },
+          "app": {
+            "description": "Case-insensitive app name substring. macOS also accepts an exact bundle ID.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "type": "object"
@@ -221,14 +231,14 @@
       }
     },
     "get_window_state": {
-      "description": "Inspect one native window and return its interface tree plus a screenshot. Use this for visible appearance, colors, or controls after list_windows.",
+      "description": "Inspect the accessibility tree and, when available, a screenshot of one exact window.",
       "progressive_guidance": "Read AX text before Copy or OCR. Semantic click needs its listed action (default press); focus other text fields using image pixels or keyboard. Retry an outer-frame-only tree at most once for a missing control. Reuse post-action evidence that shows the intended effect. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed. Observe changed or loading destinations (settle_ms), including new windows/dialogs, before continuing.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
           "include_screenshot": {
-            "description": "Default true \u2014 returns a grounding screenshot alongside the tree. Set false to skip the grab and return tree only (the cheap path for re-indexing before an element ax action).",
+            "description": "Omit to accept a verified accessibility tree if Wayland cannot capture the window. Set true to require a screenshot or false for accessibility only.",
             "type": "boolean"
           },
           "max_depth": {
@@ -245,7 +255,7 @@
             "type": "integer"
           },
           "query": {
-            "description": "Optional case-insensitive substring. Projects both tree_markdown and structured elements to matches plus ancestors while preserving original indices. Compare total_element_count with returned_element_count.",
+            "description": "Case-insensitive substring search. Use a|b to match either term. Returns matches and ancestors with original indices.",
             "type": "string"
           },
           "window_id": {
@@ -267,6 +277,11 @@
             "type": "integer",
             "minimum": 100,
             "maximum": 120000
+          },
+          "since": {
+            "description": "Compare with a snapshot_id or latest from this window and conversation. Keep query and walk limits unchanged. A missing baseline returns the full tree. Use the new snapshot_id and respect reindexed rows. Removed rows cannot be targeted.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -369,7 +384,7 @@
                     },
                     "selector": {
                       "additionalProperties": false,
-                      "description": "Element selector. Provide role or label_contains.",
+                      "description": "Required for element checks. Supply role or label_contains.",
                       "properties": {
                         "label_contains": {
                           "minLength": 1,
@@ -393,7 +408,7 @@
                   "properties": {
                     "bounds": {
                       "additionalProperties": false,
-                      "description": "Expected bounds. Provide x, y, width, and height; tolerance_px is optional.",
+                      "description": "Provide all four bounds together (x, y, width, height). Only tolerance_px is optional.",
                       "properties": {
                         "height": {
                           "type": "number"
@@ -699,6 +714,7 @@
         "properties": {
           "target": {
             "type": "object",
+            "description": "Supply both kind=desktop and display_id=primary.",
             "additionalProperties": false,
             "properties": {
               "kind": {
@@ -747,7 +763,7 @@
       }
     },
     "launch_app": {
-      "description": "Launch the chosen desktop application by name, bundle ID, or path.",
+      "description": "Launch an app with arguments or URLs. Prefer open_app for a registered app. On Linux supply launch_path or name instead of a bundle ID.",
       "progressive_guidance": "Continue in a relevant existing window before launching. Use the observed launch_path from list_apps when available. URLs use the OS default handler independently; put the URL in additional_arguments when the selected app matters. Inspect the new window before acting.",
       "deduplicate_calls": false,
       "parameters": {
@@ -761,7 +777,7 @@
             "type": "array"
           },
           "bundle_id": {
-            "description": "Ignored on Linux (macOS/Windows concept).",
+            "description": "macOS or Windows application identifier. On Linux use open_app to resolve a desktop ID.",
             "type": "string"
           },
           "launch_path": {
@@ -1022,6 +1038,8 @@
             "type": "string"
           },
           "count": {
+            "minimum": 1,
+            "maximum": 3,
             "type": "integer"
           },
           "delivery_mode": {
@@ -1057,7 +1075,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Exact window or desktop target returned by a state call.",
+            "description": "Use kind=window with pid and window_id or kind=desktop with display_id from the observation.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -1070,11 +1088,11 @@
                 "type": "string"
               },
               "pid": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               },
               "window_id": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               }
             },
@@ -1319,7 +1337,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Exact window or desktop target returned by a state call.",
+            "description": "Use kind=window with pid and window_id or kind=desktop with display_id from the observation.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -1332,11 +1350,11 @@
                 "type": "string"
               },
               "pid": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               },
               "window_id": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               }
             },
@@ -1576,7 +1594,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Exact window or desktop target returned by a state call.",
+            "description": "Use kind=window with pid and window_id or kind=desktop with display_id from the observation.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -1589,11 +1607,11 @@
                 "type": "string"
               },
               "pid": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               },
               "window_id": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               }
             },
@@ -1818,7 +1836,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Exact window or desktop target returned by a state call.",
+            "description": "Use kind=window with pid and window_id or kind=desktop with display_id from the observation.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -1831,11 +1849,11 @@
                 "type": "string"
               },
               "pid": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               },
               "window_id": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               }
             },
@@ -2084,7 +2102,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Exact window or desktop target returned by a state call.",
+            "description": "Use kind=window with pid and window_id or kind=desktop with display_id from the observation.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -2097,11 +2115,11 @@
                 "type": "string"
               },
               "pid": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               },
               "window_id": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               }
             },
@@ -2327,7 +2345,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Exact window or desktop target returned by a state call.",
+            "description": "Use kind=window with pid and window_id or kind=desktop with display_id from the observation.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -2340,11 +2358,11 @@
                 "type": "string"
               },
               "pid": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               },
               "window_id": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               }
             },
@@ -2537,7 +2555,7 @@
             "type": "boolean"
           },
           "steps": {
-            "description": "At most ONE x/y step, including type_text. One to eight mechanical inputs; inherit the explicit batch target or supply a complete step target. Exact names can cross transitions; fresh reads invalidate old tokens/pixels.",
+            "description": "Each step requires action and parameters. Inherit the batch target or supply a complete step target. At most one step can use x/y, including type_text.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -2579,6 +2597,8 @@
                       "type": "string"
                     },
                     "count": {
+                      "minimum": 1,
+                      "maximum": 3,
                       "type": "integer"
                     },
                     "delivery_mode": {
@@ -2677,11 +2697,11 @@
                           "type": "string"
                         },
                         "pid": {
-                          "minimum": 0,
+                          "minimum": 1,
                           "type": "integer"
                         },
                         "window_id": {
-                          "minimum": 0,
+                          "minimum": 1,
                           "type": "integer"
                         }
                       },
@@ -2755,7 +2775,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Exact observed target shared by steps that omit targeting fields. A step override must provide its complete target. No implicit active-window selection.",
+            "description": "Use kind=window with pid and window_id or kind=desktop with display_id. A step override must supply its complete target.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -2768,11 +2788,11 @@
                 "type": "string"
               },
               "pid": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               },
               "window_id": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               }
             },
@@ -2805,7 +2825,7 @@
             "type": "boolean"
           },
           "steps": {
-            "description": "Up to seven semantic/keyboard steps on the shared target. No step pixels or target overrides; focus provides the only pixel click.",
+            "description": "Each step requires action and parameters. Use up to seven semantic or keyboard steps on the shared target. Put pixels only in focus.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -2847,6 +2867,8 @@
                       "type": "string"
                     },
                     "count": {
+                      "minimum": 1,
+                      "maximum": 3,
                       "type": "integer"
                     },
                     "delivery_mode": {
@@ -2977,7 +2999,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Exact observed window or desktop shared by every input; no target overrides inside steps.",
+            "description": "Use kind=window with pid and window_id or kind=desktop with display_id. Every step inherits this target.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -2990,11 +3012,11 @@
                 "type": "string"
               },
               "pid": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               },
               "window_id": {
-                "minimum": 0,
+                "minimum": 1,
                 "type": "integer"
               }
             },
@@ -3002,7 +3024,7 @@
           },
           "focus": {
             "type": "object",
-            "description": "Optional single left click at x/y from the latest matching screenshot. Use alone for a pixel click or before a mechanical sequence. Omit for semantic/keyboard input.",
+            "description": "For a single left click, supply both x and y from the latest matching screenshot. Omit for semantic or keyboard input.",
             "properties": {
               "x": {
                 "type": "number"
@@ -3054,12 +3076,13 @@
             "type": "string"
           },
           "window_id": {
-            "description": "Optional when element_token is supplied (the token carries it).",
+            "description": "Exact window ID from the same observation as the element token.",
             "type": "integer"
           }
         },
         "required": [
           "pid",
+          "window_id",
           "value",
           "element_token"
         ],
