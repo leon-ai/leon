@@ -6194,6 +6194,7 @@ describe('agent automatic compaction', () => {
         throw new APICallError({
           message: 'The model is at capacity. Try again later.',
           statusCode: 503,
+          responseHeaders: { 'retry-after': '5' },
           url: 'https://example.com',
           requestBodyValues: {}
         })

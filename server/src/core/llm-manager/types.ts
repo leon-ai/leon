@@ -466,6 +466,7 @@ export interface CompletionParams {
    * Transient failure budget shared by timeout and transport recovery.
    */
   remoteProviderErrorRetries?: number
+  remoteProviderRetryAttempt?: number
   /**
    * Remaining connection recovery attempts within the caller's work budget.
    */

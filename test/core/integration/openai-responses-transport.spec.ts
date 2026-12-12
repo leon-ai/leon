@@ -977,7 +977,7 @@ describe('Responses connection lifecycle', () => {
         if (failure === 'reset') {
           socket.destroy()
         } else {
-          socket.end(`HTTP/1.1 ${failure} Rejected\r\nConnection: close\r\n\r\n`)
+          socket.end(`HTTP/1.1 ${failure} Rejected\r\nRetry-After: 12\r\nConnection: close\r\n\r\n`)
         }
 
         return
@@ -996,7 +996,9 @@ describe('Responses connection lifecycle', () => {
     })
 
     await expect(request()).rejects.toMatchObject({
-      ...(failure === 'reset' ? { code: 'ECONNRESET' } : { statusCode: failure }),
+      ...(failure === 'reset' ? { code: 'ECONNRESET' } : {
+        statusCode: failure, responseHeaders: { 'retry-after': '12' }
+      }),
       transportPhase: 'handshake',
       handshakeDurationMs: expect.any(Number)
     })

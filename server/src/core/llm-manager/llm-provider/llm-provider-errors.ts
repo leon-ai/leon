@@ -21,7 +21,14 @@ import {
 } from '@/core/llm-manager/types'
 import { StringHelper } from '@/helpers/string-helper'
 import { getConnectionErrorCode } from './provider-request-activity'
-import { MAX_PROVIDER_ERROR_BODY_BYTES, STREAM_IDLE_TIMEOUT_ERROR_NAME } from './llm-provider-constants'
+import {
+  LOCAL_SERVER_PROVIDERS,
+  MAX_PROVIDER_ERROR_BODY_BYTES,
+  SHOULD_RETRY_HEADER,
+  RETRY_AFTER_HEADER,
+  RETRY_AFTER_MS_HEADER,
+  STREAM_IDLE_TIMEOUT_ERROR_NAME
+} from './llm-provider-constants'
 
 export { getConnectionErrorCode, attachProviderFailureDiagnostics } from './provider-request-activity'
 
@@ -44,7 +51,19 @@ const ERROR_CAUSE_FIELDS = ['cause', 'error', 'data', 'response'] as const
 const RETRYABLE_ERROR_RETRY_DELAY_MS = 1_250
 
 const REMOTE_PROVIDER_ERROR_RETRY_DELAY_MS = 5_000
+const MAX_PROVIDER_RETRY_DELAY_MS = 60_000
 
+const RETRY_JITTER_RATIO = 0.25
+const OPENROUTER_BUSY_REASON = 'in_flight_budget_exhausted'
+const BILLING_ERRORS = new Set([
+  'insufficient_quota', 'credit_balance_exhausted', 'organization_spend_limit_exceeded',
+  'project_spend_limit_exceeded', 'api_key_spend_limit_exceeded', 'enforced_spend_limit_reached'
+])
+// Z.AI reports entitlement failures and exhausted plan windows with HTTP 429.
+const ZAI_PLAN_ERRORS = new Set([
+  '1113', '1308', '1309', '1310', '1311', '1313', '1314', '1315',
+  '1316', '1317', '1318', '1319', '1320', '1321'
+])
 const MAX_TRANSIENT_FAILURE_RETRY_ELAPSED_MS = 15_000
 const MAX_PROVIDER_CONNECTION_RETRIES = 5
 const CONTEXT_ERROR_CODES = new Set([
@@ -234,15 +253,92 @@ export function truncateForLog(input: string): string {
 }
 
 /**
- * Recognize transient provider and transport failures.
+ * SDK schemas can omit the provider's billing details. Prefer the original
+ * bounded error envelope when deciding whether another request could succeed.
  */
-function isRetryablePromptError(error: unknown): boolean {
-  if (getConnectionErrorCode(error)) {
-    return true
+function readRejection(details: Record<string, unknown>): {
+  code?: string | number
+  type?: string
+  details?: { error_code?: string }
+  metadata?: { reason?: string }
+} {
+  const body = details['responseBody']
+  let data = details['data']
+
+  if (typeof body === 'string' && Buffer.byteLength(body) <= MAX_PROVIDER_ERROR_BODY_BYTES) {
+    try {
+      data = JSON.parse(body)
+    } catch {
+      // A proxy may have returned plain text instead of an API envelope.
+    }
   }
 
+  const rejection = data && typeof data === 'object' && 'error' in data ? data.error : data
+
+  return rejection && typeof rejection === 'object' ? rejection : {}
+}
+
+/**
+ * Normalize the SDK and HTTP transports' header representations.
+ */
+function retryHeaders(headers: unknown): Record<string, string> {
+  if (!headers || typeof headers !== 'object') {
+    return {}
+  }
+
+  const entries = headers instanceof Headers ? headers.entries() : Object.entries(headers)
+  const values: Record<string, string> = {}
+
+  for (const [name, value] of entries) {
+    if (typeof value === 'string') {
+      values[name.toLowerCase()] = value.trim()
+    }
+  }
+
+  return values
+}
+
+/**
+ * Prefer the provider's millisecond hint over Retry-After seconds or an HTTP date.
+ */
+function readRetryDelay(values: Record<string, string>): number | undefined {
+  const milliseconds = Number(values[RETRY_AFTER_MS_HEADER] || undefined)
+  if (Number.isFinite(milliseconds) && milliseconds >= 0) {
+    return Math.ceil(milliseconds)
+  }
+
+  const after = values[RETRY_AFTER_HEADER]
+  if (!after) {
+    return undefined
+  }
+
+  const seconds = Number(after)
+  if (Number.isFinite(seconds)) {
+    return seconds >= 0 ? Math.ceil(seconds * 1_000) : undefined
+  }
+
+  const delay = Date.parse(after) - Date.now()
+  return delay >= 0 ? delay : undefined
+}
+
+/**
+ * Resolve the delay from the same provider failure that authorizes a retry.
+ * A permanent error must stay permanent even if it carries retry headers.
+ */
+function getPromptRetryDelay(
+  error: unknown,
+  provider: LLMProviders,
+  isTimeout: boolean,
+  attempt: number
+): number | undefined {
+  const remote = !LOCAL_SERVER_PROVIDERS.has(provider)
+  const backoff = Math.min(MAX_PROVIDER_RETRY_DELAY_MS, REMOTE_PROVIDER_ERROR_RETRY_DELAY_MS * 2 ** attempt)
+  const fallback = isTimeout ? 0 : remote
+    ? Math.ceil(backoff * (1 - Math.random() * RETRY_JITTER_RATIO))
+    : RETRYABLE_ERROR_RETRY_DELAY_MS
   const pending: unknown[] = [error]
   const visited = new Set<object>()
+
   while (pending.length > 0) {
     const current = pending.pop()
     if (!current || typeof current !== 'object' || visited.has(current)) {
@@ -253,31 +349,60 @@ function isRetryablePromptError(error: unknown): boolean {
     const details = current as Record<string, unknown>
     const status = details['statusCode'] ?? details['status']
     if (typeof status === 'number' && status >= 400) {
-      return status >= 500 || status === 408 || status === 429
+      const response = details['response'] as { headers?: unknown } | undefined
+      const headers = retryHeaders(details['responseHeaders'] ?? response?.headers ?? details['headers'])
+      if (headers[SHOULD_RETRY_HEADER] === 'false') {
+        return undefined
+      }
+
+      if (status === 402 && provider === LLMProviders.OpenRouter) {
+        return readRejection(details).metadata?.reason === OPENROUTER_BUSY_REASON
+          ? readRetryDelay(headers) ?? fallback
+          : undefined
+      }
+      if (status < 500 && status !== 408 && status !== 429) {
+        return undefined
+      }
+
+      if (status === 429) {
+        const rejection = readRejection(details)
+        const code = String(rejection.details?.error_code ?? rejection.code)
+
+        if (BILLING_ERRORS.has(code) || BILLING_ERRORS.has(rejection.type ?? '') ||
+          (provider === LLMProviders.ZAI && ZAI_PLAN_ERRORS.has(code))) {
+          return undefined
+        }
+      }
+
+      return remote ? readRetryDelay(headers) ?? fallback : fallback
     }
     if (details['isRetryable'] === true || details['closeCode'] === 1_006) {
-      return true
+      return fallback
     }
 
     pending.push(details['cause'], details['error'], details['response'])
   }
 
+  if (isTimeout) {
+    return 0
+  }
+
   if (axios.isAxiosError(error)) {
-    return !error.response
+    return error.response ? undefined : fallback
   }
 
   const errorObject = error && typeof error === 'object'
     ? error as { message?: unknown, name?: unknown, status?: unknown }
     : null
   if (typeof errorObject?.status === 'number') {
-    return false
+    return undefined
   }
 
   const name = String(errorObject?.name ?? '').toLowerCase()
   const message = String(errorObject?.message ?? error ?? '').toLowerCase()
   const combined = `${name} ${message}`
 
-  return (
+  const transient = (
     combined.includes('connectionerror') ||
     combined.includes('fetch failed') ||
     combined.includes('network error') ||
@@ -292,6 +417,8 @@ function isRetryablePromptError(error: unknown): boolean {
     combined.includes('enotfound') ||
     combined.includes('provider overloaded')
   )
+
+  return transient ? fallback : undefined
 }
 
 /**
@@ -535,7 +662,7 @@ export function buildProviderErrorMessage(
 export function prepareCompletionRetry(
   error: unknown,
   completionParams: PreparedCompletionParams,
-  isRemoteProvider: boolean
+  provider: LLMProviders
 ): {
   retryDecision: ProviderRetryDecision
   retryReason: ProviderRetryReason
@@ -543,6 +670,7 @@ export function prepareCompletionRetry(
   delayMs: number
   message?: string
 } {
+  const isRemoteProvider = !LOCAL_SERVER_PROVIDERS.has(provider)
   const stop = (retryReason: ProviderRetryReason): ReturnType<typeof prepareCompletionRetry> => ({
     retryDecision: ProviderRetryDecision.Stop, retryReason, params: null, delayMs: 0
   })
@@ -665,7 +793,10 @@ export function prepareCompletionRetry(
   }
 
   const isTimeout = isTimeoutLikeError(error)
-  if (!isTimeout && !isRetryablePromptError(error)) {
+  const attempt = completionParams.remoteProviderRetryAttempt ?? 0
+  const delayMs = getPromptRetryDelay(error, provider, isTimeout, attempt)
+
+  if (delayMs === undefined) {
     return stop(ProviderRetryReason.Permanent)
   }
   const usesExecutionRetry = !isRemoteProvider || isTimeout
@@ -673,14 +804,18 @@ export function prepareCompletionRetry(
     return stop(ProviderRetryReason.Exhausted)
   }
 
-  const delayMs = isTimeout ? 0 : isRemoteProvider
-    ? REMOTE_PROVIDER_ERROR_RETRY_DELAY_MS
-    : RETRYABLE_ERROR_RETRY_DELAY_MS
+  // Never shorten a provider's cooldown to fit the remaining turn budget.
+  const remainingTime = completionParams.getRetryTimeout?.(delayMs + completionParams.timeout)
+  if (delayMs > MAX_PROVIDER_RETRY_DELAY_MS ||
+    (remainingTime !== undefined && remainingTime <= delayMs)) {
+    return stop(ProviderRetryReason.Deadline)
+  }
+
   const params = getPromptAbortReason(error)?.shouldRetry
     ? omitCompletionSignal(completionParams)
     : completionParams
 
-  const message = isTimeout
+  const message = isTimeout && delayMs === 0
     ? `Prompt timed out. Previous inference canceled; retrying within the remaining inference budget (${remainingProviderRetries} retry left)`
     : `Provider failed; retrying after ${delayMs}ms (${remainingProviderRetries} retry left)`
 
@@ -688,9 +823,10 @@ export function prepareCompletionRetry(
     {
       ...params,
       ...(usesExecutionRetry ? { maxRetries: remainingRetries - 1 } : {}),
+      remoteProviderRetryAttempt: attempt + 1,
       remoteProviderErrorRetries: remainingProviderRetries - 1
     },
     message,
-    completionParams.getRetryTimeout?.(delayMs) ?? delayMs
+    delayMs
   )
 }

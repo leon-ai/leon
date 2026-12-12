@@ -15,7 +15,12 @@ import { getModelAccountCredentials } from '@/core/llm-manager/llm-accounts'
 import LLMProvider from '@/core/llm-manager/llm-provider'
 import LlamaCPPLLMProvider from '@/core/llm-manager/llm-providers/llamacpp-llm-provider'
 import { normalizeStreamingCompletionResult } from '@/core/llm-manager/llm-provider/llm-provider-stream'
-import { attachProviderFailureDiagnostics, formatPromptErrorForLog, getProviderFailureReason } from '@/core/llm-manager/llm-provider/llm-provider-errors'
+import {
+  attachProviderFailureDiagnostics,
+  formatPromptErrorForLog,
+  getProviderFailureReason,
+  prepareCompletionRetry
+} from '@/core/llm-manager/llm-provider/llm-provider-errors'
 import { ProviderRequestActivity } from '@/core/llm-manager/llm-provider/provider-request-activity'
 import { CompletionFailureKind, InferencePurpose, LLMDuties, LLMProviders, ProviderConnectionErrorCode, type CompletionParams } from '@/core/llm-manager/types'
 import { appendInferenceUsage } from '@/core/llm-manager/llm-usage/usage-ledger'
@@ -1105,6 +1110,65 @@ describe('LLMProvider', () => {
     if (!keepsChoice) {
       expect(runChatCompletion.mock.calls[1]?.[1].toolChoice).toBeUndefined()
     }
+  })
+
+  it('honors provider cooldowns only when time remains for a retry', () => {
+    const now = Date.UTC(2026, 0, 1)
+    vi.useFakeTimers({ now })
+
+    try {
+      const retry = (
+        responseHeaders: Record<string, string>,
+        budget = 30_000,
+        statusCode = 429
+      ): ReturnType<typeof prepareCompletionRetry> => {
+        const error = new APICallError({
+          statusCode,
+          message: statusCode === 504 ? 'Gateway Timeout' : 'Busy',
+          url: 'https://example.invalid',
+          responseHeaders, requestBodyValues: undefined
+        })
+
+        return prepareCompletionRetry(new Error('Rejected', { cause: error }), {
+          dutyType: LLMDuties.ReAct, systemPrompt: '', temperature: 0, data: null,
+          timeout: 30_000, maxRetries: 1, remoteProviderErrorRetries: 1,
+          getRetryTimeout: (timeout) => Math.min(timeout, budget)
+        }, LLMProviders.OpenAI)
+      }
+
+      expect(retry({ 'Retry-After': '2', 'retry-after-ms': '250' }).delayMs).toBe(250)
+      expect(retry({ 'retry-after': '20' }, 30_000, 504).delayMs).toBe(20_000)
+      expect(retry({ 'retry-after': '90' }, 120_000).retryDecision).toBe('stop')
+      expect(retry({ 'retry-after': new Date(now + 4_000).toUTCString() }).delayMs).toBe(4_000)
+      const first = retry({ 'retry-after': 'unknown' }).delayMs
+
+      expect(first).toBeGreaterThanOrEqual(3_750)
+      expect(first).toBeLessThanOrEqual(5_000)
+      expect(retry({ 'retry-after': '20' }, 20_000)).toMatchObject({
+        retryDecision: 'stop', delayMs: 0
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    [LLMProviders.OpenAI, 429, { type: 'insufficient_quota' }, 'stop'],
+    [LLMProviders.Anthropic, 429, { details: { error_code: 'enforced_spend_limit_reached' } }, 'stop'],
+    [LLMProviders.ZAI, 429, { code: '1113' }, 'stop'],
+    [LLMProviders.ZAI, 429, { code: '1302' }, 'retry'],
+    [LLMProviders.OpenRouter, 402, { metadata: { reason: 'in_flight_budget_exhausted' } }, 'retry'],
+    [LLMProviders.OpenRouter, 402, {}, 'stop']
+  ] as const)('distinguishes busy providers from billing failures on %s (%s, %j)', (provider, statusCode, error, decision) => {
+    const result = prepareCompletionRetry({
+      statusCode, responseBody: JSON.stringify({ error }), responseHeaders: { 'retry-after': '2' }
+    }, {
+      dutyType: LLMDuties.ReAct, systemPrompt: '', temperature: 0, data: null,
+      timeout: 30_000, maxRetries: 1, remoteProviderErrorRetries: 1
+    }, provider)
+
+    expect(result.retryDecision).toBe(decision)
+    expect(result.delayMs).toBe(decision === 'retry' ? 2_000 : 0)
   })
 
   it.each([401, 403, 422])('does not retry permanent provider rejection %s', async (statusCode) => {

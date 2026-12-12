@@ -4,7 +4,12 @@ import type { ClientRequest, IncomingMessage } from 'node:http'
 import { APICallError } from '@ai-sdk/provider'
 import WebSocket, { type RawData } from 'ws'
 
-import { MAX_PROVIDER_ERROR_BODY_BYTES } from '../llm-provider/llm-provider-constants'
+import {
+  MAX_PROVIDER_ERROR_BODY_BYTES,
+  RETRY_AFTER_HEADER,
+  RETRY_AFTER_MS_HEADER,
+  SHOULD_RETRY_HEADER
+} from '../llm-provider/llm-provider-constants'
 import type { CompletionParams } from '@/core/llm-manager/types'
 import { ProviderConnectionErrorCode } from '@/core/llm-manager/types'
 
@@ -520,7 +525,19 @@ export class OpenAIResponsesWebSocket {
       }
       const onResponse = async (_request: ClientRequest, response: IncomingMessage): Promise<void> => {
         const statusCode = response.statusCode!
+        // Keep retry guidance even if the rejection body is incomplete.
+        const responseHeaders: Record<string, string> = {}
+
+        for (const name of ['content-type', RETRY_AFTER_HEADER, RETRY_AFTER_MS_HEADER, SHOULD_RETRY_HEADER]) {
+          const value = response.headers[name]
+
+          if (typeof value === 'string') {
+            responseHeaders[name] = value
+          }
+        }
+
         const errorOptions = {
+          responseHeaders,
           url: this.url,
           message: response.statusMessage ?? '',
           statusCode,
@@ -547,8 +564,7 @@ export class OpenAIResponsesWebSocket {
 
           rejection = new APICallError({
             ...errorOptions,
-            responseBody: Buffer.concat(chunks).toString('utf8'),
-            responseHeaders: { 'content-type': response.headers['content-type'] ?? '' }
+            responseBody: Buffer.concat(chunks).toString('utf8')
           })
         } catch {
           // The HTTP status is still authoritative for an incomplete body.

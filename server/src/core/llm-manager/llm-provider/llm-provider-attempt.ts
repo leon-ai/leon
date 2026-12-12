@@ -609,7 +609,7 @@ export async function runCompletionAttempt(
       ...completionParams,
       retryInterruptedResponse: completionParams.retryInterruptedResponse === true &&
         !hasProviderExecutedTools
-    }, isRemoteProvider)
+    }, providerName)
     retryDiagnostics = { retryDecision: recovery.retryDecision, retryReason: recovery.retryReason }
     if (e instanceof Error) {
       Object.assign(e, retryDiagnostics)
