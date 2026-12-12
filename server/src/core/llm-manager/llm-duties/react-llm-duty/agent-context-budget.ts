@@ -70,19 +70,23 @@ interface CompletedToolExchange {
 }
 
 /**
- * Targets half the window at most and makes a meaningful reduction from the
- * rejected or stalled request when its estimated size is available.
+ * Reduce the variable part of a rejected request. Summarizing the transcript
+ * cannot shrink the system instructions or the schemas needed to continue.
+ * The endpoint's recovery ceiling still applies to the entire request.
  */
 export function resolveAgentContextRecoveryTriggerTokens(
   provider: LLMProviders,
   contextWindowTokens?: number,
-  failedInputTokens?: number
+  failedInputTokens?: number,
+  fixedInputTokens = 0
 ): number {
   const capacity = resolveAgentBudgetContextWindowTokens(provider, contextWindowTokens)
+  const ceiling = capacity * AGENT_CONTEXT_RECOVERY_BUDGET_RATIO
+  const input = failedInputTokens ?? capacity
+  const fixed = Math.min(input, fixedInputTokens)
+  const target = fixed + (input - fixed) * AGENT_CONTEXT_RECOVERY_BUDGET_RATIO
 
-  return Math.max(1, Math.floor(
-    Math.min(capacity, failedInputTokens ?? capacity) * AGENT_CONTEXT_RECOVERY_BUDGET_RATIO
-  ))
+  return Math.max(1, Math.floor(Math.min(ceiling, target)))
 }
 
 /**

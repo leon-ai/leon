@@ -252,7 +252,6 @@ export class ReActLLMDuty extends LLMDuty {
   private continuationSummaryFailed = false
   private automaticCompactionFailed = false
   private lastDispatchedInputTokens: number | undefined
-  private rejectedContextBudgetTokens: number | undefined
   private totalInputTokens = 0
   private contextUsage: ContextUsageMetrics | undefined
   private sessionContextTokens: number | undefined
@@ -397,7 +396,6 @@ export class ReActLLMDuty extends LLMDuty {
     this.continuationSummaryFailed = false
     this.automaticCompactionFailed = false
     this.lastDispatchedInputTokens = undefined
-    this.rejectedContextBudgetTokens = undefined
     this.totalInputTokens = 0
     this.contextUsage = undefined
     this.sessionContextTokens = undefined
@@ -1550,24 +1548,14 @@ export class ReActLLMDuty extends LLMDuty {
       const recoveryTarget = resolveAgentContextRecoveryTriggerTokens(
         providerName, contextWindowTokens, this.lastDispatchedInputTokens
       )
-      stallRecoveryAdmissionTokens = Math.min(
-        resolveAgentContextRecoveryTriggerTokens(providerName, contextWindowTokens),
-        this.rejectedContextBudgetTokens ?? Infinity
-      )
+      stallRecoveryAdmissionTokens = resolveAgentContextRecoveryTriggerTokens(providerName, contextWindowTokens)
       contextCompactionTriggerTokens = Math.min(
         stallRecoveryAdmissionTokens,
         Math.max(recoveryTarget, requiredInputTokens)
       )
     } else if (options.isContextRecoveryAttempt) {
-      if (options.isRecoveryAttempt || options.isCompletionReviewRetry) {
-        // Set the budget once per rejection. Productive calls must not halve
-        // the window again on every subsequent iteration.
-        this.rejectedContextBudgetTokens ??= resolveAgentContextRecoveryTriggerTokens(
-          providerName, contextWindowTokens, this.lastDispatchedInputTokens
-        )
-      }
-      contextCompactionTriggerTokens = this.rejectedContextBudgetTokens ??
-        resolveAgentContextRecoveryTriggerTokens(providerName, contextWindowTokens)
+      // Later tool results need room to grow after a successful retry.
+      contextCompactionTriggerTokens = resolveAgentContextRecoveryTriggerTokens(providerName, contextWindowTokens)
     }
     let preparedContext = prepareAgentModelContext({
       transcript,
@@ -1589,6 +1577,16 @@ export class ReActLLMDuty extends LLMDuty {
     // Later productive calls retain their evidence until pressure grows again.
     const requiresContextReduction = options.isContextRecoveryAttempt && !options.isStallRecoveryAttempt &&
       (options.isRecoveryAttempt || options.isCompletionReviewRetry)
+    if (requiresContextReduction) {
+      const { system, tools: schemaTokens } = preparedContext.contextTokenBreakdown
+      contextCompactionTriggerTokens = resolveAgentContextRecoveryTriggerTokens(
+        providerName,
+        contextWindowTokens,
+        options.isCompletionReview ? estimatedTokensBeforeReduction : this.lastDispatchedInputTokens,
+        system + schemaTokens
+      )
+    }
+
     while (
       !providerManagesContext &&
       (preparedContext.estimatedInputTokens > contextCompactionTriggerTokens ||

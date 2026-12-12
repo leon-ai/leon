@@ -5936,7 +5936,7 @@ describe('agent automatic compaction', () => {
   ])('fits large tool results when summaries cannot reduce them ($exchanges exchanges, summary available: $summaryAvailable)', async ({ exchanges, resultCharacters, lastResultCharacters, summaryAvailable }) => {
     const recoveryTarget = resolveAgentContextRecoveryTriggerTokens(LLMProviders.OpenAI)
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
-      provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol'
+      provider: LLMProviders.OpenAI, model: 'uncatalogued-model'
     })
     const transcript: AgentToolTranscriptMessage[] = [
       { role: 'user', content: 'Report the verified receipt without saving it again.' }
@@ -5951,7 +5951,7 @@ describe('agent automatic compaction', () => {
     const duty = new ReActLLMDuty({ input: 'Report the verified receipt.' })
     Object.assign(duty, {
       automaticCompactionFailed: true, continuationSummaryFailed: !summaryAvailable,
-      rejectedContextBudgetTokens: recoveryTarget, writeAgentPromptLog: vi.fn()
+      writeAgentPromptLog: vi.fn()
     })
     coreMocks.prompt.mockImplementation(async (history, params) => ({
       output: params.usagePurpose === InferencePurpose.ContextCompaction
@@ -6345,7 +6345,7 @@ describe('agent automatic compaction', () => {
     expect(duty['safeJSONStringify'](context)).not.toContain('opaque')
   })
 
-  it('recovers from source evidence and disables automatic compaction after provider rejection', async () => {
+  it('recovers from source evidence and admits new results after provider rejection', async () => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentProvider').mockReturnValue(LLMProviders.OpenAI)
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({ provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol' })
     vi.spyOn(CONFIG_STATE.getModelSettingsState(), 'getSettings').mockReturnValue({ reasoning: 'on', speed: 'auto' })
@@ -6376,7 +6376,17 @@ describe('agent automatic compaction', () => {
     await expect(duty['callAgentModel'](transcript, 'Follow the request.', [], { isRecoveryAttempt: false })).rejects.toMatchObject({ canRetryWithCompaction: true })
     coreMocks.prompt.mockResolvedValue({ output: 'Done.' })
     await duty['callAgentModel'](transcript, 'Follow the request.', [], { isRecoveryAttempt: true, isContextRecoveryAttempt: true })
-    await duty['callAgentModel'](transcript, 'Follow the request.', [], { isRecoveryAttempt: false })
+    const observation = 'Verified release details. '.repeat(100)
+    transcript.push(
+      { role: 'assistant', content: '', toolCalls: [toolCall('verify', CALLABLE_TOOL_NAME, { query: 'release' })] },
+      { role: 'tool', toolCallId: 'verify', toolName: CALLABLE_TOOL_NAME, content: observation }
+    )
+    await duty['callAgentModel'](transcript, 'Follow the request.', [], {
+      isRecoveryAttempt: false, isContextRecoveryAttempt: true
+    })
+    expect(coreMocks.prompt.mock.calls.at(-1)?.[0]).toContainEqual(
+      expect.objectContaining({ role: 'tool', content: observation })
+    )
     expect(coreMocks.prompt.mock.calls.slice(1).every(([, params]) => params.disableContextCompaction)).toBe(true)
     expect(transcript.some((message) => message.role === 'assistant' && message.compactionContext)).toBe(false)
     expect(transcript).toEqual(expect.arrayContaining([
