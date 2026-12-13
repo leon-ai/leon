@@ -378,7 +378,7 @@ export class ComputerUseRuntimeManager {
     Pick<
       ManagedComputerUseRuntime,
       'sessionAwareActions' | 'foregroundCapableActions' | 'zoomCapableActions' |
-      'supportsExplicitClickAction' | 'supportsClickWithoutPostActionWait'
+      'supportsExplicitClickAction' | 'actionsWithOptionalWait'
     >
   > {
     const catalog = asRecord(JSON.parse(await driver.listToolsJson()))
@@ -387,7 +387,7 @@ export class ComputerUseRuntimeManager {
     const foregroundCapableActions = new Set<string>()
     const zoomCapableActions = new Set<string>()
     let supportsExplicitClickAction = false
-    let supportsClickWithoutPostActionWait = false
+    const actionsWithOptionalWait = new Set<string>()
 
     for (const tool of tools) {
       const toolRecord = asRecord(tool)
@@ -408,14 +408,16 @@ export class ComputerUseRuntimeManager {
       }
       if (name === 'click') {
         supportsExplicitClickAction = Boolean(properties?.['action'])
-        const waitModes = asRecord(properties?.[CUA_POST_ACTION_WAIT_PARAMETER])?.['enum']
-        supportsClickWithoutPostActionWait = Array.isArray(waitModes) && waitModes.includes(CUA_SKIP_POST_ACTION_WAIT)
+      }
+      const waitModes = asRecord(properties?.[CUA_POST_ACTION_WAIT_PARAMETER])?.['enum']
+      if (Array.isArray(waitModes) && waitModes.includes(CUA_SKIP_POST_ACTION_WAIT)) {
+        actionsWithOptionalWait.add(name)
       }
     }
 
     return {
       sessionAwareActions, foregroundCapableActions, zoomCapableActions,
-      supportsExplicitClickAction, supportsClickWithoutPostActionWait
+      supportsExplicitClickAction, actionsWithOptionalWait
     }
   }
 }

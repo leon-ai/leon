@@ -1,8 +1,16 @@
+import { isAbsolute } from 'node:path'
+
+import { asRecord, hasText } from './utils'
+
+export const MACOS_FOLDER_SHORTCUT = ['cmd', 'shift', 'g']
 const COMPUTER_USE_SEQUENCE_TARGET_FIELDS = [
   'target', 'pid', 'window_id', 'display_id', 'scope'
 ]
 
 export const COMPUTER_USE_FOCUSED_SEQUENCE_NAME = 'act'
+export const COMPUTER_USE_BUTTONS_NAME = 'press_buttons'
+export const COMPUTER_USE_SAVE_PANEL_NAME = 'prepare_save'
+export const COMPUTER_USE_WINDOW_BATCHES = [COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_SAVE_PANEL_NAME]
 export const COMPUTER_USE_OPEN_APP_NAME = 'open_app'
 
 /**
@@ -46,14 +54,89 @@ export function resolveComputerUseSequenceParameters(
 }
 
 /**
- * Includes the single focus click in the same sequence seen by retry checking.
+ * Let the native file panel resolve the signed-in user's home on its own device.
+ */
+export function isFilePanelDirectory(value: unknown): value is string {
+  return hasText(value) && (isAbsolute(value) || value.startsWith('~/')) &&
+    !Array.from(value).some((character) => character.charCodeAt(0) < 32)
+}
+
+/**
+ * Map the small window contracts to the same batches for execution and retry checks.
+ */
+export function getComputerUseWindowBatch(
+  action: string,
+  input: Record<string, unknown>
+): Record<string, unknown> | null {
+  const { pid, window_id, buttons, filename, directory } = input
+  const target = { kind: 'window', pid, window_id }
+  if (action === COMPUTER_USE_BUTTONS_NAME) return { target, buttons }
+  if (action === COMPUTER_USE_SAVE_PANEL_NAME) return { target, file_panel: { filename, directory } }
+  return null
+}
+
+/**
+ * Expand one explicit keyboard input for execution, retry checks and save
+ * evidence. Leave mixed or malformed forms intact for batch rejection.
+ */
+export function expandKeyboardStep(value: unknown): Record<string, unknown> | null {
+  const step = asRecord(value)
+  if (!step || 'action' in step || 'parameters' in step) {
+    return step
+  }
+
+  const { wait_for, expect, ...input } = step
+  if (Object.keys(input).length !== 1 || (wait_for !== undefined && !hasText(wait_for)) ||
+      (expect !== undefined && !hasText(expect))) {
+    return step
+  }
+
+  const { key, keys, text } = input
+  const action = hasText(key) ? 'press_key'
+    : Array.isArray(keys) && keys.length >= 2 && keys.every(hasText) ? 'hotkey'
+      : typeof text === 'string' && text.length ? 'type_text' : null
+  return action ? { action, parameters: input, wait_for, expect } : step
+}
+
+/**
+ * Normalize compact inputs for both execution and retry checks.
  */
 export function expandComputerUseSequenceSteps(
   steps: unknown,
-  focus?: Record<string, unknown> | null
+  focus?: Record<string, unknown> | null,
+  buttons?: unknown,
+  filePanel?: unknown
 ): unknown[] | null {
   if (!Array.isArray(steps)) {
     return null
+  }
+
+  if (filePanel != null) {
+    const panel = asRecord(filePanel)
+    const filename = panel?.['filename']
+    const directory = panel?.['directory']
+    if (!panel || focus || steps.length || buttons != null || Object.keys(panel).length !== 2 ||
+        !hasText(filename) || filename === '.' || filename === '..' || filename.includes('/') ||
+        filename.includes(':') || !isFilePanelDirectory(directory) ||
+        Array.from(filename).some((character) => character.charCodeAt(0) < 32)) {
+      return null
+    }
+
+    // Return dismisses only the folder sheet. Saving requires a new decision.
+    return [
+      { action: 'type_text', parameters: { text: filename, mode: 'replace' } },
+      { action: 'hotkey', parameters: { keys: MACOS_FOLDER_SHORTCUT } },
+      { action: 'type_text', parameters: { text: directory, mode: 'replace' }, wait_for_folder_sheet: true },
+      { action: 'press_key', parameters: { key: 'return' } }
+    ]
+  }
+
+  if (buttons != null) {
+    if (focus || steps.length || !Array.isArray(buttons) ||
+        !buttons.length || !buttons.every((name) => typeof name === 'string' && name.trim())) {
+      return null
+    }
+    return buttons.map((name) => ({ action: 'click', parameters: { name } }))
   }
 
   if (!focus) {

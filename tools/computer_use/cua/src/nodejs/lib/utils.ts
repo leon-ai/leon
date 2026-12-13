@@ -1,7 +1,5 @@
 import type { CuaToolResult } from './types'
 
-export { isComputerUseEffectUncertain } from './action-contract'
-
 const WINDOW_SHARING_INDICATOR_KIND = 'window_sharing_indicator'
 
 /**
