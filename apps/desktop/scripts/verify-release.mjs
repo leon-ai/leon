@@ -14,7 +14,7 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const execute = promisify(execFile)
 const BUILD = JSON.parse(await readFile(path.join(ROOT, '.artifacts/build.json'), 'utf8'))
 const manifest = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'))
-assert(BUILD.release && !BUILD.diagnostics, 'Only signed distribution builds can be verified for publication')
+assert(BUILD.release && !BUILD.diagnostics, 'Only distribution builds can be verified for publication')
 assert.equal(BUILD.version, manifest.version)
 assert.equal(BUILD.platform, process.platform)
 assert.equal(BUILD.arch, process.arch)
@@ -27,10 +27,6 @@ if (process.platform === 'win32') {
 }
 const metadata = YAML.parse(await readFile(metadataPath, 'utf8'))
 assert.equal(metadata.version, manifest.version)
-if (process.platform === 'linux') {
-  assert(metadata.files.some((file) => file.url.endsWith('.AppImage')), 'The Linux AppImage is missing')
-  assert(metadata.files.some((file) => file.url.endsWith('.deb')), 'The Debian package is missing')
-}
 const files = []
 for (const name of await readdir(output)) {
   if (!name.startsWith(`leon-desktop-${manifest.version}-`) && name !== metadataName) {
@@ -92,6 +88,20 @@ if (process.platform === 'darwin') {
 } else if (process.platform === 'win32') {
   const installer = metadata.path
   assert.deepEqual(files.map(({ name }) => name).sort(), [metadataName, installer, `${installer}.blockmap`].sort())
+} else if (process.platform === 'linux') {
+  const image = metadata.files.find(({ url }) => url.endsWith('.AppImage'))
+  const deb = metadata.files.find(({ url }) => url.endsWith('.deb'))
+
+  assert(image, 'The Linux AppImage is missing')
+  assert(deb, 'The Debian package is missing')
+  assert(image.blockMapSize > 0, 'The AppImage needs an embedded blockmap')
+  assert.deepEqual(files.map(({ name }) => name).sort(), [metadataName, image.url, deb.url].sort())
+
+  // Check both formats on their native runner without mounting or installing them.
+  await execute(path.join(output, image.url), ['--appimage-version'])
+  const host = await execute('dpkg', ['--print-architecture'])
+  const pkg = await execute('dpkg-deb', ['--field', path.join(output, deb.url), 'Architecture'])
+  assert.equal(pkg.stdout.trim(), host.stdout.trim(), 'Unexpected Debian package architecture')
 }
 
 // Test signatures exercise the same checks but cannot authorize publication.

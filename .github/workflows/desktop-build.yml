@@ -3,6 +3,10 @@ name: Desktop build and tests
 on:
   workflow_dispatch:
     inputs:
+      package-linux:
+        description: Build and verify Linux installers for both architectures without publishing
+        type: boolean
+        default: false
       sign-macos:
         description: Sign and verify macOS installers on a version tag without publishing
         type: boolean
@@ -21,6 +25,9 @@ on:
         default: false
   workflow_call:
     inputs:
+      package-linux:
+        type: boolean
+        default: false
       sign-macos:
         type: boolean
         default: false
@@ -52,7 +59,7 @@ jobs:
           - { platform: win32-x64, runner: windows-latest }
     env:
       CI: 'true'
-      # Verification packages are unsigned and never publish or enable updates.
+      # Native signing runs in separate jobs with protected credentials.
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
     steps:
@@ -117,6 +124,22 @@ jobs:
           fi
           xvfb-run -a pnpm run test:desktop:e2e
           pnpm run test:web-app:e2e e2e/connections.spec.ts e2e/attachments.spec.ts -g 'returns from|selects multiple files'
+      - name: Package and verify the Linux AppImage and Debian package
+        if: runner.os == 'Linux' && inputs.package-linux
+        run: |
+          pnpm --filter leon-desktop exec node scripts/build.mjs --release
+          node apps/desktop/scripts/verify-release.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        if: runner.os == 'Linux' && inputs.package-linux
+        with:
+          name: desktop-release-${{ matrix.platform }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            apps/desktop/dist/release/leon-desktop-*.AppImage
+            apps/desktop/dist/release/leon-desktop-*.deb
+            apps/desktop/dist/release/latest-linux*.yml
+            apps/desktop/dist/release/desktop-verification.json
       - name: Retain owner-flow diagnostics
         if: failure()
         uses: actions/upload-artifact@v7.0.2

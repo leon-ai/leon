@@ -28,8 +28,8 @@ const { values: { diagnostics, release } } = parseArgs({
 const signing = {}
 
 if (release) {
-  if (diagnostics || !['darwin', 'win32'].includes(process.platform)) {
-    throw new Error('Release packaging requires a non-diagnostic macOS or Windows build.')
+  if (diagnostics) {
+    throw new Error('Release packaging requires a non-diagnostic build.')
   }
   await checkReleaseSigning()
 }

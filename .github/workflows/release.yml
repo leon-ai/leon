@@ -51,6 +51,7 @@ jobs:
       actions: read
     uses: ./.github/workflows/desktop-build.yml
     with:
+      package-linux: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
       sign-macos: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
       sign-windows: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
 
@@ -107,7 +108,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name leon-quick-evals --dir "$RUNNER_TEMP/leon-release"
 
-      # Enable only when the native signing jobs produce all four receipts.
+      # Publication requires verification receipts for all four platforms.
       - uses: pnpm/action-setup@v6.1.1
         if: vars.LEON_RELEASE_DESKTOP == 'true'
         with:
@@ -117,7 +118,7 @@ jobs:
         if: vars.LEON_RELEASE_DESKTOP == 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts --prod
 
-      - name: Read signed Desktop builds
+      - name: Read verified Desktop builds
         if: vars.LEON_RELEASE_DESKTOP == 'true'
         env:
           GH_TOKEN: ${{ github.token }}

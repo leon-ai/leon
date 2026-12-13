@@ -31,7 +31,9 @@ test('release signing rejects missing settings and unsupported architectures bef
   await assert.rejects(checkReleaseSigning({ platform: 'win32', arch: 'arm64', env: {} }), /x64 only/)
   await checkReleaseSigning({ platform: 'win32', arch: 'x64', env: { SIGNPATH_PUBLISHER: 'CN=Test publisher' } })
   await assert.rejects(checkReleaseSigning({ platform: 'darwin', arch: 'x64', env: {} }), /Apple Silicon only/)
-  await checkReleaseSigning({ platform: 'linux', env: {} })
+  await checkReleaseSigning({ platform: 'linux', arch: 'x64', env: {} })
+  await checkReleaseSigning({ platform: 'linux', arch: 'arm64', env: {} })
+  await assert.rejects(checkReleaseSigning({ platform: 'linux', arch: 'ia32', env: {} }), /Unsupported Linux/)
 })
 
 test('Windows update hashes and differential downloads cover the entire signed installer', async (t) => {

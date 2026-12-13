@@ -20,11 +20,14 @@ test('preview builds publish the metadata filename requested by the Desktop upda
   info.appInfo = new AppInfo(info)
   const [resolved] = await getPublishConfigs({ platformSpecificBuildOptions: config.mac,
     config, info, expandMacro: (value) => value }, null, null, true)
-  const provider = new GenericProvider(resolved, { channel: 'latest' }, { platform: 'darwin' })
 
   assert.equal(resolved.url, `${contract.repository}/releases/download/desktop-preview/`)
   assert.equal(resolved.channel, 'latest')
-  assert.equal(`${provider.channel}.yml`, desktopMetadataName('darwin-arm64'))
+  // Electron selects Linux feeds by the architecture of the running process.
+  for (const platform of ['darwin', 'linux', 'win32']) {
+    const provider = new GenericProvider(resolved, { channel: 'latest' }, { platform })
+    assert.equal(`${provider.channel}.yml`, desktopMetadataName(`${platform}-${process.arch}`))
+  }
 })
 
 test('promotes stable releases to preview without downgrading a newer preview', async () => {

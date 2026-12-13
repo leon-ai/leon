@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { createPrivateKey } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
+import { REQUIRED_RUNTIME_PLATFORMS } from '../../../bridges/runtime/contracts/distribution.js'
+
 export const MAC_CREDENTIALS = [
   'CSC_LINK',
   'CSC_KEY_PASSWORD',
@@ -21,6 +23,7 @@ export async function checkReleaseSigning({
   env = process.env
 } = {}) {
   if (platform === 'linux') {
+    assert(REQUIRED_RUNTIME_PLATFORMS.includes(`${platform}-${arch}`), 'Unsupported Linux release architecture')
     return
   }
 

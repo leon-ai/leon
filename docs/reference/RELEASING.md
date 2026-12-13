@@ -69,6 +69,8 @@ To recalibrate, set `LEON_DEEPSEEK_API_KEY` and run `pnpm exec oxnode scripts/ci
 
 **Keep `LEON_RELEASE_DESKTOP` unset.** The [Desktop workflow](../../.github/workflows/desktop-build.yml) tests unsigned builds by default. Installer publication and automatic Desktop updates are disabled.
 
+Enable `package-linux` in a manual Desktop run to check x64 and ARM64 installers. Each Linux job verifies the AppImage and Debian package against the update metadata and saves them in GitHub Actions. The AppImage contains its blockmap.
+
 <details>
 <summary>Checking macOS signing without publishing</summary>
 
@@ -105,7 +107,7 @@ Before distributing signed builds, publish the [required code signing policy](ht
 
 Set `LEON_RELEASE_DESKTOP=true` only when the release run produces a verified `desktop-release-<platform>` artifact for every target. Include installers, generated `.blockmap` files, updater metadata and [desktop-verification.json](../../apps/desktop/scripts/verify-release.mjs). A missing or invalid artifact blocks publication.
 
-macOS and Windows use the signing checks above. Linux ships AppImage and Debian packages.
+macOS and Windows use the signing checks above.
 
 Verify installation and relaunch on each platform before enabling automatic updates. Prereleases advance `desktop-preview`. Stable releases advance `desktop-stable` and any older preview feed. Server-only releases leave both unchanged.
 
