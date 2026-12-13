@@ -11,6 +11,10 @@ on:
         description: Request Windows signatures on a version tag without publishing
         type: boolean
         default: false
+      test-macos:
+        description: Check signing and notarization on a macos-check-<commit> tag without uploading installers
+        type: boolean
+        default: false
       test-windows:
         description: Test Windows signing on a branch with the test certificate only
         type: boolean
@@ -35,7 +39,7 @@ concurrency:
 jobs:
   build:
     name: Desktop (${{ matrix.platform }})
-    if: ${{ !inputs.test-windows }}
+    if: ${{ !inputs.test-windows && !inputs.test-macos }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -125,7 +129,14 @@ jobs:
   sign-macos:
     name: Sign and notarize macOS installers
     needs: build
-    if: inputs.sign-macos
+    # A manual check uses a single commit-specific tag outside the v* release trigger.
+    if: >-
+      !cancelled() && (
+        (inputs.sign-macos && needs.build.result == 'success') ||
+        (inputs.test-macos && github.event_name == 'workflow_dispatch' &&
+         github.ref == format('refs/tags/macos-check-{0}', github.sha) &&
+         !inputs.sign-macos && !inputs.sign-windows && !inputs.test-windows)
+      )
     environment:
       name: macos-signing
       deployment: false
@@ -140,7 +151,7 @@ jobs:
       - *xcode
       - &version-tag
         name: Match the version tag to the checkout
-        if: ${{ !inputs.test-windows }}
+        if: ${{ !inputs.test-windows && !inputs.test-macos }}
         shell: bash
         run: test "$GITHUB_REF" = "refs/tags/v$(node -p 'require("./package.json").version')"
       - *dependencies
@@ -167,6 +178,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: node apps/desktop/scripts/verify-release.mjs
       - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !inputs.test-macos }}
         with:
           name: desktop-release-darwin-arm64
           if-no-files-found: error
@@ -187,7 +199,7 @@ jobs:
       !cancelled() && (
         (inputs.sign-windows && needs.build.result == 'success') ||
         (inputs.test-windows && github.event_name == 'workflow_dispatch' &&
-         github.ref_type == 'branch' && !inputs.sign-windows && !inputs.sign-macos)
+         github.ref_type == 'branch' && !inputs.sign-windows && !inputs.sign-macos && !inputs.test-macos)
       )
     permissions:
       contents: read

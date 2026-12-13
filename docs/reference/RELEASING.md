@@ -76,6 +76,8 @@ Restrict the `macos-signing` environment to `v*` tags. Store the Developer ID Ap
 
 Run the Desktop workflow on an existing version tag with `sign-macos` enabled. CI verifies the signed, notarized DMG and the app inside the ZIP. Only the ZIP needs a blockmap for updates.
 
+To check a reviewed commit before tagging a release, create a lightweight tag named `macos-check-<full commit SHA>` at that commit. Temporarily allow that exact tag in `macos-signing` and run the Desktop workflow with only `test-macos` enabled. CI uses the same Apple credentials and skips the installer upload. Remove the temporary permission and tag after the run.
+
 </details>
 
 <details>
