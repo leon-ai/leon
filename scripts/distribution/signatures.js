@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { createPublicKey, verify } from 'node:crypto'
 
-// Pin the Ed25519 SPKI public key here before cutting the first signed release.
 // The desktop bundle and server build must trust the same key independently of GitHub.
-export const RELEASE_PUBLIC_KEY = ''
+export const RELEASE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAfb6EwS54jiYM+tCnh7PnhzkxinCkLNO0viBViv4z5dc=
+-----END PUBLIC KEY-----`
 
 /**
  * Authenticate all platform hashes, versions and the Desktop protocol together.

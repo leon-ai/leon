@@ -45,7 +45,9 @@ Publication requires passing builds, lint, tests, [Quick Evals](../../.github/wo
 
 ### Signing and publishing
 
-Before the first release, generate an Ed25519 key pair. Commit the public key in SPKI PEM format as `RELEASE_PUBLIC_KEY` in [signatures.js](../../scripts/distribution/signatures.js) so Desktop and the server can verify downloads. Store the private key in PKCS#8 PEM format in the protected GitHub Actions secret `LEON_RUNTIME_SIGNING_KEY`. Only the publish step needs it. Missing or mismatched keys block publication.
+Desktop and the Leon server verify manifests with the Ed25519 public key in [signatures.js](../../scripts/distribution/signatures.js). The publish step reads the matching PKCS#8 PEM private key from the `LEON_RUNTIME_SIGNING_KEY` secret in the GitHub Actions `release` environment. Restrict that environment to `v*` tags. Missing or mismatched keys block publication.
+
+Keep the same key pair across releases. Before rotating it, ship support for the new public key in an update signed with the current key so existing installations can still update.
 
 1. CI checks the platform receipts, hashes, tagged commit and workflow run. It signs `leon-runtime-assets.json`, which binds the version and Desktop protocol to each archive's filename, platform, size and SHA-256.
 2. CI creates a draft with the release notes, `leon-release.json`, `leon-quick-evals.json`, the signed manifest and one `leon-server-<version>-<platform>.tar.gz` per platform. When Desktop delivery is enabled, the same draft includes the installers and block maps.
