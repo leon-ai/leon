@@ -14,6 +14,7 @@ import type {
 import { CODEBASE_PATH } from '@/constants'
 import { LogHelper } from '@/helpers/log-helper'
 
+import type { DailyConversationEvent } from './summarizer'
 import type {
   MemoryRecord,
   MemoryScope,
@@ -21,6 +22,8 @@ import type {
   RecallResult
 } from './types'
 
+const DAILY_EVENT_LIMIT = 200
+const HOUR_MS = 60 * 60 * 1_000
 const fileName = fileURLToPath(import.meta.url)
 const dirName = path.dirname(fileName)
 
@@ -478,23 +481,47 @@ export default class MemoryRepository {
     ).all(query.trim()).map(mapMemoryRow)
   }
 
-  public getDailyConversationLogs(dayKey: string): Array<{ content: string }> {
-    const db = this.ensureDb()
-    const rows = db
+  /**
+   * Read recent events from each active hour so a busy hour cannot crowd
+   * the rest of the day out of the bounded summary input.
+   */
+  public getDailyConversationLogs(dayKey: string): DailyConversationEvent[] {
+    // Rank only IDs and times before loading potentially long conversation text.
+    // The row ID preserves insertion order when several turns share a timestamp.
+    // Extraction records the turn time in saved_at even when it finishes later.
+    const rows = this.ensureDb()
       .prepare(
-        `SELECT content_md
-         FROM active_memory_items
-         WHERE day_key = ?
-           AND scope = 'daily'
-           AND source_type = 'conversation'
-           AND is_deleted = 0
-         ORDER BY created_at ASC
-         LIMIT 200`
+        `WITH events AS (
+           SELECT item.rowid AS sequence,
+                  COALESCE(json_extract(item.metadata_json, '$.sentAt'), item.created_at) AS sent_at
+           FROM memory_items AS item
+           WHERE item.day_key = @dayKey AND item.scope = 'daily'
+             AND item.source_type = 'conversation'
+             AND EXISTS (SELECT 1 FROM active_memory_items WHERE id = item.id)
+         ), sampled AS (
+           SELECT sequence, sent_at FROM events
+           ORDER BY ROW_NUMBER() OVER (
+             PARTITION BY CAST(sent_at / @hourMs AS INTEGER)
+             ORDER BY sent_at DESC, sequence DESC
+           ), sent_at DESC, sequence DESC
+           LIMIT @limit
+         )
+         SELECT item.content_md, sampled.sent_at,
+                sampled.sent_at IN (
+                  SELECT json_extract(metadata_json, '$.saved_at')
+                  FROM active_memory_items
+                  WHERE scope = 'persistent' AND source_type = 'inferred'
+                    AND created_at >= unixepoch(@dayKey) * 1000
+                ) AS has_memory
+         FROM sampled JOIN memory_items AS item ON item.rowid = sampled.sequence
+         ORDER BY sampled.sent_at DESC, sampled.sequence DESC`
       )
-      .all(dayKey)
+      .all({ dayKey, hourMs: HOUR_MS, limit: DAILY_EVENT_LIMIT })
 
     return rows.map((row) => ({
-      content: String(row['content_md'] || '')
+      content: String(row['content_md']),
+      sentAt: Number(row['sent_at']),
+      hasPersistentMemory: Boolean(row['has_memory'])
     }))
   }
 

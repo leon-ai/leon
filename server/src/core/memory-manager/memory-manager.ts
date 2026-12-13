@@ -209,29 +209,6 @@ function renderRecallPrompt(result: RecallResult): string {
   return lines.join('\n')
 }
 
-function parseConversationPair(content: string): Array<{ who: 'owner' | 'leon', message: string }> {
-  const lines = content.split('\n')
-  const ownerLine = lines.find((line) => line.startsWith('Owner:'))
-  const leonLine = lines.find((line) => line.startsWith('Leon:'))
-  const records: Array<{ who: 'owner' | 'leon', message: string }> = []
-
-  if (ownerLine) {
-    records.push({
-      who: 'owner',
-      message: ownerLine.replace(/^Owner:\s*/i, '').trim()
-    })
-  }
-
-  if (leonLine) {
-    records.push({
-      who: 'leon',
-      message: leonLine.replace(/^Leon:\s*/i, '').trim()
-    })
-  }
-
-  return records.filter((record) => record.message.length > 0)
-}
-
 function truncateForExtraction(content: string, maxChars: number): string {
   if (content.length <= maxChars) {
     return content
@@ -1385,7 +1362,8 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
       importance: 0.55,
       confidence: 0.85,
       metadata: {
-        route: input.route
+        route: input.route,
+        sentAt: now
       }
     })
 
@@ -1833,16 +1811,7 @@ No markdown. No explanation.`
 
   private async summarizeDayInternal(dayKey: string): Promise<void> {
     const entries = this.repository.getDailyConversationLogs(dayKey)
-    const messageLogs = entries.flatMap((entry) =>
-      parseConversationPair(entry.content).map((parsed) => ({
-        who: parsed.who,
-        message: parsed.message,
-        sentAt: Date.now(),
-        isAddedToHistory: true
-      }))
-    )
-
-    const summaryMarkdown = buildDailyMarkdownSummary(dayKey, messageLogs)
+    const summaryMarkdown = buildDailyMarkdownSummary(dayKey, entries)
     const summaryPath = path.join(this.dailyPath, `${dayKey}.md`)
     await fs.promises.writeFile(summaryPath, summaryMarkdown, 'utf8')
 

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MemoryManager from '@/core/memory-manager/memory-manager'
 import MemoryRepository from '@/core/memory-manager/memory-repository'
+import { buildDailyMarkdownSummary } from '@/core/memory-manager/summarizer'
 import type { MemoryRecord, MemoryWriteInput } from '@/core/memory-manager/types'
 import { upgradeMemoryScope } from '@@/scripts/setup/migrations/2026102907370753-add-temporary-memory-scope.js'
 import { DEFAULT_TEMPORARY_MEMORY_POLICY, getTemporaryContextSize } from '@@/bridges/runtime/nodejs/temporary-memory'
@@ -51,6 +52,19 @@ vi.mock('@/core/memory-manager/qmd/qmd-store', () => ({
     state.rows.filter((row) => collectionNames.includes(String(row['collection'])))
   )
 }))
+
+it('keeps repeated messages at their latest position on a quiet day', () => {
+  const summary = buildDailyMarkdownSummary('2026-01-01', [
+    { content: 'Owner: Book the train.\nLeon: Confirmed.', sentAt: 2, hasPersistentMemory: false },
+    { content: 'Owner: Book the hotel.\nLeon: Confirmed.', sentAt: 1, hasPersistentMemory: false }
+  ])
+
+  expect(summary.split('\n').filter((line) => line.startsWith('- '))).toEqual([
+    '- Owner: Book the hotel.',
+    '- Owner: Book the train.',
+    '- Leon: Confirmed.'
+  ])
+})
 
 describe('memory lifecycle', () => {
   let manager: MemoryManager
@@ -258,6 +272,87 @@ describe('memory lifecycle', () => {
       scope: 'discussion', dayKey: '2026-10-29', supersedesItemId: old.id
     })).rejects.toThrow('same scope')
     expect(repository.getActiveMemoryItem(old.id)?.content).toBe(old.content)
+  })
+
+  it('covers earlier hours and the latest three turns even after a busy evening', async () => {
+    const dayKey = '2025-06-01'
+    const evening = Date.parse(`${dayKey}T20:00:00Z`)
+    const times = [
+      Date.parse(`${dayKey}T08:00:00Z`),
+      Date.parse(`${dayKey}T14:00:00Z`),
+      ...Array.from({ length: 203 }, (_, index) => evening + index)
+    ]
+
+    await fs.promises.mkdir(path.join(state.root, 'daily'))
+    for (const [index, sentAt] of times.entries()) {
+      await remember(`Owner: Question ${index}\nLeon: Answer ${index}`, {
+        scope: 'daily',
+        kind: 'event',
+        sourceType: 'conversation',
+        dayKey,
+        metadata: { sentAt }
+      })
+    }
+
+    await manager.summarizeDay(dayKey)
+
+    const summary = repository.getDailySummaryItem(dayKey)!
+    const bullets = summary.content.split('\n').filter((line) => line.startsWith('- '))
+
+    expect(repository.getDailyConversationLogs(dayKey)).toHaveLength(200)
+    expect(bullets).toHaveLength(18)
+    expect(bullets.slice(0, 4)).toEqual([
+      '- Owner: Question 0', '- Leon: Answer 0',
+      '- Owner: Question 1', '- Leon: Answer 1'
+    ])
+    expect(bullets.slice(-6)).toEqual([
+      '- Owner: Question 202', '- Leon: Answer 202',
+      '- Owner: Question 203', '- Leon: Answer 203',
+      '- Owner: Question 204', '- Leon: Answer 204'
+    ])
+    expect(await fs.promises.readFile(mirrorPath(summary), 'utf8')).toBe(summary.content)
+  })
+
+  it('favors turns supporting active facts within the same part of the day', async () => {
+    const dayKey = '2025-06-01'
+    const start = Date.parse(`${dayKey}T08:00:00Z`)
+    const evidence = 'I moved to Lyon.'
+    const hours = [0, 0.5, 2, 4, 6, 8, 10, 11, 12, 13]
+
+    await fs.promises.mkdir(path.join(state.root, 'daily'))
+    for (const [index, hour] of hours.entries()) {
+      await manager.observeTurn({
+        userMessage: index === 0 ? evidence : `Question ${index}`,
+        assistantMessage: `Answer ${index}`,
+        sentAt: start + hour * 3_600_000,
+        route: 'react'
+      })
+    }
+
+    expect(repository.getDailySummaryItem(dayKey)?.content).toContain('Question 1')
+
+    state.prompt.mockResolvedValueOnce({
+      output: {
+        items: [{
+          sourceSubject: 'owner',
+          subject: 'owner',
+          content: 'Owner lives in Lyon.',
+          evidence
+        }]
+      }
+    })
+    await manager.saveMemoryCandidatesFromTurn(evidence, 'Answer 0', start)
+    await manager.summarizeDay(dayKey)
+
+    const summary = repository.getDailySummaryItem(dayKey)!.content
+
+    expect(summary).toContain(`- Owner: ${evidence}\n- Leon: Answer 0`)
+    expect(summary).not.toContain('Question 1')
+    await manager.forgetById(repository.listPersistentMirrorRecords()[0]!.id)
+    await manager.summarizeDay(dayKey)
+
+    expect(repository.getDailySummaryItem(dayKey)?.content).toContain('Question 1')
+    expect(state.prompt).toHaveBeenCalledOnce()
   })
 
   it('resolves day mirrors to current records without rehydrating retired file content', async () => {
