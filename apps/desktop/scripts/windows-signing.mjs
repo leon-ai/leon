@@ -47,7 +47,8 @@ export async function prepareWindowsSigning(config, directory) {
  */
 async function verifyWindowsSignature(filename) {
   assert((await lstat(filename)).isFile())
-  await execute('powershell.exe', [
+  // Match the runner's pwsh module paths when loading Microsoft.PowerShell.Security.
+  await execute('pwsh.exe', [
     '-NoProfile', '-NonInteractive', '-File', path.join(ROOT, 'packaging/verify-signature.ps1'),
     '-Path', filename, '-ProductName', desktop.productName, '-Version', version
   ])
