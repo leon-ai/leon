@@ -18,7 +18,8 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
     artifactName: 'leon-desktop-${version}-${os}-${arch}.${ext}',
     asar: true, compression: 'normal', npmRebuild: false, nodeGypRebuild: false,
     allowMissingDependencies: false,
-    forceCodeSigning: release && process.platform !== 'linux',
+    // Windows packaging hands its executables to SignPath after each build.
+    forceCodeSigning: release && process.platform === 'darwin',
     electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false,
       // Local macOS sessions are memory-only; ad-hoc rebuilds cannot retain a
       // stable Keychain identity. Signed releases keep OS cookie encryption.
@@ -47,7 +48,9 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
       }
     },
     win: { target: release ? ['nsis'] : ['dir'], icon: path.join(root, 'packaging/icons/icon.ico'),
-      verifyUpdateCodeSignature: true, signtoolOptions: { signingHashAlgorithms: ['sha256'] } },
+      verifyUpdateCodeSignature: true,
+      signtoolOptions: { signingHashAlgorithms: ['sha256'],
+        publisherName: release ? process.env.SIGNPATH_PUBLISHER : undefined } },
     nsis: { oneClick: true, perMachine: false, differentialPackage: true, deleteAppDataOnUninstall: false },
     deb: { maintainer: `${contract.author.name} <${contract.author.email}>` },
     linux: {

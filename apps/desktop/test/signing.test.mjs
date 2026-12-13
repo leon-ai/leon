@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { generateKeyPairSync } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createHash, generateKeyPairSync } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { gunzipSync } from 'node:zlib'
+
+import YAML from 'yaml'
 
 import { checkReleaseSigning } from '../scripts/check-signing.mjs'
+import { refreshWindowsUpdate } from '../scripts/windows-signing.mjs'
 
 test('release packaging refuses diagnostics and cannot fall back to an unsigned build', async () => {
   const script = fileURLToPath(new URL('../scripts/build.mjs', import.meta.url))
@@ -21,11 +25,40 @@ test('release packaging refuses diagnostics and cannot fall back to an unsigned 
   }
 })
 
-test('release signing rejects missing credentials and unsupported macOS releases before packaging', async () => {
+test('release signing rejects missing settings and unsupported architectures before packaging', async () => {
   await assert.rejects(checkReleaseSigning({ platform: 'darwin', arch: 'arm64', env: {} }), /Missing release signing settings/)
-  await assert.rejects(checkReleaseSigning({ platform: 'win32', env: {} }), /WIN_CSC_LINK/)
+  await assert.rejects(checkReleaseSigning({ platform: 'win32', arch: 'x64', env: {} }), /SIGNPATH_PUBLISHER/)
+  await assert.rejects(checkReleaseSigning({ platform: 'win32', arch: 'arm64', env: {} }), /x64 only/)
+  await checkReleaseSigning({ platform: 'win32', arch: 'x64', env: { SIGNPATH_PUBLISHER: 'CN=Test publisher' } })
   await assert.rejects(checkReleaseSigning({ platform: 'darwin', arch: 'x64', env: {} }), /Apple Silicon only/)
   await checkReleaseSigning({ platform: 'linux', env: {} })
+})
+
+test('Windows update hashes and differential downloads cover the entire signed installer', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'leon-windows-update-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const name = 'installer.exe'
+  const installer = path.join(directory, name)
+  const signed = path.join(directory, 'signed', name)
+  const feed = path.join(directory, 'latest.yml')
+  const bytes = Buffer.concat([Buffer.alloc(65_536), Buffer.from('timestamped signature')])
+  const sha512 = createHash('sha512').update(bytes).digest('base64')
+
+  await mkdir(path.dirname(signed))
+  await writeFile(installer, bytes.subarray(0, 65_536))
+  await writeFile(signed, bytes)
+  await writeFile(feed, YAML.stringify({
+    path: name, sha512: 'unsigned', files: [{ url: name, size: 65_536, sha512: 'unsigned' }]
+  }))
+  await refreshWindowsUpdate(feed, signed)
+  const metadata = YAML.parse(await readFile(feed, 'utf8'))
+  const blockmap = JSON.parse(gunzipSync(await readFile(`${installer}.blockmap`)).toString())
+
+  assert.deepEqual(await readFile(installer), bytes)
+  assert.equal(metadata.sha512, sha512)
+  assert.deepEqual(metadata.files, [{ url: name, size: bytes.length, sha512 }])
+  assert.equal(blockmap.files[0].sizes.reduce((total, size) => total + size, 0), bytes.length)
+  await assert.rejects(refreshWindowsUpdate(feed, path.join(directory, 'other.exe')), assert.AssertionError)
 })
 
 test('Apple release signing requires a readable P-256 private key without exposing invalid key contents', async () => {

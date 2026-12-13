@@ -79,13 +79,31 @@ Run the Desktop workflow on an existing version tag with `sign-macos` enabled. C
 </details>
 
 <details>
+<summary>Checking Windows signing without publishing</summary>
+
+For a branch check, select only `test-windows` in the Desktop workflow. Restrict `windows-test-signing` to the reviewed branch. Use a separate `SIGNPATH_API_TOKEN` with Submitter access only to `test-signing`. Use the settings below with that policy and replace `SIGNPATH_PUBLISHER` with `SIGNPATH_TEST_CERTIFICATE`, the public DER certificate encoded as base64. CI checks the signatures and update metadata without producing a release receipt or uploading the signed installer.
+
+Restrict the `windows-signing` environment to `v*` tags. Store a [SignPath](https://docs.signpath.io/trusted-build-systems/github) submitter token as `SIGNPATH_API_TOKEN`. Set these environment variables.
+
+| Variable | Value |
+| --- | --- |
+| `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` | Organization ID, Leon project slug and release policy slug |
+| `SIGNPATH_PUBLISHER` | Full Windows signing certificate subject |
+| `SIGNPATH_APP_CONFIGURATION` | [`desktop-app`](../../apps/desktop/packaging/signpath/desktop-app.xml) for the app and uninstaller |
+| `SIGNPATH_INSTALLER_CONFIGURATION` | [`desktop-installer`](../../apps/desktop/packaging/signpath/desktop-installer.xml) for the installer |
+
+Run the Desktop workflow on a version tag with `sign-windows` enabled. Review and approve two requests in SignPath. CI verifies the signed app and uninstaller before packaging them, then verifies the signed installer and rebuilds its blockmap and update hashes.
+
+Before distributing signed builds, publish the [required code signing policy](https://signpath.org/terms) on the project and download pages.
+
+</details>
+
+<details>
 <summary>Enabling installers and update feeds</summary>
 
 Set `LEON_RELEASE_DESKTOP=true` only when the release run produces a verified `desktop-release-<platform>` artifact for every target. Include installers, generated `.blockmap` files, updater metadata and [desktop-verification.json](../../apps/desktop/scripts/verify-release.mjs). A missing or invalid artifact blocks publication.
 
-- macOS uses the signing checks above.
-- Windows requires a timestamped Authenticode signature.
-- Linux ships AppImage and Debian packages.
+macOS and Windows use the signing checks above. Linux ships AppImage and Debian packages.
 
 Verify installation and relaunch on each platform before enabling automatic updates. Prereleases advance `desktop-preview`. Stable releases advance `desktop-stable` and any older preview feed. Server-only releases leave both unchanged.
 

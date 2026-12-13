@@ -20,7 +20,12 @@ assert.equal(BUILD.platform, process.platform)
 assert.equal(BUILD.arch, process.arch)
 const output = path.dirname(BUILD.output)
 const metadataName = desktopMetadataName(`${process.platform}-${process.arch}`)
-const metadata = YAML.parse(await readFile(path.join(output, metadataName), 'utf8'))
+const metadataPath = path.join(output, metadataName)
+if (process.platform === 'win32') {
+  const { acceptWindowsInstaller } = await import('./windows-signing.mjs')
+  await acceptWindowsInstaller(metadataPath)
+}
+const metadata = YAML.parse(await readFile(metadataPath, 'utf8'))
 assert.equal(metadata.version, manifest.version)
 if (process.platform === 'linux') {
   assert(metadata.files.some((file) => file.url.endsWith('.AppImage')), 'The Linux AppImage is missing')
@@ -85,10 +90,14 @@ if (process.platform === 'darwin') {
     await rm(unpacked, { recursive: true, force: true })
   }
 } else if (process.platform === 'win32') {
-  const installer = metadata.files.find((file) => file.url.endsWith('.exe'))
-  assert(installer, 'The Windows installer is missing')
-  await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', path.join(ROOT, 'packaging/verify-signature.ps1'),
-    '-Path', path.join(output, installer.url)])
+  const installer = metadata.path
+  assert.deepEqual(files.map(({ name }) => name).sort(), [metadataName, installer, `${installer}.blockmap`].sort())
+}
+
+// Test signatures exercise the same checks but cannot authorize publication.
+if (process.platform === 'win32' && process.env.SIGNPATH_TEST_CERTIFICATE) {
+  console.log('Verified Windows test signatures and update metadata. No release receipt issued.')
+  process.exit(0)
 }
 
 const receipt = { version: manifest.version, channel: BUILD.channel, platform: `${process.platform}-${process.arch}`,

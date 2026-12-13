@@ -28,10 +28,12 @@ const { values: { diagnostics, release } } = parseArgs({
 const signing = {}
 
 if (release) {
-  if (diagnostics || process.platform !== 'darwin') {
-    throw new Error('Release packaging requires a non-diagnostic macOS build.')
+  if (diagnostics || !['darwin', 'win32'].includes(process.platform)) {
+    throw new Error('Release packaging requires a non-diagnostic macOS or Windows build.')
   }
   await checkReleaseSigning()
+}
+if (release && process.platform === 'darwin') {
   // Keep signing credentials out of the compiler and Electron installer processes.
   for (const name of MAC_CREDENTIALS) {
     signing[name] = process.env[name]
@@ -220,6 +222,10 @@ try {
       await rm(buildPath, { force: true })
     }
     Object.assign(process.env, signing)
+    if (release && process.platform === 'win32') {
+      const { prepareWindowsSigning } = await import('./windows-signing.mjs')
+      await prepareWindowsSigning(config, directory)
+    }
     await packageElectron({ projectDir: ROOT, config, publish: 'never' })
     if (iconCompiler) {
       const catalog = path.join(directory, `${executableName}.app`, 'Contents/Resources/Assets.car')

@@ -7,9 +7,20 @@ on:
         description: Sign and verify macOS installers on a version tag without publishing
         type: boolean
         default: false
+      sign-windows:
+        description: Request Windows signatures on a version tag without publishing
+        type: boolean
+        default: false
+      test-windows:
+        description: Test Windows signing on a branch with the test certificate only
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       sign-macos:
+        type: boolean
+        default: false
+      sign-windows:
         type: boolean
         default: false
 
@@ -24,6 +35,7 @@ concurrency:
 jobs:
   build:
     name: Desktop (${{ matrix.platform }})
+    if: ${{ !inputs.test-windows }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -126,7 +138,10 @@ jobs:
       - *pnpm
       - *node
       - *xcode
-      - name: Match the version tag to the checkout
+      - &version-tag
+        name: Match the version tag to the checkout
+        if: ${{ !inputs.test-windows }}
+        shell: bash
         run: test "$GITHUB_REF" = "refs/tags/v$(node -p 'require("./package.json").version')"
       - *dependencies
       - *desktop-dependencies
@@ -161,4 +176,125 @@ jobs:
             apps/desktop/dist/release/leon-desktop-*.zip
             apps/desktop/dist/release/leon-desktop-*.zip.blockmap
             apps/desktop/dist/release/latest-mac.yml
+            apps/desktop/dist/release/desktop-verification.json
+
+  sign-windows:
+    name: Sign the Windows app and installer
+    needs: build
+    # Only manual branch checks can skip the release matrix. The reusable
+    # workflow used by Release has no test-signing input.
+    if: >-
+      !cancelled() && (
+        (inputs.sign-windows && needs.build.result == 'success') ||
+        (inputs.test-windows && github.event_name == 'workflow_dispatch' &&
+         github.ref_type == 'branch' && !inputs.sign-windows && !inputs.sign-macos)
+      )
+    permissions:
+      contents: read
+      actions: read
+    environment:
+      name: ${{ inputs.test-windows && 'windows-test-signing' || 'windows-signing' }}
+      deployment: false
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      CI: 'true'
+      SIGNPATH_PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *version-tag
+      - name: Trust the public test certificate on this runner only
+        if: inputs.test-windows
+        shell: pwsh
+        env:
+          TEST_CERTIFICATE: ${{ vars.SIGNPATH_TEST_CERTIFICATE }}
+          POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          if ($env:POLICY -ne 'test-signing') { throw 'Expected the SignPath test policy.' }
+          $bytes = [Convert]::FromBase64String($env:TEST_CERTIFICATE)
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+          if (!$cert.Subject -or $cert.HasPrivateKey -or $cert.Subject -ne $cert.Issuer) {
+            throw 'Expected the public self-signed test certificate.'
+          }
+          $path = Join-Path $env:RUNNER_TEMP 'signpath-test.cer'
+          [IO.File]::WriteAllBytes($path, $cert.RawData)
+          Import-Certificate -FilePath $path -CertStoreLocation Cert:\LocalMachine\Root
+          "SIGNPATH_PUBLISHER=$($cert.Subject)" >> $env:GITHUB_ENV
+          "SIGNPATH_TEST_CERTIFICATE=$env:TEST_CERTIFICATE" >> $env:GITHUB_ENV
+      - *dependencies
+      - *desktop-dependencies
+      - run: pnpm run build:web-app
+      - name: Prepare the app and uninstaller
+        id: prepare
+        shell: pwsh
+        run: |
+          pnpm --filter leon-desktop exec node scripts/build.mjs --release
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          # Electron uses a numeric product version. NSIS and all file versions retain the release suffix.
+          $app = Get-Item -LiteralPath 'apps/desktop/.artifacts/signpath/unsigned/leon-desktop.exe'
+          "appProductVersion=$($app.VersionInfo.ProductVersion)" >> $env:GITHUB_OUTPUT
+          $build = Get-Content -Raw 'apps/desktop/.artifacts/build.json' | ConvertFrom-Json
+          "version=$($build.version)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v7.0.2
+        id: binaries
+        with:
+          name: unsigned-windows-binaries
+          path: apps/desktop/.artifacts/signpath/unsigned/*.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign the app and uninstaller
+        uses: &signpath SignPath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_APP_CONFIGURATION }}
+          parameters: |
+            version: ${{ toJSON(steps.prepare.outputs.version) }}
+            appProductVersion: ${{ toJSON(steps.prepare.outputs.appProductVersion) }}
+          github-artifact-id: ${{ steps.binaries.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: apps/desktop/.artifacts/signpath/signed
+      - name: Verify both signatures and package the signed app
+        run: pnpm --filter leon-desktop exec node scripts/windows-signing.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        id: installer
+        with:
+          name: unsigned-windows-installer
+          path: apps/desktop/dist/release/leon-desktop-*.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Sign the installer
+        uses: *signpath
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_CONFIGURATION }}
+          parameters: |
+            version: ${{ toJSON(steps.prepare.outputs.version) }}
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: apps/desktop/.artifacts/signpath/installer
+      - name: Verify the installer and rebuild its update metadata
+        run: node apps/desktop/scripts/verify-release.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !inputs.test-windows }}
+        with:
+          name: desktop-release-win32-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            apps/desktop/dist/release/leon-desktop-*.exe
+            apps/desktop/dist/release/leon-desktop-*.exe.blockmap
+            apps/desktop/dist/release/latest.yml
             apps/desktop/dist/release/desktop-verification.json

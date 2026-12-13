@@ -1,0 +1,16 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+    <parameter name="appProductVersion" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="leon-desktop.exe" product-name="Leon (Alpha)"
+             product-version="${appProductVersion}" file-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="uninstaller.exe" product-name="Leon (Alpha)"
+             product-version="${version}" file-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

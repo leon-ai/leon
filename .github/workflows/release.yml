@@ -46,9 +46,13 @@ jobs:
   desktop-verification:
     name: Desktop build and tests
     needs: candidate
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/desktop-build.yml
     with:
       sign-macos: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
+      sign-windows: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
 
   quick-evals:
     name: Quick Evals
