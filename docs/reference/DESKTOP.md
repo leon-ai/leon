@@ -19,7 +19,7 @@ Storage defaults to `~/.leon/`, overridden by `LEON_HOME`:
 
 On macOS, the red cross hides the window and preserves its draft; the Dock restores it. **Cmd+Q** quits Desktop. The server survives quitting Desktop. The native **Server** menu provides start/stop, logs and opt-in startup at sign-in, using launchd, systemd user services or Windows Task Scheduler. Native turn-completion notifications work while Desktop runs, including hidden/minimized; they contain no answer content and reject cross-profile events and replay.
 
-UI preferences use the renderer's `localStorage`, backed by `servers/<server-hash>/preferences.json` under Electron's user-data directory (`~/Library/Application Support/Leon/` on macOS). Theme, accent, sidebar, sound and recent-model preferences are isolated per server; regular browsers keep their own copies. server-owned settings remain in the profile. Credential persistence initializes OS encryption lazily through async APIs; local ad-hoc macOS builds keep authentication in memory while retaining preferences on disk.
+UI preferences use the renderer's `localStorage`, backed by `servers/<server-hash>/preferences.json` under Electron's user-data directory (`~/Library/Application Support/Leon/` on macOS). Theme, accent, sidebar, sound and recent-model preferences are isolated per server; regular browsers keep their own copies. The server stores its settings in the profile. Credential persistence initializes OS encryption lazily through async APIs; local ad-hoc macOS builds keep authentication in memory while retaining preferences on disk.
 
 Electron retains the main window's size, position and display state across launches. The draggable title bar follows Leon's saved Light/Dark/System preference, keeps native window controls and shares the sidebar border color. The macOS Dock icon follows the OS appearance independently.
 
@@ -27,7 +27,15 @@ Desktop uses Cmd/Ctrl+O for a new session (Shift+O remains an alias), Cmd/Ctrl+K
 
 Account sign-in opens in the system browser. The provider returns to the server, and Desktop rechecks connection status in the conversation that began sign-in. The owner can cancel the wait in Desktop.
 
-Desktop requires a server release in its supported range with the same desktop protocol. The minimum supported server version advances when Desktop needs a newer server capability. Download selection skips unsupported platforms and protocols. When a local managed server is incompatible, Desktop restarts it into a compatible built checkout or prepares a verified prebuilt release and restores the previous runtime if startup fails. Explicit server connections are managed by the server operator. Desktop-initiated updates validate compatibility before installation. See [releases and OTA](RELEASING.md) and [download sources](DOWNLOADS.md).
+## Server compatibility
+
+Desktop checks compatibility before connecting or installing a server update. The server must meet `desktop.minimumServerVersion` from `release.json`, share Desktop’s major version and use the same Desktop protocol. Downloads must also match your operating system and processor.
+
+If Desktop manages an incompatible local server, it can start a compatible build from your checkout or download a verified server archive. If the new prebuilt server fails to start, Leon restores the previous version.
+
+To connect to a server you manage separately, set `LEON_DESKTOP_SERVER` before launching Desktop. Use an HTTPS origin such as `https://leon.example.com`. Desktop also accepts HTTP on the loopback interface. The server operator handles startup and updates.
+
+[Installing and updating Leon](OTA.md) · [Download sources](DOWNLOADS.md)
 
 ## Device tools
 
