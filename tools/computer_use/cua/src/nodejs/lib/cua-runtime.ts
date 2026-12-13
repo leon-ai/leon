@@ -554,11 +554,21 @@ export class CuaRuntime {
         hasWindowTree(structuredResult, actionParameters)
       const actionFailed = driverFailed || (structuredFailure !== null && !treeOnly)
 
+      let menuPaths: Promise<string[][]> | undefined
       if (!actionFailed && action === 'get_window_state' && structuredResult) {
         if (hasText(since) && !actionParameters['since']) {
           structuredResult['since_status'] = 'no_baseline'
         }
-        this.rememberSnapshot(input, actionParameters, structuredResult)
+        const labels = this.rememberSnapshot(input, actionParameters, structuredResult)
+        const pid = structuredResult['pid']
+        // Keep menu labels in the observation, separate from trusted guidance.
+        if (labels?.size && isWindowId(pid) && runtime.driver.readMenuPaths) {
+          // The window is identified. Read menu labels while the same
+          // observation's screenshot is being persisted and resized.
+          menuPaths = runtime.driver.readMenuPaths(pid, input.signal)
+            .then((paths) => paths.filter(([, title]) => title && labels.has(title)))
+            .catch(() => [])
+        }
       }
 
       if (structuredResult?.['screenshot_frame_valid'] === false) {
@@ -568,16 +578,19 @@ export class CuaRuntime {
       }
       timings['driver'] = Math.round(performance.now() - driverStartedAt)
       const artifactsStartedAt = performance.now()
-      const compactedResult = structuredResult
-        ? this.resultCompactor.compact(input, action, structuredResult)
-        : null
-      const persistedImages = await this.artifactStore.persistImages(
+      const images = this.artifactStore.persistImages(
         input,
         action,
         structuredResult,
         result,
         this.setOfMarkModeResolver(input)
       )
+      const [persistedImages, paths] = await Promise.all([images, menuPaths])
+      if (menuPaths) input.signal?.throwIfAborted()
+      if (structuredResult && paths?.length) structuredResult['menu_paths'] = paths
+      const compactedResult = structuredResult
+        ? this.resultCompactor.compact(input, action, structuredResult)
+        : null
       this.rememberVisualTransform(
         input,
         action,
@@ -1143,7 +1156,23 @@ export class CuaRuntime {
     }
     const name = hasText(appName) ? appName.trim().toLowerCase() : undefined
     const runtime = await this.runtimeManager.get(input)
-    const windows = (await this.readWindowInventory(runtime, input, { on_screen_only: true })).filter((window) =>
+    // Only an authorized observe call can start this work. If listing needs
+    // no session, resolve its target while the driver starts the named session.
+    // Drain both operations on failure before releasing the serial driver.
+    const [inventory, session] = await Promise.allSettled([
+      this.readWindowInventory(runtime, input, { on_screen_only: true }),
+      runtime.sessionAwareActions.has('get_window_state') && !runtime.sessionAwareActions.has('list_windows')
+        ? this.runtimeManager.ensureSession(runtime, input) : undefined
+    ])
+    input.signal?.throwIfAborted()
+    if (inventory.status === 'rejected') {
+      throw inventory.reason
+    }
+    if (session.status === 'rejected') {
+      throw session.reason
+    }
+
+    const windows = inventory.value.filter((window) =>
       isVisibleWindow(window) && isWindowId(window['pid']) && isWindowId(window['window_id']) &&
       (title === undefined || window['title'] === title) &&
       (name === undefined || (typeof window['app_name'] === 'string' && window['app_name'].toLowerCase() === name))
@@ -1192,7 +1221,10 @@ export class CuaRuntime {
     parameters: Record<string, unknown>,
     expectedTitle?: string
   ): Promise<ToolRuntimeResult> {
-    const observation = await this.executeAction({ ...input, parameters }, 'get_window_state', parameters)
+    const observation = await this.executeAction({ ...input, parameters }, 'get_window_state', parameters, {
+      preferAccessibility: process.platform === 'darwin' && parameters['include_screenshot'] === undefined &&
+        !parameters['query'] && !parameters['since']
+    })
     const state = asRecord(observation.output['result'])
     const pid = state?.['pid']
     const windowId = state?.['window_id']

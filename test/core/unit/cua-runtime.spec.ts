@@ -1104,6 +1104,7 @@ describe('CuaRuntime', () => {
     const view = await runtime.execute({ ...input, functionName: 'get_window_state',
       parameters: { ...win, include_screenshot: false } })
     expect(view.output['result']).toMatchObject({ input_hint: expect.stringContaining('invoke_menu') })
+    expect(view.output['result']).toMatchObject({ menu_paths: [['Go', 'Folder']] })
     expect(JSON.stringify(view.output)).not.toContain('Unrelated')
     const send = (step: Record<string, unknown>): ReturnType<CuaRuntime['execute']> =>
       runtime.execute({ ...input, functionName: 'act',
@@ -1215,6 +1216,41 @@ describe('CuaRuntime', () => {
       expect(driver.callTool.mock.calls.filter(([action]) => action === 'click')).toHaveLength(1)
     }
   )
+
+  it('starts image preparation while matching menu labels for an identified window', async () => {
+    const { ComputerUseArtifactStore } = await import('@@/tools/computer_use/cua/src/nodejs/lib/computer-use-artifact-store')
+    let reading = false
+    let overlapped = false
+    const persist = vi.spyOn(ComputerUseArtifactStore.prototype, 'persistImages').mockImplementation(async () => {
+      overlapped = reading
+      return { artifacts: [], modelFiles: [], transform: null, setOfMark: [], visualStateId: null }
+    })
+    const win = { pid: 42, window_id: 7 }
+    const driver = Object.assign(createDriver({}), {
+      readMenuPaths: async () => {
+        reading = true
+        await Promise.resolve()
+        reading = false
+        return [['Go', 'Folder'], ['File', 'Other']]
+      }
+    })
+    driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [] }))
+    driver.callTool.mockImplementation(async () => ({
+      text: '', images: [], isError: false, degraded: false,
+      structuredJson: JSON.stringify({
+        ...win, snapshot_id: 'view', element_count: 2, tree_markdown: '[1] Folder',
+        elements: [{ role: 'AXOutline' }, { role: 'AXCell', label: 'Folder', actions: ['AXOpen'], element_token: 'view:1' }]
+      })
+    }))
+    const runtime = new CuaRuntime(async () => driver as never, () => ComputerUseInteractionMode.Visible)
+    const result = await runtime.execute({
+      toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe', profileName: PROFILE_NAME,
+      conversationSessionId: 'parallel-read', parameters: { ...win, include_screenshot: true }
+    })
+    persist.mockRestore()
+    expect(overlapped).toBe(true)
+    expect(result.output['result']).toMatchObject({ menu_paths: [['Go', 'Folder']] })
+  })
 
   it('uses the complete postcondition snapshot for the next named step in the same window', async () => {
     const driver = createDriver({})

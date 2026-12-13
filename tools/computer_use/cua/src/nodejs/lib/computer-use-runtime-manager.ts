@@ -299,6 +299,21 @@ export class ComputerUseRuntimeManager {
       return managedParameters
     }
 
+    const session = await this.ensureSession(runtime, input)
+    await this.configureActivityOverlay(runtime, input, session, action)
+
+    return { ...managedParameters, session }
+  }
+
+  /**
+   * Prepare the conversation's driver session without activating any window
+   * or changing the activity overlay before the target is known.
+   */
+  public async ensureSession(
+    runtime: ManagedComputerUseRuntime,
+    input: ToolExecutionContext
+  ): Promise<string> {
+    input.signal?.throwIfAborted()
     // One stable hidden label resumes Cua state throughout the conversation.
     const sessionSource =
       input.conversationSessionId || `${input.profileName}:unscoped`
@@ -321,9 +336,7 @@ export class ComputerUseRuntimeManager {
       runtime.initializedSessions.add(session)
     }
 
-    await this.configureActivityOverlay(runtime, input, session, action)
-
-    return { ...managedParameters, session }
+    return session
   }
 
   private async configureActivityOverlay(
