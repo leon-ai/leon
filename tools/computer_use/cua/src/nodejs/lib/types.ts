@@ -20,9 +20,29 @@ export interface ComputerUseDriver extends Pick<
   'callTool' | 'isAvailable' | 'listToolsJson' | 'shutdown'
 > {
   supportsPostActionCapture?: boolean
+  localizeFolderTitle?(title: string, signal?: AbortSignal): Promise<string | null>
+  readNewDocumentButton?(pid: number, signal?: AbortSignal): Promise<string | null>
+  readMenuPaths?(pid: number, signal?: AbortSignal): Promise<string[][]>
+  waitForTableRows?(pid: number, timeoutMs: number, signal?: AbortSignal): Promise<boolean>
+  readSavedDocument?(pid: number, title: string, verifyContent: boolean, signal?: AbortSignal): Promise<{
+    path: string
+    textDigest?: string
+    homeRelativePath?: string
+  } | null>
+  readSheetFocus?(pid: number, signal?: AbortSignal, savePanel?: Record<string, unknown>): Promise<SheetFocus | null>
+  replaceSheetValue?(pid: number, focus: SheetFocus, previous: string, value: string, signal?: AbortSignal): Promise<void>
   openRegisteredApplication?(bundleId: string, signal?: AbortSignal): Promise<void>
   setAgentCursorEnabled?: CuaDriverLike['setAgentCursorEnabled']
   uniffiDestroy(): void
+}
+
+export interface SheetFocus {
+  x: number
+  y: number
+  w: number
+  h: number
+  start: number
+  length: number
 }
 
 export type ComputerUseDriverFactory = (

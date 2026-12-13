@@ -4,6 +4,12 @@ import type {
 } from '../types'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { readMenuPaths } from './automation-scripts/menu-paths'
+import { localizeFolderTitle } from './automation-scripts/folder-title'
+import { readNewDocumentButton } from './automation-scripts/new-document'
+import { waitForTableRows } from './automation-scripts/table-rows'
+import { readSavedDocument } from './automation-scripts/saved-document'
+import { readSheetFocus, replaceSheetValue } from './automation-scripts/sheet-focus'
 import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua-desktop-setup'
 import { CuaWaylandCaptureAdapter } from './cua-wayland-capture'
 
@@ -72,6 +78,13 @@ export async function createCuaDriverAdapter(
   const driver = CuaDriver.createConfigured(options) as unknown as ComputerUseDriver
   if (process.platform === 'darwin') {
     driver.openRegisteredApplication = openRegisteredApplication
+    driver.readSavedDocument = readSavedDocument
+    driver.readSheetFocus = readSheetFocus
+    driver.replaceSheetValue = replaceSheetValue
+    driver.localizeFolderTitle = localizeFolderTitle
+    driver.readNewDocumentButton = readNewDocumentButton
+    driver.readMenuPaths = readMenuPaths
+    driver.waitForTableRows = waitForTableRows
   }
   const gnomeWayland = isCuaWaylandSession(process.platform, process.env) &&
     process.env['XDG_CURRENT_DESKTOP']?.toLowerCase().split(':').includes('gnome') &&
