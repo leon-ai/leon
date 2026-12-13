@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -14,6 +15,9 @@ const execute = promisify(execFile)
 const BUILD = JSON.parse(await readFile(path.join(ROOT, '.artifacts/build.json'), 'utf8'))
 const manifest = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'))
 assert(BUILD.release && !BUILD.diagnostics, 'Only signed distribution builds can be verified for publication')
+assert.equal(BUILD.version, manifest.version)
+assert.equal(BUILD.platform, process.platform)
+assert.equal(BUILD.arch, process.arch)
 const output = path.dirname(BUILD.output)
 const metadataName = desktopMetadataName(`${process.platform}-${process.arch}`)
 const metadata = YAML.parse(await readFile(path.join(output, metadataName), 'utf8'))
@@ -22,41 +26,71 @@ if (process.platform === 'linux') {
   assert(metadata.files.some((file) => file.url.endsWith('.AppImage')), 'The Linux AppImage is missing')
   assert(metadata.files.some((file) => file.url.endsWith('.deb')), 'The Debian package is missing')
 }
-if (process.platform === 'darwin') {
-  assert.equal(BUILD.arch, 'arm64', 'macOS releases support Apple Silicon only')
-  assert(process.env.APPLE_TEAM_ID, 'APPLE_TEAM_ID is required to verify the macOS publisher')
-  const app = path.join(BUILD.output, `${BUILD.bundleName}.app`)
-  const identity = await execute('codesign', ['--display', '--verbose=4', app])
-  const team = identity.stderr.split('\n').find((line) => line.startsWith('TeamIdentifier='))
-  assert.equal(team, `TeamIdentifier=${process.env.APPLE_TEAM_ID}`, 'The macOS signing team does not match APPLE_TEAM_ID')
-  await execute('codesign', ['--verify', '--deep', '--strict', app])
-  await execute('xcrun', ['stapler', 'validate', app])
-  await execute('spctl', ['--assess', '--type', 'execute', app])
-} else if (process.platform === 'win32') {
-  const installer = metadata.files.find((file) => file.url.endsWith('.exe'))
-  assert(installer, 'The Windows installer is missing')
-  await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', path.join(ROOT, 'packaging/verify-signature.ps1'),
-    '-Path', path.join(output, installer.url)])
-}
 const files = []
 for (const name of await readdir(output)) {
   if (!name.startsWith(`leon-desktop-${manifest.version}-`) && name !== metadataName) {
     continue
   }
   const filename = path.join(output, name)
-  if (!(await stat(filename)).isFile()) {
-    continue
-  }
-  files.push({ name, bytes: (await stat(filename)).size, sha256: await fileDigest(filename, 'sha256') })
+  const info = await lstat(filename)
+  assert(info.isFile() && info.size > 0, `Invalid release file: ${name}`)
+  files.push({ name, bytes: info.size, sha256: await fileDigest(filename, 'sha256') })
 }
 for (const file of metadata.files) {
   assert.equal(path.basename(file.url), file.url, 'Update asset names must be relative leaf filenames')
+  assert(files.some(({ name }) => name === file.url), 'The update payload is missing from the release')
   const filename = path.join(output, file.url)
   assert.equal(await fileDigest(filename, 'sha512', 'base64'), file.sha512)
   if (file.size !== undefined) {
     assert.equal((await stat(filename)).size, file.size)
   }
 }
+
+/**
+ * Check the publisher, stapled ticket and Gatekeeper policy on the delivered files.
+ */
+async function verifyMacSignature(filename) {
+  const diskImage = filename.endsWith('.dmg')
+  const assessment = diskImage ? ['open', '--context', 'context:primary-signature'] : ['execute']
+  const identity = await execute('codesign', ['--display', '--verbose=4', filename])
+  const lines = identity.stderr.split('\n')
+
+  assert(lines.includes(`TeamIdentifier=${process.env.APPLE_TEAM_ID}`), 'Unexpected macOS signing team')
+  assert(lines.some((line) => line.startsWith('Authority=Developer ID Application:')), 'Expected Developer ID Application')
+  if (!diskImage) {
+    assert(lines.some((line) => line.startsWith('Runtime Version=')), 'The hardened runtime is required')
+  }
+  await execute('codesign', ['--verify', '--deep', '--strict', filename])
+  await execute('xcrun', ['stapler', 'validate', filename])
+  await execute('spctl', ['--assess', '--type', ...assessment, filename])
+}
+
+if (process.platform === 'darwin') {
+  assert.equal(BUILD.arch, 'arm64', 'macOS releases support Apple Silicon only')
+  assert(process.env.APPLE_TEAM_ID, 'APPLE_TEAM_ID is required to verify the macOS publisher')
+  const zip = metadata.files.find(({ url }) => url.endsWith('.zip'))?.url
+  assert(zip, 'The macOS update ZIP is missing')
+  const dmg = `${path.basename(zip, '.zip')}.dmg`
+  assert.deepEqual(files.map(({ name }) => name).sort(), [metadataName, zip, `${zip}.blockmap`, dmg].sort())
+  const image = path.join(output, dmg)
+  await execute('hdiutil', ['verify', image])
+  await verifyMacSignature(image)
+
+  // A ZIP cannot be stapled. Verify the app owners will actually unpack.
+  const unpacked = await mkdtemp(path.join(tmpdir(), 'leon-update-'))
+  try {
+    await execute('ditto', ['-x', '-k', path.join(output, zip), unpacked])
+    await verifyMacSignature(path.join(unpacked, `${BUILD.bundleName}.app`))
+  } finally {
+    await rm(unpacked, { recursive: true, force: true })
+  }
+} else if (process.platform === 'win32') {
+  const installer = metadata.files.find((file) => file.url.endsWith('.exe'))
+  assert(installer, 'The Windows installer is missing')
+  await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', path.join(ROOT, 'packaging/verify-signature.ps1'),
+    '-Path', path.join(output, installer.url)])
+}
+
 const receipt = { version: manifest.version, channel: BUILD.channel, platform: `${process.platform}-${process.arch}`,
   commit: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null,
   signed: process.platform !== 'linux', notarized: process.platform === 'darwin', files }

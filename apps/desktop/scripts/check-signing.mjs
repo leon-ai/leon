@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createPrivateKey } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
-const MAC_CREDENTIALS = [
+export const MAC_CREDENTIALS = [
   'CSC_LINK',
   'CSC_KEY_PASSWORD',
   'APPLE_API_KEY',

@@ -3,11 +3,13 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 
 import { build as packageElectron } from 'electron-builder'
 import semver from 'semver'
 
 import { bundleCacheKey, bundleOutputDigest, canReuseBundle } from './bundle-cache.mjs'
+import { checkReleaseSigning, MAC_CREDENTIALS } from './check-signing.mjs'
 import { distributionConfig } from './distribution-config.mjs'
 import { fileDigest } from './file-digest.mjs'
 import { getDownloadRegion, CHINA_BINARY_BASE, isDownloadMirrorAvailable } from '../../../bridges/runtime/nodejs/download-region.js'
@@ -17,12 +19,26 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const REPOSITORY = fileURLToPath(new URL('../../../', import.meta.url))
 const MINIMUM_ICON_COMPILER_VERSION = '26.0.0'
 const require = createRequire(import.meta.url)
-const diagnostics = process.argv.includes('--diagnostics')
-// Publishing remains gated; local macOS builds have only an ad-hoc identity.
-const release = false
-if (process.argv.slice(2).some((argument) => argument !== '--diagnostics')) {
-  throw new Error('Supported option: --diagnostics. Desktop publishing is not enabled.')
+const { values: { diagnostics, release } } = parseArgs({
+  options: {
+    diagnostics: { type: 'boolean', default: false },
+    release: { type: 'boolean', default: false }
+  }
+})
+const signing = {}
+
+if (release) {
+  if (diagnostics || process.platform !== 'darwin') {
+    throw new Error('Release packaging requires a non-diagnostic macOS build.')
+  }
+  await checkReleaseSigning()
+  // Keep signing credentials out of the compiler and Electron installer processes.
+  for (const name of MAC_CREDENTIALS) {
+    signing[name] = process.env[name]
+    delete process.env[name]
+  }
 }
+
 const manifest = JSON.parse(await readFile(path.join(REPOSITORY, 'package.json'), 'utf8'))
 const desktop = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'))
 const channel = manifest.version.includes('-') ? 'preview' : 'stable'
@@ -54,7 +70,7 @@ if (process.platform === 'darwin') {
     iconCompiler = [compiler, information['com.apple.actool.version']]
   } catch (error) {
     const message = 'Layered macOS icons require Xcode 26+. Select it with DEVELOPER_DIR.'
-    if (process.env.CI === 'true') {
+    if (release || process.env.CI === 'true') {
       throw new Error(message, { cause: error })
     }
     console.warn(`${message} Using the raster icon fallback for this local build.`)
@@ -203,6 +219,7 @@ try {
       // an interrupted rebuild cannot leave a partial bundle marked reusable.
       await rm(buildPath, { force: true })
     }
+    Object.assign(process.env, signing)
     await packageElectron({ projectDir: ROOT, config, publish: 'never' })
     if (iconCompiler) {
       const catalog = path.join(directory, `${executableName}.app`, 'Contents/Resources/Assets.car')

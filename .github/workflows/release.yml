@@ -47,6 +47,8 @@ jobs:
     name: Desktop build and tests
     needs: candidate
     uses: ./.github/workflows/desktop-build.yml
+    with:
+      sign-macos: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
 
   quick-evals:
     name: Quick Evals

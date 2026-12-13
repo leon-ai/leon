@@ -67,14 +67,23 @@ To recalibrate, set `LEON_DEEPSEEK_API_KEY` and run `pnpm exec oxnode scripts/ci
 
 ## Desktop delivery
 
-**Keep `LEON_RELEASE_DESKTOP` unset.** The [Desktop workflow](../../.github/workflows/desktop-build.yml) currently tests unsigned builds. Installer publication and automatic Desktop updates are disabled.
+**Keep `LEON_RELEASE_DESKTOP` unset.** The [Desktop workflow](../../.github/workflows/desktop-build.yml) tests unsigned builds by default. Installer publication and automatic Desktop updates are disabled.
+
+<details>
+<summary>Checking macOS signing without publishing</summary>
+
+Restrict the `macos-signing` environment to `v*` tags. Store the Developer ID Application certificate and private key as a base64-encoded `.p12` in `CSC_LINK`, with `CSC_KEY_PASSWORD` and `APPLE_TEAM_ID`. For notarization, add the App Store Connect team key contents as `APPLE_API_KEY_P8`, plus `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`.
+
+Run the Desktop workflow on an existing version tag with `sign-macos` enabled. CI verifies the signed, notarized DMG and the app inside the ZIP. Only the ZIP needs a blockmap for updates.
+
+</details>
 
 <details>
 <summary>Enabling installers and update feeds</summary>
 
 Set `LEON_RELEASE_DESKTOP=true` only when the release run produces a verified `desktop-release-<platform>` artifact for every target. Include installers, generated `.blockmap` files, updater metadata and [desktop-verification.json](../../apps/desktop/scripts/verify-release.mjs). A missing or invalid artifact blocks publication.
 
-- macOS requires Developer ID signing, the hardened runtime and notarization.
+- macOS uses the signing checks above.
 - Windows requires a timestamped Authenticode signature.
 - Linux ships AppImage and Debian packages.
 

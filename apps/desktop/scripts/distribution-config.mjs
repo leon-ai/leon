@@ -37,6 +37,15 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
       identity: release ? undefined : '-',
       extendInfo: { NSMicrophoneUsageDescription: 'Let me use your microphone when you enable voice input.',
         NSCameraUsageDescription: 'Let me use your camera when you choose to share it.' } },
+    // Only the ZIP is used for updates. Stapling the DMG after packaging would
+    // invalidate any blockmap or update checksum generated for it.
+    dmg: { sign: release, writeUpdateInfo: false },
+    artifactBuildCompleted: async ({ file, packager }) => {
+      if (release && file.endsWith('.dmg')) {
+        // Electron Builder notarizes the app automatically, but only signs the DMG.
+        await packager.helper.notarizeIfProvided(file)
+      }
+    },
     win: { target: release ? ['nsis'] : ['dir'], icon: path.join(root, 'packaging/icons/icon.ico'),
       verifyUpdateCodeSignature: true, signtoolOptions: { signingHashAlgorithms: ['sha256'] } },
     nsis: { oneClick: true, perMachine: false, differentialPackage: true, deleteAppDataOnUninstall: false },

@@ -2,7 +2,16 @@ name: Desktop build and tests
 
 on:
   workflow_dispatch:
+    inputs:
+      sign-macos:
+        description: Sign and verify macOS installers on a version tag without publishing
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      sign-macos:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,17 +40,23 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: pnpm/action-setup@v6.1.1
+      - &checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - &pnpm
+        uses: pnpm/action-setup@v6.1.1
         with:
           run_install: false
-      - uses: actions/setup-node@v7.1.0
+      - &node
+        uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
 
       # Layered icon compilation needs a macOS 26 host and a known Xcode compiler.
-      - name: Use Xcode for native icons
+      - &xcode
+        name: Use Xcode for native icons
         if: runner.os == 'macOS'
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -50,9 +65,11 @@ jobs:
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
 
       # The host uses bundled server leaves, not server setup or Python tooling.
-      - name: Install build dependencies
+      - &dependencies
+        name: Install build dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Install desktop dependencies
+      - &desktop-dependencies
+        name: Install desktop dependencies
         run: pnpm --filter leon-desktop install --frozen-lockfile --ignore-scripts
       - name: Check desktop lint and types
         if: matrix.platform == 'linux-x64'
@@ -92,3 +109,56 @@ jobs:
           path: |
             apps/desktop/.artifacts/e2e
             test/web-app/results
+
+  sign-macos:
+    name: Sign and notarize macOS installers
+    needs: build
+    if: inputs.sign-macos
+    environment:
+      name: macos-signing
+      deployment: false
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CI: 'true'
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *xcode
+      - name: Match the version tag to the checkout
+        run: test "$GITHUB_REF" = "refs/tags/v$(node -p 'require("./package.json").version')"
+      - *dependencies
+      - *desktop-dependencies
+      - run: pnpm run build:web-app
+      - name: Sign and notarize the app and disk image
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          key_dir=$(mktemp -d "$RUNNER_TEMP/leon-notary.XXXXXX")
+          trap 'rm -rf "$key_dir"' EXIT
+          export APPLE_API_KEY="$key_dir/AuthKey.p8"
+          (umask 077 && printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY")
+          unset APPLE_API_KEY_P8
+          pnpm --filter leon-desktop exec node scripts/build.mjs --release
+      - name: Verify the installer and update ZIP
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: node apps/desktop/scripts/verify-release.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: desktop-release-darwin-arm64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            apps/desktop/dist/release/leon-desktop-*.dmg
+            apps/desktop/dist/release/leon-desktop-*.zip
+            apps/desktop/dist/release/leon-desktop-*.zip.blockmap
+            apps/desktop/dist/release/latest-mac.yml
+            apps/desktop/dist/release/desktop-verification.json

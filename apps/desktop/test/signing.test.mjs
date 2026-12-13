@@ -1,11 +1,25 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 import { checkReleaseSigning } from '../scripts/check-signing.mjs'
+
+test('release packaging refuses diagnostics and cannot fall back to an unsigned build', async () => {
+  const script = fileURLToPath(new URL('../scripts/build.mjs', import.meta.url))
+  const execute = promisify(execFile)
+  const options = { env: { ...process.env, CSC_LINK: '' } }
+
+  await assert.rejects(execute(process.execPath, [script, '--release', '--diagnostics'], options), /non-diagnostic/)
+  if (process.platform === 'darwin' && process.arch === 'arm64') {
+    await assert.rejects(execute(process.execPath, [script, '--release'], options), /Missing release signing settings: CSC_LINK/)
+  }
+})
 
 test('release signing rejects missing credentials and unsupported macOS releases before packaging', async () => {
   await assert.rejects(checkReleaseSigning({ platform: 'darwin', arch: 'arm64', env: {} }), /Missing release signing settings/)
