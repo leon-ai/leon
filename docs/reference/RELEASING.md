@@ -1,86 +1,85 @@
 # Releasing Leon
 
-The Leon server, web app and Desktop share **one version and one set of release notes**. Use the same version in the root `package.json`, `release.json` and Git tag `v<version>`. Bump the version once per release batch. Never reuse a published version or a pushed tag. Tools, skills and bridges have their own versions. [Versioning policy](../../AGENTS.md#releases-publishing-and-distribution)
+The Leon server, web app and Desktop share **one version and one set of release notes**. For installation and updates, see [OTA.md](OTA.md).
 
-Before the public announcement, use `2.0.0-alpha.0`, `2.0.0-alpha.0.1`, `2.0.0-alpha.0.2` and so on. Reserve `2.0.0-alpha.1` for the announcement. Each release must advance the version. SemVer ignores build metadata such as `+dev` when comparing versions.
+## Release checklist
 
-## Work in parallel
+1. **Prepare on `develop`.** Review the changes. Bump the version once in [package.json](../../package.json), match it in [release.json](../../release.json) and write the release notes. Push both files together.
+2. **Cut the release branch.** Create and push `release/<version>` from the reviewed `origin/develop` commit. Work can continue on `develop`.
+3. **Run `pnpm release --dry-run`** from the clean release branch to check versions, tags and notes without making changes.
+4. **Run `pnpm release`** to push `v<version>` and start [release CI](../../.github/workflows/release.yml). If it prepares `release.json` and stops, review, commit and push the notes, then rerun the command.
 
-Branch each distinct change from up-to-date `origin/develop`. Use `<type>/<short-kebab-case-description>`, such as `fix/session-search`. Reuse the same topic branch for related follow-ups and sync it across computers. Merge reviewed changes as they're ready into `develop` for daily source builds.
+**If CI fails**, retry the failed job on the original tag. If the code needs a fix, cut a new version. Never move or reuse a pushed tag.
 
-The web app displays the canonical version for builds from `develop`, detached checkouts and source archives. Other named branches append `+dev.<short-sha>` so contributors can identify the commit. A `release/<version>` branch with a full SemVer version uses that target in the sidebar label. Updates use the version declared in `package.json`. Rebuild the web app after switching branches to refresh the label.
+<details>
+<summary>Choosing a version</summary>
 
-## Prepare a version
+Advance from `2.0.0-alpha.0` to `2.0.0-alpha.0.1`, `2.0.0-alpha.0.2` and so on. Reserve `2.0.0-alpha.1` for the announcement. Omit build metadata such as `+dev`. [Tools, skills and bridges](../../AGENTS.md#releases-publishing-and-distribution) have their own versions.
 
-Review the commits for this release, update `package.json` and write the release notes in `release.json`. Push both files together to `develop`. Revise the notes if the batch changes.
+Set `desktop.minimumServerVersion` to the oldest compatible server in the same major version. Raise it only when Desktop needs a newer capability.
 
-- Set `date` to the release day in UTC using `YYYY-MM-DD`, for example `2026-12-11`.
-- Group changes by what they let owners do. Write the title and summary in plain English. Use Leon’s voice (“I”, “me”, “my”) when speaking to owners. Put one to three Markdown paragraphs in the `summary` array, one per item.
-- Put the most important changes first within each category. Start each `changes` entry with a short, bold sentence beginning with a past-tense verb. Follow with why it matters and the details owners need.
+Updates use `package.json`. Rebuild the web app after switching branches to refresh its [version label](../../apps/web/vite/development-version.ts).
 
-  > **Added a web search fallback.** If your model's search is unavailable or comes up short, I can look for public sources with Keenable.
+</details>
 
-- Check the previous version before calling a capability new. Check upstream notes and Leon's code for package or runtime changes. Name the package or runtime, exact version and owner benefit. Substantiate speed and quality claims.
-- List prebuilt binaries, supported platforms and architectures, and corresponding runtime versions. Use a Markdown table in the relevant change entry when versions differ by platform.
+<details>
+<summary>Writing release notes</summary>
 
-Set `desktop.minimumServerVersion` in `release.json` to the oldest compatible server release in the same major version. Desktop checks this minimum at startup and before updates. Raise it only when Desktop needs a newer server capability.
+- Use the UTC release date (`YYYY-MM-DD`). Give the release a plain-English title. Write one to three Markdown paragraphs in Leon’s voice, one per `summary` item.
+- Group changes by what owners can do. Lead each category with the most important change. Start each entry with a bold sentence beginning with a past-tense verb, then explain the benefit.
 
-Once the version and notes are ready, create and push `release/<version>` from the reviewed `origin/develop` commit. Keep merging reviewed work into `develop` while CI verifies the tagged commit.
+  > **Added a web search fallback.** If your model’s search comes up short, I can look for public sources with Keenable.
 
-**Planned release media.** Keep draft screenshots and clips in local version folders outside the checkout. The publisher will attach them to the GitHub release draft for display in the update dialog before installation.
+- Check previous releases before calling something new. Verify dependency changes against upstream notes and Leon’s code. Give exact versions and evidence for performance claims.
+- List prebuilt binaries, platforms, architectures and runtime versions. Use a table when versions differ by platform.
 
-## Publish a version
+</details>
 
-1. Check out `release/<version>`. Make sure the working tree is clean and the branch matches its tip on `origin`.
-2. Run `pnpm release --dry-run` to check published releases, remote tags and release metadata without changing files or pushing a tag. The command can use `GH_TOKEN` or `GITHUB_TOKEN` for GitHub requests.
-3. Run `pnpm release`. If `release.json` is missing or its version differs from `package.json`, the command prepares the file and stops. Review, commit and push the notes, then rerun the command.
-4. Once the checks pass, the command pushes `v<version>` and starts [release CI](../../.github/workflows/release.yml). If a job fails, retry it on the original tag.
+## What CI publishes
 
-### What CI verifies
+Builds, lint, tests, Quick Evals, fresh installs and OTA checks must all pass.
 
-Publication requires passing builds, lint, tests, [Quick Evals](../../.github/workflows/quick-evals.yml), fresh installs and over-the-air (OTA) update checks. A failed or skipped check blocks publication.
+CI prepares a GitHub draft with release notes, evaluation results, a signed manifest and one server archive per platform. It verifies every file and SHA-256 hash before publishing. Only stable releases can become **Latest**.
 
-- CI verifies server archives and Desktop builds on `darwin-arm64`, `linux-x64`, `linux-arm64` and `win32-x64`. Windows ARM64 remains unverified. CI excludes Intel Macs.
-- For both source and archive installs, CI checks that updates preserve profiles, restart the server and run live inference. If the channel has no previous release to upgrade from, CI records the first release as the baseline.
+<details>
+<summary>Server archives and signing</summary>
 
-### Signing and publishing
-
-Desktop and the Leon server verify manifests with the Ed25519 public key in [signatures.js](../../scripts/distribution/signatures.js). The publish step reads the matching PKCS#8 PEM private key from the `LEON_RUNTIME_SIGNING_KEY` secret in the GitHub Actions `release` environment. Restrict that environment to `v*` tags. Missing or mismatched keys block publication.
-
-Keep the same key pair across releases. Before rotating it, ship support for the new public key in an update signed with the current key so existing installations can still update.
-
-1. CI checks the platform receipts, hashes, tagged commit and workflow run. It signs `leon-runtime-assets.json`, which binds the version and Desktop protocol to each archive's filename, platform, size and SHA-256.
-2. CI creates a draft with the release notes, `leon-release.json`, `leon-quick-evals.json`, the signed manifest and one `leon-server-<version>-<platform>.tar.gz` per platform. When Desktop delivery is enabled, the same draft includes the installers and block maps.
-3. CI compares GitHub's uploaded files and digests with the verified files before publishing. Only stable releases can be marked latest. Desktop feeds advance after publication.
-
-Archives contain the compiled server, web app, native dependencies and Python bridge packages. CI records the versions and checksums of Node.js, pnpm, Python, uv and jq from `bin/*/versions.json` inside each archive. The installer downloads those binaries separately.
-
-### Why we ship source code
+CI builds `leon-server-<version>-<platform>.tar.gz` for `darwin-arm64`, `linux-x64`, `linux-arm64` and `win32-x64`. Each archive includes the compiled server, web app, native dependencies and Python bridge packages. The installer downloads Node.js, pnpm, Python, uv and jq separately using the versions and checksums from [bin/](../../bin/).
 
 We ship the tagged source for Leon’s self-awareness. Leon can inspect its source code locally without extra network requests.
 
-### Quick Evals
+CI tests source and archive updates for profile preservation, server restart and live inference. The first release in each channel establishes its baseline.
 
-Quick Evals reports the median and range of each metric across three attempts per scenario. Insights combines matching attempts across scenarios before computing suite medians and ranges. Run history lives in `eval-history`.
+The publish step signs `leon-runtime-assets.json` with `LEON_RUNTIME_SIGNING_KEY` (Ed25519, PKCS#8 PEM). Restrict the GitHub Actions `release` environment to `v*` tags. Desktop and the server verify the signature with the [public key](../../scripts/distribution/signatures.js).
 
-If a scenario exceeds the same budget for total input tokens, peak input tokens or model calls in at least two attempts, CI runs three more attempts. These confirm the result without changing the reported measurements. The overrun blocks publication if the same metric exceeds its budget in at least two of the three confirmation attempts. An assertion failure on any attempt also blocks publication. Cache misses and latency can trigger warnings.
+Keep the key pair across releases. Before rotation, use the current key to sign an update that accepts both public keys.
 
-To review budgets, run `pnpm exec oxnode scripts/ci/quick-evals.ts --calibrate` on a reviewed reference commit with `LEON_DEEPSEEK_API_KEY` configured. The detailed report contains a proposed baseline with the median and range of each gated metric across five attempts. Compare the proposal with archived measurements and confirmed overruns before updating the checked-in budget. [Runner](../../scripts/ci/quick-evals.ts) · [Release budgets](../../scripts/ci/quick-evals-baseline.json)
+</details>
+
+<details>
+<summary>Quick Evals and budget failures</summary>
+
+[Quick Evals](../../.github/workflows/quick-evals.yml) reports medians and ranges over three attempts per scenario. Any assertion failure blocks publication. If the same metric exceeds its budget in two attempts, CI runs three more. The limits cover total input tokens, peak input tokens and model calls. Two more breaches of that budget block publication. Latency and cache misses can trigger warnings.
+
+To recalibrate, set `LEON_DEEPSEEK_API_KEY` and run `pnpm exec oxnode scripts/ci/quick-evals.ts --calibrate` on a reviewed commit. Compare the five-attempt proposal with `eval-history` and confirmed overruns before changing the [budgets](../../scripts/ci/quick-evals-baseline.json).
+
+</details>
 
 ## Desktop delivery
 
-The [Desktop workflow](../../.github/workflows/desktop-build.yml) builds and tests unsigned packages for the release commit. You can also run it manually in GitHub Actions. **CI does not yet publish installers.** Local and CI builds have automatic Desktop updates disabled.
+**Keep `LEON_RELEASE_DESKTOP` unset.** The [Desktop workflow](../../.github/workflows/desktop-build.yml) currently tests unsigned builds. Installer publication and automatic Desktop updates are disabled.
 
-Before publishing installers, configure protected CI jobs and signing secrets. macOS requires a Developer ID certificate, the hardened runtime and notarization. Windows requires a timestamped Authenticode signature. Linux targets AppImage and Debian packages.
+<details>
+<summary>Enabling installers and update feeds</summary>
 
-Keep the repository variable `LEON_RELEASE_DESKTOP` unset for server-only releases. Set it to `true` only when the signing jobs produce one `desktop-release-<platform>` artifact per platform in the release run. Each artifact must include the installers, generated `.blockmap` files, updater metadata and `desktop-verification.json` from the [native verification script](../../apps/desktop/scripts/verify-release.mjs). Missing platforms or invalid receipts block the entire release. Block maps let the updater download just the parts that changed.
+Set `LEON_RELEASE_DESKTOP=true` only when the release run produces a verified `desktop-release-<platform>` artifact for every target. Include installers, generated `.blockmap` files, updater metadata and [desktop-verification.json](../../apps/desktop/scripts/verify-release.mjs). A missing or invalid artifact blocks publication.
 
-Both feeds use `latest.yml`, `latest-mac.yml`, `latest-linux.yml` and `latest-linux-arm64.yml`. Each file points to installers under the version tag. The feed releases must allow asset replacement.
+- macOS requires Developer ID signing, the hardened runtime and notarization.
+- Windows requires a timestamped Authenticode signature.
+- Linux ships AppImage and Debian packages.
 
-- Prereleases advance `desktop-preview` only.
-- Stable releases advance `desktop-stable` and any older preview feed.
-- Server-only releases leave both feeds unchanged.
+Verify installation and relaunch on each platform before enabling automatic updates. Prereleases advance `desktop-preview`. Stable releases advance `desktop-stable` and any older preview feed. Server-only releases leave both unchanged.
 
-If a feed write fails, retry the publish job with the original artifacts. CI checks that the public files are identical before retrying the feeds. Verify installation and relaunch on every platform before enabling automatic Desktop updates.
+Allow [feed files](../../apps/desktop/scripts/publish-release.mjs) to be replaced. If a feed update fails, retry the publish job with the original artifacts.
 
-See [Installing and updating Leon](OTA.md) for what happens after publication.
+</details>
