@@ -1,6 +1,6 @@
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
 import contract from '../runtime/bootstrap-contract.mjs'
-import { semver, RUNTIME_RELEASE_ASSET, selectRuntimeAsset, readRuntimeMetadata, runtimeArchiveName, runtimePlatform } from '../runtime/bootstrap-runtime.mjs'
+import { semver, RUNTIME_RELEASE_ASSET, selectRuntimeAsset, readRuntimeManifest, runtimeArchiveName, runtimePlatform } from '../runtime/bootstrap-runtime.mjs'
 import type { RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
 
 export interface PublishedRuntime {
@@ -46,7 +46,7 @@ export function assertCoreCompatibility(value: { version?: unknown, desktop_prot
 export async function assertCoreUpdateCompatibility(tag: string): Promise<void> {
   assertCoreCompatibility({ version: tag, desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION })
   const baseURL = `${contract.repository}/releases/download/${encodeURIComponent(tag)}/`
-  const metadata = await readRuntimeMetadata(new URL(RUNTIME_RELEASE_ASSET, baseURL)) as {
+  const metadata = await readRuntimeManifest(new URL(RUNTIME_RELEASE_ASSET, baseURL)) as {
     desktopProtocolVersion?: number
   }
   assertCoreCompatibility({ version: tag, desktop_protocol_version: metadata.desktopProtocolVersion })

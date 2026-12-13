@@ -5,6 +5,7 @@ import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { desktopMetadataName } from './publish-release.mjs'
 import { fileDigest } from './file-digest.mjs'
 import { YAML } from '../.generated/runtime/bootstrap-runtime.mjs'
 
@@ -14,8 +15,7 @@ const BUILD = JSON.parse(await readFile(path.join(ROOT, '.artifacts/build.json')
 const manifest = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'))
 assert(BUILD.release && !BUILD.diagnostics, 'Only signed distribution builds can be verified for publication')
 const output = path.dirname(BUILD.output)
-const metadataName = process.platform === 'darwin' ? 'latest-mac.yml' : process.platform === 'win32' ? 'latest.yml'
-  : `latest-linux${process.arch === 'x64' ? '' : `-${process.arch}`}.yml`
+const metadataName = desktopMetadataName(`${process.platform}-${process.arch}`)
 const metadata = YAML.parse(await readFile(path.join(output, metadataName), 'utf8'))
 assert.equal(metadata.version, manifest.version)
 if (process.platform === 'linux') {

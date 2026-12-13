@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parse, stringify } from 'yaml'
 
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
+import { listRuntimeSources } from './build-runtime.js'
 import { RUNTIME_RELEASE_ASSET, installRuntimeArchive, activateRuntime, runtimeEnvironment } from './runtime.js'
 
 const READY_TIMEOUT_MS = 120_000
@@ -30,6 +31,13 @@ export async function verifyRuntime(directory) {
     const asset = metadata.assets[0]
     const runtime = await installRuntimeArchive({ installation, asset: { ...asset, version: metadata.version,
       url: path.join(directory, asset.name) }, download: FileDownloader.downloadFile.bind(FileDownloader) })
+    // Check every tracked source before setup can generate or modify files.
+    const { files } = await listRuntimeSources(process.cwd())
+    for (const file of files) {
+      assert.deepEqual(await fs.readFile(path.join(runtime.root, file)), await fs.readFile(file),
+        `The installed source differs from the release checkout: ${file}`)
+    }
+
     const profile = 'runtime-verification'
     const profileRoot = path.join(home, 'profiles', profile)
     await fs.mkdir(profileRoot, { recursive: true })
@@ -44,7 +52,7 @@ export async function verifyRuntime(directory) {
     await fs.writeFile(path.join(profileRoot, 'config.yml'), stringify(sample))
     const env = runtimeEnvironment(runtime, installation, { ...process.env, LEON_HOME: home, LEON_PROFILE: profile,
       LEON_SETUP_PROGRESS: 'json', UV_CACHE_DIR: path.join(home, 'cache/uv') })
-    // Profile setup must run using only the archive's Node and dependencies.
+    // Profile setup must run using only the pinned Node build and archive dependencies.
     await new Promise((resolve, reject) => {
       const preparation = spawn(runtime.node, [runtime.setup], { cwd: runtime.root, env, windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'] })
@@ -57,12 +65,15 @@ export async function verifyRuntime(directory) {
       preparation.once('error', reject)
       preparation.once('close', (code) => code === 0 ? resolve() : reject(new Error(diagnostics)))
     })
-    // Source tools must resolve the SDK and server modules inside the archive.
-    const manifestPath = path.join(runtime.root, 'package.json')
+    // Use Leon's own file tool to inspect the release without reaching the checkout.
+    const serverSource = 'server/src/'
+    const example = files.find((file) => file.startsWith(serverSource) && file.endsWith('.ts'))
+    assert(example, 'The release has no server TypeScript to inspect')
+    const sourcePath = path.join(runtime.root, example)
     const { stdout } = await execute(runtime.node, [
       '--import', '@oxc-node/core/register', 'bridges/nodejs/src/tool-runtime.ts',
       '--runtime', 'tool', '--toolkit', 'file_system', '--tool', 'file',
-      '--function', 'read', '--args', JSON.stringify([manifestPath])
+      '--function', 'read', '--args', JSON.stringify([sourcePath])
     ], {
       cwd: runtime.root,
       env: { ...env, OXC_TSCONFIG_PATH: path.join(runtime.root, 'bridges/nodejs/tsconfig.json') },
@@ -70,8 +81,14 @@ export async function verifyRuntime(directory) {
     })
     const read = JSON.parse(stdout)
     assert(read.success, read.message)
-    assert.equal(JSON.parse(read.output.result.data.content).version, metadata.version)
+    const { content } = read.output.result.data
+    assert(content.length > 0 && (await fs.readFile(sourcePath, 'utf8')).startsWith(content),
+      'The file tool could not read the installed source')
 
+    // Simulate an OTA restart while the previous installation's context is still fresh.
+    const context = path.join(profileRoot, 'context', 'HOME.md')
+    await fs.mkdir(path.dirname(context), { recursive: true })
+    await fs.writeFile(context, '> Previous server installation\n')
     await activateRuntime(installation, metadata.version)
     child = spawn(runtime.node, [path.join(runtime.root, 'scripts/run-runtime.js')], {
       cwd: runtime.root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
@@ -90,11 +107,16 @@ export async function verifyRuntime(directory) {
         ready = await fetch(`http://127.0.0.1:${port}/api/v1/profile-auth`, { signal: AbortSignal.timeout(1_000) })
           .then((response) => response.ok).catch(() => false)
         if (ready) {
-          break
+          // HTTP readiness precedes loading the profile's context.
+          const paths = await fs.readFile(context, 'utf8')
+          if (paths.includes(path.resolve(runtime.root, serverSource))) {
+            break
+          }
+          ready = false
         }
         await delay(100)
       }
-      assert(ready, `Packaged server could not start: ${diagnostics}`)
+      assert(ready, `Packaged server did not load its current source path: ${diagnostics}`)
       let installedBytes = 0
       let allocatedBytes = 0
       const measure = async (directory) => {
@@ -110,6 +132,7 @@ export async function verifyRuntime(directory) {
         }
       }
       await measure(runtime.root)
+      await measure(path.join(installation, 'binaries'))
       const result = { schemaVersion: 1, version: metadata.version, platform: asset.platform,
         sha256: asset.sha256, bytes: asset.bytes, runId: process.env.GITHUB_RUN_ID ?? null, commit: process.env.GITHUB_SHA ?? null,
         isolatedStartup: true, installedBytes, allocatedBytes }

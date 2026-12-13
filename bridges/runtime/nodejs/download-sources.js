@@ -164,10 +164,13 @@ export async function getDownloadSources(fileURL, checksum) {
     return [original]
   }
 
-  // Astral's canonical delivery host addresses the same public GitHub asset.
-  const githubURL = url.origin === 'https://releases.astral.sh' && url.pathname.startsWith('/github/')
-    ? `https://github.com/${url.pathname.slice('/github/'.length)}` : fileURL
-  const github = new URL(githubURL)
+  // Astral's uv delivery path omits the organization in the GitHub repository name.
+  let github = url
+  if (url.origin === 'https://releases.astral.sh' && url.pathname.startsWith('/github/')) {
+    const suffix = url.pathname.slice('/github/'.length)
+    const repository = suffix.startsWith('uv/releases/') ? `astral-sh/${suffix}` : suffix
+    github = new URL(`https://github.com/${repository}`)
+  }
   const match = github.origin === 'https://github.com'
     ? github.pathname.match(GITHUB_ASSET_PATTERN) : null
 

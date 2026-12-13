@@ -5,10 +5,10 @@ import assert from 'node:assert/strict'
 import { FileHelper } from '@/helpers/file-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 
+import { runtimeChecksum, stageRuntimeBinary } from '../runtime/binaries.js'
 import { createSetupStatus } from './setup-status'
 
 const LOCKED_PATH_ERROR_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
-const SHA256_PATTERN = /^[a-f0-9]{64}$/i
 
 function readManifest(manifestPath) {
   if (!fs.existsSync(manifestPath)) {
@@ -22,33 +22,12 @@ function readManifest(manifestPath) {
   }
 }
 
-async function getFlattenedExtractionRoot(extractionPath) {
-  const entries = await fs.promises.readdir(extractionPath, {
-    withFileTypes: true
-  })
-
-  if (entries.length === 1 && entries[0]?.isDirectory()) {
-    return path.join(extractionPath, entries[0].name)
-  }
-
-  return extractionPath
-}
-
 /**
  * Require a pinned digest for the selected platform and, if needed, asset variant.
  */
 export function readRuntimeChecksum(versionsPath, platform, variant = undefined) {
   const versions = JSON.parse(fs.readFileSync(versionsPath, 'utf8'))
-  const platformBinaries = versions?.binaries?.[platform]
-  const binary = variant === undefined ? platformBinaries : platformBinaries?.[variant]
-  const sha256 = binary?.sha256
-
-  if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256)) {
-    const asset = variant === undefined ? platform : `${platform}/${variant}`
-    throw new Error(`Missing or invalid SHA-256 for managed runtime asset: ${asset}`)
-  }
-
-  return sha256
+  return runtimeChecksum(versions, platform, variant)
 }
 
 /**
@@ -59,9 +38,8 @@ export async function setupRuntimeBinary({
   name,
   version,
   basePath,
-  installPath,
   manifestPath,
-  binaryPath,
+  executable,
   downloadURL,
   versionsPath,
   archiveFileName = null
@@ -69,7 +47,7 @@ export async function setupRuntimeBinary({
   const status = createSetupStatus(`Downloading and setting up ${name}...`).start()
   const manifest = readManifest(manifestPath)
 
-  if (manifest?.version === version && fs.existsSync(binaryPath)) {
+  if (manifest?.version === version && fs.existsSync(path.join(basePath, executable))) {
     status.succeed(`${name}: ${version}`)
 
     return
@@ -93,60 +71,18 @@ export async function setupRuntimeBinary({
     // Keep downloads and extraction beside the live runtime. A failed download
     // must leave the executable available to both the server and its recovery worker.
     staging = await fs.promises.mkdtemp(path.join(path.dirname(basePath), `.${path.basename(basePath)}-`))
-    const candidate = path.join(staging, 'candidate')
     const backup = path.join(staging, 'previous')
-    const stagedBinary = path.join(candidate, relative(binaryPath))
-    await fs.promises.mkdir(candidate)
     status.pause()
 
-    if (archiveFileName) {
-      const archivePath = path.join(staging, archiveFileName)
-      const extractionPath = path.join(staging, 'extracted')
-      await fs.promises.mkdir(extractionPath)
-
-      try {
-        await FileHelper.downloadFile(downloadURL, archivePath, {
-          cliProgress: true,
-          parallelStreams: 3,
-          skipExisting: false,
-          sha256
-        })
-        status.text = `Installing ${name}...`
+    const candidate = await stageRuntimeBinary({
+      staging, downloadURL, archiveFileName, executable, sha256,
+      download: FileHelper.downloadFile.bind(FileHelper),
+      cliProgress: true,
+      onDownloaded() {
+        status.text = archiveFileName ? `Installing ${name}...` : `Finalizing ${name}...`
         status.start()
-
-        await FileHelper.extractArchive(archivePath, extractionPath)
-
-        const flattenedRootPath = await getFlattenedExtractionRoot(extractionPath)
-
-        await fs.promises.cp(flattenedRootPath, path.join(candidate, relative(installPath)), {
-          recursive: true, verbatimSymlinks: true
-        })
-      } finally {
-        await Promise.all([
-          fs.promises.rm(archivePath, { force: true }),
-          fs.promises.rm(extractionPath, { recursive: true, force: true })
-        ])
       }
-    } else {
-      await fs.promises.mkdir(path.dirname(stagedBinary), { recursive: true })
-
-      await FileHelper.downloadFile(downloadURL, stagedBinary, {
-        cliProgress: true,
-        parallelStreams: 3,
-        skipExisting: false,
-        sha256
-      })
-      status.text = `Finalizing ${name}...`
-      status.start()
-    }
-
-    if (!SystemHelper.isWindows()) {
-      await fs.promises.chmod(stagedBinary, 0o755)
-    }
-
-    if (!(await fs.promises.stat(stagedBinary)).isFile()) {
-      throw new Error(`Cannot find the staged ${name} binary`)
-    }
+    })
 
     const versions = path.join(basePath, 'versions.json')
     if (fs.existsSync(versions)) {

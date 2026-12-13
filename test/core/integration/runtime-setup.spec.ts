@@ -15,6 +15,7 @@ const platform = SystemHelper.getBinariesFolderName(SystemHelper.getInformation(
 
 let home: string
 let root: string
+let binaryPath: string
 let options: Parameters<typeof setupRuntimeBinary>[0]
 
 async function pinAsset(assetPath: string, digest?: string): Promise<void> {
@@ -27,12 +28,13 @@ beforeEach(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-runtime-setup-'))
   root = path.join(home, 'runtime')
   await fs.mkdir(root)
-  await fs.writeFile(path.join(root, 'runtime'), 'working executable')
+  binaryPath = path.join(root, 'runtime')
+  await fs.writeFile(binaryPath, 'working executable')
   await fs.writeFile(path.join(root, 'manifest.json'), JSON.stringify({ version: '1.0.0' }))
   await fs.writeFile(path.join(root, 'versions.json'), 'retained version policy')
   options = {
-    name: 'Runtime', version: '1.1.0', basePath: root, installPath: root,
-    binaryPath: path.join(root, 'runtime'), manifestPath: path.join(root, 'manifest.json'),
+    name: 'Runtime', version: '1.1.0', basePath: root,
+    executable: path.basename(binaryPath), manifestPath: path.join(root, 'manifest.json'),
     downloadURL: path.join(home, 'unavailable'), versionsPath: path.join(home, 'versions.json')
   }
 })
@@ -46,7 +48,7 @@ afterEach(async () => {
 it('keeps the working executable and manifest when a replacement cannot be downloaded', async () => {
   await pinAsset(options.downloadURL, '0'.repeat(64))
   await expect(setupRuntimeBinary(options)).rejects.toThrow()
-  expect(await fs.readFile(options.binaryPath, 'utf8')).toBe('working executable')
+  expect(await fs.readFile(binaryPath, 'utf8')).toBe('working executable')
   expect(JSON.parse(await fs.readFile(options.manifestPath, 'utf8')).version).toBe('1.0.0')
   expect((await fs.readdir(home)).sort()).toEqual(['runtime', 'versions.json'])
 })
@@ -59,7 +61,7 @@ it('rejects an incomplete archive without changing the installed runtime', async
   await create({ file: archive, gzip: true, cwd: source }, ['unrelated'])
   await pinAsset(archive)
   await expect(setupRuntimeBinary({ ...options, downloadURL: archive, archiveFileName: 'runtime.tar.gz' })).rejects.toThrow()
-  expect(await fs.readFile(options.binaryPath, 'utf8')).toBe('working executable')
+  expect(await fs.readFile(binaryPath, 'utf8')).toBe('working executable')
   expect(JSON.parse(await fs.readFile(options.manifestPath, 'utf8')).version).toBe('1.0.0')
 })
 
@@ -75,10 +77,25 @@ it.each([false, true])('activates a verified replacement and retains version pol
   }
   await pinAsset(downloadURL)
   await setupRuntimeBinary({ ...options, downloadURL, ...(archive ? { archiveFileName: 'runtime.tar.gz' } : {}) })
-  expect(await fs.readFile(options.binaryPath, 'utf8')).toBe('new executable')
+  expect(await fs.readFile(binaryPath, 'utf8')).toBe('new executable')
   expect(JSON.parse(await fs.readFile(options.manifestPath, 'utf8')).version).toBe('1.1.0')
   expect(await fs.readFile(path.join(root, 'versions.json'), 'utf8')).toBe('retained version policy')
   expect((await fs.readdir(home)).some((name) => name.startsWith('.runtime-'))).toBe(false)
+})
+
+it('keeps the executable directory when the archive has no enclosing release folder', async () => {
+  const executable = path.join('bin', 'runtime')
+  const archiveFileName = 'runtime.tar.gz'
+  const downloadURL = path.join(home, archiveFileName)
+
+  await fs.mkdir(path.join(home, 'bin'))
+  await fs.writeFile(path.join(home, executable), 'new executable')
+  await create({ file: downloadURL, gzip: true, cwd: home }, ['bin'])
+  await pinAsset(downloadURL)
+
+  await setupRuntimeBinary({ ...options, executable, downloadURL, archiveFileName })
+
+  expect(await fs.readFile(path.join(root, executable), 'utf8')).toBe('new executable')
 })
 
 it.each([false, true])('rejects a replacement with an incorrect digest (archive: %s)', async (archive) => {
@@ -97,7 +114,7 @@ it.each([false, true])('rejects a replacement with an incorrect digest (archive:
     downloadURL,
     ...(archive ? { archiveFileName: 'runtime.tar.gz' } : {})
   })).rejects.toThrow('checksum')
-  expect(await fs.readFile(options.binaryPath, 'utf8')).toBe('working executable')
+  expect(await fs.readFile(binaryPath, 'utf8')).toBe('working executable')
   expect(JSON.parse(await fs.readFile(options.manifestPath, 'utf8')).version).toBe('1.0.0')
   expect((await fs.readdir(home)).some((name) => name.startsWith('.runtime-'))).toBe(false)
 })
@@ -107,7 +124,7 @@ it('requires a pin only when downloading a replacement', async () => {
 
   await setupRuntimeBinary({ ...options, version: '1.0.0' })
   await expect(setupRuntimeBinary(options)).rejects.toThrow('Missing or invalid SHA-256')
-  expect(await fs.readFile(options.binaryPath, 'utf8')).toBe('working executable')
+  expect(await fs.readFile(binaryPath, 'utf8')).toBe('working executable')
 })
 
 it('uses the ARM64 pin for a native Windows runtime', async () => {
@@ -127,7 +144,7 @@ it('uses the ARM64 pin for a native Windows runtime', async () => {
   })
 
   await setupRuntimeBinary({ ...options, downloadURL })
-  expect(await fs.readFile(options.binaryPath, 'utf8')).toBe(contents)
+  expect(await fs.readFile(binaryPath, 'utf8')).toBe(contents)
 })
 
 it('requires a valid pin for the selected platform and variant', async () => {

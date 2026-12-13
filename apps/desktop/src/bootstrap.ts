@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { LEON_HOME_PATH, LEON_PROFILE_NAME, getProfilePaths, YAML, dotenv,
-  FileDownloader, readRuntimeMetadata, installRuntimeArchive,
+  FileDownloader, readRuntimeMetadata, readRuntimeManifest, installRuntimeArchive,
   currentRuntime, activateRuntime, runtimeEnvironment, acquireRuntimeLock, getUpdateStatePath,
   semver, writeRuntimeJSON, UPDATE_STAGE_LABELS } from '../runtime/bootstrap-runtime.mjs'
 import contract from '../runtime/bootstrap-contract.mjs'
@@ -163,7 +163,7 @@ export async function createBootstrap({ dependencies = {}, origin }: {
   async function releaseAsset(signal: AbortSignal): Promise<RuntimeAsset> {
     const repository = new URL(contract.repository).pathname.slice(1)
     const releases = await readRuntimeMetadata(`https://api.github.com/repos/${repository}/releases?per_page=100`, { signal }) as PublishedRuntime[]
-    return findCoreAsset(releases, (url) => readRuntimeMetadata(url, { signal }))
+    return findCoreAsset(releases, (url) => readRuntimeManifest(url, { signal }))
   }
 
   async function runningConfiguration(): Promise<ServiceConfiguration | undefined> {
@@ -180,7 +180,7 @@ export async function createBootstrap({ dependencies = {}, origin }: {
   }
 
   async function downloadRuntime(asset: RuntimeAsset, signal: AbortSignal): Promise<CoreRuntime> {
-    let installationStage: 'download' | 'verifying' | 'extracting' = 'download'
+    let installationStage: 'download' | 'verifying' | 'extracting' | 'provisioning' = 'download'
     const runtime = await step('download', 'Downloading and verifying my server', () => installRuntimeArchive({
       installation, asset, signal, download: FileDownloader.downloadFile.bind(FileDownloader),
       onStage: (stage) => {

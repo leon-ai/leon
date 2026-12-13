@@ -54,7 +54,6 @@ const BOOT_REFRESH_DEFER_LOAD_RATIO = 0.85
 const BOOT_REFRESH_PRIORITY_FILENAMES = [
   'LEON_RUNTIME.md',
   'GPU_COMPUTE.md',
-  'HOME.md',
   'HOST_SYSTEM.md'
 ]
 const BOOT_REFRESH_TIMER_LABEL = 'Context files boot refresh total'
@@ -142,6 +141,11 @@ export default class ContextManager {
       this.cleanupDisabledContextFiles()
       this.cleanupRetiredContextFiles()
       this.cleanupProfileCopiesOfCodebaseContextFiles()
+      // OTA and rollback change the codebase path even when the previous HOME.md is fresh.
+      const home = this.resolveDefinition('HOME.md')
+      if (home) {
+        this.refreshContextFile(home, true)
+      }
       this.refreshOwnerContext()
       this.refreshContextFilesAtBootInBackground()
 

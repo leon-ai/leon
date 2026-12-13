@@ -11,7 +11,7 @@ import { FileHelper } from '@/helpers/file-helper'
 import { FileDownloader } from '@@/bridges/runtime/nodejs/file-downloader'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
-import { currentRuntime, readRuntimeMetadata, selectRuntimeAsset, installRuntimeArchive, RUNTIME_RELEASE_ASSET } from '@@/scripts/distribution/runtime.js'
+import { currentRuntime, readRuntimeManifest, selectRuntimeAsset, installRuntimeArchive, RUNTIME_RELEASE_ASSET } from '@@/scripts/distribution/runtime.js'
 import { getUpdateStatePath } from '@@/scripts/update/paths.js'
 import { parseReleaseNotes } from './release-notes'
 import { createReleaseSource } from './release-source'
@@ -80,7 +80,7 @@ export class UpdateService {
         repository.pathname = repository.pathname.slice(0, -4)
       }
       const baseURL = `${repository.href}/releases/download/${encodeURIComponent(tag)}/`
-      return { manifest: await readRuntimeMetadata(new URL(RUNTIME_RELEASE_ASSET, baseURL)), baseURL }
+      return { manifest: await readRuntimeManifest(new URL(RUNTIME_RELEASE_ASSET, baseURL)), baseURL }
     })
     const read = createReleaseSource(path.dirname(this.statePath))
     this.releases = options.releases ?? (async (development: boolean): Promise<PublishedRelease[]> => {

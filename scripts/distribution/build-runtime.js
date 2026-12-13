@@ -8,6 +8,8 @@ import { createReadStream } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { create } from 'tar'
+import { SystemHelper } from '../../server/dist/helpers/system-helper.js'
+import { RUNTIME_BINARIES, runtimeBinary, runtimeChecksum } from '../runtime/binaries.js'
 import { copyRuntimeDependencies, runtimeDependencyLinks } from './dependencies.js'
 import { RUNTIME_MANIFEST, RUNTIME_SCHEMA_VERSION, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform } from './runtime.js'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../bridges/runtime/contracts/distribution.js'
@@ -17,25 +19,65 @@ const SOURCE_DIRECTORIES = ['bin', 'core', 'tools', 'skills', 'bridges', 'tcp_se
 const ROOT_FILES = ['LICENSE.md', 'README.md', '.env.sample', 'config.sample.yml', 'uv.toml', 'pnpm-workspace.yaml']
 
 /**
+ * Discover source by repository convention so new packages and renamed files
+ * are included automatically. Only the packager needs the additional runtime assets.
+ */
+export async function listRuntimeSources(source, assets = []) {
+  const patterns = [
+    ':(glob)**/src/**', ':(glob)**/scripts/**', ':(glob)**/runtime/**',
+    ':(glob)**/AGENTS.md', 'docs/reference', ':(exclude)apps/web-legacy'
+  ]
+  const revision = process.env.GITHUB_REPOSITORY === 'leon-ai/leon' && process.env.GITHUB_REF_TYPE === 'tag'
+    ? process.env.GITHUB_SHA : undefined
+  if (revision) {
+    assert.equal((await execute('git', ['rev-parse', 'HEAD'], { cwd: source })).stdout.trim(), revision,
+      'The server checkout must match the release commit')
+    await execute('git', ['diff', '--quiet', revision, '--', ...patterns], { cwd: source })
+  }
+
+  const { stdout } = await execute('git', ['ls-files', '-z', '--', ...patterns, ...assets], {
+    cwd: source, maxBuffer: 16 * 1_024 * 1_024
+  })
+  return { revision, files: stdout.split('\0').filter(Boolean) }
+}
+
+/**
+ * Use the same architecture and version policy as source setup.
+ */
+async function runtimeBinaryPins(source) {
+  const { cpuArchitecture } = SystemHelper.getInformation()
+  const platform = SystemHelper.getBinariesFolderName(cpuArchitecture)
+  const pins = {}
+
+  for (const name of RUNTIME_BINARIES) {
+    const versions = JSON.parse(await fs.readFile(path.join(source, 'bin', name, 'versions.json'), 'utf8'))
+    const version = versions[name]
+    runtimeBinary(name, version)
+    pins[name] = { version, sha256: runtimeChecksum(versions, platform) }
+  }
+
+  return pins
+}
+
+/**
  * Packages the exact built release and production dependencies on its native
  * build worker. It never reads owner profiles or bundles optional model caches.
  */
-export async function buildRuntime({ source = process.cwd(), output, home = process.env.LEON_HOME } = {}) {
-  assert(output && home, 'Runtime output and an isolated build home are required')
+export async function buildRuntime({ source = process.cwd(), output } = {}) {
+  assert(output, 'Runtime output is required')
   const manifest = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8'))
   const versions = JSON.parse(await fs.readFile(path.join(source, 'bin/node/versions.json'), 'utf8'))
-  assert.equal(process.versions.node, versions.node, 'Build native dependencies with the packaged Node version')
+  assert.equal(process.versions.node, versions.node, 'Build native dependencies with the pinned Node version')
   const platform = runtimePlatform()
   const staging = await fs.mkdtemp(path.join(path.resolve(output), '.runtime-build-'))
   const payload = path.join(staging, 'payload')
   try {
+    const { revision, files } = await listRuntimeSources(source, [...SOURCE_DIRECTORIES, ...ROOT_FILES])
     await fs.mkdir(payload)
     await copyRuntimeDependencies(source, path.join(payload, 'node_modules'))
     await fs.writeFile(path.join(payload, 'package.json'), JSON.stringify({ ...manifest,
       scripts: {}, devDependencies: undefined, pnpm: undefined }, null, 2))
-    const tracked = (await execute('git', ['ls-files', '-z', ...SOURCE_DIRECTORIES, ...ROOT_FILES], { cwd: source,
-      maxBuffer: 16 * 1_024 * 1_024 })).stdout.split('\0').filter(Boolean)
-    for (const name of tracked) {
+    for (const name of files) {
       const origin = path.join(source, name)
       const info = await fs.stat(origin).catch(() => null)
       if (!info?.isFile()) {
@@ -57,14 +99,6 @@ export async function buildRuntime({ source = process.cwd(), output, home = proc
     }
     await fs.cp(path.join(source, 'server/dist'), path.join(payload, 'server/dist'), { recursive: true })
     await fs.cp(path.join(source, 'apps/web/dist'), path.join(payload, 'apps/web/dist'), { recursive: true })
-    await fs.mkdir(path.join(payload, 'scripts'), { recursive: true })
-    for (const directory of ['distribution', 'update']) {
-      await fs.cp(path.join(source, 'scripts', directory), path.join(payload, 'scripts', directory), { recursive: true })
-    }
-    for (const file of ['run-with-managed-node.js', 'run-runtime.js']) {
-      await fs.copyFile(path.join(source, 'scripts', file), path.join(payload, 'scripts', file))
-    }
-    await fs.cp(path.join(source, 'bridges/runtime/contracts'), path.join(payload, 'bridges/runtime/contracts'), { recursive: true })
     // Source skills and tools run against the shipped server JavaScript. Keep
     // their aliases available without the development-only tsconfig presets.
     const { compilerOptions } = JSON.parse(await fs.readFile(path.join(source, 'tsconfig.json'), 'utf8'))
@@ -85,18 +119,14 @@ export async function buildRuntime({ source = process.cwd(), output, home = proc
     }, null, 2))
     // Source workers keep their bridge-owned dependencies, apart from the server's.
     await copyRuntimeDependencies(path.join(source, 'bridges/nodejs'), path.join(payload, 'bridges/nodejs/node_modules'))
-    for (const name of ['node', 'pnpm', 'python', 'uv', 'jq']) {
-      await fs.cp(path.join(home, 'bin', name), path.join(payload, 'runtime', name), { recursive: true, verbatimSymlinks: true })
-    }
+    const binaries = await runtimeBinaryPins(payload)
     const python = path.join(source, 'bridges/python/src/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
     const packages = (await execute(python, ['-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'])).stdout.trim()
     await fs.cp(packages, path.join(payload, 'runtime/python-bridge/site-packages'), { recursive: true })
     // Restore links as junctions on Windows; extracting symlinks needs privileges.
     const links = await runtimeDependencyLinks(payload)
-    const revision = process.env.GITHUB_REPOSITORY === 'leon-ai/leon' && process.env.GITHUB_REF_TYPE === 'tag'
-      ? process.env.GITHUB_SHA : undefined
     await fs.writeFile(path.join(payload, RUNTIME_MANIFEST), JSON.stringify({ schemaVersion: RUNTIME_SCHEMA_VERSION,
-      version: manifest.version, platform, nodeVersion: versions.node, links, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION,
+      version: manifest.version, platform, nodeVersion: versions.node, binaries, links, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION,
       ...(/^[a-f0-9]{40}$/.test(revision ?? '') ? { buildCommit: revision } : {}) }, null, 2))
     const name = runtimeArchiveName(manifest.version, platform)
     const archive = path.join(output, name)

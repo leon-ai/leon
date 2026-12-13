@@ -1,15 +1,17 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { RELEASE_ASSET_NAME, formatReleaseNotes, selectPreviousDistribution,
   validateReleaseContent, type PublishedDistribution, type ReleaseContent } from '../../../scripts/release/release-content'
 import { parseReleaseNotes } from '@/core/ota/release-notes'
 
+import { createRuntimeReceipts } from '../../fixtures/distribution'
+import { verifyRuntimeManifest } from '../../../scripts/distribution/signatures.js'
 import { collectRuntimeAssets } from '../../../scripts/distribution/collect-assets.js'
-import { REQUIRED_RUNTIME_PLATFORMS, RUNTIME_RELEASE_ASSET, DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/distribution.js'
+import { REQUIRED_RUNTIME_PLATFORMS, RUNTIME_RELEASE_ASSET } from '../../../bridges/runtime/contracts/distribution.js'
 
 const VERSION = '2.0.0-alpha.0.2'
 const content: ReleaseContent = {
@@ -67,24 +69,15 @@ describe('release distribution content', () => {
 
 describe('verified server runtime publication', () => {
   let directory: string
+  const pair = generateKeyPairSync('ed25519')
+  const keys = {
+    signingKey: pair.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+    publicKey: pair.publicKey.export({ format: 'pem', type: 'spki' }).toString()
+  }
   const verified = { version: VERSION, commit: 'candidate-commit', runId: 'release-run' }
   const prepare = async (): Promise<void> => {
     directory = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-release-runtime-'))
-    for (const platform of REQUIRED_RUNTIME_PLATFORMS) {
-      const folder = path.join(directory, platform)
-      await fs.mkdir(folder)
-      const name = `leon-server-${VERSION}-${platform}.tar.gz`
-      const content = Buffer.from(`verified payload for ${platform}`)
-      const sha256 = createHash('sha256').update(content).digest('hex')
-      const asset = { name, platform, sha256, bytes: content.length }
-      const receipt = { ...verified, platform, sha256 }
-      await fs.writeFile(path.join(folder, name), content)
-      await fs.writeFile(path.join(folder, RUNTIME_RELEASE_ASSET), JSON.stringify({ schemaVersion: 1, version: VERSION, date: '2026-12-11', desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, assets: [asset] }))
-      await fs.writeFile(path.join(folder, 'runtime-verification.json'), JSON.stringify({ ...receipt, isolatedStartup: true }))
-      await fs.writeFile(path.join(folder, 'runtime-ota-verification.json'), JSON.stringify({ ...receipt,
-        artifactOTA: true, profilePreserved: true, profilesVerified: 2, sessionsVerified: 2,
-        workspacesVerified: 2, liveInference: true, mode: 'upgrade' }))
-    }
+    await createRuntimeReceipts(directory, verified)
   }
   afterEach(async () => {
     if (directory) {
@@ -94,11 +87,25 @@ describe('verified server runtime publication', () => {
 
   it('combines only checksummed archives verified for the exact release workflow', async () => {
     await prepare()
-    const files = await collectRuntimeAssets(directory, verified, directory)
+    const files = await collectRuntimeAssets(directory, verified, directory, keys)
     expect(files).toHaveLength(REQUIRED_RUNTIME_PLATFORMS.length + 1)
     const manifest = JSON.parse(await fs.readFile(path.join(directory, RUNTIME_RELEASE_ASSET), 'utf8'))
+    const payload = verifyRuntimeManifest(manifest, keys.publicKey)
+    expect(payload.version).toBe(VERSION)
+    expect(() => verifyRuntimeManifest(payload, keys.publicKey)).toThrow('unsigned')
+    expect(() => verifyRuntimeManifest({ ...manifest, version: '1.0.0' }, keys.publicKey)).toThrow('invalid')
+    expect(() => verifyRuntimeManifest({ ...manifest, desktopProtocolVersion: 0 }, keys.publicKey)).toThrow('invalid')
+    manifest.assets[0].sha256 = '0'.repeat(64)
+    expect(() => verifyRuntimeManifest(manifest, keys.publicKey)).toThrow('invalid')
     expect(manifest.assets.map((asset: { platform: string }) => asset.platform).sort()).toEqual([...REQUIRED_RUNTIME_PLATFORMS].sort())
-    await expect(collectRuntimeAssets(directory, { ...verified, commit: 'another-commit' }, directory)).rejects.toThrow()
+    await expect(collectRuntimeAssets(directory, { ...verified, commit: 'another-commit' }, directory, keys)).rejects.toThrow()
+  })
+
+  it('refuses a missing or mismatched release signing key', async () => {
+    await prepare()
+    await expect(collectRuntimeAssets(directory, verified, directory, { ...keys, signingKey: '' })).rejects.toThrow('required')
+    const publicKey = generateKeyPairSync('ed25519').publicKey.export({ format: 'pem', type: 'spki' }).toString()
+    await expect(collectRuntimeAssets(directory, verified, directory, { ...keys, publicKey })).rejects.toThrow('invalid')
   })
 
   it('blocks publication when a platform or live inference verification is missing', async () => {
@@ -107,11 +114,11 @@ describe('verified server runtime publication', () => {
     const receiptPath = path.join(folder, 'runtime-ota-verification.json')
     const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8'))
     await fs.writeFile(receiptPath, JSON.stringify({ ...receipt, sessionsVerified: 0 }))
-    await expect(collectRuntimeAssets(directory, verified, directory)).rejects.toThrow('conversations, workspaces and profile isolation')
+    await expect(collectRuntimeAssets(directory, verified, directory, keys)).rejects.toThrow('conversations, workspaces and profile isolation')
     await fs.writeFile(receiptPath, JSON.stringify({ ...receipt, liveInference: false }))
-    await expect(collectRuntimeAssets(directory, verified, directory)).rejects.toThrow()
+    await expect(collectRuntimeAssets(directory, verified, directory, keys)).rejects.toThrow()
     await fs.rm(folder, { recursive: true })
-    await expect(collectRuntimeAssets(directory, verified, directory)).rejects.toThrow('Every supported release platform')
+    await expect(collectRuntimeAssets(directory, verified, directory, keys)).rejects.toThrow('Every supported release platform')
   })
 
   it('rejects archives modified after verification', async () => {
@@ -122,6 +129,6 @@ describe('verified server runtime publication', () => {
     const content = await fs.readFile(archive)
     content[0] = content[0] ^ 1
     await fs.writeFile(archive, content)
-    await expect(collectRuntimeAssets(directory, verified, directory)).rejects.toThrow()
+    await expect(collectRuntimeAssets(directory, verified, directory, keys)).rejects.toThrow()
   })
 })

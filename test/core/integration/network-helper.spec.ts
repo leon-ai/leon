@@ -128,6 +128,25 @@ describe('NetworkHelper download integration', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('matches the pinned uv download to the public Astral release and keeps the original fallback', async () => {
+    vi.stubEnv('LEON_DOWNLOAD_REGION', 'cn')
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-uv-source-'))
+    temporaryPaths.push(directory)
+    vi.stubEnv('XDG_CACHE_HOME', directory)
+    const suffix = 'uv/releases/download/1.0.0/uv-aarch64-apple-darwin.tar.gz'
+    const url = `https://releases.astral.sh/github/${suffix}`
+    const upstream = `https://github.com/astral-sh/${suffix}`
+    const sha256 = createHash('sha256').update('verified build').digest('hex')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      assets: [{ browser_download_url: upstream, digest: `sha256:${sha256}` }]
+    }))
+
+    expect(await DownloadSources.getDownloadSources(url, sha256)).toEqual([
+      { url: `https://gh-proxy.com/${upstream}`, sha256 },
+      { url, sha256 }
+    ])
+  })
+
   it('mirrors only exact public release assets with a trusted checksum', async () => {
     vi.stubEnv('LEON_DOWNLOAD_REGION', 'cn')
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-upstream-digests-'))

@@ -10,17 +10,21 @@ import { RUNTIME_MANIFEST, runtimePlatform } from '../../scripts/distribution/ru
 
 /**
  * Builds an isolated release with observable readiness and failure behavior.
- * Fixtures use the test runner's Node; production archives include native Node.
+ * Launcher scenarios use a Node shim. Provisioning scenarios supply their own pins.
  */
-export async function createRuntimeArchive(directory: string, version: string, { broken = false, escape = false } = {}): Promise<{
+export async function createRuntimeArchive(directory: string, version: string, {
+  broken = false, escape = false, binaries
+}: { broken?: boolean, escape?: boolean, binaries?: Record<string, { version: string, sha256: string }> } = {}): Promise<{
   archive: string
   asset: { name: string, version: string, platform: string, bytes: number, sha256: string, url: string }
 }> {
   const root = path.join(directory, `source-${version}`)
   const files: Record<string, string> = {
     'package.json': JSON.stringify({ type: 'module', version }),
-    [process.platform === 'win32' ? 'runtime/node/node.exe' : 'runtime/node/bin/node']: `#!/bin/sh\nexec '${process.execPath.replaceAll('\'', '\'\\\'\'')}' "$@"\n`,
-    [process.platform === 'win32' ? 'runtime/pnpm/pnpm.exe' : 'runtime/pnpm/pnpm']: '#!/bin/sh\nexit 91\n',
+    ...(binaries ? {} : {
+      [process.platform === 'win32' ? 'runtime/node/node.exe' : 'runtime/node/bin/node']: `#!/bin/sh\nexec '${process.execPath.replaceAll('\'', '\'\\\'\'')}' "$@"\n`,
+      [process.platform === 'win32' ? 'runtime/pnpm/pnpm.exe' : 'runtime/pnpm/pnpm']: '#!/bin/sh\nexit 91\n'
+    }),
     'server/dist/pre-check.js': '',
     'server/dist/distribution-setup.js': 'if (process.stdin.isTTY) process.exit(92)',
     'apps/web/dist/index.html': `<main>${version}</main>`,
@@ -38,7 +42,7 @@ http.createServer((request,response) => {
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(file, content, { mode: 0o755 })
   }
-  for (const file of ['scripts/distribution/runtime.js', 'scripts/run-runtime.js', 'scripts/update/paths.js',
+  for (const file of ['scripts/distribution/runtime.js', 'scripts/runtime/binaries.js', 'scripts/distribution/signatures.js', 'scripts/run-runtime.js', 'scripts/update/paths.js',
     'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js']) {
     const target = path.join(root, file)
     await fs.mkdir(path.dirname(target), { recursive: true })
@@ -61,7 +65,7 @@ http.createServer((request,response) => {
     links.push({ path: '../../../../profiles/owner/private', target: 'package.json', directory: false })
   }
   await fs.writeFile(path.join(root, RUNTIME_MANIFEST), JSON.stringify({ schemaVersion: 1, version,
-    platform: runtimePlatform(), links }))
+    platform: runtimePlatform(), links, binaries }))
   const name = `leon-server-${version}-${runtimePlatform()}.tar.gz`
   const archive = path.join(directory, name)
   await create({

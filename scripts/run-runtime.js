@@ -58,7 +58,7 @@ export async function runRuntime(installation, { signal } = {}) {
           ready = true
           clearTimeout(timeout)
           onReady?.()
-          void pruneRuntimeVersions(installation, [process.execPath, process.env.LEON_RUNTIME_LAUNCHER_NODE]).catch(console.error)
+          void pruneRuntimeVersions(installation, [process.execPath, process.argv[1], process.env.LEON_RUNTIME_LAUNCHER_NODE]).catch(console.error)
         }
       })
     }

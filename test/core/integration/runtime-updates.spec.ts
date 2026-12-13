@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { create } from 'tar'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
 import { FileDownloader } from '@@/bridges/runtime/nodejs/file-downloader'
 import { UpdateService } from '@/core/ota/update-service'
-import { installRuntimeArchive, currentRuntime, activateRuntime, readInstalledRuntime, runtimeEnvironment } from '../../../scripts/distribution/runtime.js'
+import { installRuntimeArchive, currentRuntime, activateRuntime, readInstalledRuntime, runtimeEnvironment, pruneRuntimeVersions } from '../../../scripts/distribution/runtime.js'
 import { getUpdateStatePath } from '../../../scripts/update/paths.js'
 import { createRuntimeArchive, runtimeFixtureHome } from '../../fixtures/runtime-update'
 import { UpdatePhase } from '../../../bridges/runtime/contracts/updates'
@@ -62,6 +64,73 @@ it('installs a verified archive, restores dependency links and keeps profile fil
   expect((await install()).root).toBe(runtime.root)
   archive.asset.sha256 = '0'.repeat(64)
   await expect(install()).rejects.toThrow('another archive')
+})
+
+it('reuses verified dependencies and reclaims only versions no longer needed for rollback or a launcher', async () => {
+  const pins: Record<string, { version: string, sha256: string }> = {}
+  const sources = new Map<string, string>()
+  const downloads: string[] = []
+  const addBinary = async (name: string, version: string): Promise<void> => {
+    const folder = path.join(home, name, version)
+    const executable = process.platform === 'win32' ? `${name}.exe` : ['python', 'node'].includes(name) ? `bin/${name}` : name
+    const binary = path.join(folder, 'payload', executable)
+    await fs.mkdir(path.dirname(binary), { recursive: true })
+    await fs.writeFile(binary, `${name} ${version}`)
+    const file = name === 'jq' ? binary : path.join(folder, 'payload.tar.gz')
+    if (name !== 'jq') {
+      await create({ cwd: folder, file, gzip: true }, ['payload'])
+    }
+    const sha256 = createHash('sha256').update(await fs.readFile(file)).digest('hex')
+    sources.set(sha256, file)
+    pins[name] = { sha256, version }
+  }
+  const stage = async (version: string): Promise<Awaited<ReturnType<typeof readInstalledRuntime>>> => {
+    const release = await createRuntimeArchive(home, version, { binaries: pins })
+    return installRuntimeArchive({
+      installation, asset: { ...release.asset, url: release.archive },
+      download: (url, file, options) => {
+        if (url.startsWith('https:')) {
+          const source = sources.get(options?.sha256 ?? '')
+          assert(source)
+          downloads.push(source)
+          return download(source, file, options)
+        }
+        return download(url, file, options)
+      }
+    })
+  }
+
+  for (const name of ['node', 'pnpm', 'python', 'uv', 'jq']) {
+    await addBinary(name, name === 'python' ? '3.0.0+20260101' : '1.0.0')
+  }
+  const first = await stage('1.0.0')
+  await activateRuntime(installation, first.manifest.version)
+  expect(downloads).toHaveLength(5)
+  const firstNode = await fs.realpath(first.node)
+  await addBinary('node', '1.1.0')
+  const second = await stage('1.1.0')
+  expect(downloads).toHaveLength(6)
+  expect(await fs.realpath(second.python)).toBe(await fs.realpath(first.python))
+  await activateRuntime(installation, second.manifest.version)
+  await pruneRuntimeVersions(installation)
+  expect(await fs.readFile(first.node, 'utf8')).toBe('node 1.0.0')
+
+  await addBinary('jq', '1.2.0')
+  const jq = sources.get(pins['jq'].sha256)!
+  await fs.writeFile(jq, 'corrupt')
+  await expect(stage('1.2.0')).rejects.toThrow('checksum')
+  expect((await currentRuntime(installation)).root).toBe(second.root)
+  await fs.writeFile(jq, 'jq 1.2.0')
+  const third = await stage('1.3.0')
+  await activateRuntime(installation, third.manifest.version)
+  await pruneRuntimeVersions(installation, [first.node])
+  expect(await fs.readFile(firstNode, 'utf8')).toBe('node 1.0.0')
+  await pruneRuntimeVersions(installation)
+  await expect(fs.access(firstNode)).rejects.toThrow()
+  await expect(fs.access(first.root)).rejects.toThrow()
+  expect(await fs.readFile(second.jq, 'utf8')).toBe('jq 1.0.0')
+  expect(await fs.readFile(third.jq, 'utf8')).toBe('jq 1.2.0')
+  expect(await fs.readdir(path.join(installation, 'binaries'))).toHaveLength(6)
 })
 
 it('rejects checksum failures before selecting a runtime', async () => {

@@ -46,11 +46,15 @@ export const semver: {
  */
 export function readRuntimeMetadata(url: string | URL, options?: { signal?: AbortSignal }): Promise<unknown>
 /**
+ * Authenticates the release before selecting a server download.
+ */
+export function readRuntimeManifest(url: string | URL, options?: { signal?: AbortSignal }): Promise<unknown>
+/**
  * Validates the platform, version, size and checksum of a reviewed Core asset.
  */
 export function selectRuntimeAsset(manifest: unknown, version: string, platform?: string, baseURL?: string): RuntimeAsset
 /**
- * Resolves the validated active Core version and its bundled runtime paths.
+ * Resolves the validated active Core version and its runtime paths.
  */
 export function currentRuntime(installation: string): Promise<CoreRuntime>
 /**
@@ -73,6 +77,6 @@ export function installRuntimeArchive(options: {
   asset: RuntimeAsset
   signal?: AbortSignal
   download: typeof FileDownloader.downloadFile
-  onStage?: (stage: 'downloading' | 'verifying' | 'extracting') => void
+  onStage?: (stage: 'downloading' | 'verifying' | 'extracting' | 'provisioning') => void
   onProgress?: (progress: { downloadedBytes: number, totalBytes: number | null }) => void
 }): Promise<CoreRuntime>

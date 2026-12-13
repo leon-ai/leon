@@ -2,6 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import { runtimeExecutable } from './runtime/binaries.js'
 import { getUpdateStatePath } from './update/paths.js'
 import { LEON_UPDATE_EXIT_CODE, UpdatePhase } from '../bridges/runtime/contracts/update-status.js'
 
@@ -28,9 +29,7 @@ function resolveLeonHomePath() {
 }
 
 const leonHomePath = resolveLeonHomePath()
-const managedNodePath = process.platform === 'win32'
-  ? path.join(leonHomePath, 'bin', 'node', 'node.exe')
-  : path.join(leonHomePath, 'bin', 'node', 'bin', 'node')
+const managedNodePath = path.join(leonHomePath, 'bin', 'node', runtimeExecutable('node'))
 const args = process.argv.slice(2)
 
 if (!fs.existsSync(managedNodePath)) {

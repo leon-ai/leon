@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, createPrivateKey, sign } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 
+import { verifyRuntimeManifest, RELEASE_PUBLIC_KEY } from './signatures.js'
 import { RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, REQUIRED_RUNTIME_PLATFORMS,
   DESKTOP_CORE_PROTOCOL_VERSION, runtimeArchiveName } from '../../bridges/runtime/contracts/distribution.js'
 
@@ -11,7 +12,9 @@ import { RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, REQUIRED_RUNTIME_PLATFOR
  * Publishes a complete platform manifest only after every archive has passed
  * isolated startup, actual artifact OTA, profile and live inference checks.
  */
-export async function collectRuntimeAssets(directory, verified, output) {
+export async function collectRuntimeAssets(directory, verified, output, {
+  signingKey = process.env.LEON_RUNTIME_SIGNING_KEY, publicKey = RELEASE_PUBLIC_KEY
+} = {}) {
   const assets = []
   const files = []
   for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
@@ -27,6 +30,7 @@ export async function collectRuntimeAssets(directory, verified, output) {
     assert.equal(metadata.desktopProtocolVersion, DESKTOP_CORE_PROTOCOL_VERSION)
     assert.equal(metadata.assets.length, 1)
     const asset = metadata.assets[0]
+    assert(REQUIRED_RUNTIME_PLATFORMS.includes(asset.platform), 'Unsupported runtime platform')
     assert(!assets.some((candidate) => candidate.platform === asset.platform), 'Duplicate runtime platform')
     assert.equal(asset.name, runtimeArchiveName(verified.version, asset.platform))
     assert.equal(path.basename(asset.name), asset.name)
@@ -51,13 +55,22 @@ export async function collectRuntimeAssets(directory, verified, output) {
       hash.update(chunk)
     }
     assert.equal(hash.digest('hex'), asset.sha256)
-    assets.push(asset)
+    assets.push({ name: asset.name, platform: asset.platform, sha256: asset.sha256, bytes: asset.bytes })
     files.push(file)
   }
   assert(REQUIRED_RUNTIME_PLATFORMS.every((platform) => assets.some((asset) => asset.platform === platform)),
     'Every supported release platform must have a verified runtime archive')
+  assert(signingKey, 'LEON_RUNTIME_SIGNING_KEY is required to sign the server release')
+  const key = createPrivateKey(signingKey)
+  assert(key.asymmetricKeyType === 'ed25519', 'Expected an Ed25519 release key')
+  const payload = { schemaVersion: RUNTIME_SCHEMA_VERSION, version: verified.version,
+    desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, assets: assets.sort((a, b) => a.platform.localeCompare(b.platform)) }
+  const signature = sign(null, Buffer.from(JSON.stringify(payload)), key).toString('base64')
+  const signed = { ...payload, signature }
+
+  // A mismatched CI secret would make every installation fail after publication.
+  verifyRuntimeManifest(signed, publicKey)
   const manifest = path.join(output, RUNTIME_RELEASE_ASSET)
-  await fs.writeFile(manifest, JSON.stringify({ schemaVersion: RUNTIME_SCHEMA_VERSION,
-    version: verified.version, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, assets }, null, 2) + '\n')
+  await fs.writeFile(manifest, JSON.stringify(signed, null, 2) + '\n')
   return [...files, manifest]
 }

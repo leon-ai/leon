@@ -4,18 +4,20 @@
 
 | Operation | Runtime and behavior |
 | --- | --- |
-| Download the server | Electron's built-in Node.js runs Leon's shared downloader. It selects a GitHub Release archive for the machine, verifies its size/SHA-256 and extracts it. |
-| Prepare profiles | The archive's own Node.js runs compiled setup, sharing `scripts/setup/setup-profile.js` with source installations. Profiles, credentials and migrations follow the same setup sequence. |
+| Download the server | Electron's built-in Node.js runs Leon's shared downloader. It verifies the release manifest's Ed25519 signature, selects the archive for this computer and checks its size and SHA-256 before extraction. |
+| Prepare profiles | The pinned Node.js runtime runs compiled setup, sharing `scripts/setup/setup-profile.js` with source installations. Profiles, credentials and migrations follow the same setup sequence. |
 | Start the server | Electron spawns the managed Node.js binary, which runs a detached supervisor and launches the compiled server. A compatible running server is reused. |
 
-**Prebuilt installations need no system Git, Node.js, pnpm or Python.** Server archives include their runtimes and dependencies; optional models and tool binaries follow normal setup policy. Keeping the server's Node.js separate allows it to run and update independently of Electron.
+**Prebuilt installations need no system Git, Node.js, pnpm or Python.** Before profile setup, Desktop downloads missing builds of Node.js, pnpm, Python, uv and jq through the [shared downloader](DOWNLOADS.md). It verifies each download against the SHA-256 in the archive and reuses matching builds across server versions. Keeping the server's Node.js separate allows it to run and update independently of Electron.
 
-Storage defaults to `~/.leon/`, overridden by `LEON_HOME`:
+Leon stores these files under `~/.leon/` unless you set `LEON_HOME`.
 
-- `runtimes/core/versions/<version>/`: immutable server installations; `active.json` selects one.
-- `runtimes/core/downloads/`: temporary archives, removed after successful extraction.
-- `profiles/<profile>/`: profile data, preserved across updates.
-- `desktop/`: installation selection, supervisor configuration and logs.
+- `runtimes/core/active.json` selects the current and previous server versions.
+- `runtimes/core/versions/<version>/` contains the server, web app, dependencies and links to its pinned binaries.
+- `runtimes/core/binaries/<sha256>/` holds one extracted build per download checksum.
+- `runtimes/core/downloads/` holds temporary server archives.
+- `profiles/<profile>/` holds profile data across updates.
+- `desktop/` holds installation settings, supervisor configuration and logs.
 
 On macOS, the red cross hides the window and preserves its draft; the Dock restores it. **Cmd+Q** quits Desktop. The server survives quitting Desktop. The native **Server** menu provides start/stop, logs and opt-in startup at sign-in, using launchd, systemd user services or Windows Task Scheduler. Native turn-completion notifications work while Desktop runs, including hidden/minimized; they contain no answer content and reject cross-profile events and replay.
 

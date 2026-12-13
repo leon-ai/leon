@@ -25,7 +25,7 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
       enableCookieEncryption: release || process.platform !== 'darwin',
       enableNodeCliInspectArguments: diagnostics, enableEmbeddedAsarIntegrityValidation: true, onlyLoadAppFromAsar: true },
     files: ['test/bootstrap-fixture.mjs', 'src/**', 'runtime/**', 'icons/**', 'web/**', 'package.json', 'LICENSE.md', '!node_modules/**', '!**/*.map', '!**/.DS_Store'],
-    publish: release ? { provider: 'generic', url: `${contract.repository}/releases/download/desktop-${channel}/` } : null,
+    publish: release ? { provider: 'generic', channel: 'latest', url: `${contract.repository}/releases/download/desktop-${channel}/` } : null,
     mac: { target: release ? ['dmg', 'zip'] : ['dir'], category: 'public.app-category.productivity',
       // macOS also derives the .app filename from the executable name.
       executableName: manifest.productName,

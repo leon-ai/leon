@@ -43,7 +43,19 @@ Publication requires passing builds, lint, tests, [Quick Evals](../../.github/wo
 - CI verifies server archives and Desktop builds on `darwin-arm64`, `linux-x64`, `linux-arm64` and `win32-x64`. Windows ARM64 remains unverified. CI excludes Intel Macs.
 - For both source and archive installs, CI checks that updates preserve profiles, restart the server and run live inference. If the channel has no previous release to upgrade from, CI records the first release as the baseline.
 
-CI checks the verification records and file hashes against the tagged commit and workflow run. It uploads the release notes, `leon-release.json`, `leon-runtime-assets.json`, `leon-quick-evals.json` and one `leon-server-<version>-<platform>.tar.gz` per platform to a draft, then publishes it. Only stable releases can be marked latest.
+### Signing and publishing
+
+Before the first release, generate an Ed25519 key pair. Commit the public key in SPKI PEM format as `RELEASE_PUBLIC_KEY` in [signatures.js](../../scripts/distribution/signatures.js) so Desktop and the server can verify downloads. Store the private key in PKCS#8 PEM format in the protected GitHub Actions secret `LEON_RUNTIME_SIGNING_KEY`. Only the publish step needs it. Missing or mismatched keys block publication.
+
+1. CI checks the platform receipts, hashes, tagged commit and workflow run. It signs `leon-runtime-assets.json`, which binds the version and Desktop protocol to each archive's filename, platform, size and SHA-256.
+2. CI creates a draft with the release notes, `leon-release.json`, `leon-quick-evals.json`, the signed manifest and one `leon-server-<version>-<platform>.tar.gz` per platform. When Desktop delivery is enabled, the same draft includes the installers and block maps.
+3. CI compares GitHub's uploaded files and digests with the verified files before publishing. Only stable releases can be marked latest. Desktop feeds advance after publication.
+
+Archives contain the compiled server, web app, native dependencies and Python bridge packages. CI records the versions and checksums of Node.js, pnpm, Python, uv and jq from `bin/*/versions.json` inside each archive. The installer downloads those binaries separately.
+
+### Why we ship source code
+
+We ship the tagged source for Leon’s self-awareness. Leon can inspect its source code locally without extra network requests.
 
 ### Quick Evals
 
@@ -59,9 +71,14 @@ The [Desktop workflow](../../.github/workflows/desktop-build.yml) builds and tes
 
 Before publishing installers, configure protected CI jobs and signing secrets. macOS requires a Developer ID certificate, the hardened runtime and notarization. Windows requires a timestamped Authenticode signature. Linux targets AppImage and Debian packages.
 
-1. Build the installers from the same commit and version as the server release. Verify each package on its target platform.
-2. Attach the verified installers and any generated `.blockmap` files to that GitHub release. Block maps let the updater download just the parts that changed.
-3. Publish the platform-specific `latest*.yml` files to the appropriate feed, `desktop-preview` or `desktop-stable`. These files tell Desktop which packages to download. Leave both feeds unchanged for server-only releases.
-4. Verify that Desktop can install the update and relaunch before enabling automatic updates.
+Keep the repository variable `LEON_RELEASE_DESKTOP` unset for server-only releases. Set it to `true` only when the signing jobs produce one `desktop-release-<platform>` artifact per platform in the release run. Each artifact must include the installers, generated `.blockmap` files, updater metadata and `desktop-verification.json` from the [native verification script](../../apps/desktop/scripts/verify-release.mjs). Missing platforms or invalid receipts block the entire release. Block maps let the updater download just the parts that changed.
+
+Both feeds use `latest.yml`, `latest-mac.yml`, `latest-linux.yml` and `latest-linux-arm64.yml`. Each file points to installers under the version tag. The feed releases must allow asset replacement.
+
+- Prereleases advance `desktop-preview` only.
+- Stable releases advance `desktop-stable` and any older preview feed.
+- Server-only releases leave both feeds unchanged.
+
+If a feed write fails, retry the publish job with the original artifacts. CI checks that the public files are identical before retrying the feeds. Verify installation and relaunch on every platform before enabling automatic Desktop updates.
 
 See [Installing and updating Leon](OTA.md) for what happens after publication.

@@ -16,7 +16,7 @@ import semver from 'semver'
 
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform, installRuntimeArchive,
-  activateRuntime, runtimeEnvironment, readInstalledRuntime, readRuntimeMetadata, selectRuntimeAsset,
+  activateRuntime, runtimeEnvironment, readInstalledRuntime, readRuntimeMetadata, readRuntimeManifest, selectRuntimeAsset,
   restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
 
 const BOOTSTRAP_VERSION = '0.0.0-runtime.0'
@@ -50,11 +50,11 @@ export async function verifyRuntimeOTA(directory) {
     let initial
     if (previous) {
       const baseURL = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${previous.tag_name}/`
-      const prior = await readRuntimeMetadata(new URL(RUNTIME_RELEASE_ASSET, baseURL))
+      const prior = await readRuntimeManifest(new URL(RUNTIME_RELEASE_ASSET, baseURL))
       initial = await installRuntimeArchive({ installation, asset: selectRuntimeAsset(prior,
         semver.valid(previous.tag_name), runtimePlatform(), baseURL), download })
     } else {
-      const bootstrap = await installRuntimeArchive({ installation: path.join(home, 'bootstrap'), asset: {
+      const bootstrap = await installRuntimeArchive({ installation, asset: {
         ...metadata.assets[0], version: metadata.version, url: path.join(directory, metadata.assets[0].name)
       }, download })
       const root = path.join(installation, 'versions', BOOTSTRAP_VERSION)
@@ -65,6 +65,12 @@ export async function verifyRuntimeOTA(directory) {
       await writeRuntimeJSON(path.join(root, RUNTIME_MANIFEST), manifest)
       const packageJSON = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
       await writeRuntimeJSON(path.join(root, 'package.json'), { ...packageJSON, version: BOOTSTRAP_VERSION })
+      // Recreate the links to the shared cache and force OTA to install the real candidate.
+      for (const name of Object.keys(manifest.binaries ?? {})) {
+        const target = await fs.realpath(path.join(bootstrap.root, 'runtime', name))
+        await fs.symlink(target, path.join(root, 'runtime', name), process.platform === 'win32' ? 'junction' : 'dir')
+      }
+      await fs.rm(bootstrap.root, { recursive: true, force: true })
       await restoreRuntimeLinks(root, manifest)
       initial = await readInstalledRuntime(root)
     }

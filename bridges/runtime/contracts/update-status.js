@@ -22,6 +22,7 @@ export const UpdateStage = Object.freeze({
   Downloading: 'downloading',
   Verifying: 'verifying',
   Extracting: 'extracting',
+  Provisioning: 'provisioning',
   Preparing: 'preparing',
   Restarting: 'restarting',
   Starting: 'starting'
@@ -31,6 +32,7 @@ export const UPDATE_STAGE_LABELS = Object.freeze({
   downloading: 'Downloading my update',
   verifying: 'Verifying my update',
   extracting: 'Unpacking my update',
+  provisioning: 'Preparing my server dependencies',
   preparing: 'Preparing my profiles',
   restarting: 'Restarting my server',
   starting: 'Waiting for my server'

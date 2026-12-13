@@ -26,6 +26,10 @@ jobs:
           node --input-type=module -e '
             import fs from "node:fs";
             import assert from "node:assert/strict";
+            import { createPublicKey } from "node:crypto";
+            import { RELEASE_PUBLIC_KEY } from "./scripts/distribution/signatures.js";
+            assert(RELEASE_PUBLIC_KEY, "Pin the Leon server release verification key before tagging");
+            assert.equal(createPublicKey(RELEASE_PUBLIC_KEY).asymmetricKeyType, "ed25519");
             const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
             const content = JSON.parse(fs.readFileSync("release.json", "utf8"));
             assert.equal(process.env.GITHUB_REF_NAME, `v${version}`);
@@ -94,11 +98,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name leon-quick-evals --dir "$RUNNER_TEMP/leon-release"
 
+      # Enable only when the native signing jobs produce all four receipts.
+      - uses: pnpm/action-setup@v6.1.1
+        if: vars.LEON_RELEASE_DESKTOP == 'true'
+        with:
+          run_install: false
+
+      - name: Install Desktop feed tooling
+        if: vars.LEON_RELEASE_DESKTOP == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts --prod
+
+      - name: Read signed Desktop builds
+        if: vars.LEON_RELEASE_DESKTOP == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'desktop-release-*' --dir "$RUNNER_TEMP/leon-desktop"
+          echo "LEON_DESKTOP_ASSETS=$RUNNER_TEMP/leon-desktop" >> "$GITHUB_ENV"
+
       - name: Publish completed draft
         env:
           GH_TOKEN: ${{ github.token }}
           LEON_RELEASE_OUTPUT: ${{ runner.temp }}/leon-release
           LEON_RUNTIME_ASSETS: ${{ runner.temp }}/leon-runtimes
+          LEON_RUNTIME_SIGNING_KEY: ${{ secrets.LEON_RUNTIME_SIGNING_KEY }}
         run: node scripts/release/publish-distribution.js
 
   archive-quick-evals:

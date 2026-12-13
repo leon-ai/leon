@@ -7,6 +7,10 @@ import path from 'node:path'
 import { extract } from 'tar'
 import semver from 'semver'
 
+import {
+  RUNTIME_BINARIES, isSHA256, runtimeBinary, runtimeExecutable, stageRuntimeBinary
+} from '../runtime/binaries.js'
+import { verifyRuntimeManifest } from './signatures.js'
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName } from '../../bridges/runtime/contracts/distribution.js'
 
 export { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName }
@@ -14,6 +18,9 @@ const MAXIMUM_METADATA_BYTES = 1_048_576
 const MAXIMUM_EXTRACTED_BYTES = 8 * 1_024 * 1_024 * 1_024
 const MAXIMUM_ARCHIVE_ENTRIES = 150_000
 const MAXIMUM_VERSION_LENGTH = 128
+const ARCHIVE_LOCK = 'archive.lock'
+const PENDING_SUFFIX = '.pending-'
+const PENDING_BINARY_PREFIX = '.pending-'
 
 /**
  * Validates versions before they become installation-directory names.
@@ -37,14 +44,19 @@ export function runtimePlatform(platform = process.platform, architecture = proc
  * Resolves version-local binaries without replacing a running shared runtime.
  */
 export function runtimePaths(root, platform = process.platform) {
-  return { root, node: path.join(root, 'runtime', 'node', platform === 'win32' ? 'node.exe' : 'bin/node'),
-    pnpm: path.join(root, 'runtime', 'pnpm', platform === 'win32' ? 'pnpm.exe' : 'pnpm'),
-    python: path.join(root, 'runtime', 'python', platform === 'win32' ? 'python.exe' : 'bin/python'),
-    uv: path.join(root, 'runtime', 'uv', platform === 'win32' ? 'uv.exe' : 'uv'),
-    jq: path.join(root, 'runtime', 'jq', platform === 'win32' ? 'jq.exe' : 'jq'),
+  const executable = (name) => path.join(root, RUNTIME_DIRECTORY, name, runtimeExecutable(name, platform))
+
+  return {
+    root,
+    node: executable('node'),
+    pnpm: executable('pnpm'),
+    python: executable('python'),
+    uv: executable('uv'),
+    jq: executable('jq'),
     setup: path.join(root, 'server', 'dist', 'distribution-setup.js'),
     entry: path.join(root, 'server', 'dist', 'index.js'),
-    frontend: path.join(root, 'apps', 'web', 'dist') }
+    frontend: path.join(root, 'apps', 'web', 'dist')
+  }
 }
 
 /**
@@ -79,6 +91,13 @@ export async function readRuntimeMetadata(url, { signal } = {}) {
 }
 
 /**
+ * Only authenticated network metadata may select a server download.
+ */
+export async function readRuntimeManifest(url, options = {}) {
+  return verifyRuntimeManifest(await readRuntimeMetadata(url, options))
+}
+
+/**
  * Pins a release asset to its reviewed platform, version, size and checksum.
  */
 export function selectRuntimeAsset(manifest, version, platform = runtimePlatform(), baseURL) {
@@ -89,8 +108,7 @@ export function selectRuntimeAsset(manifest, version, platform = runtimePlatform
   assert(matches.length === 1, 'I do not have exactly one server archive for this platform.')
   const asset = matches[0]
   const expected = runtimeArchiveName(version, platform)
-  assert(asset.name === expected && typeof asset.sha256 === 'string' && asset.sha256.length === 64 &&
-    Buffer.from(asset.sha256, 'hex').length === 32 &&
+  assert(asset.name === expected && isSHA256(asset.sha256) &&
     Number.isSafeInteger(asset.bytes) && asset.bytes > 0 && asset.bytes <= MAXIMUM_EXTRACTED_BYTES,
   'The runtime archive metadata is incomplete.')
   const url = new URL(asset.name, baseURL)
@@ -99,18 +117,54 @@ export function selectRuntimeAsset(manifest, version, platform = runtimePlatform
   return { ...asset, version, url: url.href }
 }
 
-/**
- * Resolves only complete, compatible releases inside the managed version store.
- */
-export async function readInstalledRuntime(root, expected = {}) {
+async function readRuntimeIdentity(root, expected) {
   const manifest = JSON.parse(await fs.readFile(path.join(root, RUNTIME_MANIFEST), 'utf8'))
   validateRuntimeVersion(manifest.version)
   assert(manifest.schemaVersion === RUNTIME_SCHEMA_VERSION && manifest.platform === (expected.platform ?? runtimePlatform()) &&
     (!expected.version || manifest.version === expected.version), 'The installed runtime is incompatible.')
+  return manifest
+}
+
+/**
+ * Share complete builds across versions without replacing a running executable.
+ */
+async function provisionBinaries(installation, root, pins, download, signal) {
+  const cache = path.resolve(installation, 'binaries')
+  await fs.mkdir(cache, { recursive: true, mode: 0o700 })
+  await fs.mkdir(path.join(root, RUNTIME_DIRECTORY), { recursive: true })
+  for (const name of RUNTIME_BINARIES) {
+    signal?.throwIfAborted()
+    const { version, sha256 } = pins[name]
+    assert(isSHA256(sha256), `Invalid checksum for ${name}`)
+    const asset = runtimeBinary(name, version)
+    const target = path.join(cache, sha256)
+
+    if (!await fs.stat(target).catch(missingDirectory)) {
+      const staging = await fs.mkdtemp(path.join(cache, PENDING_BINARY_PREFIX))
+      try {
+        const candidate = await stageRuntimeBinary({ ...asset, staging, sha256, download, signal })
+        signal?.throwIfAborted()
+        await fs.rename(candidate, target)
+      } finally {
+        await fs.rm(staging, { recursive: true, force: true })
+      }
+    }
+
+    // Directory junctions preserve existing launcher paths without Windows symlink privileges.
+    await fs.symlink(target, path.join(root, RUNTIME_DIRECTORY, name), process.platform === 'win32' ? 'junction' : 'dir')
+  }
+}
+
+/**
+ * Resolves only complete, compatible releases inside the managed version store.
+ */
+export async function readInstalledRuntime(root, expected = {}) {
+  const manifest = await readRuntimeIdentity(root, expected)
   const paths = runtimePaths(root)
   const packageJSON = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
   assert(packageJSON.version === manifest.version, 'The runtime code and manifest versions disagree.')
-  for (const file of [paths.node, paths.pnpm, paths.setup, paths.entry, path.join(paths.frontend, 'index.html')]) {
+  const binaries = manifest.binaries ? RUNTIME_BINARIES : ['node', 'pnpm']
+  for (const file of [...binaries.map((name) => paths[name]), paths.setup, paths.entry, path.join(paths.frontend, 'index.html')]) {
     assert((await fs.stat(file)).isFile(), 'The server runtime is incomplete.')
   }
   return { ...paths, manifest }
@@ -138,6 +192,18 @@ export async function currentRuntime(installation) {
  */
 export async function installRuntimeArchive({ installation, asset, download, signal, onProgress, onStage }) {
   validateRuntimeVersion(asset.version)
+  assert(asset.platform === runtimePlatform() && asset.name === runtimeArchiveName(asset.version, asset.platform),
+    'The archive does not match this platform and version.')
+  await fs.mkdir(installation, { recursive: true, mode: 0o700 })
+  const unlock = await acquireRuntimeLock(path.join(installation, ARCHIVE_LOCK))
+  try {
+    return await stageArchive({ installation, asset, download, signal, onProgress, onStage })
+  } finally {
+    await unlock()
+  }
+}
+
+async function stageArchive({ installation, asset, download, signal, onProgress, onStage }) {
   const destination = path.join(installation, 'versions', asset.version)
   const existing = await fs.stat(destination).catch((error) => {
     if (error.code !== 'ENOENT') {
@@ -177,7 +243,7 @@ export async function installRuntimeArchive({ installation, asset, download, sig
   }
   assert(digest.digest('hex') === asset.sha256, 'The runtime archive checksum does not match its release.')
   await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 })
-  const staging = await fs.mkdtemp(`${destination}.pending-`)
+  const staging = await fs.mkdtemp(`${destination}${PENDING_SUFFIX}`)
   try {
     await onStage?.('extracting')
     let bytes = 0
@@ -201,12 +267,18 @@ export async function installRuntimeArchive({ installation, asset, download, sig
       }
     })
     signal?.throwIfAborted()
-    const installed = await readInstalledRuntime(staging, { version: asset.version, platform: asset.platform })
+    const manifest = await readRuntimeIdentity(staging, asset)
+    if (manifest.binaries) {
+      await onStage?.('provisioning')
+      await provisionBinaries(installation, staging, manifest.binaries, download, signal)
+    }
+    signal?.throwIfAborted()
+    await readInstalledRuntime(staging, asset)
     // No live version is overwritten, including an executable locked by Windows.
     await fs.rename(staging, destination)
     try {
-      await restoreRuntimeLinks(destination, installed.manifest)
-      await writeRuntimeJSON(path.join(destination, RUNTIME_MANIFEST), { ...installed.manifest, archiveSHA256: asset.sha256 })
+      await restoreRuntimeLinks(destination, manifest)
+      await writeRuntimeJSON(path.join(destination, RUNTIME_MANIFEST), { ...manifest, archiveSHA256: asset.sha256 })
       await fs.rm(archive, { force: true })
     } catch (error) {
       await fs.rm(destination, { recursive: true, force: true })
@@ -260,7 +332,9 @@ export async function activateRuntime(installation, version) {
     }
     throw error
   })
-  await writeRuntimeJSON(path.join(installation, 'active.json'), { version, previous: before?.version ?? null })
+  if (before?.version !== version) {
+    await writeRuntimeJSON(path.join(installation, 'active.json'), { version, previous: before?.version ?? null })
+  }
 }
 
 /**
@@ -302,6 +376,24 @@ export async function restoreRuntimeLinks(destination, manifest) {
  * Windows may retain locked versions until the owning process has exited.
  */
 export async function pruneRuntimeVersions(installation, executables = []) {
+  // Never reclaim a download while another process is staging a candidate.
+  const unlock = await acquireRuntimeLock(path.join(installation, ARCHIVE_LOCK)).catch((error) => {
+    if (error.code !== 'EEXIST') {
+      throw error
+    }
+    return null
+  })
+  if (!unlock) {
+    return
+  }
+  try {
+    await pruneInactiveVersions(installation, executables)
+  } finally {
+    await unlock()
+  }
+}
+
+async function pruneInactiveVersions(installation, executables) {
   const active = JSON.parse(await fs.readFile(path.join(installation, 'active.json'), 'utf8'))
   const versions = path.join(installation, 'versions')
   const keep = new Set([active.version, active.previous])
@@ -311,8 +403,15 @@ export async function pruneRuntimeVersions(installation, executables = []) {
       keep.add(relative.split(path.sep)[0])
     }
   }
+  const manifests = []
   for (const entry of await fs.readdir(versions, { withFileTypes: true })) {
-    if (!entry.isDirectory() || keep.has(entry.name) || !semver.valid(entry.name)) {
+    // A killed installer may leave a staging folder with no manifest.
+    const pending = entry.name.includes(PENDING_SUFFIX) && semver.valid(entry.name.split(PENDING_SUFFIX)[0])
+    if (!entry.isDirectory() || (!pending && !semver.valid(entry.name))) {
+      continue
+    }
+    if (keep.has(entry.name)) {
+      manifests.push(JSON.parse(await fs.readFile(path.join(versions, entry.name, RUNTIME_MANIFEST), 'utf8')))
       continue
     }
     await fs.rm(path.join(versions, entry.name), { recursive: true, force: true }).catch((error) => {
@@ -320,5 +419,32 @@ export async function pruneRuntimeVersions(installation, executables = []) {
         throw error
       }
     })
+  }
+  await pruneBinaries(installation, manifests, executables)
+  // Partial downloads from failed or cancelled updates can be discarded once ready.
+  await fs.rm(path.join(installation, 'downloads'), { recursive: true, force: true })
+}
+
+function missingDirectory(error) {
+  if (error.code !== 'ENOENT') {
+    throw error
+  }
+  return null
+}
+
+/**
+ * Keep only the downloads referenced by retained server versions and live launchers.
+ */
+async function pruneBinaries(installation, manifests, executables) {
+  const cache = path.join(installation, 'binaries')
+  const keep = new Set(manifests.flatMap(({ binaries }) => Object.values(binaries ?? {}).map(({ sha256 }) => sha256)))
+  for (const executable of executables.filter(Boolean)) {
+    keep.add(path.relative(cache, executable).split(path.sep)[0])
+  }
+  const entries = await fs.readdir(cache, { withFileTypes: true }).catch(missingDirectory)
+  for (const entry of entries ?? []) {
+    if (entry.isDirectory() && (entry.name.startsWith(PENDING_BINARY_PREFIX) || isSHA256(entry.name) && !keep.has(entry.name))) {
+      await fs.rm(path.join(cache, entry.name), { recursive: true, force: true })
+    }
   }
 }

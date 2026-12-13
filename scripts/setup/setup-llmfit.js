@@ -1,5 +1,3 @@
-import path from 'node:path'
-
 import { LLMFIT_INSTALL_PATH, LLMFIT_MANIFEST_PATH, LLMFIT_VERSION, LLMFIT_VERSIONS_PATH } from '@/constants'
 import { SystemHelper } from '@/helpers/system-helper'
 import { CPUArchitectures } from '@/types'
@@ -31,9 +29,8 @@ export default async function setupLLMFit() {
     name: 'llmfit',
     version: LLMFIT_VERSION,
     basePath: LLMFIT_INSTALL_PATH,
-    installPath: LLMFIT_INSTALL_PATH,
     manifestPath: LLMFIT_MANIFEST_PATH,
-    binaryPath: path.join(LLMFIT_INSTALL_PATH, SystemHelper.isWindows() ? 'llmfit.exe' : 'llmfit'),
+    executable: SystemHelper.isWindows() ? 'llmfit.exe' : 'llmfit',
     downloadURL: `https://github.com/AlexsJones/llmfit/releases/download/v${LLMFIT_VERSION}/${archiveFileName}`,
     versionsPath: LLMFIT_VERSIONS_PATH,
     archiveFileName

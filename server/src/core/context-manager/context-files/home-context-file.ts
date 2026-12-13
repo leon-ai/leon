@@ -30,11 +30,13 @@ export class HomeContextFile extends ContextFile {
     const workspacePath = path.resolve(process.env['LEON_WORKSPACE_PATH'] || process.cwd())
     const profilePaths = getProfilePaths()
     const serverSourcePath = path.join(codebasePath, 'server', 'src')
+    const webSourcePath = path.join(codebasePath, 'apps', 'web', 'src')
+    const desktopSourcePath = path.join(codebasePath, 'apps', 'desktop', 'src')
     const toolAssetsPath = path.join(LEON_TOOLKITS_PATH, '<toolkit>', 'assets')
     const toolManifestPath = path.join(TOOLS_PATH, '<toolkit>', '<tool>', 'tool.json')
 
     return [
-      `> My home: ${LEON_HOME_PATH} (${path.relative(LEON_HOME_PATH, BIN_PATH)}: managed runtimes; ${path.relative(LEON_HOME_PATH, toolAssetsPath)}: tool binaries/assets). My active profile: ${profilePaths.root} (context, memory, sessions, logs, tools and skills). My codebase: ${codebasePath} (${path.relative(codebasePath, toolManifestPath)}: built-in tool manifests); task-relative files use the local working directory.`,
+      `> My home: ${LEON_HOME_PATH} (${path.relative(LEON_HOME_PATH, BIN_PATH)}: managed runtimes; ${path.relative(LEON_HOME_PATH, toolAssetsPath)}: tool binaries/assets). My active profile: ${profilePaths.root} (context, memory, sessions, logs, tools and skills). My codebase: ${codebasePath} (local source for this version; ${path.relative(codebasePath, toolManifestPath)}: built-in tool manifests); task-relative files use the local working directory.`,
       '# HOME',
       `- Generated at: ${DateHelper.getDateTime()}`,
       `- Default local working directory: ${workspacePath}`,
@@ -60,7 +62,9 @@ export class HomeContextFile extends ContextFile {
       `- Built-in tool manifests: ${toolManifestPath}`,
       `- Global data path: ${GLOBAL_DATA_PATH}`,
       `- Server source path: ${serverSourcePath}`,
-      `- Server internals path: ${SERVER_CORE_PATH}`
+      `- Server runtime internals path: ${SERVER_CORE_PATH}`,
+      `- Web app source path: ${webSourcePath}`,
+      `- Desktop source path: ${desktopSourcePath}`
     ].join('\n')
   }
 }
