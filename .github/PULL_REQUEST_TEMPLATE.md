@@ -26,6 +26,13 @@ Please place an x (no spaces - [x]) in all [ ] that apply.
 - [ ] Yes
 - [ ] No
 
-### List any relevant issue numbers:
+### Related issues
 
-### Description:
+### Description
+
+<!--
+For fixes and improvements, link the report above or give a real example here.
+What did the user ask, what happened and what should Leon have done?
+Include relevant redacted Leon server logs for runtime issues. Label test-only observations.
+Explain how you verified the result and mention anything you could not check.
+-->

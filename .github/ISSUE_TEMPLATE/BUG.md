@@ -6,23 +6,41 @@ labels: bug
 
 <!--
 Thanks for your interest in Leon! ❤️
-Please check if there is no similar issue before creating this one.
-Setup problems belong here too. Remove credentials and personal data from logs before sharing them.
+Check for similar issues first. Setup problems belong here too.
+Remove secrets and private information from everything you share.
 -->
 
-### Specs
+### What were you trying to do?
 
-- Leon version, branch, and commit:
-- OS (or browser) version:
-- Node.js version:
-- Complete `pnpm run check` output:
-- (if relevant) AI provider and model:
-- (if relevant) Skill or tool name and version:
+<!-- Give one real example. Include the exact request, command or action if you can share it safely. -->
 
-### Expected Behavior
+### What did Leon actually do?
 
-### Actual Behavior
+<!-- Share Leon's reply, the error or the result you observed. How did it affect your task? -->
 
-### How Do We Reproduce?
+### What did you expect Leon to do?
 
-### Extra (like a sample repo to reproduce the issue, etc.)
+<!-- Describe the outcome that would have completed your task. -->
+
+### Steps to reproduce
+
+<!--
+List the shortest steps and how often this happens. Link a sample project if helpful.
+If you only saw it in a test, explain what was simulated and link the test or run.
+-->
+
+### Leon server logs
+
+<!--
+Share only the relevant excerpt from ~/.leon/profiles/<profile>/logs/.
+Check errors.log for server errors and tool-calls.json for tool calls.
+Remove credentials, personal data, private paths and unrelated messages before posting.
+-->
+
+### Environment
+
+- Leon version, branch and commit:
+- OS and browser or desktop app version:
+- AI provider, model and local quantization, if relevant:
+- Skill or tool name and version, if relevant:
+- For source installations, Node.js version and complete redacted `pnpm run check` output:

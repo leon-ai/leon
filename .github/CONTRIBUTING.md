@@ -6,9 +6,32 @@ There are people behind this project, and I want contributing to feel welcoming.
 
 We are preparing the first 2.0 alpha and its desktop application. The server and interface are still changing, and the public documentation mostly describes the previous version. Broader community onboarding will follow the alpha, but you can already [join Discord](https://discord.gg/MNQqqKg) and fill out the [Leon AI contributor interest form](https://forms.gle/6PCG2D5rYo1q8tKMA).
 
-You can report bugs and suggest ideas directly through [GitHub issues](https://github.com/leon-ai/leon/issues). The interest form helps me organize contributors and find useful starting points.
+You can [report a problem](#reporting-a-problem) or suggest ideas directly through [GitHub issues](https://github.com/leon-ai/leon/issues). The interest form helps me organize contributors and find useful starting points.
 
 Please follow our [code of conduct](./CODE_OF_CONDUCT.md) and respect each other's time and opinions.
+
+## Reporting a problem
+
+Start with one real task. Share the request you gave Leon or the steps you took, what Leon actually did, how that affected you, and what you expected instead.
+
+**Example report**
+
+> I was making tea and typed “Set a timer for five minutes.” Leon confirmed the timer, but it rang after five seconds. I expected it to ring once after five minutes. It happened twice in the desktop app.
+
+Include the shortest steps that reproduce the problem, your Leon version and your operating system. For model-related issues, name the provider and model. If you run the model locally, include its quantization if known.
+
+If you only saw the behavior in a test, say so. Describe what the test simulated, what you observed and how it could affect someone using Leon. Link the test or run so others can verify it.
+
+### Leon server logs
+
+Look in `~/.leon/profiles/<profile>/logs/` for the affected profile. If you set `LEON_HOME`, use that directory in place of `~/.leon`.
+
+- `errors.log` for server errors
+- `tool-calls.json` for recent tool calls and their results
+- `turns/` for slow responses or failed background tasks
+- `llama-server.log` for issues running a local model with llama.cpp
+
+Share only the relevant excerpt. GitHub issues are public, so remove API keys, tokens, personal data, private paths and unrelated conversation text before posting. Never upload your entire log directory or `.env` file.
 
 ## Before you start
 
@@ -118,8 +141,8 @@ The rules live in [`eslint.config.mjs`](../eslint.config.mjs). Run the existing 
 ## Send your pull request
 
 - Target **`develop`**. The `master` branch contains the previous release.
-- Link the issue or discussion and keep the change focused on the agreed scope.
-- Explain the problem, what users will experience, and how you verified it. Mention anything you could not check.
+- Link the issue or discussion and keep the change focused on the agreed scope. For fixes and improvements without a linked [problem report](#reporting-a-problem), include the real example and relevant redacted server logs in the PR.
+- Explain what users will experience, how you verified it and what you could not check.
 - Include screenshots or a short recording for visible interface changes.
 - Follow the existing architecture and coding style, preserve unrelated work, and keep profile data isolated.
 - Keep generated context documents maintained through their generators rather than editing the generated copies.
