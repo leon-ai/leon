@@ -396,6 +396,92 @@ describe('CuaRuntime', () => {
     )
   })
 
+  it.each([
+    'token', 'named setter', 'token setter', 'stale token', 'wrong field',
+    'lost focus', 'focus moved', 'wrong window', 'unchanged value', 'ambiguous field',
+    'wrong setter', 'menu setter', 'missing frame', 'document'
+  ])('guards native sheet retries with fresh field evidence (%s)', async (scenario) => {
+    const win = { pid: 42, window_id: 7 }
+    const frame = { x: 10, y: 20, w: 120, h: 24 }
+    const target = { kind: 'window', ...win }
+    const sheet = scenario !== 'document'
+    let value = 'Untitled'
+    let selected = false
+    let reads = 0
+    const driver = Object.assign(createDriver({}), {
+      readSheetFocus: async () => sheet && scenario !== 'lost focus' ? {
+        ...frame, y: selected && scenario === 'focus moved' ? 50 : frame.y,
+        start: 0, length: selected ? value.length : 0
+      } : null
+    })
+    driver.listToolsJson.mockResolvedValue(JSON.stringify({
+      tools: ['type_text', 'hotkey', 'click'].map((name) => ({
+        name, inputSchema: { properties: { delivery_mode: {} } }
+      }))
+    }))
+    driver.callTool.mockImplementation(async (action, raw) => {
+      const args = JSON.parse(raw)
+      let state: Record<string, unknown> = { success: true }
+      if (action === 'get_window_state') {
+        const id = `s${++reads}`
+        const field = {
+          role: scenario === 'menu setter' ? 'AXPopUpButton' : 'AXTextField',
+          label: 'Name', value, frame: scenario === 'missing frame' ? undefined : frame,
+          enabled: true, element_token: `${id}:1`
+        }
+        state = {
+          ...win, snapshot_id: id, element_count: 3, truncated: false, elements_complete: true,
+          tree_markdown: '[1] Name', tree_format: args.tree_format,
+          ...(args.tree_format === 'markdown' ? {} : { elements: [
+            { role: sheet ? 'AXSheet' : 'AXWindow' }, field,
+            { ...field, frame: scenario === 'ambiguous field' ? frame : { ...frame, y: 50 },
+              label: 'Tags', element_token: `${id}:2` }
+          ] })
+        }
+      }
+      if (action === 'list_windows') {
+        state['windows'] = [{ ...win, window_id: scenario === 'wrong window' ? 8 : 7, is_on_screen: true }]
+      }
+      if (action === 'hotkey') selected = true
+      if (action === 'type_text' && scenario !== 'unchanged value') value = args.text
+      return { structuredJson: JSON.stringify(state), text: '', images: [], isError: false, degraded: false }
+    })
+    const runtime = new CuaRuntime(async () => driver as never, () => ComputerUseInteractionMode.Visible)
+    const input = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'retry' }
+    const observation = await runtime.execute({ ...input, functionName: 'get_window_state',
+      parameters: { ...win, include_screenshot: false } })
+    expect(observation.output['result']).toMatchObject({ tree_markdown: '[1] Name', tree_format: 'markdown' })
+    expect(observation.output['result']).not.toHaveProperty('elements')
+    const element_token = scenario === 'stale token' ? 'expired:1'
+      : ['wrong field', 'wrong setter'].includes(scenario) ? 's1:2' : 's1:1'
+    const edit = scenario.endsWith('setter')
+      ? { action: 'set_value', parameters: { value: 'Report', ...(scenario === 'named setter'
+        ? { name: 'Name', role: 'AXTextField' } : { element_token }) } }
+      : { action: 'type_text', parameters: { element_token, mode: 'replace', text: 'Report' } }
+    const result = await runtime.execute({ ...input, functionName: 'act',
+      parameters: { target, steps: [edit, { action: 'press_key', parameters: { key: 'return' } }], capture_after: false } })
+    const writes = driver.callTool.mock.calls.filter(([name]) =>
+      ['click', 'hotkey', 'set_value', 'type_text', 'press_key'].includes(name))
+    const sent = writes.find(([name]) => name === 'type_text')
+    const success = ['token', 'named setter', 'token setter', 'menu setter', 'document'].includes(scenario)
+    expect(result.success, result.message).toBe(success)
+    if (scenario === 'menu setter') {
+      expect(writes.map(([name]) => name)).toEqual(['set_value', 'press_key'])
+      return
+    }
+    if (!sheet) {
+      expect(writes.map(([name]) => name)).toEqual(['click', 'hotkey', 'type_text', 'press_key'])
+      expect(JSON.parse(sent![1]).delivery_mode).toBe('foreground')
+      return
+    }
+    const expected = success ? ['hotkey', 'type_text', 'press_key']
+      : scenario === 'unchanged value' ? ['hotkey', 'type_text'] : scenario === 'focus moved' ? ['hotkey'] : []
+    expect(writes.map(([name]) => name)).toEqual(expected)
+    if (sent) expect(JSON.parse(sent[1])).toMatchObject({
+      element_token: `s${reads - 1}:1`, delivery_mode: 'background', text: 'Report'
+    })
+  })
+
   it('keeps the manifest action inventory aligned with the tool runtime', () => {
     const manifest = readComputerUseManifest()
 

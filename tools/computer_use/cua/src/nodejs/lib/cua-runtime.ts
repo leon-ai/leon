@@ -10,7 +10,8 @@ import type { CuaExecutionContext as ToolExecutionContext,
   ComputerUseSetOfMarkModeResolver,
   CuaToolResult,
   ManagedComputerUseRuntime,
-  PreferredApplicationsResolver
+  PreferredApplicationsResolver,
+  SheetFocus
 } from './types'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -57,7 +58,7 @@ import {
   CUA_SKIP_POST_ACTION_WAIT,
   CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE
 } from './constants'
-import { mapComputerUseCoordinateToSource } from './computer-use-coordinate-mapper'
+import { getVisualTransformKey, mapComputerUseCoordinateToSource } from './computer-use-coordinate-mapper'
 import { ComputerUseResultCompactor } from './computer-use-result-compactor'
 import { ComputerUseRuntimeManager } from './computer-use-runtime-manager'
 import { getComputerUseSetOfMarkKey } from './computer-use-set-of-mark'
@@ -67,6 +68,7 @@ import {
   resolveComputerUseSetOfMarkMode,
   resolvePreferredApplications
 } from './computer-use-settings'
+import { SAVE_NAME_ID, SAVE_PANEL_ID } from './cua/automation-scripts/save-panel'
 import { createCuaDriverAdapter } from './cua/cua-driver-adapter'
 import { CuaDesktopSetupPendingError, CuaDesktopSetupState } from './cua/cua-desktop-setup'
 import {
@@ -74,19 +76,29 @@ import {
   isComputerUseEffectUncertain, parseJsonRecord
 } from './utils'
 
+class ClipboardWriteError extends Error {}
+
+const PASTE_RECOVERY = 'Paste was not sent. Focus or selection may have changed. Inspect the field first. If authorized, use direct typing for the remaining text without replaying earlier inputs.'
+
 type SequenceStep = Record<string, unknown> & {
   action: string
   parameters: Record<string, unknown>
 }
 
 interface ActionObservationOptions {
+  preferAccessibility?: boolean
   followNewWindow?: boolean
   verifyClickInSequence?: boolean
+  nextNamedClick?: boolean
+  treePreference?: 'window' | 'editor'
+  returnPanel?: Record<string, unknown>
+  closingPanel?: boolean
+  requireSheet?: 'observed' | 'new'
+  namedTextTarget?: Record<string, unknown>
 }
 
 const DIALOG_OPENING_ACTIONS = new Set(['click', 'hotkey', 'press_key'])
-const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value'])
-const ACT_FOCUS_PARAMETERS = new Set(['x', 'y', 'expect', 'settle_ms'])
+const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value', 'automation_id'])
 const SURFACE_IDENTITY_UNPROVEN = 'surface_identity_unproven'
 const LATEST_SNAPSHOT = 'latest'
 
@@ -112,6 +124,11 @@ function hasWindowTree(
   return hasText(state['snapshot_id']) &&
     (hasText(state['tree_markdown']) || hasText(state['tree_diff'])) &&
     typeof count === 'number' && count > 0
+}
+
+function sameFrame(frame: Record<string, unknown> | SheetFocus | null, focus: SheetFocus): boolean {
+  return frame?.['x'] === focus.x && frame['y'] === focus.y &&
+    frame['w'] === focus.w && frame['h'] === focus.h
 }
 
 function isVisibleWindow(window: Record<string, unknown>): boolean {
@@ -153,6 +170,7 @@ export class CuaRuntime {
   private readonly visualTransforms = new Map<string, ComputerUseImageTransform>()
   private readonly visualStateIds = new Map<string, string>()
   private readonly snapshotViews = new Map<string, string>()
+  private sheet?: { window: string, savePanel: boolean, fields: Map<string, Record<string, unknown> | null> }
   private readonly artifactStore = new ComputerUseArtifactStore()
   private readonly applicationLauncher = new ComputerUseApplicationLauncher()
   private readonly resultCompactor: ComputerUseResultCompactor
@@ -216,6 +234,7 @@ export class CuaRuntime {
     this.visualTransforms.clear()
     this.visualStateIds.clear()
     this.snapshotViews.clear()
+    this.sheet = undefined
     await this.runtimeManager.dispose()
   }
 
@@ -331,7 +350,7 @@ export class CuaRuntime {
         return this.failure('zoom requires scope=desktop without window identifiers, or an exact pid/window_id, and a nonnegative, nonempty rectangle from that target’s latest screenshot.')
       }
       if (action === 'zoom') {
-        const transform = this.visualTransforms.get(this.getVisualTransformKey(input, driverParameters))
+        const transform = this.visualTransforms.get(getVisualTransformKey(input, driverParameters))
         if (!transform || transform.fromZoom || transform.sourceOffset) {
           // A desktop or previous crop uses different axes. Return the missing
           // full-window observation, but never reinterpret the requested rectangle.
@@ -364,7 +383,7 @@ export class CuaRuntime {
         )
       )
       if (zoomPurpose === ComputerUseZoomPurpose.Read || desktopZoom) {
-        const key = this.getVisualTransformKey(input, driverParameters)
+        const key = getVisualTransformKey(input, driverParameters)
         const crop = await this.artifactStore.createReadingCrop(
           input, coordinateSafeParameters, this.visualTransforms.get(key)!
         )
@@ -427,7 +446,7 @@ export class CuaRuntime {
       }
 
       const previousVisualStateId = this.visualStateIds.get(
-        this.getVisualTransformKey(input, actionParameters)
+        getVisualTransformKey(input, actionParameters)
       )
       const launchWindowBaseline =
         action === 'launch_app'
@@ -454,19 +473,36 @@ export class CuaRuntime {
           if (!activation.success) return activation
         }
       }
-      const result = await this.callAction(
-        runtime.driver,
-        input,
-        action,
-        actionParameters
-      ).catch((error: unknown) => {
-        if (COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action)) {
-          this.forgetVisualState(input, actionParameters)
-        }
-        throw error
-      })
+      // Probe only on an unfiltered window observation. Pixel requests, tutorial
+      // frames and post-input verification must keep their matching image.
+      const probe = observationOptions.preferAccessibility && !recording
+      const read = async (args: Record<string, unknown>): Promise<CuaToolResult> =>
+        this.callAction(runtime.driver, input, action, args).catch((error: unknown) => {
+          if (COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action)) {
+            this.forgetVisualState(input, actionParameters)
+          }
+          throw error
+        })
+      const sheetEdit = (action === 'type_text' || action === 'set_value') && !recording
+        ? await this.typeInFocusedSheet(runtime, input, action, actionParameters, observationOptions)
+        : null
+      if (observationOptions.requireSheet && !sheetEdit) {
+        throw new Error('The sheet has no verified focused field. No text was sent.')
+      }
+      let result = sheetEdit ?? await read(probe ? { ...actionParameters, include_screenshot: false } : actionParameters)
       let structuredResult =
         parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
+      if (probe) {
+        this.forgetVisualState(input, actionParameters)
+        // A window shell alone gives no actionable evidence on visual surfaces.
+        const count = structuredResult?.['returned_element_count'] ?? structuredResult?.['element_count']
+        if (!hasCuaError(result) && (!hasWindowTree(structuredResult, actionParameters) ||
+            result.degraded || structuredResult?.['truncated'] === true ||
+            typeof count !== 'number' || count <= 1)) {
+          result = await read(actionParameters)
+          structuredResult = parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
+        }
+      }
       const driverFailed = hasCuaError(result)
       if (driverFailed && COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action)) {
         this.forgetVisualState(input, actionParameters)
@@ -1016,6 +1052,12 @@ export class CuaRuntime {
   }
 
   private executionFailure(error: unknown): ToolRuntimeResult {
+    if (error instanceof ClipboardWriteError) {
+      const failed = this.failure(error.message)
+      failed.output['error_code'] = 'clipboard_write_failed'
+      failed.output['recovery'] = PASTE_RECOVERY
+      return failed
+    }
     if (error instanceof CuaDesktopSetupPendingError) {
       return {
         success: false,
@@ -1188,7 +1230,7 @@ export class CuaRuntime {
       ) }
       const hasPixels = typeof parameters['x'] === 'number' && typeof parameters['y'] === 'number'
       const sameWindow = focusedField &&
-        this.getVisualTransformKey(input, parameters) === this.getVisualTransformKey(input, focusedField) &&
+        getVisualTransformKey(input, parameters) === getVisualTransformKey(input, focusedField) &&
         asRecord(parameters['target'])?.['display_id'] === asRecord(focusedField['target'])?.['display_id'] &&
         parameters['delivery_mode'] === focusedField['delivery_mode']
       const sameField = sameWindow && focusedField && parameters['x'] === focusedField['x'] &&
@@ -1241,6 +1283,7 @@ export class CuaRuntime {
       const stepAction = step['action'] as string
       let stepParameters = asRecord(step['parameters'])!
       const named = hasText(stepParameters['name'])
+      const namedTextTarget = named && stepParameters['role'] === 'AXTextField' ? stepParameters : undefined
       const settleMs = this.resolveSettleMs(stepParameters['settle_ms'])
       const expected = step['expect']
       const isLastStep = index === steps.length - 1
@@ -1294,6 +1337,7 @@ export class CuaRuntime {
         stepAction,
         boundedParameters,
         {
+          namedTextTarget,
           followNewWindow: isLastStep && followNewWindow,
           verifyClickInSequence: focused && batchTarget?.['kind'] === 'window' &&
             stepAction === 'click' && hasText(stepParameters['element_token']) &&
@@ -1509,7 +1553,7 @@ export class CuaRuntime {
           element_token: element['element_token'],
           value: field['value'],
           capture_after: false
-        })
+        }, { namedTextTarget: element['role'] === 'AXTextField' ? selector : undefined })
         edited = true
         const receipt = { action: edit.action, success: false, resolved_target: target, result: delivery.output['result'] }
         results.push(receipt)
@@ -1575,6 +1619,16 @@ export class CuaRuntime {
     parameters: Record<string, unknown>,
     matchLabelOnly = false
   ): Promise<Record<string, unknown>> {
+    const elements = await this.readSequenceElements(input, parameters, matchLabelOnly)
+    return this.selectSequenceElement(elements, action, parameters, matchLabelOnly)
+  }
+
+  /** Get fresh handles scoped to the requested window, optionally filtered by name. */
+  private async readSequenceElements(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>,
+    matchLabelOnly = false
+  ): Promise<unknown[]> {
     const target = asRecord(parameters['target'])
     const pid = target?.['pid'] ?? parameters['pid']
     const windowId = target?.['window_id'] ?? parameters['window_id']
@@ -1587,13 +1641,32 @@ export class CuaRuntime {
     const observed = await this.callAction(runtime.driver, input, 'get_window_state', args)
     this.forgetVisualState(input, parameters)
     const state = parseJsonRecord(observed.structuredJson) || parseJsonRecord(observed.rawJson)
+    const byId = hasText(parameters['automation_id'])
     if (hasCuaError(observed) || !Array.isArray(state?.['elements']) || state['truncated'] === true ||
-        (matchLabelOnly && (observed.degraded || state['elements_complete'] === false)) ||
+        ((matchLabelOnly || byId) && (observed.degraded || state['elements_complete'] === false)) ||
+        ((!parameters['name'] || byId) && (observed.degraded || state['degraded'] || this.resultCompactor.getStructuredFailure(state))) ||
         state['pid'] !== pid || state['window_id'] !== windowId) {
-      throw new Error('Fresh named-target observation failed or was incomplete. Observe the exact window before continuing.')
+      throw new Error('Fresh window observation failed or was incomplete. Observe the exact window before continuing.')
     }
-    const namedMatches = state['elements'].map(asRecord).filter((element) => element &&
-      (element['label'] === parameters['name'] || !matchLabelOnly && element['value'] === parameters['name']) &&
+    return state['elements']
+  }
+
+  /** Applies the same uniqueness and action checks to both snapshot sources. */
+  private selectSequenceElement(
+    elements: unknown[],
+    action: string,
+    parameters: Record<string, unknown>,
+    matchLabelOnly: boolean
+  ): Record<string, unknown> {
+    if (!hasText(parameters['name']) && !hasText(parameters['automation_id'])) {
+      throw new Error('An exact observed name or automation_id is required.')
+    }
+    // Native identifiers can repeat in list rows. Intersect every supplied
+    // constraint and require one live control before resolving its token.
+    const namedMatches = elements.map(asRecord).filter((element) => element &&
+      (!hasText(parameters['automation_id']) || element['automation_id'] === parameters['automation_id']) &&
+      (!hasText(parameters['name']) || element['label'] === parameters['name'] ||
+        !matchLabelOnly && element['value'] === parameters['name']) &&
       (!hasText(parameters['role']) || element['role'] === parameters['role']))
     // Structured AX names use AXPress/AXShowMenu; Markdown uses press/show_menu.
     const requestedAction = String(parameters['action'] ?? 'press').split('_').join('').toLowerCase()
@@ -1701,6 +1774,15 @@ export class CuaRuntime {
     parameters: Record<string, unknown>
   ): Promise<CuaToolResult> {
     input.signal?.throwIfAborted()
+    if (action === 'get_window_state' && driver.readSheetFocus) {
+      // A new Cua snapshot invalidates earlier tokens. Get geometry alongside
+      // the normal Markdown in one driver call, without a second AX walk.
+      this.sheet = undefined
+      if (parameters['tree_format'] === 'markdown' && parameters['include_accessibility_tree'] !== false &&
+          this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible) {
+        parameters = { ...parameters, tree_format: 'both' }
+      }
+    }
     let result = await this.callDriverAction(driver, action, parameters, input.signal)
 
     input.signal?.throwIfAborted()
@@ -1728,6 +1810,146 @@ export class CuaRuntime {
     }
 
     return result
+  }
+
+  /**
+   * Foreground keystrokes can be rejected by a native sheet despite correct
+   * focus. Bind just this edit to the focused field and verify it before any
+   * subsequent input. A null result means no input has been attempted.
+   */
+  private async typeInFocusedSheet(
+    runtime: ManagedComputerUseRuntime,
+    input: ToolExecutionContext,
+    action: 'type_text' | 'set_value',
+    parameters: Record<string, unknown>,
+    { namedTextTarget: namedTarget, requireSheet }: ActionObservationOptions
+  ): Promise<CuaToolResult | null> {
+    const { driver } = runtime
+    if (!driver.readSheetFocus) return null
+    const { method, target, session, element_token: token } = parameters
+    const setter = action === 'set_value'
+    const mode = setter ? ComputerUseTextInputMode.Replace : parameters['mode']
+    const text = setter ? parameters['value'] : parameters['text']
+    const window = asRecord(target) ?? parameters
+    const pid = window['pid']
+    const windowId = window['window_id']
+    if (!isWindowId(pid) || !isWindowId(windowId) || typeof text !== 'string') return null
+
+    const sheet = this.sheet?.window === getVisualTransformKey(input, window) ? this.sheet : undefined
+    const observed = hasText(token) ? sheet?.fields.get(token) : undefined
+    if (setter) {
+      // set_value also operates on menus. Only intercept observed text fields.
+      if ((!namedTarget && observed === undefined) ||
+          this.interactionModeResolver(input) !== ComputerUseInteractionMode.Visible) return null
+    } else if (parameters['delivery_mode'] !== CUA_FOREGROUND_DELIVERY_MODE ||
+        (method ?? ComputerUseTextInputMethod.Type) !== ComputerUseTextInputMethod.Type ||
+        !Object.values(ComputerUseTextInputMode).includes((mode ?? ComputerUseTextInputMode.Insert) as ComputerUseTextInputMode)) return null
+
+    const windowTarget = target ? { target } : { pid, window_id: windowId }
+    // Only prepare_save may restore focus. Ordinary edits still require
+    // the original focused field and must never target a different sheet.
+    let savePanel: Record<string, unknown> | undefined
+    if (requireSheet === 'observed') {
+      const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true })
+      const panel = windows.find((item) => item['pid'] === pid && item['window_id'] === windowId && isVisibleWindow(item))
+      if (!sheet || !panel) {
+        throw new Error('Observe the active Save sheet and use its current window ID before preparing the file. No text was sent.')
+      }
+      // A tag suggestion popup may sit above the focused sheet. Match the
+      // sheet bounds before refocusing, then recheck z-order before writing.
+      savePanel = asRecord(panel['bounds']) ?? {}
+    }
+    const focus = await driver.readSheetFocus(pid, input.signal, savePanel)
+    if (!focus && sheet) throw new Error('Sheet focus was lost. Observe the window before editing.')
+    if (!focus) return null
+    if (requireSheet === 'observed' &&
+        !Array.from(sheet?.fields.values() ?? []).some((frame) => sameFrame(frame, focus))) {
+      throw new Error('Observe the Save sheet with its filename field focused before using file_panel. No text was sent.')
+    }
+    // Never redirect an explicit selector to whichever field happens to have
+    // focus. The next AX read mints new tokens, so check the old one first.
+    if (parameters['x'] != null || parameters['y'] != null ||
+        (token != null && !namedTarget && !sameFrame(observed ?? null, focus))) {
+      throw new Error('The requested sheet field could not be verified. Observe the sheet and use its exact field name. No text was sent.')
+    }
+
+    const read = async (current: SheetFocus | null, checkName = false): Promise<Record<string, unknown>> => {
+      if (!current || !sameFrame(current, focus)) throw new Error('Sheet focus changed. Inspect the field before continuing.')
+      const elements = await this.readSequenceElements(input, window)
+      const matches = elements.map(asRecord).filter((element) =>
+        element?.['role'] === 'AXTextField' && sameFrame(asRecord(element['frame']), focus))
+      const field = matches[0]
+      if (asRecord(elements[0])?.['role'] !== 'AXSheet' || matches.length !== 1 ||
+          !field || field['enabled'] !== true || field['subrole'] || !hasText(field['element_token'])) {
+        throw new Error('Could not identify a unique editable sheet field. Observe the frontmost sheet and use its window target before continuing.')
+      }
+      if (checkName && namedTarget &&
+          this.selectSequenceElement(elements, 'type_text', namedTarget, false) !== field) {
+        throw new Error('The named field does not have focus. No text was sent.')
+      }
+      const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true })
+      const front = getFrontWindow(windows.filter(isVisibleWindow))
+      if (front?.['pid'] !== pid || front['window_id'] !== windowId) {
+        throw new Error('The sheet is no longer uniquely in front. Inspect the current window.')
+      }
+      return field
+    }
+
+    let field = await read(focus, true)
+    const value = field['value'] ?? ''
+    const { start, length } = focus
+    if (typeof value !== 'string' || !Number.isSafeInteger(start) || !Number.isSafeInteger(length) ||
+        start < 0 || length < 0 || start + length > value.length) {
+      throw new Error('The sheet selection could not be verified. No input was sent.')
+    }
+    const replace = mode === ComputerUseTextInputMode.Replace
+    const expected = replace ? text : value.slice(0, start) + text + value.slice(start + length)
+    const direct = requireSheet && replace && driver.replaceSheetValue
+    if (!direct && replace && length !== value.length) {
+      const selected = await this.callAction(driver, input, 'hotkey', {
+        ...windowTarget, session, keys: COMPUTER_USE_SELECT_ALL_KEYS, delivery_mode: CUA_FOREGROUND_DELIVERY_MODE
+      })
+      if (hasCuaError(selected) || this.resultCompactor.getStructuredFailure(
+        parseJsonRecord(selected.structuredJson) || parseJsonRecord(selected.rawJson))) return selected
+      const selection = await driver.readSheetFocus(pid, input.signal)
+      const fresh = await read(selection, true)
+      if (selection?.start !== 0 || selection.length !== value.length ||
+          fresh['value'] !== value || fresh['label'] !== field['label']) {
+        throw new Error('The sheet selection changed. No text was sent.')
+      }
+      field = fresh
+    }
+    input.signal?.throwIfAborted()
+    let written: CuaToolResult | undefined
+    if (direct) {
+      // A failed write can still have changed the sheet. Never retry via keys.
+      await direct(pid, focus, value, text, input.signal)
+    } else {
+      written = await driver.callTool('type_text', JSON.stringify({
+        ...windowTarget, session, text, literal: parameters['literal'], delay_ms: parameters['delay_ms'],
+        delivery_mode: ComputerUseInteractionMode.Background, element_token: field['element_token'],
+        [CUA_POST_ACTION_WAIT_PARAMETER]: CUA_SKIP_POST_ACTION_WAIT
+      }))
+      if (hasCuaError(written) || this.resultCompactor.getStructuredFailure(
+        parseJsonRecord(written.structuredJson) || parseJsonRecord(written.rawJson))) return written
+    }
+
+    let verified: Record<string, unknown>
+    try {
+      verified = await read(await driver.readSheetFocus(pid, input.signal))
+    } catch (error) {
+      input.signal?.throwIfAborted()
+      throw new Error('The edit may have landed. Inspect the sheet before continuing. Do not repeat the edit.', { cause: error })
+    }
+    // The driver may use the field value as its label when the sheet has no static label.
+    const reflectedLabel = field['label'] === value && verified['label'] === expected
+    if ((!reflectedLabel && verified['label'] !== field['label']) || verified['value'] !== expected) {
+      throw new Error('The resulting sheet value was not verified. Inspect it before any further input. Do not repeat the edit.')
+    }
+    return written ?? {
+      text: 'Verified the updated sheet field.', images: [], isError: false, degraded: false,
+      rawJson: JSON.stringify({ success: true, effect: 'confirmed', route: 'accessibility' })
+    }
   }
 
   /**
@@ -1779,9 +2001,18 @@ export class CuaRuntime {
     if (method === ComputerUseTextInputMethod.Paste) {
       // Cua owns clipboard lifetime, including Wayland selection ownership.
       // Do not restore immediately: the app may consume the paste asynchronously.
-      const written = await driver.callTool('clipboard_write', JSON.stringify({ text }))
+      let written: CuaToolResult
+      try {
+        written = await driver.callTool('clipboard_write', JSON.stringify({ text }))
+      } catch (error) {
+        signal?.throwIfAborted()
+        throw new ClipboardWriteError(error instanceof Error ? error.message : String(error), { cause: error })
+      }
       const writtenOutput = parseJsonRecord(written.structuredJson) || parseJsonRecord(written.rawJson)
-      if (hasCuaError(written) || this.resultCompactor.getStructuredFailure(writtenOutput)) return written
+      const refusal = this.resultCompactor.getStructuredFailure(writtenOutput)
+      if (hasCuaError(written) || refusal) {
+        throw new ClipboardWriteError(refusal?.message || written.text || written.errorCode || 'Clipboard write failed.')
+      }
       signal?.throwIfAborted()
       const pasteParameters = { ...targetParameters, keys: [COMPUTER_USE_SELECT_ALL_KEYS[0], 'v'] }
       return driver.callTool('hotkey', JSON.stringify(pasteParameters))
@@ -1814,7 +2045,7 @@ export class CuaRuntime {
     }
 
     const transform = this.visualTransforms.get(
-      this.getVisualTransformKey(input, parameters)
+      getVisualTransformKey(input, parameters)
     )
     if (!transform) {
       if (fields.some((field) => typeof parameters[field] === 'number')) {
@@ -1868,13 +2099,13 @@ export class CuaRuntime {
     if (action !== 'get_window_state' && action !== 'get_desktop_state' && action !== 'zoom') return
     if (!transform) {
       // A new tree without an image cannot validate an older image's geometry.
-      this.visualTransforms.delete(this.getVisualTransformKey(input, parameters))
+      this.visualTransforms.delete(getVisualTransformKey(input, parameters))
       return
     }
 
     this.rememberVisualState(
       this.visualTransforms,
-      this.getVisualTransformKey(input, parameters),
+      getVisualTransformKey(input, parameters),
       transform
     )
   }
@@ -1893,7 +2124,7 @@ export class CuaRuntime {
     }
     this.rememberVisualState(
       this.visualStateIds,
-      this.getVisualTransformKey(input, parameters),
+      getVisualTransformKey(input, parameters),
       visualStateId
     )
   }
@@ -1906,16 +2137,33 @@ export class CuaRuntime {
     parameters: Record<string, unknown>
   ): string {
     return JSON.stringify([
-      this.getVisualTransformKey(input, parameters),
+      getVisualTransformKey(input, parameters),
       parameters['query'],
       parameters['max_elements'],
       parameters['max_depth']
     ])
   }
 
-  /**
-   * Keep only the scope of each snapshot. Cua owns the rows and their expiry.
-   */
+  /** Keep only field geometry for the latest observation, never its text. */
+  private rememberTextFields(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>,
+    elements: unknown[]
+  ): void {
+    const fields = new Map<string, Record<string, unknown> | null>()
+    for (const item of elements) {
+      const field = asRecord(item)
+      if (field?.['role'] !== 'AXTextField' || !hasText(field['element_token'])) continue
+      fields.set(field['element_token'], asRecord(field['frame']))
+    }
+    this.sheet = {
+      window: getVisualTransformKey(input, parameters),
+      savePanel: asRecord(elements[0])?.['automation_id'] === SAVE_PANEL_ID,
+      fields
+    }
+  }
+
+  /** Keep the scope of each snapshot. Cua owns the rows and their expiry. */
   private rememberSnapshot(
     input: ToolExecutionContext,
     parameters: Record<string, unknown>,
@@ -1923,6 +2171,22 @@ export class CuaRuntime {
   ): void {
     const id = state['snapshot_id']
 
+    if (Array.isArray(state['elements']) && hasText(state['tree_markdown']) && parameters['tree_format'] === 'markdown') {
+      if (hasWindowTree(state, parameters)) {
+        if (asRecord(state['elements'][0])?.['role'] === 'AXSheet') {
+          this.rememberTextFields(input, parameters, state['elements'])
+          const name = state['elements'].map(asRecord).find((item) =>
+            item?.['automation_id'] === SAVE_NAME_ID && item['role'] === 'AXTextField')
+          if (name && this.sheet?.savePanel && hasText(name['value'])) {
+            state['save_panel_filename'] = name['value']
+          }
+        }
+      }
+      // The extra geometry is local evidence. Preserve the compact model view.
+      delete state['elements']
+      delete state['observations']
+      state['tree_format'] = 'markdown'
+    }
     if (hasText(id) && hasWindowTree(state, parameters)) {
       this.rememberVisualState(this.snapshotViews, id, this.getSnapshotView(input, parameters))
     }
@@ -1945,23 +2209,6 @@ export class CuaRuntime {
     }
   }
 
-  private getVisualTransformKey(
-    input: ToolExecutionContext,
-    parameters: Record<string, unknown>
-  ): string {
-    const target = asRecord(parameters['target'])
-    const sessionKey = `${input.profileName}:${input.conversationSessionId || 'unscoped'}`
-    if (parameters['scope'] === 'desktop' || target?.['kind'] === 'desktop') {
-      return `${sessionKey}:desktop`
-    }
-
-    const windowId = parameters['window_id'] ?? target?.['window_id']
-    const pid = parameters['pid'] ?? target?.['pid']
-    return typeof windowId === 'number'
-      ? `${sessionKey}:window:${pid}:${windowId}`
-      : `${sessionKey}:desktop`
-  }
-
   /**
    * A rejected capture cannot justify reusing older coordinates or hashes.
    */
@@ -1969,7 +2216,7 @@ export class CuaRuntime {
     input: ToolExecutionContext,
     parameters: Record<string, unknown>
   ): void {
-    const key = this.getVisualTransformKey(input, parameters)
+    const key = getVisualTransformKey(input, parameters)
     this.visualTransforms.delete(key)
     this.visualStateIds.delete(key)
   }
