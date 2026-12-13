@@ -23,7 +23,7 @@ const { createGateway } = await import('../.generated/src/gateway.js').finally((
 async function fixtureFrontend(root, entry) {
   await mkdir(path.join(root, 'assets'), { recursive: true })
   await writeFile(path.join(root, 'index.html'),
-    `<html><head><script type="module" src="/web-app/assets/${entry}.js"></script></head></html>`)
+    `<html><head><script type="module" src="/assets/${entry}.js"></script></head></html>`)
   await writeFile(path.join(root, 'assets', `${entry}.js`), `export default '${entry}'`)
 }
 
@@ -49,6 +49,7 @@ test('a startup page retains its assets until navigation opens the ready fronten
 
   const entry = await fetch(gateway.entry, { redirect: 'manual' })
   assert.equal(entry.status, 303)
+  assert.equal(entry.headers.get('location'), '/')
   const cookie = entry.headers.getSetCookie()[0].split(';')[0]
   const navigation = { Accept: 'text/html', 'Sec-Fetch-Dest': 'document' }
   const request = (route, options = {}) => fetch(new URL(route, gateway.origin), {
@@ -56,18 +57,23 @@ test('a startup page retains its assets until navigation opens the ready fronten
     headers: { cookie, ...options.headers }
   })
 
-  const initial = await request('/web-app/', { headers: navigation }).then((response) => response.text())
-  assert.match(initial, /\/web-app\/assets\/setup-entry\.js/)
-  assert.equal((await request('/web-app/', { method: 'HEAD' })).status, 200)
-  const asset = await request('/web-app/assets/setup-entry.js')
+  const bookmark = await request('/web-app/session/example?item=one', { redirect: 'manual' })
+  assert.equal(bookmark.headers.get('location'), '/session/example?item=one')
+  assert.equal((await request('/__desktop/missing', { headers: navigation })).status, 404)
+  assert.equal((await request('/api/v1/profile-auth', { headers: navigation })).status, 503)
+
+  const initial = await request('/', { headers: navigation }).then((response) => response.text())
+  assert.match(initial, /\/assets\/setup-entry\.js/)
+  assert.equal((await request('/', { method: 'HEAD' })).status, 200)
+  const asset = await request('/assets/setup-entry.js')
   assert.equal(asset.status, 200)
   assert.equal(await asset.text(), 'export default \'setup-entry\'')
   assert.match(initial, /name="leon-desktop-bootstrap" content="pending"/)
 
-  const reloaded = await request('/web-app/session/example', { headers: navigation }).then((response) => response.text())
-  assert.match(reloaded, /\/web-app\/assets\/client-entry\.js/)
+  const reloaded = await request('/session/example', { headers: navigation }).then((response) => response.text())
+  assert.match(reloaded, /\/assets\/client-entry\.js/)
   assert.match(reloaded, /name="leon-desktop-bootstrap" content="complete"/)
-  const client = await request('/web-app/assets/client-entry.js')
+  const client = await request('/assets/client-entry.js')
   assert.equal(client.status, 200)
   assert.equal(await client.text(), 'export default \'client-entry\'')
 })

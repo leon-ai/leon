@@ -5,9 +5,9 @@ import { expect, finishFiniteAnimations, LATEST_ANSWER, SESSION_URL, setFixtureT
 test.use({ ...devices['iPhone 14'], browserName: 'webkit' })
 
 test('opens the Web App and its direct conversation links from a fresh page', async ({ page, ui }) => {
-  for (const entry of ['/web-app/', '/web-app/index.html']) {
+  for (const entry of ['/', '/index.html']) {
     await page.goto(entry)
-    await expect(page).toHaveURL(/\/web-app\/$/)
+    await expect(page).toHaveURL('/')
     await expect(page.getByRole('textbox', { name: 'Message Leon' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'A little detour.' })).toHaveCount(0)
   }
@@ -94,7 +94,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
 
     await menuButton.tap()
     await drawer.getByRole('link', { name: 'New session' }).tap()
-    await expect(page).toHaveURL(/\/web-app\/$/)
+    await expect(page).toHaveURL('/')
     await expect(drawer).toHaveCount(0)
 
     await menuButton.tap()
@@ -108,7 +108,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     const landscapeSession = drawer.getByRole('link', { name: ui.sessions[1]!.title, exact: true })
     await expect(landscapeSession).toBeInViewport()
     await landscapeSession.tap()
-    await expect(page).toHaveURL('/web-app/session/' + ui.sessions[1]!.id)
+    await expect(page).toHaveURL('/session/' + ui.sessions[1]!.id)
   })
 }
 

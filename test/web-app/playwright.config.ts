@@ -18,7 +18,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { outputFolder: './report', open: 'never' }]],
   use: {
     ...devices['Desktop Chrome'],
-    baseURL: `http://127.0.0.1:${PORT}/web-app/`,
+    baseURL: `http://127.0.0.1:${PORT}/`,
     viewport: { width: 1_512, height: 982 },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure'
@@ -26,7 +26,7 @@ export default defineConfig({
   webServer: {
     command: 'pnpm exec oxnode test/web-app/e2e/serve.ts',
     cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    url: `http://127.0.0.1:${PORT}/web-app/`,
+    url: `http://127.0.0.1:${PORT}/`,
     timeout: 60_000,
     reuseExistingServer: false,
     env: { WEB_APP_TEST_PORT: String(PORT) }

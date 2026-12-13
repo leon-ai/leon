@@ -38,7 +38,7 @@
 > la documentation publique et les anciens guides décrivent surtout la version précédente.
 >
 > Vous pouvez déjà découvrir la **nouvelle application web, encore en chantier**, à l'adresse
-> [`http://localhost:5366/web-app/`](http://localhost:5366/web-app/) après avoir installé Leon.
+> [`http://localhost:5366/`](http://localhost:5366/) après avoir installé Leon.
 > Les instructions sont [un peu plus bas](#essayer-leon).
 
 ## Quelques mots avant la 2.0
@@ -80,7 +80,7 @@ pnpm start
 ```
 
 - Suivez les étapes de configuration pendant `pnpm install`.
-- Ouvrez **[http://localhost:5366/web-app/](http://localhost:5366/web-app/)** pour accéder à la nouvelle application web. L'ancienne interface est toujours disponible sur `/`.
+- Ouvrez **[http://localhost:5366/](http://localhost:5366/)** pour accéder à la nouvelle application web.
 - Lancez `pnpm run check` pour vérifier votre installation.
 - Utilisez la branche [`master`](https://github.com/leon-ai/leon/tree/master) pour retrouver la version précédente, avant le fonctionnement agentique.
 

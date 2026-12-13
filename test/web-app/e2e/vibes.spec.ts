@@ -128,7 +128,7 @@ for (const mood of ['default', 'tired', 'sad', 'angry', 'cocky'] as const) {
     const label = `${display.charAt(0).toUpperCase()}${display.slice(1)} mood`
     const icon = page.getByRole('img', { name: label, exact: true })
     await expect(icon).toBeVisible()
-    await expect(icon.locator('.sidebar-footer-mood-icon')).toHaveAttribute('style', `--sidebar-footer-mood-icon: url("/web-app/img/moods/${display}.svg");`)
+    await expect(icon.locator('.sidebar-footer-mood-icon')).toHaveAttribute('style', `--sidebar-footer-mood-icon: url("/img/moods/${display}.svg");`)
   })
 }
 

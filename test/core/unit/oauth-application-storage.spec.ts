@@ -161,7 +161,7 @@ it('keeps the provider callback on the server and returns a failed sign-in to it
   }
   await expect(startConnectionOAuth({
     ...input,
-    returnURL: new URL('/web-app/', desktopReturn).href
+    returnURL: new URL('/', desktopReturn).href
   })).rejects.toThrow('allowed Leon client origin')
   await expect(startConnectionOAuth({
     ...input,

@@ -92,7 +92,7 @@ pnpm dev:web-app
 ```
 
 - The web app development server is available at `http://localhost:5173` by default and proxies API requests to Leon.
-- The built web app is served by Leon at `http://localhost:5366/web-app/` with the default server configuration.
+- The built web app is served by Leon at `http://localhost:5366/` with the default server configuration.
 - `pnpm dev:app` runs the legacy interface. Use it when working on that interface.
 - Use a separate profile for development when you want to keep its settings, conversations, and memory apart from your everyday setup. Set `LEON_PROFILE` consistently for setup and the processes you run.
 

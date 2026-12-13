@@ -9,7 +9,7 @@ export const OAUTH_PROVIDERS = { 'fixture.account': 'Example account', 'mcp.fixt
 const PROFILE_COOKIE = 'leon_profile_token'
 const PROFILE = 'Desktop fixture'
 const ARTIFACT = Buffer.from('A disposable Leon artifact.\n')
-const VIBE_SCENES = '/web-app/img/vibes/scenes/'
+const VIBE_SCENES = '/img/vibes/scenes/'
 const MORNING_ARTWORK = Buffer.from(
   'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoCAAIAAgA0JaACdLoAA5gA/vEpL7UwSRlL//hWuYfmHsKAAAA=',
   'base64'

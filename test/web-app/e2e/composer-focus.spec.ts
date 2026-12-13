@@ -367,7 +367,7 @@ for (const theme of ['light', 'dark'] as const) {
     for (const provider of ui.models.providers) {
       const row = popup.getByRole('option', { name: provider.label, exact: true })
       await expect(row.locator('.llm-provider-icon')).toBeVisible()
-      const pathname = `/web-app/img/providers/${provider.id}.svg`
+      const pathname = `/img/providers/${provider.id}.svg`
       await expect.poll(() => logos.get(pathname)).toBe(200)
       expect(await page.evaluate(async (url) => {
         const image = new Image()
@@ -627,7 +627,7 @@ test('shares keyboard navigation across virtual model results and reasoning/serv
   ui.models.providers = [{ ...provider, models: [model, ...Array.from({ length: 60 }, (_, index) => ({
     ...model, supportedInputs: ['Images', 'Audio'], model: `test-model-${index}`, label: `Model ${index}`
   }))] }]
-  await page.goto('/web-app/')
+  await page.goto('/')
   const trigger = page.getByRole('button', { name: 'Choose model, current: OpenAI, GPT-6.1 Sol', exact: true })
   await trigger.press('Enter')
   const popup = page.getByRole('dialog', { name: 'Choose a model', exact: true })

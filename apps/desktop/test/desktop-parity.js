@@ -150,7 +150,7 @@ void (async () => {
     }
     artifactWindow.close()
     checks.push('Authenticated artifact windows preserve the server’s sandbox policy')
-    const settings = await fetch('/web-app/settings/general', { headers: { Accept: 'text/html' } })
+    const settings = await fetch('/settings/general', { headers: { Accept: 'text/html' } })
     if (!settings.ok || !(await settings.text()).includes('name="leon-desktop"')) {
       throw new Error('A refreshed settings route did not restore the shared application')
     }
@@ -158,7 +158,7 @@ void (async () => {
       body: JSON.stringify({ 'leon.web-app.theme': 'dark', 'leon.web-app.recent-models.Desktop fixture': '[]' }) })
     const rejected = await fetch('/__desktop/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: 'must-not-persist' }) })
-    const restored = await fetch('/web-app/settings/general', { headers: { Accept: 'text/html' } }).then((response) => response.text())
+    const restored = await fetch('/settings/general', { headers: { Accept: 'text/html' } }).then((response) => response.text())
     if (!saved.ok || rejected.status !== 400 || !restored.includes('leon.web-app.recent-models.Desktop fixture') || restored.includes('must-not-persist')) {
       throw new Error('Desktop preferences did not preserve their allowlist and profile scope')
     }

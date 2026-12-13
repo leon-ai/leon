@@ -104,7 +104,6 @@ try {
   })
   server = await preview({
     configFile,
-    base: '/web-app/',
     build: { outDir },
     preview: { host: '127.0.0.1', port, strictPort: true },
     plugins: [{
@@ -113,14 +112,14 @@ try {
         previewServer.middlewares.use((request, response, next) => {
           const requestPath = request.url?.split('?')[0] ?? ''
           // Browser fixtures serve a local image for installed scenes in each theme.
-          if (requestPath.startsWith('/web-app/img/vibes/scenes/') && requestPath.endsWith('.webp')) {
+          if (requestPath.startsWith('/img/vibes/scenes/') && requestPath.endsWith('.webp')) {
             const fallback = requestPath.endsWith('.light.webp') ? 'fallback.light.webp' : 'fallback.webp'
-            request.url = `/web-app/img/vibes/${fallback}`
+            request.url = `/img/vibes/${fallback}`
             next()
             return
           }
           const bootstrap = request.headers['x-ui-bootstrap']
-          if (bootstrap && requestPath.startsWith('/web-app/') &&
+          if (bootstrap && request.headers['sec-fetch-dest'] === 'document' &&
             (!path.extname(requestPath) || requestPath.endsWith('/index.html'))) {
             // Controlled fixture identity exercises the production HTML serializer.
             const authenticated = bootstrap === 'authenticated'

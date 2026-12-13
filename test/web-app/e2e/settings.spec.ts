@@ -1087,7 +1087,7 @@ test('opens searchable Settings by keyboard and preserves the conversation draft
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await settings.getByRole('button', { name: 'Close dialog' }).click()
-  await expect(page).toHaveURL(/\/web-app\/$/)
+  await expect(page).toHaveURL('/')
   await expect(composer).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.keyboard.press('Control+Comma')

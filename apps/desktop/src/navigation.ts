@@ -1,5 +1,7 @@
 import { dialog, shell, type BrowserWindow, type Session } from 'electron'
 
+import { isWebAppPath } from '../../../bridges/runtime/contracts/web-app-paths'
+
 const MAIN_FRAME_PERMISSIONS = new Set([
   'clipboard-sanitized-write',
   'clipboard-write',
@@ -45,11 +47,11 @@ export function configureNavigation(window: BrowserWindow, { origin, clientSessi
           webviewTag: false, backgroundThrottling: true }
       } }
     }
-    if (target.origin === origin && target.pathname.startsWith('/web-app/')) {
+    if (target.origin === origin && isWebAppPath(target.pathname)) {
       void window.loadURL(details.url).catch(console.error)
       return { action: 'deny' }
     }
-    if (!background && isExternalURL(details.url)) {
+    if (!background && target.origin !== origin && isExternalURL(details.url)) {
       void shell.openExternal(details.url).catch(console.error)
     }
     return { action: 'deny' }
@@ -57,7 +59,7 @@ export function configureNavigation(window: BrowserWindow, { origin, clientSessi
   window.webContents.on('will-navigate', (event, value) => {
     try {
       const target = new URL(value)
-      if (target.origin === origin && target.pathname.startsWith('/web-app/')) {
+      if (target.origin === origin && isWebAppPath(target.pathname)) {
         return
       }
     } catch {

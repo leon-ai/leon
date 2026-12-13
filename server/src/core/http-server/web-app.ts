@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify'
 import fastifyStatic from '@fastify/static'
 
+import { isWebAppPath, PREVIOUS_WEB_APP_PATH, webAppRedirect } from '@@/bridges/runtime/contracts/web-app-paths'
 import { CONFIG_MANAGER } from '@/config'
 import { PROFILE_VIBE_VIEW, VIBE_SCENES_PATH, VIBE_SOLAR_PHASES, VIBE_WEATHER_CONDITIONS } from '@/core/ambient/vibe-catalog'
 import { prepareVibeView, selectVibePack, VIBE_PACKS } from '@/core/ambient/vibe-packs'
@@ -87,7 +88,7 @@ export const webAppPlugin: FastifyPluginAsync<{ root: string }> = async (app, { 
   app.get(`/${VIBE_SCENES_PATH}/:country/:locality/:view/:season/:weather/:file`, sendScene)
 
   await app.register(fastifyStatic, {
-    root, prefix: '/', decorateReply: false, index: false,
+    root, index: false,
     setHeaders(reply, filePath): void {
       const directory = path.dirname(filePath)
       // Only content-versioned artwork is immutable. Ordinary public files
@@ -98,15 +99,19 @@ export const webAppPlugin: FastifyPluginAsync<{ root: string }> = async (app, { 
       }
     }
   })
-  // The parent owns /web-app -> /web-app/; do not register its no-slash alias.
-  app.get('/', { prefixTrailingSlash: 'slash' }, sendDocument)
+  for (const route of [PREVIOUS_WEB_APP_PATH, `${PREVIOUS_WEB_APP_PATH}/*`]) {
+    app.get(route, (request, reply) => {
+      return reply.redirect(webAppRedirect(request.url) ?? '/')
+    })
+  }
+  app.get('/', sendDocument)
   app.get('/index.html', sendDocument)
   // Conversation and turn identifiers can contain periods, just like asset names.
   app.get('/insights/sessions/:session', sendDocument)
   app.get('/insights/sessions/:session/turns/:turn', sendDocument)
   app.setNotFoundHandler((request, reply) => {
     const requestPath = request.url.split('?')[0] || ''
-    if (request.method === 'GET' && path.extname(requestPath) === '') {
+    if (request.method === 'GET' && isWebAppPath(requestPath) && path.extname(requestPath) === '') {
       return sendDocument(request, reply)
     }
 

@@ -37,7 +37,7 @@
 > 新文档也还没有准备好；公开的文档站和旧指南大多介绍的是上一代版本。
 >
 > 安装并启动 Leon 后，你已经可以在本地访问
-> [`http://localhost:5366/web-app/`](http://localhost:5366/web-app/)，
+> [`http://localhost:5366/`](http://localhost:5366/)，
 > 提前体验**尚未完成的新网页应用**。具体步骤在[下方](#体验预览版)。
 
 ## 2.0 发布前，想说几句话
@@ -79,7 +79,7 @@ pnpm start
 ```
 
 - 在 `pnpm install` 期间按照提示完成配置。
-- 打开 **[http://localhost:5366/web-app/](http://localhost:5366/web-app/)** 体验新网页应用。旧界面仍然可以在 `/` 访问。
+- 打开 **[http://localhost:5366/](http://localhost:5366/)** 体验新网页应用。
 - 运行 `pnpm run check` 检查安装情况。
 - 如果你想使用还没有引入智能体机制的上一代版本，请切换到 [`master` 分支](https://github.com/leon-ai/leon/tree/master)。
 

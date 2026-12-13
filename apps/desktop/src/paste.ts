@@ -53,7 +53,7 @@ export async function pasteAttachments(window: BrowserWindow | undefined,
   const address = window.webContents.getURL()
   const url = new URL(address)
   if (url.origin !== gateway.origin ||
-    url.pathname !== '/web-app/' && !url.pathname.startsWith('/web-app/session/')) {
+    url.pathname !== '/' && !url.pathname.startsWith('/session/')) {
     window.webContents.paste()
     return
   }

@@ -2,11 +2,10 @@ import { mediaGenerationPlugin } from '@/core/http-server/api/media-generation'
 import { toolExecutionsPlugin } from '@/core/http-server/api/tool-executions'
 import { artifactsPlugin } from '@/core/http-server/api/artifacts'
 import fs from 'node:fs'
-import path, { join } from 'node:path'
+import path from 'node:path'
 import { spawn } from 'node:child_process'
 
 import Fastify from 'fastify'
-import fastifyStatic from '@fastify/static'
 
 import { getOAuthCompletionPath } from '@@/bridges/runtime/contracts/oauth-popup'
 
@@ -193,24 +192,7 @@ export default class HTTPServer {
    * Bootstrap API
    */
   private async bootstrap(): Promise<void> {
-    const legacyWebAppDistPath = join(CODEBASE_PATH, 'apps', 'web-legacy', 'dist')
-    const webAppDistPath = join(CODEBASE_PATH, 'apps', 'web', 'dist')
-
-    // Render the web app
-    this.fastify.register(fastifyStatic, {
-      root: legacyWebAppDistPath,
-      prefix: '/'
-    })
-    this.fastify.get('/', (_request, reply) => {
-      reply.sendFile('index.html')
-    })
-    this.fastify.get('/web-app', (_request, reply) => {
-      return reply.redirect('/web-app/')
-    })
-
-    // Keep the in-progress 2.0 app isolated until it replaces the legacy app.
-    this.fastify.register(webAppPlugin, { prefix: '/web-app', root: webAppDistPath })
-
+    this.fastify.register(webAppPlugin, { root: path.join(CODEBASE_PATH, 'apps', 'web', 'dist') })
     this.fastify.register(profileAuthRoutes, { apiVersion: API_VERSION })
     this.fastify.addHook('onRequest', async (request, reply) => {
       const requestPath = request.url.split('?')[0] || ''

@@ -106,7 +106,6 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
 
   return {
     root: 'apps/web',
-    base: leonServer ? '/' : '/web-app/',
     define: {
       LEON_MODEL_PROVIDERS: JSON.stringify(providers),
       LEON_MODEL_PROVIDER_LABELS: JSON.stringify(providerLabels),
@@ -187,8 +186,7 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
         proxy: {
           '/img/vibes/scenes/': {
             target: `${leonServer.host}:${leonServer.port}`,
-            changeOrigin: true,
-            rewrite: (url: string): string => `/web-app${url}`
+            changeOrigin: true
           },
           '/api': { target: `${leonServer.host}:${leonServer.port}`, changeOrigin: true }
         }

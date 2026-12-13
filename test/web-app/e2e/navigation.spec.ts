@@ -362,7 +362,7 @@ test('reveals conversation loading only after one second and cancels it on navig
   await page.clock.runFor(1)
   await expect(loading).toBeVisible()
   await page.getByRole('link', { name: 'New session', exact: true }).click()
-  await expect(page).toHaveURL(/\/web-app\/?$/)
+  await expect(page).toHaveURL('/')
   await page.clock.runFor(1_000)
   await expect(loading).toHaveCount(0)
   release()
@@ -374,7 +374,7 @@ test('bounds inline output, virtualizes complete logs, and retains the inspector
   expect(page.workers()).toHaveLength(0)
   const resources: string[] = []
   page.on('request', (request) => resources.push(request.url()))
-  await page.goto('/web-app/')
+  await page.goto('/')
   await expect(page.getByRole('textbox', { name: 'Message Leon' })).toBeFocused()
   expect(resources.some((url) => /\/assets\/(markdown-|tool-diff-|highlights-)/.test(url))).toBe(false)
   const answer = ui.history.get(SESSION_ID)!.at(-1)!
@@ -2453,7 +2453,7 @@ test('confirms session management actions once and only after the server accepts
     await expect(page.locator('.toast-success .toast-title')).toHaveText([`Session ${action}`])
     await expect(page.locator('.toast')).toHaveCount(1)
     if (action === 'deleted') {
-      await expect(page).toHaveURL(/\/web-app\/$/)
+      await expect(page).toHaveURL('/')
       await expect(page.getByRole('link', { name: title, exact: true })).toHaveCount(0)
     } else {
       await expect(page.getByRole('link', { name: title, exact: true })).toBeVisible()

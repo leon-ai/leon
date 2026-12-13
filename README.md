@@ -37,7 +37,7 @@
 > public docs and older guides mostly describe the previous version.
 >
 > You can already try the **unfinished new web app** locally at
-> [`http://localhost:5366/web-app/`](http://localhost:5366/web-app/) after setting
+> [`http://localhost:5366/`](http://localhost:5366/) after setting
 > up Leon. More on that [below](#try-the-preview).
 
 ## A few words before 2.0
@@ -79,7 +79,7 @@ pnpm start
 ```
 
 - Follow the setup prompts during `pnpm install`.
-- Open **[http://localhost:5366/web-app/](http://localhost:5366/web-app/)** for the new web app. The legacy interface is still at `/`.
+- Open **[http://localhost:5366/](http://localhost:5366/)** for the new web app.
 - Run `pnpm run check` to check your setup.
 - Downloads select supported Chinese mirrors when the downloading machine is in China. See [download sources and overrides](docs/reference/DOWNLOADS.md).
 - Use the [`master` branch](https://github.com/leon-ai/leon/tree/master) for the previous, pre-agentic version.

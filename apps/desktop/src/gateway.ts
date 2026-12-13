@@ -13,6 +13,7 @@ import { assertCoreUpdateCompatibility } from './compatibility.js'
 import contract from '../runtime/desktop-contract.mjs'
 import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
 import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER, TurnClientOS, TurnClientType } from '../../../bridges/runtime/contracts/turn-client'
+import { isWebAppPath, webAppRedirect } from '../../../bridges/runtime/contracts/web-app-paths'
 import { DEVICE_CREDENTIAL_HEADER } from '../../../bridges/runtime/contracts/device-execution'
 import { DESKTOP_LOOPBACK_HOST, DESKTOP_OAUTH_META_NAME, DESKTOP_OAUTH_PATH, isDesktopOAuthReturn } from '../../../bridges/runtime/contracts/oauth-popup'
 import { createDesktopOAuth } from './oauth.js'
@@ -93,7 +94,7 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
     frontend = path.resolve(frontend)
   }
   const backend = new URL(backendOrigin ?? 'http://127.0.0.1')
-  const vibeScenes = new URL(`/web-app/${VIBE_SCENES_PATH}/`, backend)
+  const vibeScenes = new URL(`/${VIBE_SCENES_PATH}/`, backend)
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname)
   if (!(backend.protocol === 'https:' || backend.protocol === 'http:' && loopback) ||
     backend.username || backend.password || backend.pathname !== '/' || backend.search || backend.hash) {
@@ -312,7 +313,7 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
     }
     const url = new URL(request.url ?? '/', origin)
     if (request.method === 'GET' && url.pathname === `/__desktop/${token}`) {
-      response.writeHead(303, { location: '/web-app/',
+      response.writeHead(303, { location: '/',
         'set-cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict`,
         'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }).end()
       return
@@ -428,11 +429,16 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
       response.writeHead(405).end()
       return
     }
-    if (!url.pathname.startsWith('/web-app/')) {
+    const redirect = webAppRedirect(url.pathname + url.search)
+    if (redirect) {
+      response.writeHead(302, { location: redirect }).end()
+      return
+    }
+    if (!isWebAppPath(url.pathname)) {
       response.writeHead(404).end()
       return
     }
-    const relative = decodeURIComponent(url.pathname.slice('/web-app/'.length))
+    const relative = decodeURIComponent(url.pathname.slice(1))
     const acceptsHTML = request.headers.accept?.includes('text/html')
     const destination = request.headers['sec-fetch-dest']
     const navigation = request.method === 'GET' && (

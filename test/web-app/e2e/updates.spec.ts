@@ -154,7 +154,7 @@ test('keeps release notes readable when installation is unavailable and reports 
 
 test('updates the desktop independently when the server is already current', async ({ page, ui }) => {
   ui.updates.check!.release = null
-  await page.route('**/web-app/', async (route) => {
+  await page.route('/', async (route) => {
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()).replace('<head>', '<head><meta name="leon-desktop" content="true"><meta name="leon-desktop-updates" content="true">') })
   })
@@ -179,7 +179,7 @@ test('updates the desktop independently when the server is already current', asy
 })
 
 test('keeps a ready desktop update accessible when server update discovery fails', async ({ page }) => {
-  await page.route('**/web-app/', async (route) => {
+  await page.route('/', async (route) => {
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()).replace('<head>', '<head><meta name="leon-desktop-updates" content="true">') })
   })
@@ -199,7 +199,7 @@ test('keeps a ready desktop update accessible when server update discovery fails
 
 for (const outcome of ['completed', 'failed'] as const) {
   test(`coordinates one update action and permits app replacement only after a ${outcome} server receipt`, async ({ page, ui }) => {
-    await page.route('**/web-app/', async (route) => {
+    await page.route('/', async (route) => {
       const response = await route.fetch()
       await route.fulfill({ response, body: (await response.text()).replace('<head>', '<head><meta name="leon-desktop-updates" content="true">') })
     })

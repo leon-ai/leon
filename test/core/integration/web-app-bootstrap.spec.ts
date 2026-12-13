@@ -4,7 +4,6 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 
 import Fastify, { type FastifyInstance } from 'fastify'
-import fastifyStatic from '@fastify/static'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 
 import { CONFIG_MANAGER } from '@/config'
@@ -62,11 +61,7 @@ beforeEach(async () => {
   fixture.root = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-html-bootstrap-'))
   fixture.authEnabled = true
   const assets = path.join(fixture.root, 'web')
-  const legacy = path.join(fixture.root, 'legacy')
   await fs.mkdir(assets)
-  await fs.mkdir(legacy)
-  await fs.writeFile(path.join(legacy, 'index.html'), '<html><body>Legacy client</body></html>')
-  await fs.writeFile(path.join(legacy, 'legacy.js'), 'export const legacy = true')
   await fs.writeFile(path.join(assets, 'index.html'), DOCUMENT)
   await fs.writeFile(path.join(assets, 'app.js'), 'export const ready = true')
   const icons = path.join(assets, 'img/file-icons')
@@ -81,31 +76,41 @@ beforeEach(async () => {
     await fs.writeFile(path.join(directory, '.env'), `${PROFILE_TOKEN_ENV_NAME}=${name}-secret\n`)
   }
   app = Fastify()
-  app.register(fastifyStatic, { root: legacy, prefix: '/' })
-  app.get('/', (_request, reply) => reply.sendFile('index.html'))
-  app.get('/web-app', (_request, reply) => reply.redirect('/web-app/'))
-  await app.register(webAppPlugin, { root: assets, prefix: '/web-app' })
+  await app.register(webAppPlugin, { root: assets })
   await app.register(profileAuthRoutes, { apiVersion: 'v1' })
   await app.ready()
 })
 
-it('listens and serves both clients and their assets without a frontend dev server', async () => {
+it('serves the web app and its assets at the server root', async () => {
   const origin = await app.listen({ host: '127.0.0.1', port: 0 })
-  const [legacy, legacyAsset, redirect, document, asset] = await Promise.all([
-    fetch(`${origin}/`),
-    fetch(`${origin}/legacy.js`),
-    fetch(`${origin}/web-app`, { redirect: 'manual' }),
-    fetch(`${origin}/web-app/`),
-    fetch(`${origin}/web-app/app.js`)
-  ])
-  expect(legacy.status).toBe(200)
-  expect(await legacy.text()).toContain('Legacy client')
-  expect(await legacyAsset.text()).toBe('export const legacy = true')
-  expect(redirect.headers.get('location')).toBe('/web-app/')
+  const [document, asset] = await Promise.all([fetch(origin), fetch(`${origin}/app.js`)])
+
   expect(document.status).toBe(200)
   expect(readBootstrap(await document.text())).toEqual({ authenticated: false, profile_name: null })
   expect(await asset.text()).toBe('export const ready = true')
 })
+
+it.each([
+  ['/web-app', '/'],
+  ['/web-app/?workspace=one', '/?workspace=one'],
+  ['/web-app/session/example?item=one%20two', '/session/example?item=one%20two'],
+  ['/web-app//example.com', '/'],
+  ['/web-app/api/v1/profile-auth', '/']
+])('redirects an old bookmark %s within the web app', async (url, target) => {
+  const response = await app.inject(url)
+
+  expect(response.statusCode).toBe(302)
+  expect(response.headers.location).toBe(target)
+})
+
+it.each(['/api', '/api/v1/missing', '/__desktop/missing', '/socket.io/'])(
+  'keeps %s outside the web app fallback', async (url) => {
+    const response = await app.inject(url)
+
+    expect(response.statusCode).toBe(404)
+    expect(response.body).not.toContain(PROFILE_AUTH_BOOTSTRAP_ID)
+  }
+)
 
 afterEach(async () => {
   await app?.close()
@@ -113,8 +118,8 @@ afterEach(async () => {
 })
 
 it.each([
-  '/web-app/', '/web-app/index.html', '/web-app/session/example',
-  '/web-app/insights/sessions/example/turns/external.request'
+  '/', '/index.html', '/session/example',
+  '/insights/sessions/example/turns/external.request'
 ])(
   'bootstraps %s from its validated cookie without initializing models', async (url) => {
     const response = await app.inject({ url, headers: { cookie: cookie('alice') } })
@@ -132,9 +137,9 @@ it.each([
 )
 
 it('does not reuse one profile document for another profile or conditional requests', async () => {
-  await app.inject({ url: '/web-app/', headers: { cookie: cookie('alice') } })
+  await app.inject({ url: '/', headers: { cookie: cookie('alice') } })
   const response = await app.inject({
-    url: '/web-app/', headers: { cookie: cookie('bob'), 'if-none-match': '"previous-document"' }
+    url: '/', headers: { cookie: cookie('bob'), 'if-none-match': '"previous-document"' }
   })
   expect(response.statusCode).toBe(200)
   expect(readBootstrap(response.body)).toEqual({ authenticated: true, profile_name: 'bob' })
@@ -143,16 +148,16 @@ it('does not reuse one profile document for another profile or conditional reque
 
 it('leaves missing or rejected credentials signed out', async () => {
   for (const value of ['', cookie('unknown'), `${PROFILE_AUTH_COOKIE_NAME}=alice%3Awrong`]) {
-    const response = await app.inject({ url: '/web-app/', headers: { cookie: value } })
+    const response = await app.inject({ url: '/', headers: { cookie: value } })
     expect(readBootstrap(response.body)).toEqual({ authenticated: false, profile_name: null })
   }
 })
 
 it('supports configured local access but does not ignore an explicitly invalid credential', async () => {
   fixture.authEnabled = false
-  const local = await app.inject('/web-app/')
+  const local = await app.inject('/')
   expect(readBootstrap(local.body)).toEqual({ authenticated: true, profile_name: LEON_PROFILE_NAME })
-  const invalid = await app.inject({ url: '/web-app/', headers: { cookie: cookie('unknown') } })
+  const invalid = await app.inject({ url: '/', headers: { cookie: cookie('unknown') } })
   expect(readBootstrap(invalid.body)).toEqual({ authenticated: false, profile_name: null })
 })
 
@@ -164,15 +169,15 @@ it('escapes HTML delimiters while preserving the JSON identity exactly', () => {
 })
 
 it('keeps assets independent of identity and does not turn missing assets into HTML', async () => {
-  const asset = await app.inject('/web-app/app.js')
+  const asset = await app.inject('/app.js')
   expect(asset.statusCode).toBe(200)
   expect(asset.body).toBe('export const ready = true')
   expect(asset.body).not.toContain(PROFILE_AUTH_BOOTSTRAP_ID)
-  expect((await app.inject('/web-app/missing.js')).statusCode).toBe(404)
+  expect((await app.inject('/missing.js')).statusCode).toBe(404)
 })
 
 it('caches content-versioned artwork without making mutable assets or private documents immutable', async () => {
-  const url = `/web-app/img/file-icons/${ICON_VERSION}/example.svg`
+  const url = `/img/file-icons/${ICON_VERSION}/example.svg`
   const icon = await app.inject({ url, headers: { cookie: cookie('alice') } })
   expect(icon.statusCode).toBe(200)
   expect(icon.body).toBe(ICON)
@@ -182,21 +187,21 @@ it('caches content-versioned artwork without making mutable assets or private do
   expect(conditional.statusCode).toBe(304)
   expect(conditional.headers['cache-control']).toBe(icon.headers['cache-control'])
 
-  for (const mutable of ['/web-app/img/file-icons/example.svg', '/web-app/img/file-icons/draft/example.svg', '/web-app/app.js']) {
+  for (const mutable of ['/img/file-icons/example.svg', '/img/file-icons/draft/example.svg', '/app.js']) {
     const response = await app.inject(mutable)
     expect(response.statusCode).toBe(200)
     expect(response.headers['cache-control']).not.toContain('immutable')
   }
-  const missing = await app.inject(`/web-app/img/file-icons/${ICON_VERSION}/missing.svg`)
+  const missing = await app.inject(`/img/file-icons/${ICON_VERSION}/missing.svg`)
   expect(missing.statusCode).toBe(404)
   expect(missing.headers['cache-control'] ?? '').not.toContain('immutable')
-  expect((await app.inject('/web-app/')).headers['cache-control']).toBe('private, no-store')
+  expect((await app.inject('/')).headers['cache-control']).toBe('private, no-store')
   expect(fixture.initialize).not.toHaveBeenCalled()
 })
 
 it('serves one installed vibes pack to profiles sharing the same selection', async () => {
   const winter = VIBE_PACKS.find((pack) => pack.season === 'winter')!
-  const url = '/web-app/img/vibes/scenes/selected/winter/clear/night.webp'
+  const url = '/img/vibes/scenes/selected/winter/clear/night.webp'
   const origin = await app.listen({ host: '127.0.0.1', port: 0 })
 
   for (const pack of VIBE_PACKS) {
@@ -221,7 +226,7 @@ it('serves one installed vibes pack to profiles sharing the same selection', asy
 it('resolves each profile’s selected view and falls back for an unavailable season', async () => {
   const winter = VIBE_PACKS.find((pack) => pack.season === 'winter')!
   const extra = { ...winter, viewPath: 'cn/shenzhen/lianhua-hill-summit' }
-  const selected = '/web-app/img/vibes/scenes/selected'
+  const selected = '/img/vibes/scenes/selected'
   VIBE_PACKS.push(extra)
 
   try {
@@ -238,7 +243,7 @@ it('resolves each profile’s selected view and falls back for an unavailable se
 
       expect(response.statusCode).toBe(302)
       const target = new URL(String(response.headers.location), `http://localhost${url}`)
-      expect(target.pathname).toBe(`/web-app/img/vibes/scenes/${expected}/${season}/clear/night.webp`)
+      expect(target.pathname).toBe(`/img/vibes/scenes/${expected}/${season}/clear/night.webp`)
     }
   } finally {
     VIBE_PACKS.pop()

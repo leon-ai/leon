@@ -13,7 +13,7 @@ for (const desktop of [false, true]) {
         Object.defineProperty(navigator, 'platform', { configurable: true, value: apple ? 'MacIntel' : 'Win32' })
       }, macOS)
       if (desktop) {
-        await page.route('**/web-app/**', async (route) => {
+        await page.route('**/*', async (route) => {
           if (!route.request().isNavigationRequest()) {
             await route.fallback()
             return
@@ -49,7 +49,7 @@ for (const desktop of [false, true]) {
       await expect(composer).toHaveValue('Keep this draft')
       if (desktop) {
         await page.keyboard.press(`${modifier}+o`)
-        await expect(page).toHaveURL(/\/web-app\/$/)
+        await expect(page).toHaveURL('/')
         await page.goto(SESSION_URL)
         await expect(composer).toBeVisible()
       } else {
@@ -63,7 +63,7 @@ for (const desktop of [false, true]) {
         await expect(page).toHaveURL(new RegExp(`${SESSION_URL}$`))
       }
       await page.keyboard.press(`${modifier}+Shift+o`)
-      await expect(page).toHaveURL(/\/web-app\/$/)
+      await expect(page).toHaveURL('/')
       await expect(page.getByRole('textbox', { name: 'Message Leon' })).toBeFocused()
     })
   }

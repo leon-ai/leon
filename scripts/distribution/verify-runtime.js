@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parse, stringify } from 'yaml'
 
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
+import { PROFILE_AUTH_BOOTSTRAP_ID } from '../../server/dist/core/http-server/profile-auth-contract.js'
 import { listRuntimeSources } from './build-runtime.js'
 import { RUNTIME_RELEASE_ASSET, installRuntimeArchive, activateRuntime, runtimeEnvironment } from './runtime.js'
 
@@ -101,10 +102,11 @@ export async function verifyRuntime(directory) {
       diagnostics = (diagnostics + chunk).slice(-16_384)
     })
     try {
+      const origin = `http://127.0.0.1:${port}`
       let ready = false
       const deadline = Date.now() + READY_TIMEOUT_MS
       while (Date.now() < deadline && child.exitCode === null) {
-        ready = await fetch(`http://127.0.0.1:${port}/api/v1/profile-auth`, { signal: AbortSignal.timeout(1_000) })
+        ready = await fetch(`${origin}/api/v1/profile-auth`, { signal: AbortSignal.timeout(1_000) })
           .then((response) => response.ok).catch(() => false)
         if (ready) {
           // HTTP readiness precedes loading the profile's context.
@@ -117,6 +119,12 @@ export async function verifyRuntime(directory) {
         await delay(100)
       }
       assert(ready, `Packaged server did not load its current source path: ${diagnostics}`)
+
+      // A working API alone cannot tell us whether owners can open the packaged web app.
+      const page = await fetch(origin, { redirect: 'error', signal: AbortSignal.timeout(READY_TIMEOUT_MS) })
+      assert(page.ok && (await page.text()).includes(`id="${PROFILE_AUTH_BOOTSTRAP_ID}"`),
+        'The packaged web app did not load at the server root')
+
       let installedBytes = 0
       let allocatedBytes = 0
       const measure = async (directory) => {

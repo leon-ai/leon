@@ -3,7 +3,7 @@ void (async () => {
   const marker = 'leon-bootstrap-diagnostic'
   try {
     if (!sessionStorage.getItem(marker)) {
-      if (location.pathname !== '/web-app/' || button('Get started') || button('Choose existing installation')) {
+      if (location.pathname !== '/' || button('Get started') || button('Choose existing installation')) {
         throw new Error('Desktop must open the shared root without an installation choice')
       }
       const unauthorized = await fetch('/__desktop/bootstrap/state', { credentials: 'omit' })
