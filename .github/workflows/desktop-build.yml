@@ -37,8 +37,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Desktop (${{ matrix.platform }})
+  # GitHub adds matrix labels only when the job runs. A skipped job keeps its ID.
+  Desktop:
     if: ${{ !inputs.test-windows && !inputs.test-macos }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -128,11 +128,11 @@ jobs:
 
   sign-macos:
     name: Sign and notarize macOS installers
-    needs: build
+    needs: Desktop
     # A manual check uses a single commit-specific tag outside the v* release trigger.
     if: >-
       !cancelled() && (
-        (inputs.sign-macos && needs.build.result == 'success') ||
+        (inputs.sign-macos && needs.Desktop.result == 'success') ||
         (inputs.test-macos && github.event_name == 'workflow_dispatch' &&
          github.ref == format('refs/tags/macos-check-{0}', github.sha) &&
          !inputs.sign-macos && !inputs.sign-windows && !inputs.test-windows)
@@ -192,12 +192,12 @@ jobs:
 
   sign-windows:
     name: Sign the Windows app and installer
-    needs: build
+    needs: Desktop
     # Only manual branch checks can skip the release matrix. The reusable
     # workflow used by Release has no test-signing input.
     if: >-
       !cancelled() && (
-        (inputs.sign-windows && needs.build.result == 'success') ||
+        (inputs.sign-windows && needs.Desktop.result == 'success') ||
         (inputs.test-windows && github.event_name == 'workflow_dispatch' &&
          github.ref_type == 'branch' && !inputs.sign-windows && !inputs.sign-macos && !inputs.test-macos)
       )
