@@ -15,6 +15,7 @@ import { parse as parseEnvironment } from 'dotenv'
 import semver from 'semver'
 
 import { isGitHubPrerelease, isMainVersion } from './release-version.js'
+import { UPDATE_SETUP_TIMEOUT_MS } from '../../bridges/runtime/contracts/update-status.js'
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform, installRuntimeArchive,
   activateRuntime, runtimeEnvironment, readInstalledRuntime, listRuntimeReleases, readRuntimeManifest, selectRuntimeAsset,
@@ -150,8 +151,8 @@ export async function verifyRuntimeOTA(directory) {
       assert(response.ok, `Packaged server returned ${response.status} for ${resource}: ${output}`)
       return response.json()
     }
-    const until = async (probe) => {
-      const deadline = Date.now() + TIMEOUT_MS
+    const until = async (probe, timeout = TIMEOUT_MS) => {
+      const deadline = Date.now() + timeout
       while (Date.now() < deadline && child.exitCode === null) {
         try {
           const value = await probe()
@@ -192,7 +193,7 @@ export async function verifyRuntimeOTA(directory) {
           throw new Error(`${snapshot.state.error}: ${output}`, { cause: 'terminal' })
         }
         return snapshot.state?.id === accepted.state.id && snapshot.state?.phase === 'completed'
-      })
+      }, UPDATE_SETUP_TIMEOUT_MS + TIMEOUT_MS)
       assert.equal(JSON.parse(await fs.readFile(path.join(installation, 'active.json'), 'utf8')).version, metadata.version)
       assert((await fs.readFile(path.join(profileRoot, '.env'), 'utf8')).includes(token), 'Profile credentials must survive server replacement')
       assert((await fs.readFile(path.join(otherRoot, '.env'), 'utf8')).includes(other.token), 'Other profile credentials must survive server replacement')

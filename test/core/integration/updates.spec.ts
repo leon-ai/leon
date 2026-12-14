@@ -149,7 +149,7 @@ describe('Git-clone updates', () => {
     await service.schedule(TAG)
     const job = await prepareInstallerFixture({ checkout, statePath })
     await fs.rm(statePath)
-    for (const filename of ['scripts/update/run-update.js', 'scripts/update/progress.js', 'bridges/runtime/contracts/update-status.js']) {
+    for (const filename of ['scripts/update/run-update.js', 'scripts/update/progress.js', 'scripts/update/setup-process.js', 'bridges/runtime/contracts/update-status.js']) {
       const destination = path.join(checkout, filename)
       await fs.mkdir(path.dirname(destination), { recursive: true })
       await fs.copyFile(path.resolve(filename), destination)

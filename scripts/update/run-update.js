@@ -3,14 +3,13 @@ import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import kill from 'tree-kill'
 
+import { waitForSetup } from './setup-process.js'
 import { recordUpdateProgress, finishUpdateProgress } from './progress.js'
 import { UpdatePhase } from '../../bridges/runtime/contracts/update-status.js'
 
 const execute = promisify(execFile)
 const GIT_TIMEOUT_MS = 60_000
-const SETUP_TIMEOUT_MS = 30 * 60_000
 
 /**
  * Runs the installer with closed stdin so existing setup preferences are reused
@@ -27,37 +26,9 @@ async function install(job, { restoring = false } = {}) {
     LEON_SETUP_UPDATE: 'true',
     npm_package_version: JSON.parse(await fs.readFile(path.join(job.root, 'package.json'), 'utf8')).version
   }
-  const run = (command, args) => new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd: job.root, env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true
-    })
-    let timeoutError
-    const timer = setTimeout(() => {
-      timeoutError = new Error('The update setup timed out.')
-      if (child.pid) {
-        kill(child.pid, 'SIGKILL', (error) => {
-          if (error) {
-            console.error(`I could not stop the timed-out setup: ${error.message}`)
-          }
-        })
-      }
-    }, SETUP_TIMEOUT_MS)
-    timer.unref()
-    child.once('error', (error) => {
-      clearTimeout(timer)
-      reject(error)
-    })
-    child.once('exit', (code) => {
-      clearTimeout(timer)
-      if (timeoutError) {
-        reject(timeoutError)
-      } else if (code === 0) {
-        resolve(undefined)
-      } else {
-        reject(new Error(`Setup exited with code ${code ?? 'unknown'}.`))
-      }
-    })
-  })
+  const run = (command, args) => waitForSetup(spawn(command, args, {
+    cwd: job.root, env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true
+  }))
 
   const installArgs = ['install', '--frozen-lockfile']
   if (restoring) {

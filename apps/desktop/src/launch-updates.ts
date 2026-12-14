@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { UpdatePhase, type UpdateSnapshot, type UpdateState } from '../../../bridges/runtime/contracts/updates'
+import { UPDATE_SETUP_TIMEOUT_MS } from '../../../bridges/runtime/contracts/update-status.js'
 import { supportsCore } from './compatibility.js'
 import type { DesktopUpdater } from './updates.js'
 
@@ -72,7 +73,7 @@ export async function installOnLaunch({ server, credential, updater, prepared, l
     return
   }
   status('Restarting my server')
-  const deadline = Date.now() + RESTART_TIMEOUT_MS
+  const deadline = Date.now() + UPDATE_SETUP_TIMEOUT_MS + RESTART_TIMEOUT_MS
   while (Date.now() < deadline) {
     await delay(RESTART_POLL_MS, undefined, { signal })
     const current = await request()

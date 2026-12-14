@@ -19,6 +19,7 @@ export const CORE_READY_EVENT = 'leon:core-ready'
 
 export const UPDATE_CHECK_INTERVAL_MS = 2 * 3_600 * 1_000
 export const UPDATE_CHECK_JITTER_MS = 15 * 60 * 1_000
+export const UPDATE_SETUP_TIMEOUT_MS = 30 * 60_000
 
 export const UpdateStage = Object.freeze({
   Downloading: 'downloading',

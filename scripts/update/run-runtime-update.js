@@ -5,45 +5,38 @@ import { fileURLToPath } from 'node:url'
 
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
 import { currentRuntime, installRuntimeArchive, activateRuntime, runtimeEnvironment, writeRuntimeJSON, acquireRuntimeLock } from '../distribution/runtime.js'
+import { waitForSetup } from './setup-process.js'
 import { recordUpdateProgress, finishUpdateProgress } from './progress.js'
 import { UpdatePhase } from '../../bridges/runtime/contracts/update-status.js'
 
-const PREPARATION_TIMEOUT_MS = 120_000
 const PROGRESS_INTERVAL_MS = 250
 
 /**
- * Prepares profile state using the release's compiled setup, with no source
- * dependency installation and no build tools on the owner's machine.
+ * Install dependencies and prepare the profile before activating the new version.
  */
 export async function prepareRuntime(runtime, installation, environment = process.env, onDetail) {
-  await new Promise((resolve, reject) => {
-    const child = spawn(runtime.node, [runtime.setup], { cwd: runtime.root,
-      env: { ...runtimeEnvironment(runtime, installation, environment), LEON_SETUP_PROGRESS: 'json' },
-      stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
-    const lines = createInterface({ input: child.stdout })
-    lines.on('line', (line) => {
-      try {
-        const event = JSON.parse(line)
-        if (event.kind === 'leon:setup' && event.label) {
-          onDetail?.(String(event.label))
-        }
-      } catch {
-        // Ordinary subprocess output belongs in host logs, not public receipts.
+  const child = spawn(runtime.node, [runtime.setup], { cwd: runtime.root,
+    env: { ...runtimeEnvironment(runtime, installation, environment), LEON_SETUP_PROGRESS: 'json' },
+    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
+  const lines = createInterface({ input: child.stdout })
+  lines.on('line', (line) => {
+    try {
+      const event = JSON.parse(line)
+      if (event.kind === 'leon:setup' && event.label) {
+        onDetail?.(String(event.label))
       }
-      console.log(line)
-    })
-    const timer = setTimeout(() => child.kill('SIGKILL'), PREPARATION_TIMEOUT_MS)
-    child.once('error', reject)
-    child.once('close', (code) => {
-      clearTimeout(timer)
-      lines.close()
-      if (code === 0) {
-        resolve()
-      } else {
-        reject(new Error('I could not prepare the new runtime. Open my server logs for details.'))
-      }
-    })
+    } catch {
+      // Ordinary subprocess output belongs in host logs, not public receipts.
+    }
+    console.log(line)
   })
+  try {
+    await waitForSetup(child)
+  } catch (cause) {
+    throw new Error('I could not prepare the new runtime. Open my server logs for details.', { cause })
+  } finally {
+    lines.close()
+  }
 }
 
 /**

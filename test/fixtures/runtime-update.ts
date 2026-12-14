@@ -43,7 +43,7 @@ http.createServer((request,response) => {
     await fs.writeFile(file, content, { mode: 0o755 })
   }
   for (const file of ['scripts/distribution/runtime.js', 'scripts/distribution/release-version.js', 'scripts/runtime/binaries.js', 'scripts/distribution/signatures.js', 'scripts/run-runtime.js', 'scripts/update/paths.js',
-    'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js']) {
+    'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'scripts/update/setup-process.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js']) {
     const target = path.join(root, file)
     await fs.mkdir(path.dirname(target), { recursive: true })
     await fs.copyFile(path.resolve(file), target)
@@ -53,7 +53,7 @@ http.createServer((request,response) => {
 
   const dependencies = path.join(directory, 'dependency-source')
   await fs.mkdir(dependencies, { recursive: true })
-  await fs.writeFile(path.join(dependencies, 'package.json'), JSON.stringify({ dependencies: { tar: '*', semver: '*' } }))
+  await fs.writeFile(path.join(dependencies, 'package.json'), JSON.stringify({ dependencies: { tar: '*', semver: '*', 'tree-kill': '*' } }))
   await fs.symlink(path.resolve('node_modules'), path.join(dependencies, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir').catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EEXIST') {
       throw error
