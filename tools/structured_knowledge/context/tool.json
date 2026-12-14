@@ -3,7 +3,7 @@
   "tool_id": "context",
   "toolkit_id": "structured_knowledge",
   "name": "Context",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Read and search Leon context files and update the owner profile.",
   "icon_name": "file-list-3-line",
   "distribution": "built-in",

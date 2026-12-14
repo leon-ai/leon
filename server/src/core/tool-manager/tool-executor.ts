@@ -622,12 +622,6 @@ export default class ToolExecutor {
       })
     }
 
-    // Context's SDK tool reads profile files directly. Refresh device provenance
-    // here as well as in prompt context, including after a disconnect.
-    if (resolvedTool.toolkitId === 'structured_knowledge' && resolvedTool.toolId === 'context') {
-      CONTEXT_MANAGER.synchronizeDeviceContext()
-    }
-
     if (input.executionTarget === 'satellite' && !satelliteDeviceId) {
       return this.buildResult({
         origin: input.origin,
@@ -821,6 +815,7 @@ export default class ToolExecutor {
     )?.[functionName]?.timeout
 
     const turnId = getTurnTimingContext()?.turnId
+    const isContextTool = resolvedTool.toolkitId === 'structured_knowledge' && resolvedTool.toolId === 'context'
 
     const executeTool = (): ReturnType<typeof TOOL_WORKER_MANAGER.execute> =>
       runTurnPhase(TurnPhase.Worker, () => TOOL_WORKER_MANAGER.execute(
@@ -833,6 +828,7 @@ export default class ToolExecutor {
           conversationSessionId: getActiveConversationSessionId(),
           ...(turnId ? { turnId } : {}),
           ...appearance,
+          ...(isContextTool ? { contextFiles: CONTEXT_MANAGER.getSessionContextFiles() } : {}),
           leonService: input.leonService || {
             baseURL: `${CONFIG_MANAGER.getConfig().server.host}:${CONFIG_MANAGER.getConfig().server.port}/api/${API_VERSION}`,
             token: `${getActiveProfileName()}:${readStoredProfileToken(getActiveProfileName())}`
