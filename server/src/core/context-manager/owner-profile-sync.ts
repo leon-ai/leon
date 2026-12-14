@@ -594,7 +594,17 @@ async function writeOwnerArtifacts(
     }
   }
 
-  if (contextChanged) {
+  await persistOwnerProfile(nextProfile, contextChanged ? nextDocument : undefined)
+  return {
+    outcome: 'completed',
+    profileChanged,
+    contextChanged
+  }
+}
+
+/** Keep the curated document, structured fields and prompt cache in sync. */
+export async function persistOwnerProfile(nextProfile: OwnerProfile, nextDocument?: string): Promise<void> {
+  if (nextDocument !== undefined) {
     const ownerContextPath = getOwnerContextPath()
 
     await fs.promises.mkdir(path.dirname(ownerContextPath), { recursive: true })
@@ -605,12 +615,6 @@ async function writeOwnerArtifacts(
   CONTEXT_MANAGER.refreshOwnerContext()
   PERSONA.refreshContextInfo()
   LogHelper.info('Owner profile sync: OWNER.md and structured profile synchronized')
-
-  return {
-    outcome: 'completed',
-    profileChanged,
-    contextChanged
-  }
 }
 
 /**

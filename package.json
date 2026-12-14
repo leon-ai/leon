@@ -134,6 +134,7 @@
     "fastify": "5.12.8",
     "getos": "3.2.1",
     "html-to-image": "1.11.13",
+    "human-names": "1.0.13",
     "jose": "6.2.12",
     "katex": "0.16.47",
     "marked": "18.0.11",

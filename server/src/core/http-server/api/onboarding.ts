@@ -1,0 +1,208 @@
+import { Type, type Static } from '@sinclair/typebox'
+import type { FastifyPluginAsync } from 'fastify'
+
+import { INTRODUCTION_REPLY_LIMIT, type OnboardingStatus } from '@@/bridges/runtime/contracts/onboarding'
+import { IS_CI, LLM_DIR_PATH } from '@/constants'
+import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
+import { CONFIG_STATE } from '@/core/config-states/config-state'
+import { getLinuxDistribution, getMachineKind } from '@@/bridges/runtime/nodejs/machine'
+import { classifySetupFailure } from '@/core/onboarding/failure'
+import { checkModelKey } from '@/core/onboarding/model-check'
+import { hasOnboarding, readSetup, saveSetup, introduction } from '@/core/onboarding/state'
+import { getTelemetrySetting, recordOnboarding } from '@/core/telemetry/profile-telemetry'
+import type { OnboardingMetric } from '@/core/telemetry/onboarding-contract'
+import { meet, respond } from '@/core/onboarding/introduction'
+import { discoverFellows, FellowAuthType } from '@/core/llm-manager/fellows/fellow-discovery'
+import { connectFellow, saveModelAccount, startModelAccountSignIn, type LLMAccountSignIn } from '@/core/llm-manager/llm-accounts'
+import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
+import { listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
+import { getLLMProviderAccountConfig } from '@/core/llm-manager/llm-provider-account-configs'
+import { LLMProviders } from '@/core/llm-manager/types'
+import type { APIOptions } from '../http-server'
+
+const step = Type.Union([Type.Literal('name'), Type.Literal('music'), Type.Literal('city'), Type.Literal('interest'), Type.Literal('home')])
+const command = Type.Union([
+  Type.Object({ action: Type.Literal('key'), provider: Type.Enum(LLMProviders),
+    model: Type.String(), key: Type.String({ maxLength: 4_096 }) }),
+  Type.Object({ action: Type.Literal('fellow'), id: Type.String() }),
+  Type.Object({ action: Type.Literal('subscription'), provider: Type.Enum(LLMProviders) }),
+  Type.Object({ action: Type.Literal('local'), model: Type.String() }),
+  Type.Object({ action: Type.Literal('cancel') }),
+  Type.Object({ action: Type.Literal('meet') }),
+  Type.Object({ action: Type.Union([Type.Literal('reply'), Type.Literal('skip'), Type.Literal('finish'), Type.Literal('undo')]),
+    step, answer: Type.Optional(Type.String({ maxLength: INTRODUCTION_REPLY_LIMIT })) })
+])
+
+/** Only pending first runs can discover or select model connections. Never return credential material. */
+export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, options) => {
+  const route = `/api/${options.apiVersion}/onboarding`
+  const active = new Set<string>()
+  const signedIn = new Set<string>()
+  const signIns = new Map<string, LLMAccountSignIn>()
+
+  app.addHook('onRequest', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    if (!hasOnboarding()) {
+      return reply.code(404).send({ message: 'I have no setup in progress.' })
+    }
+  })
+  app.addHook('onClose', async () => {
+    for (const signIn of signIns.values()) {
+      signIn.cancel()
+    }
+  })
+
+  app.get(route, async (): Promise<OnboardingStatus> => {
+    const state = readSetup()
+    if (state.step) {
+      return { machine: 'computer', suggestions: [], localModels: [], introduction: introduction(state) }
+    }
+    const distribution = getLinuxDistribution()
+    const [machine, discovery, localModels] = await Promise.all([
+      getMachineKind(), discoverFellows().catch(() => ({ connections: [] })), listInstalledLLMModels(LLM_DIR_PATH)
+    ])
+    return {
+      shareMetrics: !IS_CI && getTelemetrySetting().enabled,
+      machine, localModels, ...(distribution ? { distribution } : {}), ...(state.connected ? { connected: state.connected } : {}),
+      suggestions: discovery.connections.map(({ id, provider, authType, sources }) => ({
+        id, provider, description: `Found through ${sources.join(', ')}`, signIn: authType === FellowAuthType.ChatGPT,
+        label: authType === FellowAuthType.ClaudeCode ? 'Use my Claude Code subscription'
+          : authType === FellowAuthType.ChatGPT ? 'Connect my ChatGPT account'
+          : `Reuse my ${getLLMProviderAccountConfig(provider)?.label} API key`
+      }))
+    }
+  })
+
+  app.post<{ Body: Static<typeof command> }>(route, { schema: { body: command } }, async (request, reply) => {
+    const profile = getActiveProfileName()
+    const body = request.body
+    if (body.action === 'cancel') {
+      signedIn.delete(profile)
+      signIns.get(profile)?.cancel()
+      signIns.delete(profile)
+      return {}
+    }
+    if (active.has(profile) || signIns.has(profile)) {
+      return reply.code(409).send({ message: 'I’m already checking a connection.' })
+    }
+    active.add(profile)
+    const method = 'step' in body || body.action === 'meet' ? undefined : body.action
+    function report(outcome: OnboardingMetric['outcome'], reason?: OnboardingMetric['reason']): void {
+      if (method) {
+        recordOnboarding({ step: 'model', method, outcome, ...(reason ? { reason } : {}) }, profile)
+      }
+    }
+
+    try {
+      const state = readSetup()
+      if (body.action === 'meet') {
+        return { introduction: await meet(state) }
+      }
+      if (state.step) {
+        if ('step' in body) {
+          return { introduction: await respond(state, body.action, body.step, body.answer) }
+        }
+        throw new Error('Setup already finished.')
+      }
+
+      report('started')
+      if (body.action === 'key') {
+        const { provider, model } = body
+        const entry = getLLMModelCatalogEntry(provider, model)
+        if (!entry) {
+          report('failed', 'model_unavailable')
+          return reply.code(400).send({ message: 'I couldn’t find this model.' })
+        }
+
+        const controller = new AbortController()
+        reply.raw.once('close', () => controller.abort())
+        const error = await checkModelKey(provider, model, body.key, controller.signal)
+        if (error || controller.signal.aborted) {
+          if (controller.signal.aborted) {
+            report('cancelled')
+          } else {
+            report('failed', error?.reason)
+          }
+          return reply.code(422).send({ message: error?.message ?? 'I stopped the check.' })
+        }
+        await saveModelAccount(provider, model, {
+          auth_kind: FellowAuthType.APIKey, api_key: body.key.trim(), model
+        }, entry.label)
+        state.connected = { provider, name: entry.label }
+      } else if (body.action === 'local') {
+        if (!(await listInstalledLLMModels(LLM_DIR_PATH)).includes(body.model)) {
+          report('failed', 'model_unavailable')
+          return reply.code(409).send({ message: 'I couldn’t find this model.' })
+        }
+        const provider = LLMProviders.LlamaCPP
+        await CONFIG_STATE.getModelState().setUnifiedTarget(`${provider}/${body.model}`)
+        state.connected = { provider, name: body.model }
+      } else if (body.action === 'fellow' || body.action === 'subscription') {
+        const fellow = body.action === 'fellow'
+          ? (await discoverFellows()).connections.find((item) => item.id === body.id) : undefined
+        const provider = body.action === 'subscription' ? body.provider : fellow?.provider
+        if (!provider) {
+          throw new Error('Unknown connection.')
+        }
+        if (fellow && fellow.authType !== FellowAuthType.ChatGPT) {
+          await connectFellow(fellow)
+          state.connected = { provider, name: fellow.model }
+        } else {
+          const name = getLLMProviderAccountConfig(provider)?.accountLabel
+          if (!name) {
+            throw new Error('Unknown account.')
+          }
+          // Only expose controlled messages. A provider error may contain authorization details.
+          let signIn: LLMAccountSignIn
+          try {
+            signIn = await startModelAccountSignIn(provider)
+          } catch (error) {
+            report('failed', classifySetupFailure(error))
+            const occupied = (error as NodeJS.ErrnoException)?.code === 'EADDRINUSE'
+            return reply.code(409).send({ message: occupied
+              ? 'My sign-in port is busy. Finish any other sign-in or close the app using it, then try again.'
+              : 'I couldn’t start the browser sign-in. Please try again or choose another connection.' })
+          }
+          signedIn.delete(profile)
+          signIns.set(profile, signIn)
+          void signIn.complete.then(async () => {
+            if (signIns.get(profile) === signIn) {
+              await saveSetup({ ...state, connected: { provider, name } })
+              signedIn.add(profile)
+              report('completed')
+            } else {
+              report('cancelled')
+            }
+          }).catch((error: unknown) => {
+            if (signIns.get(profile) === signIn) {
+              report('failed', classifySetupFailure(error))
+            } else {
+              report('cancelled')
+            }
+          }).finally(() => {
+            if (signIns.get(profile) === signIn) {
+              signIns.delete(profile)
+            }
+          })
+          return { url: signIn.url }
+        }
+      } else {
+        throw new Error('Unexpected action.')
+      }
+      await saveSetup(state)
+      report('completed')
+      return { connected: state.connected }
+    } catch (error) {
+      report('failed', classifySetupFailure(error))
+      return reply.code(409).send({ message: 'I couldn’t finish this step. Please try again.' })
+    } finally {
+      active.delete(profile)
+    }
+  })
+
+  app.get(route + '/sign-in', async () => {
+    const profile = getActiveProfileName()
+    // A failed attempt must never look successful because a previous account was saved.
+    return { waiting: signIns.has(profile), connected: signedIn.has(profile) ? readSetup().connected : undefined }
+  })
+}

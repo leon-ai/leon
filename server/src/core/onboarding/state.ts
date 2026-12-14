@@ -1,0 +1,58 @@
+import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
+
+import { getProfilePaths } from '../profile-runtime/profile-paths'
+import { FileHelper } from '@/helpers/file-helper'
+import type { Introduction, IntroductionStep } from '@@/bridges/runtime/contracts/onboarding'
+
+export interface SetupState {
+  sessionId: string
+  connected?: { provider: string, name: string }
+  step?: IntroductionStep
+  suggestedName?: string
+  memories: Partial<Record<Introduction['remembered'][number], string>>
+}
+
+function filename(profile?: string): string {
+  return getProfilePaths(profile).onboarding
+}
+
+/** Arm onboarding only during creation of a new packaged profile, before its config exists. */
+export async function prepareOnboarding(): Promise<void> {
+  if (!fs.existsSync(getProfilePaths().config) && !hasOnboarding()) {
+    await FileHelper.writeAtomicJSON(filename(), { sessionId: randomUUID(), memories: {} }, { exclusive: true })
+  }
+}
+
+/** Existing installations have no marker and keep their settings. */
+export function hasOnboarding(profile?: string): boolean {
+  return fs.existsSync(filename(profile))
+}
+
+/** Read state in the authenticated request's profile. */
+export function readSetup(): SetupState {
+  return JSON.parse(fs.readFileSync(filename(), 'utf8')) as SetupState
+}
+
+/** Keep progress recoverable after a restart. */
+export async function saveSetup(state: SetupState): Promise<void> {
+  await FileHelper.writeAtomicJSON(filename(), state)
+}
+
+/** Complete the handoff only once the final message is durable. */
+export function finishSetup(): void {
+  fs.unlinkSync(filename())
+}
+
+/** Share progress, without copying profile facts into authentication or client storage. */
+export function introduction(state: SetupState): Introduction {
+  if (!state.step) {
+    throw new Error('No introduction is active.')
+  }
+  return {
+    sessionId: state.sessionId,
+    step: state.step,
+    ...(state.suggestedName && { suggestedName: state.suggestedName }),
+    remembered: Object.keys(state.memories) as Introduction['remembered']
+  }
+}

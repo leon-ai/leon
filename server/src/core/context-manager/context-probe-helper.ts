@@ -1,8 +1,8 @@
-import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
+import { parseLinuxOsRelease } from '@@/bridges/runtime/nodejs/machine'
 import { SystemHelper } from '@/helpers/system-helper'
 
 export interface CommandProbe {
@@ -175,7 +175,7 @@ export class ContextProbeHelper {
 
   public getOperatingSystemNameVersion(): string {
     if (SystemHelper.isLinux()) {
-      const linuxReleaseInfo = this.parseLinuxOsRelease()
+      const linuxReleaseInfo = parseLinuxOsRelease()
       if (linuxReleaseInfo.prettyName) {
         return linuxReleaseInfo.prettyName
       }
@@ -238,35 +238,6 @@ export class ContextProbeHelper {
     }
 
     return `${os.type()} ${os.release()}`
-  }
-
-  public parseKeyValueFile(content: string): Record<string, string> {
-    const output: Record<string, string> = {}
-
-    for (const rawLine of content.split('\n')) {
-      const line = rawLine.trim()
-      if (!line || line.startsWith('#')) {
-        continue
-      }
-
-      const separatorIndex = line.indexOf('=')
-      if (separatorIndex < 1) {
-        continue
-      }
-
-      const key = line.slice(0, separatorIndex).trim()
-      const value = line
-        .slice(separatorIndex + 1)
-        .trim()
-        .replace(/^"(.*)"$/, '$1')
-        .replace(/^'(.*)'$/, '$1')
-
-      if (key) {
-        output[key] = value
-      }
-    }
-
-    return output
   }
 
   public formatGiB(bytes: number): string {
@@ -760,38 +731,6 @@ console.log(JSON.stringify(results))
     }
 
     return [...new Set([`${command}.cmd`, `${command}.exe`, command])]
-  }
-
-  private parseLinuxOsRelease(): {
-    prettyName: string
-    name: string
-    version: string
-  } {
-    const osReleasePath = '/etc/os-release'
-    if (!fs.existsSync(osReleasePath)) {
-      return {
-        prettyName: '',
-        name: '',
-        version: ''
-      }
-    }
-
-    try {
-      const osReleaseRaw = fs.readFileSync(osReleasePath, 'utf8')
-      const parsedValues = this.parseKeyValueFile(osReleaseRaw)
-
-      return {
-        prettyName: parsedValues['PRETTY_NAME'] || '',
-        name: parsedValues['NAME'] || '',
-        version: parsedValues['VERSION'] || parsedValues['VERSION_ID'] || ''
-      }
-    } catch {
-      return {
-        prettyName: '',
-        name: '',
-        version: ''
-      }
-    }
   }
 
   private extractCityFromTimeZone(timeZone: string): string {

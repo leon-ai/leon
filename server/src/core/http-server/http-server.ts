@@ -25,6 +25,7 @@ import { otherMidd } from '@/core/http-server/plugins/other'
 import { insightsPlugin } from '@/core/http-server/api/insights'
 import { infoPlugin } from '@/core/http-server/api/info'
 import { inferencePlugin } from '@/core/http-server/api/inference'
+import { onboardingPlugin } from '@/core/http-server/api/onboarding'
 import { runActionPlugin } from '@/core/http-server/api/run-action'
 import { fetchWidgetPlugin } from '@/core/http-server/api/fetch-widget'
 import { conversationHistoryPlugin } from '@/core/http-server/api/conversation-history'
@@ -214,13 +215,13 @@ export default class HTTPServer {
       const isConversationMetadata = requestPath === sessionsPath ||
         requestPath.startsWith(`${sessionsPath}/`) ||
         requestPath === `/api/${API_VERSION}/conversation-history`
-      const isToolManagement = ['tools', 'connections', 'skills', 'updates', 'insights', 'devices'].some((resource) =>
+      const isManagement = ['tools', 'connections', 'skills', 'updates', 'insights', 'devices', 'onboarding'].some((resource) =>
         requestPath === `/api/${API_VERSION}/${resource}` || requestPath.startsWith(`/api/${API_VERSION}/${resource}/`))
 
       // Session browsing must remain usable while a model is booting or offline.
       await authenticateProfileHTTPRequest(request, reply, {
         initializeRuntime: !isConversationMetadata && requestPath !== `/api/${API_VERSION}/favicons` &&
-          !isToolManagement
+          !isManagement
       })
     })
 
@@ -238,6 +239,7 @@ export default class HTTPServer {
     this.fastify.register(toolExecutionsPlugin, { apiVersion: API_VERSION })
     this.fastify.register(artifactsPlugin, { apiVersion: API_VERSION })
     this.fastify.register(inferencePlugin, { apiVersion: API_VERSION })
+    this.fastify.register(onboardingPlugin, { apiVersion: API_VERSION })
     this.fastify.register(openPathPlugin, { apiVersion: API_VERSION })
     this.fastify.register(fileSystemListPlugin, { apiVersion: API_VERSION })
     this.fastify.register(extensionFilesPlugin, { apiVersion: API_VERSION })

@@ -9,6 +9,7 @@ export interface ProfilePaths {
   name: string
   root: string
   files: string
+  onboarding: string
   config: string
   dotEnv: string
   context: string
@@ -40,6 +41,7 @@ export function getProfilePaths(
     name,
     root,
     files: path.join(root, 'files'),
+    onboarding: path.join(root, '.onboarding.json'),
     config: path.join(root, 'config.yml'),
     dotEnv: path.join(root, '.env'),
     context: path.join(root, 'context'),

@@ -40,7 +40,8 @@ vi.mock('@/core/profile-runtime/profile-paths', async (importOriginal) => {
   return {
     ...actual,
     getProfilePaths: (name: string): ReturnType<typeof actual.getProfilePaths> => ({
-      ...actual.getProfilePaths(name), config: path.join(fixture.root, name, 'config.yml'), dotEnv: path.join(fixture.root, name, '.env')
+      ...actual.getProfilePaths(name), root: path.join(fixture.root, name),
+      config: path.join(fixture.root, name, 'config.yml'), dotEnv: path.join(fixture.root, name, '.env')
     })
   }
 })
@@ -135,6 +136,19 @@ it.each([
     expect(probe.json()).toMatchObject({ version: '2.0.0', desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION })
   }
 )
+
+it('only opens first-run setup for the authenticated profile with unfinished onboarding', async () => {
+  await fs.writeFile(path.join(fixture.root, 'alice', '.onboarding.json'), '{}')
+  for (const name of ['alice', 'bob']) {
+    const headers = { cookie: cookie(name) }
+    const page = await app.inject({ url: '/', headers })
+    const auth = await app.inject({ url: '/api/v1/profile-auth', headers })
+
+    expect(readBootstrap(page.body).onboarding).toBe(name === 'alice' ? true : undefined)
+    expect(auth.json()).toMatchObject(readBootstrap(page.body))
+    expect(auth.json().onboarding).toBe(readBootstrap(page.body).onboarding)
+  }
+})
 
 it('does not reuse one profile document for another profile or conditional requests', async () => {
   await app.inject({ url: '/', headers: { cookie: cookie('alice') } })

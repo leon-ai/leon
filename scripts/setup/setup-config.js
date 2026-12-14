@@ -381,7 +381,7 @@ async function mergeMissingConfigKeys() {
 /**
  * Create or merge the profile config.yml file.
  */
-export default async () => {
+export default async ({ onboarding = false, shareMetrics = false } = {}) => {
   const status = createSetupStatus('Preparing config.yml...').start()
 
   await syncProfileConfigSchema()
@@ -393,6 +393,9 @@ export default async () => {
       withProfileSchemaReference(sampleContent)
     )
     await migrateLegacyConfigValues(configDocument, true)
+    if (onboarding) {
+      configDocument.set('telemetry_enabled', shareMetrics === true)
+    }
     await fs.promises.writeFile(
       CONFIG_PATH,
       withProfileSchemaReference(String(configDocument))

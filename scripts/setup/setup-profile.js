@@ -2,6 +2,7 @@ import path from 'node:path'
 
 import { CODEBASE_PATH } from '@/constants'
 import { ensureConnectionEncryptionKey } from '@/core/connections/connection-store'
+import { prepareOnboarding } from '@/core/onboarding/state'
 
 import ensureLeonHomeStructure from './setup-home'
 import setupDotenv from './setup-dotenv'
@@ -25,11 +26,13 @@ import { SetupUI } from './setup-ui'
  *
  * @param {object} [options]
  * @param {boolean} [options.prebuiltBridge]
+ * @param {boolean} [options.shareMetrics]
  * @param {(name: string) => void} [options.onStep]
  * @param {() => Promise<void>} [options.prepareRuntime]
  */
 export async function setupProfile({
   prebuiltBridge = false,
+  shareMetrics = false,
   onStep = () => undefined,
   prepareRuntime = async () => undefined
 } = {}) {
@@ -44,7 +47,10 @@ export async function setupProfile({
 
   await run('ensureLeonHomeStructure', 'Create profile folders', () => ensureLeonHomeStructure())
   await run('setupDotenv', 'Prepare the environment', () => setupDotenv())
-  await run('setupConfig', 'Configure my settings', () => setupConfig())
+  if (prebuiltBridge) {
+    await prepareOnboarding()
+  }
+  await run('setupConfig', 'Configure my settings', () => setupConfig({ onboarding: prebuiltBridge, shareMetrics }))
   reportSetupProgress({ phase: 'configuration', id: 'vibes' })
   await run('setupVibes', 'Prepare seasonal artwork', () => setupVibes())
   reportSetupProgress({ phase: 'configuration', id: 'tools' })

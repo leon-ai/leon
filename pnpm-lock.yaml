@@ -160,6 +160,9 @@ importers:
       html-to-image:
         specifier: 1.11.13
         version: 1.11.13
+      human-names:
+        specifier: 1.0.13
+        version: 1.0.13
       jose:
         specifier: 6.2.12
         version: 6.2.12
@@ -3363,6 +3366,11 @@ packages:
     resolution: {integrity: sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw==}
     engines: {node: '>= 14'}
 
+  human-names@1.0.13:
+    resolution: {integrity: sha512-+lbMuQ8XEM/QBtnKM7RsHvFxWZEN0RHPOfrclPIuEApbCHv21GllpYuLm5ubkR9TvPPk61M4WGID163qF1CkGg==}
+    engines: {node: '>=0.10.0'}
+    hasBin: true
+
   human-signals@1.1.1:
     resolution: {integrity: sha512-SEQu7vl8KjNL2eoGBLF3+wAjpsNfA9XMlXAYj/3EdaNfAlxKthD1xjEQfGOUhllCGGJVNY34bRr6lPINhNjyZw==}
     engines: {node: '>=8.12.0'}
@@ -5109,6 +5117,14 @@ packages:
 
   unified@11.0.5:
     resolution: {integrity: sha512-xKvGhPWw3k84Qjh8bI3ZeJjqnyadK+GEFtazSfZv/rKeTkTjOJho6mFqh2SM96iIcZokxiOpg78GazTSg8+KHA==}
+
+  unique-random-array@1.0.1:
+    resolution: {integrity: sha512-z9J/SV8CUIhIRROcHe9YUoAT6XthUJt0oUyLGgobiXJprDP9O9dsErNevvSaAv5BkhwFEVPn6nIEOKeNE6Ck1Q==}
+    engines: {node: '>=0.10.0'}
+
+  unique-random@1.0.0:
+    resolution: {integrity: sha512-K1sUkPf9EXCZFNIlMCoX4icAqcvkR4FMPH4Z61HbyiWhQl1ZGo0zYeV2bJmocK8Cp6tnKYrCnpkeKGebXZoRTQ==}
+    engines: {node: '>=0.10.0'}
 
   unist-util-is@6.0.1:
     resolution: {integrity: sha512-LsiILbtBETkDz8I9p1dQ0uyRUWuaQzd/cuEeS1hoRSyW5E5XGmTzlwY1OrNzzakGowI9Dr/I8HVaw4hTtnxy8g==}
@@ -8895,6 +8911,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  human-names@1.0.13:
+    dependencies:
+      unique-random-array: 1.0.1
+
   human-signals@1.1.1: {}
 
   human-signals@5.0.0: {}
@@ -10873,6 +10893,12 @@ snapshots:
       is-plain-obj: 4.1.0
       trough: 2.2.0
       vfile: 6.0.3
+
+  unique-random-array@1.0.1:
+    dependencies:
+      unique-random: 1.0.0
+
+  unique-random@1.0.0: {}
 
   unist-util-is@6.0.1:
     dependencies:

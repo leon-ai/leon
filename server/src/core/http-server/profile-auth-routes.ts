@@ -16,6 +16,7 @@ import { IS_CLIENT_INTERFACE_AUTH_ENABLED, LEON_VERSION } from '@/constants'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '@@/bridges/runtime/contracts/distribution.js'
 import { ensureActiveProfileRuntime } from '@/core/profile-runtime/initialize-profile-runtime'
 import type { ProfileAuthentication } from './profile-auth-contract'
+import { hasOnboarding } from '../onboarding/state'
 
 interface ProfileAuthBody {
   token?: string
@@ -45,7 +46,10 @@ function rejectProfileAuthentication(reply: FastifyReply): void {
  * Validates request credentials without initializing the agent/profile runtime.
  * Explicitly rejected credentials never fall back to anonymous local access.
  */
-export function readProfileAuthentication(request: Pick<FastifyRequest, 'headers'>): ProfileAuthentication {
+export function readProfileAuthentication(
+  request: Pick<FastifyRequest, 'headers'>,
+  options: { includeOnboarding?: boolean } = {}
+): ProfileAuthentication {
   const value = readProfileCredentialFromHeaders({
     authorization: request.headers.authorization,
     cookie: request.headers.cookie,
@@ -53,10 +57,12 @@ export function readProfileAuthentication(request: Pick<FastifyRequest, 'headers
   })
   const credential = authenticateProfileCredential(value)
   const authenticated = value ? Boolean(credential) : !IS_CLIENT_INTERFACE_AUTH_ENABLED
+  const profile = authenticated ? credential?.profileName ?? LEON_PROFILE_NAME : null
 
   return {
     authenticated,
-    profile_name: authenticated ? credential?.profileName ?? LEON_PROFILE_NAME : null
+    profile_name: profile,
+    ...(options.includeOnboarding && profile && hasOnboarding(profile) ? { onboarding: true } : {})
   }
 }
 
@@ -87,7 +93,7 @@ export const profileAuthRoutes: FastifyPluginAsync<APIOptions> = async (
   const authPath = `/api/${options.apiVersion}/profile-auth`
 
   fastify.get(authPath, async (request, reply) => {
-    const auth = readProfileAuthentication(request)
+    const auth = readProfileAuthentication(request, { includeOnboarding: true })
     if (auth.authenticated && auth.profile_name) {
       enterProfileContext({ profileName: auth.profile_name })
     }
@@ -121,7 +127,8 @@ export const profileAuthRoutes: FastifyPluginAsync<APIOptions> = async (
       success: true,
       status: 200,
       authenticated: true,
-      profile_name: credential.profileName
+      profile_name: credential.profileName,
+      ...(hasOnboarding(credential.profileName) ? { onboarding: true } : {})
     })
   })
 

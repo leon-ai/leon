@@ -25,7 +25,7 @@ const IMMUTABLE_CACHE_MAXIMUM_AGE_SECONDS = 31_536_000
  */
 export const webAppPlugin: FastifyPluginAsync<{ root: string }> = async (app, { root }) => {
   async function sendDocument(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-    const auth = readProfileAuthentication(request)
+    const auth = readProfileAuthentication(request, { includeOnboarding: true })
     const html = await fs.readFile(path.join(root, 'index.html'), 'utf8')
     await reply
       .header('Cache-Control', 'private, no-store')
