@@ -14,6 +14,24 @@ async function offerManualUpdate(page: Page, ui: { updates: UpdateSnapshot }): P
   })
 }
 
+test('a manual check on a packaged server goes straight to download and restart', async ({ page, ui }) => {
+  const release = ui.updates.check!.release!
+  ui.updates.check!.release = null
+  await page.route('**/api/v1/updates/check', async (route) => {
+    ui.updates.check!.release = release
+    ui.updates.state = { id: 'packaged', tag: release.tag, version: release.version,
+      error: null, phase: UpdatePhase.Preparing,
+      progress: { phase: UpdateStage.Downloading, downloadedBytes: 0, totalBytes: null } }
+    await route.fulfill({ json: ui.updates })
+  })
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Check for updates', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Downloading…', exact: true })).toBeDisabled()
+  ui.updates.state!.phase = UpdatePhase.Ready
+  await expect(page.getByRole('button', { name: 'Restart now', exact: true })).toBeEnabled()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
 for (const [theme, reducedMotion] of [['dark', 'no-preference'], ['light', 'reduce']] as const) {
   test(`checks once with cloud-arrow feedback and distinguishes up-to-date from failure (${theme})`, async ({ page, ui }) => {
     ui.updates.check!.release = null

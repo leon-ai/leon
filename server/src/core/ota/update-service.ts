@@ -214,8 +214,8 @@ export class UpdateService {
     if (job && job.phase !== UpdatePhase.Completed && job.phase !== UpdatePhase.Failed) {
       return
     }
+    // Return as soon as staging starts so manual checks can show live progress.
     await this.prepare(check.release.tag)
-    await this.waitUntilPrepared()
   }
 
   /** Waits for the archive and its dependencies without stopping the server. */

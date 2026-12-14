@@ -32,6 +32,7 @@ export class Updater {
       if (check.release) {
         LogHelper.info(`A new version is available: ${check.release.version}`)
         await UPDATE_SERVICE.downloadAvailable(check)
+        await UPDATE_SERVICE.waitUntilPrepared()
       }
     } catch (e) {
       LogHelper.warning(`Failed to check for updates: ${e}`)

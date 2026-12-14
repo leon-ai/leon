@@ -14,7 +14,8 @@ export const updatesPlugin: FastifyPluginAsync<APIOptions & { service?: UpdateSe
   const base = `/api/${options.apiVersion}/updates`
   fastify.get(base, async () => service.snapshot())
   fastify.post(`${base}/check`, async () => {
-    await service.check()
+    const check = await service.check()
+    await service.downloadAvailable(check)
 
     return service.snapshot()
   })

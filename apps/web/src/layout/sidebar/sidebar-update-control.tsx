@@ -224,6 +224,10 @@ export function SidebarUpdateControl() {
       : Promise.resolve(native)
     check.mutate(undefined, { onSuccess: async (snapshot) => {
       const host = await nativeCheck
+      // A packaged server starts staging on discovery, including manual checks.
+      if (snapshot.state?.phase === UpdatePhase.Preparing || snapshot.state?.phase === UpdatePhase.Ready) {
+        return
+      }
       if (snapshot.check?.release) {
         setReleaseCheck(snapshot.check)
         void openUpdateDialog()

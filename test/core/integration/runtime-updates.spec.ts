@@ -6,7 +6,9 @@ import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import Fastify from 'fastify'
 import { create } from 'tar'
+import { updatesPlugin } from '@/core/http-server/api/updates'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
 import { FileDownloader } from '@@/bridges/runtime/nodejs/file-downloader'
@@ -185,15 +187,19 @@ it('stages a prebuilt release in the background and waits for explicit restart',
   expect(check.canInstall).toBe(true)
   const gate = Promise.withResolvers<void>()
   downloadGate = gate.promise
-  const download = service.downloadAvailable(check)
+  const app = Fastify()
+  await app.register(updatesPlugin, { apiVersion: 'v1', service })
   try {
+    const response = await app.inject({ method: 'POST', url: '/api/v1/updates/check' })
+    expect(response.json().state.phase).toBe(UpdatePhase.Preparing)
     await expect.poll(async () => (await service.snapshot()).state?.phase).toBe(UpdatePhase.Preparing)
     await expect(service.schedule(release.tag_name, (await service.snapshot()).state!.id)).rejects.toThrow()
     await expect(fs.stat(path.join(installation, 'versions', versions[1]))).rejects.toThrow()
   } finally {
     gate.resolve()
+    await app.close()
   }
-  await download
+  await service.waitUntilPrepared()
   const ready = (await service.snapshot()).state!
   expect(ready.phase).toBe(UpdatePhase.Ready)
   expect(ready.readyAt).toBeGreaterThan(0)
