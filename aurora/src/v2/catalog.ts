@@ -15,6 +15,7 @@ export const AURORA_CATALOG = [
   { id: 'number-stepper', kind: 'component', title: 'Number steppers', description: 'Numeric limits with increment and decrement buttons.' },
   { id: 'search-select', kind: 'component', title: 'Searchable selection', description: 'Find one or several options without leaving the keyboard.' },
   { id: 'loader', kind: 'component', title: 'Loaders', description: 'Small and medium indeterminate indicators.' },
+  { id: 'steps', kind: 'component', title: 'Steps', description: 'Follow the current step across a horizontal plan.' },
   { id: 'progress', kind: 'component', title: 'Progress', description: 'Measured progress and unknown totals.' },
   { id: 'collapsible-list', kind: 'component', title: 'Collapsible lists', description: 'Show or hide related details under one label.' },
   { id: 'surface', kind: 'component', title: 'Surfaces', description: 'Containers for related information.' },

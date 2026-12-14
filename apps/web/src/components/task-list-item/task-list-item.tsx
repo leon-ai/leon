@@ -5,7 +5,7 @@ import { clsx } from 'clsx'
 import type { FeedPlanStep } from '@/data/feed'
 import { hasActiveStepPreparation, isToolCallVisible } from '@/data/feed'
 import { Collapse } from '@/components/collapse'
-import { Loader } from '@/components/loader'
+import { StepMarker } from '../../../../../aurora/src/v2/components/steps'
 import { useProcessGroupNestedDisclosureDefault } from '@/components/process-group'
 import { ToolCallList } from '@/components/tool-call-list'
 import { useActivityNodeEntrance } from '@/hooks/use-activity-node-entrance'
@@ -54,13 +54,6 @@ export function TaskListItem({ animationId, step, renderStepActivities }: TaskLi
     }
   }, [preparationActive, step.status])
 
-  const marker = step.status === 'completed'
-    ? <Icon name="check-line" className="task-list-item-marker-icon" />
-    : step.status === 'error'
-      ? <Icon name="close-line" className="task-list-item-marker-icon" />
-      : step.status === 'in_progress'
-        ? <Loader size="xs" />
-        : null
   const label = (
     <>
       <span className="task-list-item-label">{step.label}</span>
@@ -76,7 +69,9 @@ export function TaskListItem({ animationId, step, renderStepActivities }: TaskLi
       `task-list-item-${step.status}`,
       { 'activity-node-enter': shouldAnimate }
     )}>
-      <span className="task-list-item-marker">{marker}</span>
+      <StepMarker className="task-list-item-marker" status={step.status}>
+        {step.status === 'error' && <Icon name="close-line" />}
+      </StepMarker>
       <div className="task-list-item-content">
         {hasToolCalls ? (
           <button

@@ -29,6 +29,7 @@ export interface ConnectionSetupWidgetProps {
   error?: string | undefined
   cancelAuthorization?: (() => void) | undefined
   icon?: ReactNode
+  renderCredentials?: (fields: ReactNode, submit: ReactNode) => ReactNode
   onRefresh: () => void
   onAction: (action: ConnectionSetupAction, state: ConnectionSetupView['state'], credentials: Record<string, string>) => Promise<void>
   renderCopyButton: (item: NonNullable<ConnectionSetupView['details']>['values'][number]) => ReactNode
@@ -41,7 +42,7 @@ export interface ConnectionSetupWidgetProps {
  * React state; every attempt clears the fields, including transport failures.
  */
 export function ConnectionSetupWidget({ title, description, view, busy, loading, error, cancelAuthorization, icon,
-  onRefresh, onAction, renderCopyButton, renderLink }: ConnectionSetupWidgetProps) {
+  onRefresh, onAction, renderCopyButton, renderLink, renderCredentials }: ConnectionSetupWidgetProps) {
   const formId = useId()
   const formRef = useRef<HTMLFormElement>(null)
   const pending = useRef(false)
@@ -144,6 +145,29 @@ export function ConnectionSetupWidget({ title, description, view, busy, loading,
     return renderLink ? renderLink(link) : <a href={link.href} target="_blank" rel="noopener noreferrer">{link.label}</a>
   }
 
+  const fields = view && expanded && <form key={view.state.method} id={formId} ref={formRef} autoComplete="off" className="aurora-fields"
+    onInput={updateFormValidity}
+    onSubmit={(event) => {
+      event.preventDefault()
+      const action = view.actions.find((entry) => entry.submit)
+      if (action && formValid && !working) {
+        void act(action)
+      }
+    }}>
+    <fieldset className="aurora-fields" disabled={working} aria-label={`${name} fields`}>
+      {view.fields.map((field) => <label className="aurora-field" key={field.name}>
+        <span>{field.label}</span>
+        <Input ariaLabel={field.label} name={field.name} type={field.type} required={field.required}
+          maxLength={field.maxLength} autoComplete="off" spellCheck={false}
+          defaultValue={field.type === 'password' ? '' : field.value} />
+      </label>)}
+    </fieldset>
+  </form>
+
+  if (renderCredentials && view?.state.step === Step.Credentials && primary?.submit) {
+    return renderCredentials(fields, actionButton(primary))
+  }
+
   return <div className="aurora-connection">
     <Surface title={name} header={<header className="aurora-connection-header" data-with-icon={Boolean(icon)}>
       {icon && <span className="aurora-connection-icon" aria-hidden="true">{icon}</span>}
@@ -170,24 +194,7 @@ export function ConnectionSetupWidget({ title, description, view, busy, loading,
             {notice && <p className="aurora-feedback" role="status">{notice}</p>}
             {expanded && <div className="aurora-connection-form">
               {view.description && <p className="aurora-feedback">{view.description}</p>}
-              <form key={view.state.method} id={formId} ref={formRef} autoComplete="off" className="aurora-fields"
-                onInput={updateFormValidity}
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  const action = view.actions.find((entry) => entry.submit)
-                  if (action && formValid && !working) {
-                    void act(action)
-                  }
-                }}>
-                <fieldset className="aurora-fields" disabled={working} aria-label={`${name} fields`}>
-                  {view.fields.map((field) => <label className="aurora-field" key={field.name}>
-                    <span>{field.label}</span>
-                    <Input ariaLabel={field.label} name={field.name} type={field.type} required={field.required}
-                      maxLength={field.maxLength} autoComplete="off" spellCheck={false}
-                      defaultValue={field.type === 'password' ? '' : field.value} />
-                  </label>)}
-                </fieldset>
-              </form>
+              {fields}
             </div>}
             {(view.details || assistance || links.length > 0) && <div className="aurora-connection-setup">
               <div className="aurora-connection-details">

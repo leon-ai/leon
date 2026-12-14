@@ -1,0 +1,83 @@
+.aurora-step-marker
+  display: inline-flex
+  flex: 0 0 auto
+  align-items: center
+  justify-content: center
+  width: var(--step-marker-size, 16px)
+  height: var(--step-marker-size, 16px)
+  border-radius: var(--border-radius-pill)
+  background-color: var(--color-surface)
+  color: var(--color-text-tertiary)
+  font-size: var(--font-size-xs)
+  pointer-events: none
+
+  &[data-status='completed'],
+  &[data-status='in_progress']
+    background-color: var(--color-accent-soft)
+    color: var(--color-accent)
+
+  &[data-status='error']
+    background-color: var(--color-status-error-soft)
+    color: var(--color-status-error)
+
+.aurora-steps
+  --step-marker-size: 16px
+  --step-inset: calc(var(--step-marker-size) / 2 + var(--space-xs))
+  --steps-fade: min(12%, calc(2 * var(--space-xl)))
+  position: relative
+  min-width: 0
+  overflow-x: auto
+  scrollbar-width: none
+  mask-image: linear-gradient(to right, transparent, black var(--steps-fade), black calc(100% - var(--steps-fade)), transparent)
+
+  ol
+    display: grid
+    grid-auto-flow: column
+    grid-auto-columns: 1fr
+    list-style: none
+    width: max-content
+    min-width: 100%
+    box-sizing: border-box
+    margin: 0
+    padding: 0 var(--steps-fade)
+
+  li
+    position: relative
+    min-width: max-content
+    display: grid
+    justify-items: center
+    gap: var(--space-sm)
+    padding-inline: var(--space-lg)
+    font-size: var(--font-size-md)
+    line-height: var(--line-height-md)
+    color: var(--color-feed-text)
+
+    &[aria-current]
+      color: var(--color-text)
+
+    // Each incoming line connects the centers of two equal-width steps.
+    & + li::before
+      content: ''
+      position: absolute
+      height: 1px
+      top: calc(var(--step-marker-size) / 2)
+      left: calc(-50% + var(--step-inset))
+      right: calc(50% + var(--step-inset))
+      background: var(--color-timeline-border)
+      transform-origin: left
+
+    &[data-status='pending']::before
+      transform: scaleX(0)
+
+  @media (prefers-reduced-motion: no-preference)
+    li::before
+      transition: transform var(--transition-duration-sidebar) var(--transition-timing-main)
+
+    li[aria-current] > *
+      animation: aurora-step-enter var(--transition-duration-sidebar) ease-out
+
+@keyframes aurora-step-enter
+  from
+    opacity: .45
+  to
+    opacity: 1

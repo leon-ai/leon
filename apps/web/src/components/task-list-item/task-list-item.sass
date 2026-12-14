@@ -1,6 +1,6 @@
 .task-list-item
-  --task-list-item-marker-size: 16px
-  --task-list-item-marker-offset: calc((var(--line-height-md) - var(--task-list-item-marker-size)) / 2)
+  --step-marker-size: 16px
+  --task-list-item-marker-offset: calc((var(--line-height-md) - var(--step-marker-size)) / 2)
   --task-list-item-title-color: var(--color-text-secondary)
   position: relative
   display: flex
@@ -10,36 +10,13 @@
 .task-list-item-marker
   position: relative
   z-index: 1
-  display: flex
-  flex: 0 0 auto
-  align-items: center
-  justify-content: center
-  width: var(--task-list-item-marker-size)
-  height: var(--task-list-item-marker-size)
   margin-top: var(--task-list-item-marker-offset)
-  border-radius: var(--border-radius-pill)
-  background-color: var(--color-surface)
-  color: var(--color-text-tertiary)
-  font-size: 12px
-  pointer-events: none
-
-.task-list-item-completed .task-list-item-marker,
-.task-list-item-in_progress .task-list-item-marker
-  background-color: var(--color-accent-soft)
-  color: var(--color-accent)
 
 .task-list-item-in_progress
   --task-list-item-title-color: var(--color-text)
 
 .task-list-item-pending
   cursor: default
-
-.task-list-item-error .task-list-item-marker
-  background-color: var(--color-status-error-soft)
-  color: var(--color-status-error)
-
-.task-list-item-marker-icon
-  line-height: 1
 
 .task-list-item-content
   display: flex
@@ -49,8 +26,8 @@
   gap: 0
 
 .task-list-item-tool-calls
-  width: calc(100% + var(--task-list-item-marker-size) + var(--space-sm))
-  margin-left: calc((var(--task-list-item-marker-size) + var(--space-sm)) * -1)
+  width: calc(100% + var(--step-marker-size) + var(--space-sm))
+  margin-left: calc((var(--step-marker-size) + var(--space-sm)) * -1)
 
   > .collapse-content > .collapse-body
     padding-top: var(--activity-node-gap)
@@ -73,8 +50,8 @@
 
 .task-list-item-trigger
   align-self: flex-start
-  margin-left: calc((var(--task-list-item-marker-size) + var(--space-sm)) * -1)
-  padding-left: calc(var(--task-list-item-marker-size) + var(--space-sm))
+  margin-left: calc((var(--step-marker-size) + var(--space-sm)) * -1)
+  padding-left: calc(var(--step-marker-size) + var(--space-sm))
 
   &:hover
     .task-list-item-label,

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { Button } from '../components/button/button'
 import { Selection } from '../components/selection'
 import { Surface } from '../components/surface'
@@ -9,6 +9,7 @@ import { SubmissionStatus, useSubmission } from './use-submission'
 export interface ChoiceOption {
   value: string
   label: string
+  icon?: ReactNode
   description?: string
 }
 
@@ -17,6 +18,7 @@ export interface ChoiceWidgetProps {
   description?: string
   options: readonly ChoiceOption[]
   multiple?: boolean
+  unframed?: boolean
   initialValue?: readonly string[]
   submitLabel?: string
   onSubmit: (values: string[]) => void | Promise<void>
@@ -36,7 +38,7 @@ export interface BooleanChoiceWidgetProps extends Omit<ChoiceWidgetProps, 'optio
  * Restored values and native arrow-key browsing never submit an answer.
  */
 export function ChoiceWidget({
-  title, description, options, multiple = false, initialValue = [],
+  title, description, options, multiple = false, unframed = false, initialValue = [],
   submitLabel = 'Continue', onSubmit, submitted = false, readOnly = false, onDraftChange
 }: ChoiceWidgetProps) {
   const name = useId()
@@ -64,8 +66,8 @@ export function ChoiceWidget({
     void submit(next)
   }
 
-  return <Surface title={title} {...(description === undefined ? {} : { description })}
-    footer={(multiple || status !== SubmissionStatus.Ready) && <>
+  const footer = (multiple || status !== SubmissionStatus.Ready) && (
+    <>
       <SubmissionFeedback status={status} />
       {multiple && <Button type="submit" form={name} variant="primary" disabled={disabled || selected.length === 0}
         loading={status === SubmissionStatus.Pending}>{submitLabel}</Button>}
@@ -74,7 +76,9 @@ export function ChoiceWidget({
         onClick={() => {
           void submit(selected)
         }}>Retry</Button>}
-    </>}>
+    </>
+  )
+  const form = (
     <form id={name} className="aurora-fields" onSubmit={(event) => {
       event.preventDefault()
       if (multiple && !disabled && selected.length > 0) {
@@ -100,7 +104,7 @@ export function ChoiceWidget({
           }
         }}>
         {options.map((option) => <Selection key={option.value}
-          name={name} value={option.value} label={option.label} description={option.description}
+          name={name} value={option.value} label={option.label} icon={option.icon} description={option.description}
           multiple={multiple} checked={selected.includes(option.value)}
           onClick={() => {
             if (!multiple && !browsing.current) {
@@ -126,6 +130,14 @@ export function ChoiceWidget({
         />)}
       </fieldset>
     </form>
+  )
+
+  if (unframed) {
+    return <>{form}{footer}</>
+  }
+
+  return <Surface title={title} {...(description === undefined ? {} : { description })} footer={footer}>
+    {form}
   </Surface>
 }
 

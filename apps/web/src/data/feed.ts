@@ -1,3 +1,4 @@
+import type { StepStatus } from '../../../../aurora/src/v2/components/steps'
 import type { MemoryActivitySnapshot } from '../../../../server/src/core/llm-manager/memory-activity-contract'
 import type { Artifact } from '../../../../server/src/core/artifacts/artifact-types'
 import type { ConversationMetrics } from './conversation'
@@ -9,11 +10,7 @@ export enum FeedTurnStatus {
   Completed = 'completed'
 }
 
-export type FeedPlanStepStatus =
-  | 'pending'
-  | 'in_progress'
-  | 'completed'
-  | 'error'
+export type FeedPlanStepStatus = StepStatus
 
 export type FeedToolCallStatus = 'preparing' | 'running' | 'success' | 'error'
 
