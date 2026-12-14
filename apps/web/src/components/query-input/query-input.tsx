@@ -69,8 +69,10 @@ export function QueryInput({
 }: QueryInputProps) {
   // Guided replies belong to one prompt and must never restore or replace a conversation draft.
   const guided = replyLimit !== undefined
-  const [query, setQuery, draftRestoration] = useComposerDraft(sessionId, !guided)
+  const [draft, setQuery, draftRestoration] = useComposerDraft(sessionId, !guided)
   const [submitting, setSubmitting] = useState(false)
+  // Guided sends wait for inference. Clear immediately and retain the draft for a failed request.
+  const query = guided && submitting ? '' : draft
   const containerRef = useRef<HTMLDivElement>(null)
   const attachmentsRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)

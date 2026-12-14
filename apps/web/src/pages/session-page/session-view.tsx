@@ -41,19 +41,20 @@ export function SessionView({
 
   const shown = waiting ? entries.slice(0, visible) : entries
   const latest = shown.at(-1)
-  const guided = Boolean(hideControls || responseChoices)
-  const prior = useRef<{ id: string, key: string | undefined } | null>(null)
+  const guided = Boolean(hideControls || responseChoices !== undefined)
+  const answerId = latest?.role === 'leon' && latest.finalAnswer ? latest.id : undefined
+  const prior = useRef<{ id: string | undefined, key: string | undefined } | null>(null)
   const [arrival, setArrival] = useState<string>()
 
   // Saved introductions open at the current question. Only animate newly revealed replies.
   useLayoutEffect(() => {
     const previous = prior.current
-    prior.current = guided && latest ? { id: latest.id, key: navigationKey } : null
-    const appended = previous && previous.key === navigationKey && previous.id !== latest?.id
-    if (latest?.role === 'leon' && (waiting || appended) && getAnimationVisibility()) {
-      setArrival(latest.id)
+    prior.current = guided && latest ? { id: answerId, key: navigationKey } : null
+    const appended = previous && previous.key === navigationKey && previous.id !== answerId
+    if (answerId && (waiting || appended) && getAnimationVisibility()) {
+      setArrival(answerId)
     }
-  }, [guided, latest?.id, latest?.role, navigationKey, waiting])
+  }, [guided, latest, answerId, navigationKey, waiting])
 
   const greeting = waiting && visible === 1
   return <div className="session-page" onAnimationEnd={arrival ? (event) => {

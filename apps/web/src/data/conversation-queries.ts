@@ -91,7 +91,7 @@ async function returnToLatest(profile: string, sessionId: string): Promise<void>
 export function conversationQueryOptions(profile: string, sessionId: string): UseInfiniteQueryOptions<
   CachedConversationPage, Error, CachedConversation, string[], HistoryCursor
 > {
-  return infiniteQueryOptions({
+  return infiniteQueryOptions<CachedConversationPage, Error, CachedConversation, string[], HistoryCursor>({
     queryKey: ['conversation', profile, sessionId],
     enabled: Boolean(profile && sessionId),
     meta: { errorTitle: 'Could not load the conversation', profile },
@@ -218,6 +218,42 @@ export function useConversation(sessionId: string): UseInfiniteQueryResult<Cache
 }
 
 /**
+ * Show the owner and Leon’s working status while the active session accepts a turn.
+ */
+export async function beginConversationTurn(profile: string, sessionId: string, input: SendMessageInput): Promise<void> {
+  const key = conversationQueryOptions(profile, sessionId).queryKey
+  assertSendMessageActive(profile, input.signal)
+  prefetchModule(() => import('@/components/markdown-content'))
+  await queryClient.cancelQueries({ queryKey: key, exact: true })
+  assertSendMessageActive(profile, input.signal)
+  const current = queryClient.getQueryData<CachedConversation>(key)?.pages[0]
+  if (current?.newer_cursor) {
+    await returnToLatest(profile, sessionId)
+  }
+  assertSendMessageActive(profile, input.signal)
+  queryClient.setQueryData<CachedConversation>(key, (previous) => {
+    if (!previous?.pages[0]) {
+      return previous
+    }
+    const page = previous.pages[0]
+    const messages = [...page.messages]
+    const uploading = Boolean(input.attachments?.length)
+    if (!messages.some((message) => message.messageId === input.id)) {
+      messages.push({ who: 'owner', messageId: input.id, message: input.query, sentAt: Date.now(), isAddedToHistory: true })
+      // A running turn can consume this input. Its existing response supplies
+      // the continuation; a separate response is created by real events only.
+      if (!page.is_running && !uploading) {
+        messages.push({ who: 'leon', messageId: `${input.id}:leon`, message: '', sentAt: Date.now(), isAddedToHistory: false })
+      }
+    }
+
+    // File transfer is not an accepted agent turn. Its server event reveals
+    // running controls after upload, validation and command acceptance.
+    return { ...previous, pages: [{ ...page, messages, is_running: page.is_running || !uploading }, ...previous.pages.slice(1)] }
+  })
+}
+
+/**
  * Adds input immediately; a stable ID is retained on retry after uncertain delivery.
  */
 export function useSendMessage(sessionId: string): UseMutationResult<{ command: ConversationCommand }, Error, SendMessageInput> {
@@ -249,37 +285,7 @@ export function useSendMessage(sessionId: string): UseMutationResult<{ command: 
           ...(attachments.length ? { attachments: attachments.map((file) => file.id) } : {}) })
       })
     },
-    onMutate: async (input) => {
-      assertSendMessageActive(profile, input.signal)
-      prefetchModule(() => import('@/components/markdown-content'))
-      await queryClient.cancelQueries({ queryKey: key, exact: true })
-      assertSendMessageActive(profile, input.signal)
-      const current = queryClient.getQueryData<CachedConversation>(key)?.pages[0]
-      if (current?.newer_cursor) {
-        await returnToLatest(profile, sessionId)
-      }
-      assertSendMessageActive(profile, input.signal)
-      queryClient.setQueryData<CachedConversation>(key, (previous) => {
-        if (!previous?.pages[0]) {
-          return previous
-        }
-        const page = previous.pages[0]
-        const messages = [...page.messages]
-        const uploading = Boolean(input.attachments?.length)
-        if (!messages.some((message) => message.messageId === input.id)) {
-          messages.push({ who: 'owner', messageId: input.id, message: input.query, sentAt: Date.now(), isAddedToHistory: true })
-          // A running turn can consume this input. Its existing response supplies
-          // the continuation; a separate response is created by real events only.
-          if (!page.is_running && !uploading) {
-            messages.push({ who: 'leon', messageId: `${input.id}:leon`, message: '', sentAt: Date.now(), isAddedToHistory: false })
-          }
-        }
-
-        // File transfer is not an accepted agent turn. Its server event reveals
-        // running controls after upload, validation and command acceptance.
-        return { ...previous, pages: [{ ...page, messages, is_running: page.is_running || !uploading }, ...previous.pages.slice(1)] }
-      })
-    },
+    onMutate: (input) => beginConversationTurn(profile, sessionId, input),
     onError: () => {
       if (isCurrentProfile()) {
         void queryClient.invalidateQueries({ queryKey: key, exact: true })

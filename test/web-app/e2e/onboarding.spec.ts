@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import {
   CONFIGURATION_WINDOW, DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_META_NAME, DESKTOP_SIGN_IN_RETURN_PATH
 } from '../../../bridges/runtime/contracts/desktop-client'
-import { INTRODUCTION_OPENING, type LocalModelJob } from '../../../bridges/runtime/contracts/onboarding'
+import { INTRODUCTION_OPENING, introductionReplyId, type LocalModelJob } from '../../../bridges/runtime/contracts/onboarding'
 import { test, expect } from './fixtures'
 
 async function useDesktop(page: Page, bootstrap = false): Promise<void> {
@@ -182,13 +182,16 @@ test('setup retries an invalid key and opens the first conversation without repl
   const history = ui.history.get(session.id)!
   let pending = true
   let step = 'name'
+  let turn = 0
+  const inference = Promise.withResolvers<void>()
+  let failed = false
 
   await page.route('**/api/v1/profile-auth', (route) => route.fulfill({
     json: { authenticated: true, profile_name: ui.profile, onboarding: pending }
   }))
   await page.route('**/api/v1/onboarding', async (route) => {
     const request = route.request()
-    const introduction = { sessionId: session.id, step, remembered: [] }
+    const introduction = { sessionId: session.id, step, turn, remembered: [] }
     if (request.method() === 'GET') {
       return route.fulfill({ json: { machine: 'macbook', shareMetrics: false, localModels: [], suggestions: [],
         ...(history.length && { introduction }) } })
@@ -204,6 +207,7 @@ test('setup retries an invalid key and opens the first conversation without repl
       expect(body.key).toBe('valid')
       return route.fulfill({ json: { connected: { provider: body.provider, name: 'DeepSeek' } } })
     }
+    let messageId: string = crypto.randomUUID()
     if (body.action === 'meet') {
       expect(body).toEqual({ action: 'meet' })
       for (const message of INTRODUCTION_OPENING) {
@@ -214,13 +218,21 @@ test('setup retries an invalid key and opens the first conversation without repl
       pending = false
     } else {
       expect(body).toMatchObject(step === 'name' ? { action: 'reply', step, answer: 'Sam' } : { action: 'skip', step })
+      if (step === 'name' && !failed) {
+        await inference.promise
+        failed = true
+        return route.fulfill({ status: 409, json: { message: 'Please retry.' } })
+      }
+      const id = introductionReplyId(turn++)
+      history.push({ who: 'owner', messageId: id, message: body.answer ?? 'Skip', sentAt: Date.now(), isAddedToHistory: true })
+      messageId = id + ':leon'
       step = ({ name: 'music', music: 'city', city: 'interest', interest: 'home' } as Record<string, string>)[step]!
     }
     history.push({
-      who: 'leon', messageId: crypto.randomUUID(), message: pending ? 'Question about ' + step : 'Welcome home.',
+      who: 'leon', messageId, message: pending ? 'Question about **' + step + '**' : 'Welcome home.',
       sentAt: Date.now(), isAddedToHistory: true
     })
-    return route.fulfill({ json: { introduction: pending ? { ...introduction, step } : null } })
+    return route.fulfill({ json: { introduction: pending ? { ...introduction, step, turn } : null } })
   })
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -276,7 +288,19 @@ test('setup retries an invalid key and opens the first conversation without repl
   const composer = page.getByRole('textbox', { name: 'Message Leon' })
   await composer.fill('Sam')
   await composer.press('Enter')
+  const owner = feed.locator('.owner-message')
+  await expect(owner).toHaveText('Sam')
+  await expect(composer).toHaveValue('')
+  await expect(feed.getByRole('region', { name: 'Leon’s work' })).toBeVisible()
+  await expect(feed.getByRole('radio')).toHaveCount(0)
+  inference.resolve()
+  await expect(feed.getByRole('alert')).toBeVisible()
+  await expect(owner).toHaveCount(0)
+  await expect(composer).toHaveValue('Sam')
+  await composer.press('Enter')
   await expect(page.getByRole('radio', { name: 'Sounds good' })).toBeVisible()
+  await expect(owner).toHaveCount(1)
+  await expect(answers.last().locator('strong')).toHaveText('music')
   await expect(arrivals).toHaveCount(0)
   await page.reload()
   await page.getByRole('radio', { name: 'Skip', exact: true }).click()

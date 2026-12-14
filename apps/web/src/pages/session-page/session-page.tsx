@@ -80,7 +80,6 @@ function SessionContent({ sessionId, navigationKey }: { sessionId: string, navig
     <SessionView
       navigationKey={navigationKey}
       ref={feedRef}
-      followLatest={Boolean(introduction)}
       responseChoices={introduction?.choices}
       playOpening={introduction?.playOpening}
       entries={conversation.entries}

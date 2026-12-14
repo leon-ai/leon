@@ -5,6 +5,7 @@ import { ChoiceWidget, type ChoiceOption } from '../../../../../aurora/src/v2/wi
 import {
   INTRODUCTION_FIELDS, INTRODUCTION_DETAIL_LIMIT, INTRODUCTION_REPLY_LIMIT,
   FELLOW_CONSENT, MUSIC_CHOICES,
+  introductionReply, introductionReplyId,
   type IntroductionResponse, type IntroductionDetails, type IntroductionField
 } from '../../../../../bridges/runtime/contracts/onboarding'
 import { useIntroductionMusic } from './introduction-music'
@@ -12,7 +13,7 @@ import { Button } from '@/components/button'
 import { Input } from '@/components/input'
 import { QueryInput } from '@/components/query-input'
 import { requestAPI } from '@/data/api'
-import { conversationQueryOptions } from '@/data/conversation-queries'
+import { beginConversationTurn, conversationQueryOptions } from '@/data/conversation-queries'
 import { useProfile } from '@/data/profile'
 import { PROFILE_AUTH_QUERY_KEY } from '@/data/profile-query'
 import { useOnboarding, type Introduction } from '@/data/onboarding'
@@ -48,6 +49,16 @@ export function useSessionIntroduction(sessionId: string) {
   const conversation = conversationQueryOptions(profile, sessionId).queryKey
   const response = useMutation({
     networkMode: 'always', gcTime: 0, meta: { errorToast: false },
+    onMutate: async (input: IntroductionResponse) => {
+      // Review edits and undo stay mounted on failure. Only conversational replies start a turn.
+      if (step && step !== 'review' && step !== 'home' && input.action !== 'undo') {
+        await beginConversationTurn(profile, sessionId, {
+          id: introductionReplyId(introduction?.turn ?? 0),
+          query: introductionReply(step, input)
+        })
+      }
+    },
+    onError: () => client.invalidateQueries({ queryKey: conversation, exact: true }),
     mutationFn: (input: IntroductionResponse) =>
       requestAPI<{ introduction: Introduction | null }>('onboarding', {
         method: 'POST', body: JSON.stringify({ step, ...input })

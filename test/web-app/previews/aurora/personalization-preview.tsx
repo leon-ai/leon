@@ -187,7 +187,7 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName }: {
         </>}
         <main className="app-main" inert={drawerOpen}>
           <PageContainer>
-            <SessionView followLatest playOpening={introduction?.playOpening}
+            <SessionView playOpening={introduction?.playOpening}
               responseChoices={introduction?.choices} entries={entries} historicalIds={entries.map((entry) => entry.id)} composer={composer}>
               {introduction?.musicControl}
             </SessionView>

@@ -50,7 +50,6 @@ interface FeedProps {
   onScrollToBottomVisibilityChange?: (visible: boolean) => void
   ref?: Ref<FeedHandle>
   historicalIds?: readonly string[]
-  followLatest?: boolean
   responseChoices?: ReactNode
   sessionId?: string
   history?: {
@@ -120,7 +119,6 @@ export function Feed({
   onScrollToBottomVisibilityChange,
   ref,
   historicalIds,
-  followLatest,
   responseChoices,
   sessionId,
   history
@@ -356,8 +354,7 @@ export function Feed({
     previousTurnCountRef.current = turnCount
     resumeFollowing()
 
-    // Guided replies arrive with the next question already present. Keep it above the composer.
-    if (isInitialPosition || followLatest) {
+    if (isInitialPosition) {
       virtualizer.scrollToEnd({ behavior: 'auto' })
       return
     }
@@ -498,7 +495,7 @@ export function Feed({
       window.cancelAnimationFrame(animationFrame)
       revealOwnerMessage()
     }
-  }, [turnCount, fastScroll, virtualizer, resumeFollowing, followLatest])
+  }, [turnCount, fastScroll, virtualizer, resumeFollowing])
 
   return (
     <FeedAnimationProvider live={Boolean(sessionId)} {...(historicalIds ? { historicalIds } : {})}>
