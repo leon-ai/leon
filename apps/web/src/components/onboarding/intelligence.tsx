@@ -1,4 +1,43 @@
-import type { ConnectionSetupView } from '../../../../../aurora/src/contracts/connection-setup'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+
+import {
+  CONNECTION_SETUP_MESSAGES, ConnectionSetupActionId, ConnectionSetupStep,
+  type ConnectionSetupView
+} from '../../../../../aurora/src/contracts/connection-setup'
+import { Progress } from '../../../../../aurora/src/v2/components/progress'
+import { ScrollContainer } from '../../../../../aurora/src/v2/components/scroll-container'
+import { animateScroll } from '../../../../../aurora/src/v2/utils/animate-scroll'
+import { ChoiceWidget, type ChoiceOption } from '../../../../../aurora/src/v2/widgets/choice'
+import { ConnectionSetupWidget } from '../../../../../aurora/src/v2/widgets/connection-setup'
+import { getAnimationVisibility, subscribeAnimationVisibility } from '@/utils/animation-visibility'
+import { Button } from '@/components/button'
+import { CopyButton } from '@/components/copy-button'
+import { LLMProviderIcon } from '@/components/llm-provider-icon'
+import { modelProviders, type ModelProvider } from '@/data/model-catalog'
+
+const SCROLL_HINT_BASE_MS = 740
+const SCROLL_HINT_PER_PAGE_MS = 110
+const SCROLL_HINT_MAX_MS = 1_600
+const METHODS = [
+  { value: 'subscription', label: 'Connect a subscription' },
+  { value: 'key', label: 'Use an API key' },
+  { value: 'local', label: 'Run a local model' }
+] as const
+const OTHER_METHOD = { value: 'other', label: 'Connect another way' }
+
+export interface FellowSuggestion {
+  id: string
+  provider: string
+  label: string
+  description?: string
+  signIn?: boolean
+}
+
+export type ModelConnection =
+  | { method: 'fellow', fellow: FellowSuggestion }
+  | { method: 'subscription', provider: ModelProvider }
+  | { method: 'key', provider: ModelProvider, model: string }
+  | { method: 'local', model?: string }
 
 export type ConnectionScreen =
   | { stage: 'credentials', view: ConnectionSetupView }
@@ -7,3 +46,193 @@ export type ConnectionScreen =
   | { stage: 'checking', message: string }
   | { stage: 'downloading', percent: number }
   | { stage: 'failed', message: string }
+
+/** The gallery and the installed app use the same masked connection form. */
+export function keyConnection(choice: Extract<ModelConnection, { method: 'key' }>) {
+  const model = choice.provider.models.find((item) => item.model === choice.model)!
+  const view: ConnectionSetupView = {
+    state: { method: 'api_key', step: ConnectionSetupStep.Credentials },
+    title: choice.provider.label, description: model.label,
+    fields: [{ name: 'api_key', label: 'API key', type: 'password', required: true, value: '', maxLength: 4_096 }],
+    links: [], messages: CONNECTION_SETUP_MESSAGES,
+    actions: [{ id: ConnectionSetupActionId.Connect, label: 'Connect', submit: true }]
+  }
+  return { provider: choice.provider.id, name: model.label, screen: { stage: 'credentials' as const, view } }
+}
+
+interface ConnectionPanelProps {
+  provider: string
+  name: string
+  screen: ConnectionScreen
+  onBack: () => void
+  onContinue: (fields?: Record<string, string>) => Promise<void>
+  authorizationControls?: ReactNode
+}
+
+/** Shows only the actions offered by the host for the current connection attempt. */
+export function ConnectionPanel({
+  provider, name, screen, onBack, onContinue, authorizationControls
+}: ConnectionPanelProps) {
+  const icon = <LLMProviderIcon provider={provider} />
+  if (screen.stage === 'credentials') {
+    return <ConnectionSetupWidget title={name} view={screen.view} busy={false} loading={false}
+      renderCredentials={(fields, submit) => <>
+        <h2 className="configuration-provider">{icon}{screen.view.title}</h2>
+        <p>{name}</p>
+        {fields}
+        <div className="configuration-actions"><Button onClick={onBack}>Back</Button>{submit}</div>
+      </>}
+      onAction={(_action, _state, fields) => onContinue(fields)} onRefresh={onBack}
+      renderCopyButton={(item) => <CopyButton text={item.value} label={item.copyLabel} size="sm" />} />
+  }
+
+  const busy = screen.stage === 'authorizing' || screen.stage === 'downloading' || screen.stage === 'checking'
+  return <>
+    <h2 className="configuration-provider">{icon}{name}</h2>
+    {screen.stage === 'confirm' && <p>{screen.description}</p>}
+    {screen.stage === 'authorizing' && <p role="status">I’m waiting for you to finish signing in through your browser...</p>}
+    {screen.stage === 'checking' && <p role="status">{screen.message}</p>}
+    {screen.stage === 'downloading' && <Progress label="Downloading model" value={screen.percent} />}
+    {screen.stage === 'failed' && <p role="alert">{screen.message}</p>}
+    <div className="configuration-actions">
+      <Button onClick={onBack}>{busy ? 'Cancel' : 'Back'}</Button>
+      {screen.stage === 'authorizing' && authorizationControls}
+      {!busy && <Button variant="primary" onClick={() => void onContinue()}>
+        {screen.stage === 'confirm' ? screen.action : 'Retry'}
+      </Button>}
+    </div>
+  </>
+}
+
+interface IntelligenceProps {
+  localModels?: readonly string[]
+  suggestions: readonly FellowSuggestion[]
+  onChoose: (connection: ModelConnection) => void
+  children?: ReactNode
+}
+
+function providerIcon(provider: string) {
+  return <LLMProviderIcon provider={provider} size={20} />
+}
+
+/** Reveal the extent of a long list once, yielding immediately to deliberate input. */
+function ChoiceList({ hint, children }: { hint: boolean, children: ReactNode }) {
+  const viewport = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const list = viewport.current
+    if (!hint || !getAnimationVisibility() || !list || list.scrollHeight <= list.clientHeight) {
+      return
+    }
+
+    const distance = list.scrollHeight - list.clientHeight
+    const pages = distance / list.clientHeight
+    const duration = Math.min(SCROLL_HINT_MAX_MS, SCROLL_HINT_BASE_MS + pages * SCROLL_HINT_PER_PAGE_MS)
+    list.scrollTop = distance
+    const stop = animateScroll(list, 'scrollTop', 0, duration)
+    const unsubscribe = subscribeAnimationVisibility(stop)
+    return () => {
+      unsubscribe()
+      stop()
+    }
+  }, [hint])
+
+  return <ScrollContainer scrollRef={viewport} className="configuration-choices">{children}</ScrollContainer>
+}
+
+/** Keep the last picker mounted in the flow so cancelling returns to the same choice. */
+export function Intelligence({ suggestions, onChoose, children, localModels }: IntelligenceProps) {
+  const [manual, setManual] = useState(false)
+  const [method, setMethod] = useState<'key' | 'subscription' | 'local'>()
+  const [provider, setProvider] = useState<ModelProvider>()
+
+  if (children) {
+    return children
+  }
+
+  function picker(title: string, options: readonly ChoiceOption[], select: (value: string) => void, back?: () => void) {
+    return <>
+      <ChoiceList key={title} hint={Boolean(method)}>
+        <ChoiceWidget unframed title={title} options={options} onSubmit={([value]) => {
+          if (value) {
+            select(value)
+          }
+        }} />
+      </ChoiceList>
+      {back && <div className="configuration-actions"><Button onClick={back}>Back</Button></div>}
+    </>
+  }
+
+  if (provider) {
+    const models = provider.models.map((entry) => ({
+      value: entry.model, label: entry.label, ...(entry.recommended ? { description: 'Recommended' } : {})
+    }))
+    return <>
+      <h2 className="configuration-provider">{providerIcon(provider.id)}{provider.label}</h2>
+      <p>Which model should I use?</p>
+      {picker('Model', models, (model) => onChoose({ method: 'key', provider, model }), () => setProvider(undefined))}
+    </>
+  }
+
+  if (method === 'local' && localModels) {
+    const options = localModels.map((model) => ({ value: model, label: model, icon: providerIcon('llamacpp') }))
+    return <>
+      <h2>Which local model should I use?</h2>
+      {picker('Local models', options, (model) => onChoose({ method, model }), () => setMethod(undefined))}
+    </>
+  }
+
+  if (method && method !== 'local') {
+    const account = method === 'subscription'
+    const providers = modelProviders.filter((item) => !account || item.accountLabel)
+    const options = providers.map((item) => ({
+      value: item.id, label: account ? item.accountLabel! : item.label, icon: providerIcon(item.id)
+    }))
+    return <>
+      <h2>{account ? 'Which account should I use?' : 'Which provider do you use?'}</h2>
+      {picker(account ? 'Account' : 'Provider', options, (value) => {
+        const selected = providers.find((item) => item.id === value)
+        if (!selected) {
+          return
+        }
+        if (account) {
+          onChoose({ method, provider: selected })
+        } else {
+          setProvider(selected)
+        }
+      }, () => setMethod(undefined))}
+    </>
+  }
+
+  if (suggestions.length && !manual) {
+    const options = suggestions.map(({ id, provider, ...copy }) => ({ ...copy, value: id, icon: providerIcon(provider) }))
+    return <>
+      <h2>I found {suggestions.length === 1 ? 'an AI fellow' : 'some AI fellows'}.</h2>
+      <p>I can use a connection you already have. You choose which one.</p>
+      {picker('Suggested connections', [...options, OTHER_METHOD], (id) => {
+        const fellow = suggestions.find((item) => item.id === id)
+        if (fellow) {
+          onChoose({ method: 'fellow', fellow })
+        } else {
+          setManual(true)
+        }
+      })}
+    </>
+  }
+
+  return <>
+    <h2>Let’s get my brain ready.</h2>
+    <p>How would you like me to connect to a model?</p>
+    {picker('Connection method', METHODS.filter(({ value }) => value !== 'local' || localModels?.length !== 0), (value) => {
+      if (value === 'local') {
+        if (localModels) {
+          setMethod(value)
+        } else {
+          onChoose({ method: value })
+        }
+      } else if (value === 'subscription' || value === 'key') {
+        setMethod(value)
+      }
+    }, suggestions.length ? () => setManual(false) : undefined)}
+  </>
+}

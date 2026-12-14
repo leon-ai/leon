@@ -27,7 +27,8 @@ export function initializeProfileAuthentication(client: QueryClient): void {
       if (value?.authenticated === true && typeof value.profile_name === 'string' && value.profile_name.trim() ||
         value?.authenticated === false && value.profile_name === null) {
         client.setQueryData(PROFILE_AUTH_QUERY_KEY, {
-          authenticated: value.authenticated, profile_name: value.profile_name
+          authenticated: value.authenticated, profile_name: value.profile_name,
+          ...(value.onboarding === true ? { onboarding: true } : {})
         })
       }
     } catch {

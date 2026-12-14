@@ -12,6 +12,11 @@ import type { Workspace, WorkspaceInput, WorkspaceSummary } from '../../../../br
 export type { Workspace, WorkspaceInput, WorkspaceSummary }
 export const workspacesQueryKey = ['workspaces'] as const
 
+/** Identifies the profile's workspace list separately from its paginated recent items. */
+export function workspaceListQueryKey(profile: string): readonly string[] {
+  return [...workspacesQueryKey, profile, 'list'] as const
+}
+
 export type RecentItem = { kind: 'workspace', value: WorkspaceSummary } | { kind: 'session', value: ConversationSession }
 interface RecentsPage {
   items: RecentItem[]
@@ -23,7 +28,7 @@ interface RecentsPage {
  */
 export function useWorkspaces(profile: string): UseQueryResult<{ workspaces: WorkspaceSummary[] }, Error> {
   return useQuery({
-    queryKey: [...workspacesQueryKey, profile, 'list'], enabled: Boolean(profile),
+    queryKey: workspaceListQueryKey(profile), enabled: Boolean(profile),
     meta: { profile, errorTitle: 'I couldn’t load your workspaces' },
     queryFn: ({ signal }) => requestAPI<{ workspaces: WorkspaceSummary[] }>('workspaces', { signal })
   })

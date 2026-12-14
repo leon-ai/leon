@@ -1,3 +1,5 @@
+import { lazy, Suspense } from 'react'
+
 import { Button } from '@/components/button'
 import { ScrollContainer } from '@/components/scroll-container'
 import { SetupPhase, type SetupState } from '../../../../../bridges/runtime/contracts/desktop-setup'
@@ -6,6 +8,10 @@ import { DesktopStartupView } from './desktop-startup'
 import './desktop-setup.sass'
 
 export { SetupPhase, type SetupState } from '../../../../../bridges/runtime/contracts/desktop-setup'
+
+const FirstInstall = lazy(() => import('../onboarding/configuration').then(({ FirstInstall }) => ({
+  default: FirstInstall
+})))
 
 interface DesktopSetupViewProps {
   data: SetupState
@@ -24,6 +30,14 @@ export function DesktopSetupView({ data, pending, error, onStart, onLogs }: Desk
 
   // Profile preparation can report a more specific step inside a running parent.
   const current = data.steps.findLast((step) => step.phase === SetupPhase.Running)
+
+  if (data.firstRun && (data.phase === SetupPhase.Idle || data.phase === SetupPhase.Running)) {
+    return <main className="setup">
+      <Suspense fallback={<DesktopStartupView status={current?.label} />}>
+        <FirstInstall data={data} machine={data.firstRun} />
+      </Suspense>
+    </main>
+  }
 
   return <main className="setup" aria-label="Starting Leon">
     {data.phase === SetupPhase.Running || data.phase === SetupPhase.Complete ?

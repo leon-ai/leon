@@ -36,7 +36,9 @@ function ManagedCore({ children }: { children: ReactNode }) {
   const cache = useQueryClient()
   const query = useQuery({ queryKey: STATE_KEY, queryFn: () => request<SetupState>('state'),
     retry: false, refetchOnWindowFocus: false, staleTime: Infinity })
-  const action = useMutation({ mutationFn: (name: string) => request(name, {}) })
+  const action = useMutation({
+    mutationFn: (name: 'start' | 'logs') => request(name, {})
+  })
   const data = query.data
   const ready = data?.phase === SetupPhase.Complete
 

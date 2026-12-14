@@ -202,3 +202,34 @@
 
   .routed-dialog-content
     padding: var(--space-md)
+
+.app-layout[data-onboarding]
+  --active-sidebar-width: 0px
+  --mobile-app-bar-height: 0px
+
+  .setup-page
+    min-height: 100%
+    display: grid
+    place-items: center
+
+  @media (prefers-reduced-motion: no-preference)
+    .session-page
+      animation: introduction-open .48s cubic-bezier(.22, 1, .36, 1)
+
+@keyframes introduction-open
+  from
+    opacity: 0
+    clip-path: inset(14% 20% round var(--border-radius-xl))
+  to
+    opacity: 1
+    clip-path: inset(0 round 0)
+
+@media (prefers-reduced-motion: no-preference)
+  .app-layout[data-welcome] > :is(.sidebar, .vibes, .mobile-app-bar)
+    animation: welcome-home calc(var(--transition-duration-sidebar) * 1.5) ease-in-out both
+
+@keyframes welcome-home
+  from
+    opacity: 0
+  to
+    opacity: 1

@@ -1,6 +1,7 @@
-import { Outlet, useRouterState } from '@tanstack/react-router'
+import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 
+import { useOnboarding } from '@/data/onboarding'
 import { Vibes } from '@/components/vibes'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/button'
@@ -21,6 +22,7 @@ import {
 
 import './app-layout.sass'
 
+const Setup = lazy(() => import('@/components/onboarding/setup').then(({ Setup }) => ({ default: Setup })))
 const SettingsPage = lazy(() => import('@/pages/settings-page/settings-page').then(({ SettingsPage }) => ({ default: SettingsPage })))
 const Insights = lazy(() => import('@/pages/insights-page/insights-page').then(({ Insights }) => ({ default: Insights })))
 
@@ -41,8 +43,22 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
     location.pathname === VIBES_PREVIEW_PATH
     ? getVibesPreviewConfiguration(parseVibesPreviewSearch(location.search))
     : undefined
+  const { pending, query, status } = useOnboarding()
+  const navigate = useNavigate()
+  const introduction = status?.introduction
+  const [introduced, setIntroduced] = useState(false)
+  const opening = introduction && location.pathname !== `/session/${introduction.sessionId}`
+  useEffect(() => {
+    if (introduction) {
+      setIntroduced(true)
+    }
+    if (opening && introduction) {
+      void navigate({ to: '/session/$sessionId', params: { sessionId: introduction.sessionId }, replace: true })
+    }
+  }, [opening, introduction, navigate])
+
   const { data: ambientConditions, isError: isAmbientUnavailable } = useAmbientConditions(
-    previewConfiguration === undefined
+    !pending && previewConfiguration === undefined
   )
   const vibeEnvironment = previewConfiguration?.environment ??
     (ambientConditions === undefined || isAmbientUnavailable
@@ -53,7 +69,7 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
           weather: ambientConditions.weather?.condition ?? 'clear'
         })
   const { view, open, close } = useDialogNavigation()
-  const dialog = previewOnly ? undefined : view
+  const dialog = previewOnly || pending ? undefined : view
   const returnFocus = useRef<HTMLElement | null>(null)
   const mobileBar = useRef<HTMLElement>(null)
   const restoreDrawerFocus = useRef(false)
@@ -158,34 +174,44 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
   }, [dialog])
 
   return (
-    <div className="app-layout" data-drawer-open={drawerOpen || undefined}>
+    <div className="app-layout" data-onboarding={pending || undefined}
+      data-welcome={introduced && !pending || undefined} data-drawer-open={drawerOpen || undefined}>
       {!previewOnly && <ConversationConnection />}
-      <Vibes
-        animateTransitions={previewConfiguration === undefined}
-        {...(vibeEnvironment === undefined
-          ? {}
-          : { environment: vibeEnvironment })}
-      />
-      <header ref={mobileBar} className="mobile-app-bar" inert={drawerOpen || Boolean(dialog)}>
-        <Button className="mobile-app-menu" iconName="sidebar-unfold" tone="muted"
-          ariaLabel="Open navigation" ariaExpanded={drawerOpen} ariaControls="app-sidebar"
-          ariaHasPopup="dialog" onClick={() => {
-            restoreDrawerFocus.current = true
-            setDrawerLocation(location.href)
-          }} />
-      </header>
-      {drawerOpen && <div className="mobile-sidebar-backdrop" onClick={closeDrawer} aria-hidden="true" />}
-      <Sidebar inert={Boolean(dialog) || mobile && !drawerOpen}
-        mobile={mobile} drawerOpen={drawerOpen} onDrawerClose={closeDrawer}
-        onSettings={() => {
-          if (dialog?.kind !== 'settings') {
-            openDialog({ kind: 'settings', section: DEFAULT_SETTINGS_CATEGORY })
-          }
-        }}
-        onInsights={() => openDialog({ kind: 'insights', tab: 'overview' })} />
+      {!pending && <>
+        <Vibes
+          animateTransitions={previewConfiguration === undefined}
+          {...(vibeEnvironment === undefined
+            ? {}
+            : { environment: vibeEnvironment })}
+        />
+        <header ref={mobileBar} className="mobile-app-bar" inert={drawerOpen || Boolean(dialog)}>
+          <Button className="mobile-app-menu" iconName="sidebar-unfold" tone="muted"
+            ariaLabel="Open navigation" ariaExpanded={drawerOpen} ariaControls="app-sidebar"
+            ariaHasPopup="dialog" onClick={() => {
+              restoreDrawerFocus.current = true
+              setDrawerLocation(location.href)
+            }} />
+        </header>
+        {drawerOpen && <div className="mobile-sidebar-backdrop" onClick={closeDrawer} aria-hidden="true" />}
+        <Sidebar inert={Boolean(dialog) || mobile && !drawerOpen}
+          mobile={mobile} drawerOpen={drawerOpen} onDrawerClose={closeDrawer}
+          onSettings={() => {
+            if (dialog?.kind !== 'settings') {
+              openDialog({ kind: 'settings', section: DEFAULT_SETTINGS_CATEGORY })
+            }
+          }}
+          onInsights={() => openDialog({ kind: 'insights', tab: 'overview' })} />
+      </>}
       <main className="app-main" inert={drawerOpen}>
         {previewOnly ? <PageContainer><Outlet /></PageContainer> : <ProfileAccessGate>
-          <PageContainer inert={Boolean(dialog)}><Outlet /></PageContainer>
+          <PageContainer inert={Boolean(dialog)}>
+            {pending && (!introduction || opening) ? <div className="setup-page">
+              {query.isError ? <Button onClick={() => void query.refetch()}>Retry setup</Button>
+                : !opening ? <Suspense fallback={<Loader label="Preparing setup…" />}>
+                  <Setup />
+                </Suspense> : <Loader label="Preparing setup…" />}
+            </div> : <Outlet />}
+          </PageContainer>
           {dialog && <Dialog title={dialog.kind === 'settings' ? 'Settings' : 'Insights'} onClose={close}
             open centered size="wide" hideFooter className={`routed-dialog routed-dialog-${dialog.kind}`}>
             <Suspense fallback={<Loader size="md" label={dialog.kind === 'settings' ? 'Opening settings…' : 'Opening insights…'} />}>

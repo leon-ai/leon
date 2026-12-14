@@ -1,0 +1,128 @@
+.configuration
+  container-type: inline-size
+  width: 100%
+  min-width: 0
+  display: grid
+  grid-template-columns: minmax(0, 1fr)
+  grid-template-rows: auto 1fr
+  gap: var(--space-md)
+  padding-block: var(--space-xl) var(--space-lg)
+  background-color: var(--color-background)
+  color: var(--color-text)
+
+.configuration-body
+  display: grid
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr)
+  align-items: center
+  gap: var(--space-xl)
+  padding: var(--space-xl)
+  min-height: 340px
+
+.configuration-panel
+  min-width: 0
+  width: 100%
+  max-width: 360px
+  display: grid
+  gap: var(--space-lg)
+  overflow-wrap: anywhere
+
+  h2
+    font-size: var(--font-size-3xl)
+    font-weight: var(--font-weight-semi-bold)
+    line-height: var(--line-height-xl)
+    text-wrap: balance
+
+  p
+    color: var(--color-feed-text)
+    font-size: var(--font-size-md)
+    line-height: var(--line-height-md)
+
+  .configuration-notice
+    margin: 0
+    color: var(--color-text-secondary)
+    text-wrap: pretty
+
+    .inline-link
+      white-space: nowrap
+
+.configuration-plan
+  --scroll-container-surface: var(--color-background)
+  --activity-node-gap: var(--space-md)
+  max-height: min(180px, 35vh)
+  min-width: 0
+
+  .scroll-container-content
+    padding-block: var(--space-xs)
+
+.configuration-actions
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  justify-content: space-between
+  gap: var(--space-sm)
+
+// Leave room for the native title bar and the owner’s connection controls.
+@container (min-width: 561px) and (max-width: 800px)
+  .configuration-body
+    padding-block: 0
+
+    .machine
+      max-width: 270px
+
+  .configuration-panel
+    gap: var(--space-md)
+
+    .configuration-choices
+      max-height: 246px
+
+@container (max-width: 560px)
+  .configuration-body
+    padding: var(--space-lg)
+    grid-template-columns: minmax(0, 1fr)
+    justify-items: center
+    align-content: center
+
+    .machine
+      width: min(100%, 156px)
+
+@keyframes configuration-enter
+  from
+    opacity: 0
+    transform: translateY(var(--space-sm))
+  to
+    opacity: 1
+    transform: translateY(0)
+
+@media (prefers-reduced-motion: no-preference)
+  .configuration
+    > .aurora-steps,
+    .configuration-panel
+      animation: configuration-enter var(--transition-duration-sidebar) var(--transition-timing-sidebar) backwards
+
+    .configuration-panel:has(> h2[role="status"])
+      animation-duration: calc(var(--transition-duration-sidebar) * 1.5)
+      animation-timing-function: ease-in-out
+
+    leon-logo
+      animation: configuration-arrive calc(var(--transition-duration-sidebar) * 1.5) var(--transition-timing-sidebar) backwards
+
+@keyframes configuration-arrive
+  from
+    opacity: 0
+    transform: translateY(var(--space-md)) scale(.76)
+  to
+    opacity: 1
+    transform: none
+
+.configuration-choices
+  --scroll-container-surface: var(--color-background)
+  max-height: 296px
+  min-width: 0
+
+  .scroll-container-content
+    padding: var(--space-xs)
+
+.configuration-provider
+  display: flex
+  align-items: center
+  gap: var(--space-sm)
