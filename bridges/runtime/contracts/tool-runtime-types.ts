@@ -67,6 +67,10 @@ export interface ToolExecutionContext extends TurnAppearance {
   conversationSessionId: string | null
   turnId?: string
   /**
+   * Session-specific views of profile files, supplied only to the context tool.
+   */
+  contextFiles?: Record<string, string>
+  /**
    * Profile-scoped secrets declared by this tool's connection requirements.
    */
   connections?: Record<string, Record<string, unknown>>

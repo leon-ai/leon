@@ -24,11 +24,13 @@ import {
   getRoutingModeLLMDisplay
 } from '@/core/llm-manager/llm-routing'
 
-export interface LeonRuntimeContextResolvers {
-  getWorkflowLLMName: () => string
-  getAgentLLMName: () => string
-  getLocalLLMName: () => string
-  runtime?: { nodeVersion: string, executable: string, pid: number }
+const INVENTORY_HEADING = '## Managed Binaries'
+const INVENTORY_SUMMARY = 'managed node '
+
+export interface ServerRuntime {
+  nodeVersion: string
+  executable: string
+  pid: number
 }
 
 export class LeonRuntimeContextFile extends ContextFile {
@@ -37,7 +39,7 @@ export class LeonRuntimeContextFile extends ContextFile {
 
   public constructor(
     private readonly probeHelper: ContextProbeHelper,
-    private readonly resolvers: LeonRuntimeContextResolvers,
+    private readonly runtime: ServerRuntime,
     ttlMs: number
   ) {
     super()
@@ -66,47 +68,18 @@ export class LeonRuntimeContextFile extends ContextFile {
     const pnpmBinPath = RuntimeHelper.getPNPMBinPath()
     const pythonBinPath = RuntimeHelper.getPythonBinPath()
     const uvBinPath = RuntimeHelper.getUVBinPath()
-    const workflowLlmName = this.resolvers.getWorkflowLLMName()
-    const agentLlmName = this.resolvers.getAgentLLMName()
-    const localLlmName = this.resolvers.getLocalLLMName()
-    const runtime = this.resolvers.runtime || {
-      nodeVersion: process.version, executable: process.execPath, pid: process.pid
-    }
-    const toolBinaries = this.getToolBinaryInventory()
-    const routingMode = CONFIG_STATE.getRoutingModeState().getRoutingMode()
-    const modelState = CONFIG_STATE.getModelState()
-    const llmDisplay = getRoutingModeLLMDisplay(
-      routingMode,
-      modelState.getWorkflowTarget(),
-      modelState.getAgentTarget()
-    )
-    const activeLLMTarget = getActiveLLMTarget(
-      routingMode,
-      modelState.getWorkflowTarget(),
-      modelState.getAgentTarget()
-    )
+
+    const summary = [
+      `${INVENTORY_SUMMARY}${nodeBinPath} ${this.probeHelper.formatCommandProbe(nodeProbe)}`,
+      `managed python ${pythonBinPath} ${this.probeHelper.formatCommandProbe(pythonProbe)}`,
+      `managed pnpm ${pnpmBinPath} ${this.probeHelper.formatCommandProbe(pnpmProbe)}`,
+      `git ${this.probeHelper.formatCommandProbe(gitProbe)}.`
+    ].join(', ')
 
     return [
-      `> Runtime versions, routing/providers, LLMs and bridge/toolchain availability. My version is ${LEON_VERSION || 'unknown'}; I run on Node ${runtime.nodeVersion}; routing mode ${routingMode}; ${llmDisplay.heading.toLowerCase()} ${llmDisplay.value}; local LLM ${localLlmName}; managed node ${nodeBinPath} ${this.probeHelper.formatCommandProbe(nodeProbe)}, managed python ${pythonBinPath} ${this.probeHelper.formatCommandProbe(pythonProbe)}, managed pnpm ${this.probeHelper.formatCommandProbe(pnpmProbe)}, git ${this.probeHelper.formatCommandProbe(gitProbe)}.`,
-      '# LEON_RUNTIME',
+      ...this.getHeader(summary),
+      INVENTORY_HEADING,
       `- Generated at: ${DateHelper.getDateTime()}`,
-      `- Leon version: ${LEON_VERSION || 'unknown'}`,
-      `- Running server Node.js version: ${runtime.nodeVersion}`,
-      `- Running server executable: ${runtime.executable}`,
-      `- Running server PID: ${runtime.pid}`,
-      `- Routing mode: ${routingMode}`,
-      `- ${llmDisplay.heading}: ${llmDisplay.value}`,
-      `- Active LLM provider: ${activeLLMTarget.provider}`,
-      ...(routingMode === 'smart'
-        ? [
-            `- Workflow LLM provider: ${modelState.getWorkflowProvider()}`,
-            `- Agent LLM provider: ${modelState.getAgentProvider()}`,
-            `- Workflow LLM: ${workflowLlmName}`,
-            `- Agent LLM: ${agentLlmName}`
-          ]
-        : []),
-      `- Local LLM: ${localLlmName}`,
-      '## Managed Binaries',
       '- In shell tools, invoke node directly (for example: node --version). I supply the managed runtime to the tool environment.',
       '- Use the resolved executable paths below verbatim if an absolute path is needed; do not derive binary paths from the codebase directory.',
       `- Bin path: ${BIN_PATH}`,
@@ -120,8 +93,57 @@ export class LeonRuntimeContextFile extends ContextFile {
       `- Python TCP server version: ${PYTHON_TCP_SERVER_VERSION}`,
       '## Host Tool Executables',
       '- Host installations; tool availability and Satellite installations are tracked separately.',
-      ...toolBinaries
+      ...this.getToolBinaryInventory()
     ].join('\n')
+  }
+
+  /**
+   * Resolve the model in the calling turn, even before the first inventory probe.
+   */
+  public getSessionContent(snapshot = ''): string {
+    const routingMode = CONFIG_STATE.getRoutingModeState().getRoutingMode()
+    const modelState = CONFIG_STATE.getModelState()
+    const workflow = modelState.getWorkflowTarget()
+    const agent = modelState.getAgentTarget()
+    const display = getRoutingModeLLMDisplay(routingMode, workflow, agent)
+    const active = getActiveLLMTarget(routingMode, workflow, agent)
+    const local = [workflow, agent].find((target) => target.isLocal)
+    const localName = local ? path.basename(local.model) || local.label : 'none'
+
+    // Discard any cached routing data from older profile snapshots.
+    const inventory = snapshot.indexOf(INVENTORY_HEADING)
+    const summary = snapshot.split('\n', 1)[0] || ''
+    const start = summary.indexOf(INVENTORY_SUMMARY)
+    const availability = start < 0 ? 'managed binaries, bridges and host tool availability.' : summary.slice(start)
+    const routing = `Routing mode ${routingMode}, ${display.heading} ${display.value}, local LLM ${localName}.`
+
+    return [
+      ...this.getHeader(availability, routing),
+      `- Routing mode: ${routingMode}`,
+      `- ${display.heading}: ${display.value}`,
+      `- Active LLM provider: ${active.provider}`,
+      ...(routingMode === 'smart'
+        ? [
+            `- Workflow LLM provider: ${workflow.provider}`,
+            `- Agent LLM provider: ${agent.provider}`,
+            `- Workflow LLM: ${workflow.model}`,
+            `- Agent LLM: ${agent.model}`
+          ]
+        : []),
+      `- Local LLM: ${localName}`,
+      inventory === -1 ? '' : snapshot.slice(inventory)
+    ].join('\n')
+  }
+
+  private getHeader(availability: string, routing = ''): string[] {
+    return [
+      `> ${routing ? routing + ' ' : ''}I run Leon ${LEON_VERSION || 'unknown'} on Node ${this.runtime.nodeVersion} with ${availability}`,
+      '# LEON_RUNTIME',
+      `- Leon version: ${LEON_VERSION || 'unknown'}`,
+      `- Running server Node.js version: ${this.runtime.nodeVersion}`,
+      `- Running server executable: ${this.runtime.executable}`,
+      `- Running server PID: ${this.runtime.pid}`
+    ]
   }
 
   /**

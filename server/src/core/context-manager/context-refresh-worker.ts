@@ -1,20 +1,16 @@
 import { createContextFiles, DEFAULT_CONTEXT_REFRESH_TTL_MS } from '@/core/context-manager/context-file-factory'
 import { ContextProbeHelper } from '@/core/context-manager/context-probe-helper'
 
+import type { ServerRuntime } from '@/core/context-manager/context-files/leon-runtime-context-file'
+
 interface WorkerInput {
   filename: string
-  workflowLlmName: string
-  agentLlmName: string
-  localLlmName: string
-  runtime: { nodeVersion: string, executable: string, pid: number }
+  runtime: ServerRuntime
 }
 
 function parseArgs(argv: string[]): WorkerInput {
   const input: WorkerInput = {
     filename: '',
-    workflowLlmName: 'unknown',
-    agentLlmName: 'unknown',
-    localLlmName: 'unknown',
     runtime: {
       nodeVersion: process.version, executable: process.execPath, pid: process.pid
     }
@@ -29,24 +25,6 @@ function parseArgs(argv: string[]): WorkerInput {
 
     if (key === '--filename') {
       input.filename = value
-      index += 1
-      continue
-    }
-
-    if (key === '--workflow-llm-name') {
-      input.workflowLlmName = value
-      index += 1
-      continue
-    }
-
-    if (key === '--agent-llm-name') {
-      input.agentLlmName = value
-      index += 1
-      continue
-    }
-
-    if (key === '--local-llm-name') {
-      input.localLlmName = value
       index += 1
       continue
     }
@@ -82,12 +60,7 @@ async function main(): Promise<void> {
   const contextFiles = createContextFiles(
     probeHelper,
     DEFAULT_CONTEXT_REFRESH_TTL_MS,
-    {
-      getWorkflowLLMName: () => input.workflowLlmName,
-      getAgentLLMName: () => input.agentLlmName,
-      getLocalLLMName: () => input.localLlmName,
-      runtime: input.runtime
-    }
+    input.runtime
   )
   const definition = contextFiles.find(
     (contextFile) => contextFile.filename === input.filename

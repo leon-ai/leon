@@ -139,7 +139,7 @@ export default class ContextTool extends Tool {
       }
     }
 
-    const content = await fs.promises.readFile(filePath, 'utf8')
+    const content = await this.readContent(safeFilename, filePath)
     const totalChars = content.length
     const offsetChars = this.clampNumber(
       options.offsetChars,
@@ -325,6 +325,11 @@ export default class ContextTool extends Tool {
     return path.basename(filename) === filename
   }
 
+  // Reads, listings and searches must all reflect the model handling this turn.
+  private async readContent(filename: string, filePath: string): Promise<string> {
+    return this.executionContext?.contextFiles?.[filename] ?? fs.promises.readFile(filePath, 'utf8')
+  }
+
   private async readContextEntries(): Promise<Array<{
     filename: string
     summary: string
@@ -346,7 +351,7 @@ export default class ContextTool extends Tool {
       const filePath = this.resolveContextFilePath(filename)
       const [stat, content] = await Promise.all([
         fs.promises.stat(filePath),
-        fs.promises.readFile(filePath, 'utf8')
+        this.readContent(filename, filePath)
       ])
       const summary = this.extractSummary(content)
       output.push({
