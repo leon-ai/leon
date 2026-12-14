@@ -54,7 +54,7 @@ export function getPublicModelCatalog(localModels: readonly string[] = []): Publ
       const defaults = getLLMModelDefaultReasoning(provider, entry.model)
       const { inputMediaTypes, hostedVideo } = getNativeCapabilities(provider, entry.model)
       const supportedInputs = [
-        ...(inputMediaTypes?.some((type) => type.startsWith('image/')) ? ['Images'] : []),
+        ...(inputMediaTypes?.some((type) => type.startsWith('image/')) ? ['Vision'] : []),
         ...(inputMediaTypes?.includes('application/pdf') ? ['PDF'] : []),
         ...(inputMediaTypes?.some((type) => type.startsWith('audio/')) ? ['Audio'] : []),
         ...(inputMediaTypes?.some((type) => type.startsWith('video/'))
