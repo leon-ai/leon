@@ -10,11 +10,14 @@ import semver from 'semver'
 import {
   RUNTIME_BINARIES, isSHA256, runtimeBinary, runtimeExecutable, stageRuntimeBinary
 } from '../runtime/binaries.js'
+import { isMainVersion } from './release-version.js'
 import { verifyRuntimeManifest } from './signatures.js'
-import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName } from '../../bridges/runtime/contracts/distribution.js'
+import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName, releaseDownloadURL, UPDATE_FEED_TAG } from '../../bridges/runtime/contracts/distribution.js'
 
 export { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName }
 const MAXIMUM_METADATA_BYTES = 1_048_576
+const RELEASE_PAGE_SIZE = 10
+const MAXIMUM_RELEASES = 100
 const MAXIMUM_EXTRACTED_BYTES = 8 * 1_024 * 1_024 * 1_024
 const MAXIMUM_ARCHIVE_ENTRIES = 150_000
 const MAXIMUM_VERSION_LENGTH = 128
@@ -91,10 +94,52 @@ export async function readRuntimeMetadata(url, { signal } = {}) {
 }
 
 /**
+ * Read history only for compatibility fallback and release verification. Keep
+ * each page below the metadata budget as releases gain more platform assets.
+ * @param {string} repository GitHub owner and repository name.
+ * @param {(url: string) => Promise<unknown>} [read]
+ */
+export async function listRuntimeReleases(repository, read = readRuntimeMetadata) {
+  const releases = []
+  for (let page = 1; page <= MAXIMUM_RELEASES / RELEASE_PAGE_SIZE; page++) {
+    const items = await read(`https://api.github.com/repos/${repository}/releases?per_page=${RELEASE_PAGE_SIZE}&page=${page}`)
+    assert(Array.isArray(items) && items.length <= RELEASE_PAGE_SIZE, 'Invalid GitHub release listing.')
+    releases.push(...items)
+    if (items.length < RELEASE_PAGE_SIZE) {
+      break
+    }
+  }
+  return releases
+}
+
+/**
  * Only authenticated network metadata may select a server download.
  */
 export async function readRuntimeManifest(url, options = {}) {
   return verifyRuntimeManifest(await readRuntimeMetadata(url, options))
+}
+
+/**
+ * Authenticate cached and fresh feed responses alike. Only metadata moves between
+ * releases. Every archive still comes from the signed version's immutable tag.
+ * @param {string} repository
+ * @param {(url: string) => Promise<unknown>} read
+ * @param {string} [publicKey]
+ */
+export async function readRuntimeFeed(repository, read, publicKey) {
+  const feed = releaseDownloadURL(repository, UPDATE_FEED_TAG)
+  const manifest = verifyRuntimeManifest(await read(feed + RUNTIME_RELEASE_ASSET), publicKey)
+  const version = validateRuntimeVersion(manifest.version)
+  assert(semver.valid(version) === version && isMainVersion(version),
+    'The server version does not belong on the main feed.')
+  assert(manifest.schemaVersion === RUNTIME_SCHEMA_VERSION && Number.isSafeInteger(manifest.desktopProtocolVersion) &&
+    Array.isArray(manifest.assets), 'Invalid server update feed.')
+  const { release } = manifest
+  assert(typeof release?.title === 'string' && typeof release.notes === 'string' &&
+    typeof release.date === 'string' && Number.isFinite(Date.parse(release.date)), 'Invalid server release notes.')
+  const tag = `v${version}`
+
+  return { manifest, tag, release, baseURL: releaseDownloadURL(repository, tag) }
 }
 
 /**
@@ -375,7 +420,7 @@ export async function restoreRuntimeLinks(destination, manifest) {
  * Bounds installed versions while retaining recovery and any running launcher.
  * Windows may retain locked versions until the owning process has exited.
  */
-export async function pruneRuntimeVersions(installation, executables = []) {
+export async function pruneRuntimeVersions(installation, executables = [], preparedVersion) {
   // Never reclaim a download while another process is staging a candidate.
   const unlock = await acquireRuntimeLock(path.join(installation, ARCHIVE_LOCK)).catch((error) => {
     if (error.code !== 'EEXIST') {
@@ -387,16 +432,16 @@ export async function pruneRuntimeVersions(installation, executables = []) {
     return
   }
   try {
-    await pruneInactiveVersions(installation, executables)
+    await pruneInactiveVersions(installation, executables, preparedVersion)
   } finally {
     await unlock()
   }
 }
 
-async function pruneInactiveVersions(installation, executables) {
+async function pruneInactiveVersions(installation, executables, preparedVersion) {
   const active = JSON.parse(await fs.readFile(path.join(installation, 'active.json'), 'utf8'))
   const versions = path.join(installation, 'versions')
-  const keep = new Set([active.version, active.previous])
+  const keep = new Set([active.version, active.previous, preparedVersion])
   for (const executable of executables.filter(Boolean)) {
     const relative = path.relative(versions, executable)
     if (!relative.startsWith('..') && !path.isAbsolute(relative)) {

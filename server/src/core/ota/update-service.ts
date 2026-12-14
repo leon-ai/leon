@@ -11,7 +11,8 @@ import { FileHelper } from '@/helpers/file-helper'
 import { FileDownloader } from '@@/bridges/runtime/nodejs/file-downloader'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
-import { currentRuntime, readRuntimeManifest, selectRuntimeAsset, installRuntimeArchive, RUNTIME_RELEASE_ASSET } from '@@/scripts/distribution/runtime.js'
+import { isMainVersion } from '@@/scripts/distribution/release-version.js'
+import { currentRuntime, readRuntimeFeed, selectRuntimeAsset, installRuntimeArchive } from '@@/scripts/distribution/runtime.js'
 import { getUpdateStatePath } from '@@/scripts/update/paths.js'
 import { parseReleaseNotes } from './release-notes'
 import { createReleaseSource } from './release-source'
@@ -23,12 +24,9 @@ const semver = createRequire(import.meta.url)('semver') as {
   valid: (value: string) => string | null
   gt: (left: string, right: string) => boolean
   eq: (left: string, right: string) => boolean
-  prerelease: (value: string) => readonly (string | number)[] | null
 }
-const RELEASES_URL = `https://api.github.com/repos${new URL(GITHUB_URL).pathname}/releases`
 const REQUEST_TIMEOUT_MS = 15_000
 const MAXIMUM_RELEASE_NOTES = 100_000
-const MAXIMUM_RELEASES = 100
 
 interface PublishedRelease {
   tag_name: string
@@ -37,7 +35,7 @@ interface PublishedRelease {
   body: string | null
   html_url: string
   draft: boolean
-  prerelease: boolean
+  runtime?: { manifest: unknown, baseURL: string }
 }
 
 interface UpdateServiceOptions {
@@ -45,7 +43,7 @@ interface UpdateServiceOptions {
   home?: string
   managed?: boolean
   repository?: string
-  releases?: (development: boolean) => Promise<PublishedRelease[]>
+  releases?: () => Promise<PublishedRelease[]>
   runtimeHome?: string
   runtimeAssets?: (tag: string) => Promise<{ manifest: unknown, baseURL: string }>
 }
@@ -59,13 +57,13 @@ export class UpdateService {
   private readonly statePath: string
   private readonly repository: string
   private readonly managed: boolean
-  private readonly releases: (development: boolean) => Promise<PublishedRelease[]>
+  private readonly releases: () => Promise<PublishedRelease[]>
   private checking: Promise<UpdateCheck> | null = null
   private latest: UpdateCheck | null = null
   private applying = false
   private preparation: Promise<void> | null = null
   private readonly runtimeHome: string | undefined
-  private readonly runtimeAssets: NonNullable<UpdateServiceOptions['runtimeAssets']>
+  private readonly runtimeAssets: UpdateServiceOptions['runtimeAssets']
   private runtimeAsset: RuntimeUpdateJob['asset'] | null = null
 
   public constructor(options: UpdateServiceOptions = {}) {
@@ -74,26 +72,16 @@ export class UpdateService {
     this.statePath = getUpdateStatePath(options.home ?? LEON_HOME_PATH, this.root, this.runtimeHome)
     this.repository = options.repository ?? `${GITHUB_URL}.git`
     this.managed = options.managed ?? process.env['LEON_MANAGED_LAUNCHER'] === 'true'
-    this.runtimeAssets = options.runtimeAssets ?? (async (tag): Promise<{ manifest: unknown, baseURL: string }> => {
-      const repository = new URL(this.repository)
-      if (repository.pathname.endsWith('.git')) {
-        repository.pathname = repository.pathname.slice(0, -4)
-      }
-      const baseURL = `${repository.href}/releases/download/${encodeURIComponent(tag)}/`
-      return { manifest: await readRuntimeManifest(new URL(RUNTIME_RELEASE_ASSET, baseURL)), baseURL }
-    })
+    this.runtimeAssets = options.runtimeAssets
     const read = createReleaseSource(path.dirname(this.statePath))
-    this.releases = options.releases ?? (async (development: boolean): Promise<PublishedRelease[]> => {
-      if (!development) {
-        try {
-          return [await read<PublishedRelease>(`${RELEASES_URL}/latest`)]
-        } catch (error) {
-          if ((error as { upstreamStatus?: number })?.upstreamStatus !== 404) {
-            throw error
-          }
-        }
-      }
-      return read<PublishedRelease[]>(`${RELEASES_URL}?per_page=${MAXIMUM_RELEASES}`)
+    this.releases = options.releases ?? (async (): Promise<PublishedRelease[]> => {
+      const runtime = await readRuntimeFeed(GITHUB_URL, read)
+      const { tag, release } = runtime
+
+      return [{
+        tag_name: tag, name: release.title, body: release.notes, published_at: release.date,
+        html_url: `${GITHUB_URL}/releases/tag/${tag}`, draft: false, runtime
+      }]
     })
   }
 
@@ -131,13 +119,12 @@ export class UpdateService {
     }
 
     return { check: this.latest, state: job ? {
-      id: job.id, phase: job.phase, version: job.version, error: job.error, progress: job.progress ?? null, steps: job.steps ?? []
+      id: job.id, ...(job.tag && { tag: job.tag }), phase: job.phase, version: job.version, error: job.error, progress: job.progress ?? null, steps: job.steps ?? []
     } : null }
   }
 
   /**
    * Coalesces manual and scheduled checks against published release metadata.
-   * Development installations include prereleases; stable installations do not.
    */
   public check(): Promise<UpdateCheck> {
     this.checking ??= this.findRelease().finally(() => {
@@ -152,11 +139,8 @@ export class UpdateService {
     if (!semver.valid(currentVersion)) {
       throw new Error('I could not determine my installed version.')
     }
-    // Prerelease installs must keep receiving previews after their first update.
-    const development = Boolean(semver.prerelease(currentVersion)) || currentVersion.includes('+dev')
-    const candidates = (await this.releases(development)).filter((release) => !release.draft
-      && typeof release.tag_name === 'string' && semver.valid(release.tag_name)
-      && (development || !release.prerelease && !semver.prerelease(release.tag_name))
+    const candidates = (await this.releases()).filter((release) => !release.draft
+      && isMainVersion(release.tag_name)
       && semver.gt(release.tag_name, currentVersion))
       .sort((left, right) => semver.gt(left.tag_name, right.tag_name) ? -1 : 1)
     const release = candidates[0]
@@ -172,7 +156,10 @@ export class UpdateService {
           reason = 'I can update only my active managed runtime.'
         }
         if (release) {
-          const payload = await this.runtimeAssets(release.tag_name)
+          const payload = release.runtime ?? await this.runtimeAssets?.(release.tag_name)
+          if (!payload) {
+            throw new Error('The server update is missing its verified manifest.')
+          }
           this.runtimeAsset = selectRuntimeAsset(payload.manifest, release.tag_name.startsWith('v') ? release.tag_name.slice(1) : release.tag_name, undefined, payload.baseURL)
         }
       } catch (error) {
@@ -192,7 +179,7 @@ export class UpdateService {
       }
     }
     this.latest = {
-      currentVersion, channel: development ? 'development' : 'stable',
+      currentVersion, channel: 'main',
       canInstall: reason === null, reason,
       release: release ? {
         tag: release.tag_name, version: semver.valid(release.tag_name)!,
@@ -206,16 +193,66 @@ export class UpdateService {
   }
 
   /**
-   * Waits for staging before the host stops the server. Git jobs need no preparation
-   * while running because their installer is owned by the managed launcher.
+   * Only packaged installations download in the background. Leave Git checkouts
+   * untouched and keep a verified candidate pinned until the owner restarts.
    */
+  public async downloadAvailable(check: UpdateCheck): Promise<void> {
+    if (!this.runtimeHome || !check.canInstall || !check.release || this.applying) {
+      return
+    }
+    const job = await this.job()
+    if (job && job.phase !== UpdatePhase.Completed && job.phase !== UpdatePhase.Failed) {
+      return
+    }
+    await this.prepare(check.release.tag)
+    await this.waitUntilPrepared()
+  }
+
+  /** Waits for the archive and its dependencies without stopping the server. */
   public async waitUntilPrepared(): Promise<void> {
     await this.preparation
   }
 
   /**
-   * Pins an owner-reviewed release and acknowledges its host-owned job. Prebuilt
-   * payloads stage asynchronously while the current server keeps serving clients.
+   * Authorize exactly the prepared update shown by the client. Older clients
+   * send only a reviewed tag and explicitly request installation in one call.
+   */
+  public async schedule(tag: string, id?: string): Promise<UpdateSnapshot> {
+    if (!id) {
+      const previous = await this.job()
+      if (previous?.tag !== tag || (previous.phase !== UpdatePhase.Ready && previous.phase !== UpdatePhase.Preparing)) {
+        await this.prepare(tag)
+      }
+      await this.waitUntilPrepared()
+    }
+    if (!this.managed || this.applying) {
+      throw new Error('I’m not ready to restart for this update.')
+    }
+    this.applying = true
+    try {
+      const job = await this.job()
+      if (job?.phase !== UpdatePhase.Ready || job.tag !== tag || (id && id !== job.id) || job.root !== this.root) {
+        throw new Error('My prepared update changed. Please check again.')
+      }
+      if ('kind' in job) {
+        if (job.installation !== this.runtimeHome || job.expectedVersion !== await this.version()) {
+          throw new Error('My installed version changed. Please check again.')
+        }
+      } else if (await this.git('rev-parse', 'HEAD') !== job.expectedHead || await this.git('status', '--porcelain')) {
+        throw new Error('I need an unchanged, clean checkout before applying this update.')
+      }
+      job.profile = getActiveProfileName()
+      job.phase = UpdatePhase.Scheduled
+      await FileHelper.writeAtomicJSON(this.statePath, job)
+      return this.snapshot()
+    } finally {
+      this.applying = false
+    }
+  }
+
+  /**
+   * Stage a verified release while the current server keeps serving clients.
+   * Only a separate install request may schedule a shutdown.
    */
   public async prepare(tag: string): Promise<UpdateSnapshot> {
     if (this.applying) {
@@ -224,7 +261,7 @@ export class UpdateService {
     this.applying = true
     try {
       const previous = await this.job()
-      if (previous && [UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === previous.phase)) {
+      if (previous && [UpdatePhase.Preparing, UpdatePhase.Ready, UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === previous.phase)) {
         throw new Error('I’m already updating.')
       }
       const release = this.latest?.release
@@ -244,7 +281,7 @@ export class UpdateService {
           throw new Error('The runtime payload changed. Check for updates again before installing.')
         }
         const job: RuntimeUpdateJob = {
-          id: randomUUID(), kind: 'runtime', phase: UpdatePhase.Scheduled, version: asset.version, error: null,
+          id: randomUUID(), tag, kind: 'runtime', phase: UpdatePhase.Preparing, version: asset.version, error: null,
           root: this.root, installation: this.runtimeHome, expectedVersion: check.currentVersion,
           asset, profile: getActiveProfileName()
         }
@@ -282,7 +319,8 @@ export class UpdateService {
             if (writeError) {
               throw writeError
             }
-            job.progress = null
+            job.phase = UpdatePhase.Ready
+            finishUpdateProgress(job)
             await FileHelper.writeAtomicJSON(this.statePath, job)
           } catch (error) {
             await writing
@@ -292,12 +330,12 @@ export class UpdateService {
             await FileHelper.writeAtomicJSON(this.statePath, job)
             throw error
           }
-        })()
-        // HTTP delivery can fail before a caller awaits preparation; retain the
-        // rejection for the host without creating an unhandled promise.
-        void this.preparation.catch(() => {
+        })().finally(() => {
           this.applying = false
         })
+        // HTTP delivery can fail before a caller awaits preparation; retain the
+        // rejection for the host without creating an unhandled promise.
+        void this.preparation.catch(() => undefined)
         return accepted
       }
       await this.git('check-ref-format', `refs/tags/${tag}`)
@@ -314,11 +352,12 @@ export class UpdateService {
         throw new Error('The release version does not match its source. I have not changed your checkout.')
       }
       const job: UpdateJob = {
-        id: randomUUID(), phase: UpdatePhase.Scheduled, version: release.version, error: null,
+        id: randomUUID(), tag, phase: UpdatePhase.Ready, version: release.version, error: null,
         root: this.root, expectedHead, revision, pnpm: RuntimeHelper.getPNPMBinPath(), profile: getActiveProfileName()
       }
       await FileHelper.writeAtomicJSON(this.statePath, job)
 
+      this.applying = false
       return this.snapshot()
     } catch (error) {
       this.applying = false

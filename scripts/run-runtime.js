@@ -58,7 +58,11 @@ export async function runRuntime(installation, { signal } = {}) {
           ready = true
           clearTimeout(timeout)
           onReady?.()
-          void pruneRuntimeVersions(installation, [process.execPath, process.argv[1], process.env.LEON_RUNTIME_LAUNCHER_NODE]).catch(console.error)
+          // Preserve a deferred update across an ordinary server restart.
+          void readJob().then((pending) => pruneRuntimeVersions(installation,
+            [process.execPath, process.argv[1], process.env.LEON_RUNTIME_LAUNCHER_NODE],
+            pending?.phase === UpdatePhase.Ready || pending?.phase === UpdatePhase.Preparing ? pending.version : undefined
+          )).catch(console.error)
         }
       })
     }
@@ -78,7 +82,7 @@ export async function runRuntime(installation, { signal } = {}) {
   })
   try {
     const interrupted = await readJob()
-    if (interrupted && [UpdatePhase.Scheduled, UpdatePhase.Installing].includes(interrupted.phase)) {
+    if (interrupted && [UpdatePhase.Preparing, UpdatePhase.Scheduled, UpdatePhase.Installing].includes(interrupted.phase)) {
       await fail(interrupted, 'I was interrupted while updating. My previous runtime is still available; check again to retry.')
     }
     while (!stopping) {

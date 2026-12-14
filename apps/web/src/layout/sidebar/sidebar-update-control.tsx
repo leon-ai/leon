@@ -4,15 +4,16 @@ import { useProfile } from '@/data/profile'
 import { useDesktopUpdates } from '@/data/desktop-updates'
 import { useUpdates } from '@/data/updates'
 import { useToast } from '@/components/toast'
+import { RestartDialog } from '@/components/update-dialog/restart-dialog'
 import { SidebarUpdateButton } from './sidebar-update-button'
-import { UpdatePhase, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
+import { UpdatePhase, UpdateStage, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
 
 /**
  * Connects explicit owner actions to shared update state while keeping checking
  * motion independent of the cloud icon's artwork and the button's label.
  */
 export function SidebarUpdateControl() {
-  const { query, check, apply } = useUpdates(useProfile())
+  const { query, check, prepare, apply } = useUpdates(useProfile())
   const desktop = useDesktopUpdates()
   const { showToast } = useToast()
   const [releaseCheck, setReleaseCheck] = useState<UpdateCheck | null>(null)
@@ -21,13 +22,32 @@ export function SidebarUpdateControl() {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
   const [nativeVersion, setNativeVersion] = useState<string | null>(null)
-  const [starting, setStarting] = useState(false)
+  const [prompt, setPrompt] = useState(false)
   const installingNative = useRef(false)
+  const requestedRestart = useRef<string | null>(null)
+  const { mutate: relaunch } = desktop.relaunch
   const state = query.data?.state
-  const updating = apply.isPending || Boolean(state && [UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === state.phase))
+  const offer = query.data?.check
+  const native = desktop.query.data
+  const installing = apply.isPending || Boolean(state && [UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === state.phase))
+  const downloading = native?.phase === 'downloading' ||
+    (state?.phase === UpdatePhase.Preparing && state.progress?.phase === UpdateStage.Downloading)
+  const preparing = prepare.isPending || state?.phase === UpdatePhase.Preparing || downloading
+  const updating = preparing || installing || desktop.install.isPending || native?.phase === 'installing'
+  const checking = check.isPending || desktop.check.isPending || openingDialog || native?.phase === 'checking'
+  const activity = downloading ? 'downloading'
+    : preparing ? 'preparing'
+      : updating || nativeVersion ? 'updating'
+        : checking ? 'checking' : undefined
+  const serverReady = state?.phase === UpdatePhase.Ready && Boolean(state.tag)
+  const desktopReady = native?.phase === 'ready'
+  // A combined update has one restart decision, even if the downloads finish in a different order.
+  const ready = !checking && !updating && !nativeVersion &&
+    (serverReady && (!native?.version || desktopReady) ||
+      desktopReady && (check.isError || (!query.isPending && (!offer?.release || !offer.canInstall))))
 
   useEffect(() => {
-    if (!updating) {
+    if (!installing) {
       return
     }
     const beforeUnload = (event: BeforeUnloadEvent): void => {
@@ -39,29 +59,36 @@ export function SidebarUpdateControl() {
     window.addEventListener('beforeunload', beforeUnload)
 
     return () => window.removeEventListener('beforeunload', beforeUnload)
-  }, [updating])
+  }, [installing])
 
   useEffect(() => {
-    if (!pending && state && [UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === state.phase)) {
+    if (!pending && installing && state && state.phase !== UpdatePhase.Ready) {
       setPending(state.id)
       return
     }
     if (!pending || state?.id !== pending) {
       return
     }
-    if (state.phase === UpdatePhase.Completed && !nativeVersion && !starting) {
-      // Refresh the document after confirmation so lazy assets match the new build.
-      window.location.reload()
+    if (state.phase === UpdatePhase.Completed && !nativeVersion) {
+      // Browser tabs and external servers refresh only the web app. A local
+      // Desktop relaunch must follow the owner's own restart request.
+      setPending(null)
+      if (requestedRestart.current === pending) {
+        requestedRestart.current = null
+        relaunch(pending, { onError: () => window.location.reload() })
+      } else {
+        window.location.reload()
+      }
     } else if (state.phase === UpdatePhase.Failed) {
       setPending(null)
       setNativeVersion(null)
       setOpen(false)
       showToast({ type: 'error', title: 'I couldn’t finish updating', description: state.error ?? 'Please try again.' })
     }
-  }, [nativeVersion, pending, showToast, starting, state])
+  }, [installing, nativeVersion, pending, relaunch, showToast, state])
 
   useEffect(() => {
-    if (!nativeVersion || starting || updating || installingNative.current) {
+    if (!nativeVersion || updating || installingNative.current) {
       return
     }
     // Keep the accepted server job independent. Native replacement follows its
@@ -85,34 +112,57 @@ export function SidebarUpdateControl() {
         setPending(null)
       } })
     }
-  }, [desktop.install, desktop.query.data, nativeVersion, pending, showToast, starting, state, updating])
+  }, [desktop.install, desktop.query.data, nativeVersion, pending, showToast, state, updating])
 
-  async function updateLeon(): Promise<void> {
-    if (starting || updating || nativeVersion) {
+  useEffect(() => {
+    if (!prompt || preparing) {
       return
     }
-    setStarting(true)
-    try {
-      let native = desktop.query.data
-      if (native?.supported && native.phase === 'failed') {
-        native = await desktop.check.mutateAsync()
-      }
-      if (native?.supported && native.version) {
-        setNativeVersion(native.version)
-        if (native.phase === 'available') {
-          await desktop.download.mutateAsync()
+    if (state?.phase === UpdatePhase.Failed || native?.phase === 'failed') {
+      setPrompt(false)
+      showToast({ type: 'error', title: 'I couldn’t prepare my update',
+        description: state?.error ?? native?.error ?? 'Please try again.' })
+    }
+  }, [prompt, preparing, state, native, showToast])
+
+  function restart(): void {
+    if (!ready) {
+      return
+    }
+    setPrompt(false)
+    setOpen(false)
+    if (serverReady && state?.tag) {
+      // Pin the desktop version only after the server accepts this exact receipt.
+      apply.mutate({ tag: state.tag, id: state.id }, { onSuccess: (accepted) => {
+        if (native && !desktopReady) {
+          requestedRestart.current = accepted.state?.id ?? null
         }
+        setPending(accepted.state?.id ?? null)
+        setNativeVersion(desktopReady ? native.version : null)
+      } })
+    } else if (desktopReady) {
+      desktop.install.mutate()
+    }
+  }
+
+  async function updateLeon(): Promise<void> {
+    if (installing || prepare.isPending || nativeVersion) {
+      return
+    }
+    setOpen(false)
+    try {
+      if (native?.phase === 'failed') {
+        await desktop.check.mutateAsync()
+      } else if (native?.phase === 'available') {
+        await desktop.download.mutateAsync()
       }
-      if (releaseCheck?.canInstall && releaseCheck.release) {
-        const snapshot = await apply.mutateAsync(releaseCheck.release.tag)
-        setPending(snapshot.state?.id ?? null)
+      if (!serverReady && state?.phase !== UpdatePhase.Preparing && releaseCheck?.canInstall && releaseCheck.release) {
+        await prepare.mutateAsync(releaseCheck.release.tag)
       }
+      setPrompt(true)
     } catch {
-      // Shared mutation handling reports the error once. A server update that
-      // was already accepted remains owned by the server, independent of this view.
-      setNativeVersion(null)
-    } finally {
-      setStarting(false)
+      // Shared mutation handling reports failures once. A retry reopens the offer.
+      setPrompt(false)
     }
   }
 
@@ -131,28 +181,15 @@ export function SidebarUpdateControl() {
   }
 
   function checkForUpdates(): void {
-    // The installed server snapshot is sufficient to open native update controls
-    // even when GitHub discovery for the server is offline or rate limited.
-    if (desktop.query.data) {
-      setReleaseCheck(query.data?.check ?? null)
-      void openUpdateDialog()
-    }
-    if (desktop.query.data?.supported) {
-      desktop.check.mutate()
-    }
-    check.mutate(undefined, { onError: () => {
-      // A cached server offer must not block an independently ready app update
-      // when the current server check cannot be completed.
-      if (desktop.query.data) {
-        setReleaseCheck(null)
-      }
-    }, onSuccess: (snapshot) => {
-      if (snapshot.check && (snapshot.check.release || desktop.query.data)) {
+    const nativeCheck = native?.supported && !desktopReady
+      ? desktop.check.mutateAsync().catch(() => null)
+      : Promise.resolve(native)
+    check.mutate(undefined, { onSuccess: async (snapshot) => {
+      const host = await nativeCheck
+      if (snapshot.check?.release) {
         setReleaseCheck(snapshot.check)
-        if (!desktop.query.data) {
-          void openUpdateDialog()
-        }
-      } else if (snapshot.check) {
+        void openUpdateDialog()
+      } else if (snapshot.check && host !== null && !host?.version) {
         showToast({ type: 'success', title: 'I’m already up to date',
           description: `I’m running v${snapshot.check.currentVersion}.` })
       }
@@ -160,12 +197,10 @@ export function SidebarUpdateControl() {
   }
 
   return <>
-    <SidebarUpdateButton available={Boolean(query.data?.check?.release || desktop.query.data?.version)} checking={check.isPending || desktop.check.isPending || openingDialog} updating={updating}
-      onClick={checkForUpdates} />
-    {UpdateDialog && <UpdateDialog check={releaseCheck} open={open}
-      updating={updating || starting || Boolean(nativeVersion)}
-      state={pending || updating || releaseCheck?.release?.version === state?.version ? state : null}
-      reconnecting={query.isError && updating} desktop={desktop.query.data}
+    <SidebarUpdateButton available={Boolean(offer?.release || native?.version)} ready={ready}
+      activity={activity} onClick={ready ? restart : checkForUpdates} />
+    <RestartDialog open={ready && prompt} onLater={() => setPrompt(false)} onRestart={restart} />
+    {UpdateDialog && <UpdateDialog check={releaseCheck} open={open} desktop={native}
       onClose={() => setOpen(false)} onAfterClose={() => {
         setReleaseCheck(null)
         setUpdateDialog(undefined)

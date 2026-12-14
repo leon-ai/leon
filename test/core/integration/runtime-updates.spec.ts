@@ -170,7 +170,7 @@ it('rejects dependency links outside a runtime without replacing profile data', 
   await expect(fs.stat(path.join(installation, 'active.json'))).rejects.toThrow()
 })
 
-it('uses the same update API to pin and stage a prebuilt release without Git or source setup', async () => {
+it('stages a prebuilt release in the background and waits for explicit restart', async () => {
   const initial = await install()
   await activateRuntime(installation, versions[0])
   archive = await createRuntimeArchive(home, versions[1])
@@ -179,28 +179,30 @@ it('uses the same update API to pin and stage a prebuilt release without Git or 
   const service = new UpdateService({ root: initial.root, home, runtimeHome: installation, managed: true,
     releases: async (): Promise<typeof release[]> => [release], runtimeAssets: async (): Promise<{ baseURL: string, manifest: unknown }> => ({ baseURL: `${origin}/`,
       manifest: { schemaVersion: 1, version: versions[1], assets: [archive.asset] } }) })
-  expect((await service.check()).canInstall).toBe(true)
+  const check = await service.check()
+  expect(check.canInstall).toBe(true)
   const gate = Promise.withResolvers<void>()
   downloadGate = gate.promise
-  const deadline = new AbortController()
+  const download = service.downloadAvailable(check)
   try {
-    const snapshot = await Promise.race([
-      service.prepare(release.tag_name),
-      delay(3_000, null, { signal: deadline.signal }).catch(() => null)
-    ])
-    assert(snapshot, 'An accepted update must not wait for its archive download')
-    expect(snapshot.state?.phase).toBe(UpdatePhase.Scheduled)
+    await expect.poll(async () => (await service.snapshot()).state?.phase).toBe(UpdatePhase.Preparing)
+    await expect(service.schedule(release.tag_name, (await service.snapshot()).state!.id)).rejects.toThrow()
     await expect(fs.stat(path.join(installation, 'versions', versions[1]))).rejects.toThrow()
   } finally {
-    deadline.abort()
     gate.resolve()
   }
-  await service.waitUntilPrepared()
+  await download
+  const ready = (await service.snapshot()).state!
+  expect(ready.phase).toBe(UpdatePhase.Ready)
+  await service.downloadAvailable(check)
+  expect((await service.snapshot()).state?.id).toBe(ready.id)
+  await pruneRuntimeVersions(installation, [], ready.version)
   expect((await currentRuntime(installation)).manifest.version).toBe(versions[0])
   expect((await readInstalledRuntime(path.join(installation, 'versions', versions[1]))).manifest.version).toBe(versions[1])
   const state = JSON.parse(await fs.readFile(getUpdateStatePath(home, initial.root, installation), 'utf8'))
   expect(state.asset.sha256).toBe(archive.asset.sha256)
   expect(state.kind).toBe('runtime')
+  expect((await service.schedule(release.tag_name, ready.id)).state?.phase).toBe(UpdatePhase.Scheduled)
 })
 
 it.skipIf(process.platform === 'win32')('restarts into a staged release through the launcher and completes its update receipt', async () => {

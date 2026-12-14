@@ -1,15 +1,16 @@
-import { Loader } from '@/components/loader'
-import logo from '../../../public/img/logo-color.svg'
+import { Icon } from '@/components/icon'
+import { useAnimationVisibility } from '@/hooks/use-animation-visibility'
+
 import './desktop-startup.sass'
 
 /**
- * Gives native startup a first painted view without delaying server readiness.
- * Measurable installation work uses the detailed progress view on the same root.
+ * Keep the logo in place as the current startup step changes.
  */
-export function DesktopStartupView() {
-  return <main className="desktop-startup" aria-label="Starting Leon">
-    <img src={logo} width="64" height="68" alt="" aria-hidden="true" />
-    <h1>Leon</h1>
-    <Loader label="I’m getting ready…" />
-  </main>
+export function DesktopStartupView({ status = 'I’m getting ready…' }: { status?: string | undefined }) {
+  const animate = useAnimationVisibility()
+
+  return <div className="desktop-startup" data-animate={animate}>
+    <Icon name="leon-logo" className="desktop-startup-logo" />
+    <div className="desktop-startup-status" role="status">{status}</div>
+  </div>
 }

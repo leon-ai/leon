@@ -17,7 +17,7 @@ const changelog = Object.fromEntries(UPDATE_CHANGELOG_SECTIONS.map(({ id }) => [
 // The gallery always offers the authored release, even when Leon is already current.
 export const PREVIEW_UPDATE = {
   currentVersion: version,
-  channel: 'development',
+  channel: 'main',
   canInstall: true,
   reason: null,
   release: {

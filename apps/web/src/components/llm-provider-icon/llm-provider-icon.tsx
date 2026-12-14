@@ -7,7 +7,7 @@ import { getPublicAssetPath } from '@/config'
 import './llm-provider-icon.sass'
 
 declare const LEON_PROVIDER_ICON_FILES: readonly string[]
-const PROVIDER_ICON_FILES = new Set(LEON_PROVIDER_ICON_FILES)
+export const PROVIDER_ICON_FILES: ReadonlySet<string> = new Set(LEON_PROVIDER_ICON_FILES)
 
 export interface LLMProviderIconProps {
   provider: string

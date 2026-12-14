@@ -16,7 +16,8 @@ const updatesKey = ['updates'] as const
 export function useUpdates(profile: string): {
   query: UseQueryResult<UpdateSnapshot, Error>
   check: UseMutationResult<UpdateSnapshot, Error, void>
-  apply: UseMutationResult<UpdateSnapshot, Error, string>
+  prepare: UseMutationResult<UpdateSnapshot, Error, string>
+  apply: UseMutationResult<UpdateSnapshot, Error, { tag: string, id: string }>
 } {
   const key = [...updatesKey, profile]
   const applyKey = [...key, 'apply']
@@ -31,7 +32,7 @@ export function useUpdates(profile: string): {
           throw error
         }
         // The native host can read the public receipt while the server is stopped.
-        // Browser clients keep the last state and show a reconnect loader.
+        // Browser clients keep the cloud animated until the server returns.
         const response = await fetch(`${DESKTOP_UPDATES_PATH}core`, { signal })
         if (!response.ok) {
           throw error
@@ -47,7 +48,7 @@ export function useUpdates(profile: string): {
     refetchInterval: (query) => {
       const phase = query.state.data?.state?.phase
 
-      return applying || phase && [UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((value) => value === phase)
+      return applying || phase && [UpdatePhase.Preparing, UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((value) => value === phase)
         ? UPDATE_STATUS_POLL_MS : UPDATE_IDLE_POLL_MS
     }
   })
@@ -56,12 +57,19 @@ export function useUpdates(profile: string): {
     meta: { profile, errorTitle: 'I couldn’t check for updates' },
     onSuccess: (snapshot) => queryClient.setQueryData(key, snapshot)
   })
+  const prepare = useMutation({
+    mutationFn: (tag: string) => requestAPI<UpdateSnapshot>('updates/prepare', { method: 'POST', body: JSON.stringify({ tag }) }),
+    meta: { profile, errorTitle: 'I couldn’t start the update' },
+    onSuccess: (snapshot) => queryClient.setQueryData(key, snapshot)
+  })
   const apply = useMutation({
     mutationKey: applyKey,
-    mutationFn: (tag: string) => requestAPI<UpdateSnapshot>('updates/apply', { method: 'POST', body: JSON.stringify({ tag }) }),
+    mutationFn: (receipt: { tag: string, id: string }) => requestAPI<UpdateSnapshot>('updates/apply', {
+      method: 'POST', body: JSON.stringify(receipt)
+    }),
     meta: { profile, errorTitle: 'I couldn’t start the update' },
     onSuccess: (snapshot) => queryClient.setQueryData(key, snapshot)
   })
 
-  return { query, check, apply }
+  return { query, check, prepare, apply }
 }

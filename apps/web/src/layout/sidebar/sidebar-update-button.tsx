@@ -4,21 +4,33 @@ import { Button } from '@/components/button'
 
 import './sidebar-update-button.sass'
 
+const ACTIVITY_LABELS = {
+  checking: 'Checking for updates…',
+  downloading: 'Downloading…',
+  preparing: 'Preparing…',
+  updating: 'Updating…'
+}
+
 /**
  * Keeps the update action aligned with icon controls in either availability state.
  */
-export function SidebarUpdateButton({ available = false, checking = false, updating = false, onClick }: {
+export function SidebarUpdateButton({ available = false, ready = false, activity, onClick }: {
   available?: boolean
-  checking?: boolean
-  updating?: boolean
+  ready?: boolean
+  activity?: keyof typeof ACTIVITY_LABELS | undefined
   onClick?: () => void
 }) {
-  const busy = checking || updating
-  const label = updating ? 'Updating…' : checking ? 'Checking for updates…' : available ? 'New update available!' : 'Check for updates'
+  const busy = Boolean(activity)
+  const restartReady = ready && !busy
+  const label = activity ? ACTIVITY_LABELS[activity] : ready ? 'Restart now' : available ? 'New update available!' : 'Check for updates'
 
-  return <Button className={clsx('sidebar-update-button', { 'sidebar-update-button-available': available, 'sidebar-update-button-checking': busy })}
+  return <Button className={clsx('sidebar-update-button', {
+    'sidebar-update-button-available': available && !busy && !ready,
+    'sidebar-update-button-ready': restartReady,
+    'sidebar-update-button-checking': busy
+  })}
     disabled={busy} ariaBusy={busy} {...(onClick ? { onClick } : {})}
     iconName="download-cloud-2" tone="muted" ariaLabel={label} tooltipMessage={label}>
-    {available ? 'New' : undefined}
+    {restartReady ? 'New' : undefined}
   </Button>
 }

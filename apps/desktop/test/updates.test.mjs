@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
-import { createDesktopUpdater } from '../.generated/src/updates.js'
+import { createDesktopUpdater, desktopUpdatesAPI } from '../.generated/src/updates.js'
 
 class Engine extends EventEmitter {
+  isUpdateSupported = ({ minimumSystemVersion }) => !minimumSystemVersion
   checks = 0
   installs = 0
   async checkForUpdates() {
@@ -45,6 +46,19 @@ test('pins a verified desktop download until an explicit matching restart, indep
   assert.equal(engine.listenerCount('error'), 0)
 })
 
+test('native downloads require both a main release and a supported OS', () => {
+  const engine = new Engine()
+  const updater = createDesktopUpdater({ engine, currentVersion: '2.0.0-alpha.0.33' })
+  try {
+    assert.equal(engine.allowDowngrade, false)
+    assert.equal(engine.isUpdateSupported({ version: '2.0.0-alpha.1' }), true)
+    assert.equal(engine.isUpdateSupported({ version: '2.0.0-nightly.1' }), false)
+    assert.equal(engine.isUpdateSupported({ version: '2.0.0', minimumSystemVersion: '99' }), false)
+  } finally {
+    updater.close()
+  }
+})
+
 test('never installs a failed or mismatched desktop package', async () => {
   const engine = new Engine()
   engine.downloadUpdate = async () => {
@@ -71,4 +85,27 @@ test('leaves unsigned local builds and externally managed installations without 
   assert.throws(() => updater.check(), /unavailable/)
   await assert.rejects(updater.install('0.1.1'))
   updater.close()
+})
+
+test('relaunches Desktop once after the requested local server update succeeds', async () => {
+  const controller = createDesktopUpdater({ currentVersion: '0.1.0' })
+  const receipt = { id: 'verified', phase: 'installing' }
+  let restarts = 0
+  const api = desktopUpdatesAPI(controller, async () => receipt, () => {
+    restarts++
+  })
+  const response = new EventEmitter()
+  response.writeHead = () => response
+  response.end = () => response.emit('finish')
+  const restart = (id) => api({ method: 'POST' }, response, new URL('http://localhost/relaunch'),
+    async () => Buffer.from(JSON.stringify({ id })))
+
+  await assert.rejects(restart(receipt.id), { status: 409 })
+  receipt.phase = 'completed'
+  await assert.rejects(restart('stale'), { status: 409 })
+  assert.equal(restarts, 0)
+  await restart(receipt.id)
+  await assert.rejects(restart(receipt.id), { status: 409 })
+  assert.equal(restarts, 1)
+  controller.close()
 })

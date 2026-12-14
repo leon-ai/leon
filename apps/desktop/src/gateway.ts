@@ -23,6 +23,7 @@ import type { HostAPI, HostError, FileGrants } from './types.js'
 import type { createDesktopState } from './state.js'
 
 interface GatewayOptions {
+  startupFrontend?: () => string | undefined
   frontend: string | (() => Promise<string>)
   backendOrigin?: string
   backendSession?: Session
@@ -88,11 +89,8 @@ async function readBody(request: IncomingMessage, maximumBytes = MAXIMUM_REQUEST
 /**
  * Owns one loopback origin, private backend cookies and streamed API responses.
  */
-export async function createGateway({ frontend, backendOrigin, backendSession, reportPath, onDiagnosticPaste, onDiagnosticWindow, state, bootstrap, desktopUpdates,
+export async function createGateway({ frontend, startupFrontend, backendOrigin, backendSession, reportPath, onDiagnosticPaste, onDiagnosticWindow, state, bootstrap, desktopUpdates,
   bootstrapPhase, notifications, openOAuthURL, deviceCredential, computerUse }: GatewayOptions): Promise<Gateway> {
-  if (typeof frontend !== 'function') {
-    frontend = path.resolve(frontend)
-  }
   const backend = new URL(backendOrigin ?? 'http://127.0.0.1')
   const vibeScenes = new URL(`/${VIBE_SCENES_PATH}/`, backend)
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname)
@@ -151,7 +149,7 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
     // a turn still need to reach the server when their POST has no payload.
     let body: Readable | undefined = hasBody && request.method !== 'GET' && request.method !== 'HEAD'
       ? request : undefined
-    if (request.method === 'POST' && url.pathname === '/api/v1/updates/apply') {
+    if (request.method === 'POST' && ['/api/v1/updates/prepare', '/api/v1/updates/apply'].includes(url.pathname)) {
       const bytes = await readBody(request, 4_096)
       const input = JSON.parse(bytes.toString())
       if (typeof input.tag !== 'string') {
@@ -447,9 +445,12 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
     )
 
     // Keep serving the current page's assets until it navigates to the ready frontend.
+    // A fast server may be ready before the startup window makes its first request.
+    // Only the main window should load the selected server's web app.
+    const startup = startupFrontend?.()
     const selected = !navigation && documentFrontend ? documentFrontend : {
-      phase: bootstrapPhase?.(),
-      root: typeof frontend === 'function' ? path.resolve(await frontend()) : frontend
+      phase: startup ? 'startup' : bootstrapPhase?.(),
+      root: path.resolve(startup ?? (typeof frontend === 'function' ? await frontend() : frontend))
     }
     const frontendRoot = selected.root
     let file = path.resolve(frontendRoot, relative || FRONTEND_INDEX)
@@ -467,13 +468,15 @@ export async function createGateway({ frontend, backendOrigin, backendSession, r
       return
     }
     if (path.basename(file) === FRONTEND_INDEX) {
+      const phase = selected.phase === 'complete' ? 'complete' : 'pending'
+      const startupAttribute = selected.phase === 'startup' ? ' data-startup' : ''
       const nonce = randomUUID()
       const policy = CONTENT_SECURITY_POLICY.replace('script-src ', `script-src 'nonce-${nonce}' `)
       const html = (await readFile(file, 'utf8')).replaceAll('<script ', `<script nonce="${nonce}" `)
         .replace('<head>', '<head>' + (state?.bootstrap(nonce) ?? '<meta name="leon-desktop" content="true">') +
         (oauth ? `<meta name="${DESKTOP_OAUTH_META_NAME}" content="true">` : '') +
         (desktopUpdates ? `<meta name="${contract.updatesMetaName}" content="true">` : '') +
-        (selected.phase !== undefined ? `<meta name="${DESKTOP_BOOTSTRAP_META_NAME}" content="${selected.phase === 'complete' ? 'complete' : 'pending'}">` : ''))
+        (selected.phase !== undefined ? `<meta name="${DESKTOP_BOOTSTRAP_META_NAME}" content="${phase}"${startupAttribute}>` : ''))
       if (navigation && !response.destroyed) {
         documentFrontend = selected
       }

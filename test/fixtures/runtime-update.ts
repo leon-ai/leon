@@ -42,7 +42,7 @@ http.createServer((request,response) => {
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(file, content, { mode: 0o755 })
   }
-  for (const file of ['scripts/distribution/runtime.js', 'scripts/runtime/binaries.js', 'scripts/distribution/signatures.js', 'scripts/run-runtime.js', 'scripts/update/paths.js',
+  for (const file of ['scripts/distribution/runtime.js', 'scripts/distribution/release-version.js', 'scripts/runtime/binaries.js', 'scripts/distribution/signatures.js', 'scripts/run-runtime.js', 'scripts/update/paths.js',
     'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js']) {
     const target = path.join(root, file)
     await fs.mkdir(path.dirname(target), { recursive: true })

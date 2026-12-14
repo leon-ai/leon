@@ -1,9 +1,9 @@
 import { Button } from '@/components/button'
-import { Progress } from '../../../../../aurora/src/v2/components/progress'
-import { formatBytes } from '../../../../../aurora/src/v2/utils/format-bytes'
-import './desktop-setup.sass'
-
+import { ScrollContainer } from '@/components/scroll-container'
 import { SetupPhase, type SetupState } from '../../../../../bridges/runtime/contracts/desktop-setup'
+import { DesktopStartupView } from './desktop-startup'
+
+import './desktop-setup.sass'
 
 export { SetupPhase, type SetupState } from '../../../../../bridges/runtime/contracts/desktop-setup'
 
@@ -12,43 +12,31 @@ interface DesktopSetupViewProps {
   pending: boolean
   error?: string | null
   onStart: () => void
-  onCancel: () => void
   onLogs: () => void
 }
 
 /**
- * Shows automatic server preparation and recovery, shared with Aurora previews.
- * Advanced lifecycle controls live in the native Server menu rather than onboarding.
+ * Keep startup read-only and offer recovery controls if the server stops.
  */
-export function DesktopSetupView({ data, pending, error, onStart, onCancel, onLogs }: DesktopSetupViewProps) {
-  const running = data.phase === SetupPhase.Running
-  const ready = data.phase === SetupPhase.Complete
-  return <main className="setup">
-    <header><h1>{ready ? 'I’m ready' : 'I’m getting ready'}</h1>
-      <p>I’ll open your session as soon as my server is ready.</p></header>
-    <section aria-label="Installation">
+export function DesktopSetupView({ data, pending, error, onStart, onLogs }: DesktopSetupViewProps) {
+  const failed = data.phase === SetupPhase.Failed
+  const message = error ?? data.error
+
+  // Profile preparation can report a more specific step inside a running parent.
+  const current = data.steps.findLast((step) => step.phase === SetupPhase.Running)
+
+  return <main className="setup" aria-label="Starting Leon">
+    {data.phase === SetupPhase.Running || data.phase === SetupPhase.Complete ?
+      <DesktopStartupView status={current?.label} /> : <>
+      <ScrollContainer className="setup-content">
+        <h1>{failed ? 'I couldn’t finish setup' :
+          data.phase === SetupPhase.Cancelled ? 'I stopped setup' : 'My server is stopped'}</h1>
+        {message && <p role="alert">{message}</p>}
+      </ScrollContainer>
       <div className="setup-actions">
-        {!running && !ready && <>
-          <Button variant="primary" disabled={pending} onClick={onStart}>
-            Retry setup
-          </Button>
-        </>}
-        {running && <Button variant="secondary" disabled={pending} onClick={onCancel}>Cancel setup</Button>}
+        {failed && data.logAvailable && <Button size="sm" onClick={onLogs}>Open server logs</Button>}
+        <Button size="sm" variant="primary" disabled={pending} onClick={onStart}>Retry setup</Button>
       </div>
-      {(data.error || error) && <p role="alert">{data.error ?? error}</p>}
-      <ol className="setup-steps" aria-label="Setup progress">
-        {data.steps.map((step) => <li key={step.id} className={`setup-step setup-step-${step.phase}`}>
-          <div className="setup-step-heading">
-            <span aria-hidden="true">{step.phase === SetupPhase.Complete ? '✓' : '·'}</span>
-            <strong>{step.label}</strong><span className="setup-status">{step.phase}</span>
-          </div>
-          {step.phase === SetupPhase.Running && <Progress label={step.sublabel ?? step.label}
-            {...(step.value != null && step.total != null && step.total > 0 ? { value: step.value, max: step.total } : {})} />}
-          {step.total != null && step.total > 100 && step.value != null && <p>{formatBytes(step.value)} / {formatBytes(step.total)}</p>}
-          {step.details.length > 0 && <details><summary>Details</summary><pre>{step.details.join('\n')}</pre></details>}
-        </li>)}
-      </ol>
-    </section>
-    {data.phase === SetupPhase.Failed && data.logAvailable && <Button variant="secondary" onClick={onLogs}>Open server logs</Button>}
+    </>}
   </main>
 }

@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events'
 import type { AppUpdater } from 'electron-updater'
 import type { AppUpdaterEvents } from 'electron-updater/out/AppUpdater'
-import type { DesktopUpdateSnapshot, UpdateState } from '../../../bridges/runtime/contracts/updates'
+import { UpdatePhase, type DesktopUpdateSnapshot, type UpdateState } from '../../../bridges/runtime/contracts/updates'
+import { isMainVersion, UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS } from '../runtime/bootstrap-runtime.mjs'
 import type { HostAPI } from './types.js'
 
 export interface DesktopUpdater {
@@ -13,7 +14,6 @@ export interface DesktopUpdater {
   start: () => void
   close: () => void
 }
-import { UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS } from '../runtime/bootstrap-runtime.mjs'
 
 const INITIAL_CHECK_DELAY_MS = 10_000
 const PUBLISH_INTERVAL_MS = 200
@@ -53,10 +53,13 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
     listeners.push(() => engine!.off(name, handler))
   }
   if (engine) {
-    // The feed URL already selects preview/stable. Both pointers carry the
-    // packager's latest*.yml names rather than alpha/beta metadata filenames.
+    // Electron uses latest*.yml throughout the release cycle. Keep its OS compatibility check.
+    const supportsUpdate = engine.isUpdateSupported
+    engine.isUpdateSupported = (info): boolean | Promise<boolean> => {
+      return isMainVersion(info.version) && supportsUpdate(info)
+    }
     engine.channel = 'latest'
-    engine.allowPrerelease = currentVersion.includes('-')
+    engine.allowPrerelease = true
     engine.autoDownload = true
     engine.autoInstallOnAppQuit = false
     engine.allowDowngrade = false
@@ -155,11 +158,13 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
  * Restricts update commands to the authenticated local gateway. Neither package
  * URLs nor filesystem paths can be supplied by page content.
  */
-export function desktopUpdatesAPI(controller: DesktopUpdater, coreStatus?: () => Promise<UpdateState | null | undefined>): HostAPI {
+export function desktopUpdatesAPI(controller: DesktopUpdater, coreStatus: () => Promise<UpdateState | null>,
+  relaunch?: () => void): HostAPI {
+  let restarting = false
   return async (request, response, url, readBody) => {
     const action = url.pathname.split('/').at(-1)
     if (request.method === 'GET' && action === 'core') {
-      response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(await coreStatus?.() ?? null))
+      response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(await coreStatus()))
       return
     }
     if (request.method === 'GET' && action === 'events') {
@@ -192,7 +197,15 @@ export function desktopUpdatesAPI(controller: DesktopUpdater, coreStatus?: () =>
       return
     }
     const body = JSON.parse((await readBody(request, 4_096)).toString() || '{}')
-    if (action === 'check') {
+    if (action === 'relaunch' && relaunch && typeof body.id === 'string') {
+      // Only a completed local server update may trigger a Desktop relaunch.
+      const receipt = await coreStatus()
+      if (restarting || !receipt || receipt.id !== body.id || receipt.phase !== UpdatePhase.Completed) {
+        throw Object.assign(new Error('My server update is not complete.'), { status: 409 })
+      }
+      restarting = true
+      response.once('finish', relaunch)
+    } else if (action === 'check') {
       await controller.check()
     } else if (action === 'download' && typeof body.version === 'string') {
       // Acknowledge before a potentially long download. Events carry progress.

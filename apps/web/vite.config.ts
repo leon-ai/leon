@@ -4,14 +4,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { defineConfig, normalizePath, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { createImporter } from '@oxc-node/core/importer'
 import YAML from 'yaml'
 
 import { PROFILE_CONFIG_PATH } from '../../server/src/leon-roots.ts'
 import PACKAGE from '../../package.json' with { type: 'json' }
-import type { ModelProvider } from './src/data/model-catalog.ts'
 import { auroraSandbox } from './vite/aurora-sandbox.ts'
 import { readBuildVersionLabel } from './vite/development-version.ts'
+import { readModelDefines } from './vite/model-defines.ts'
 
 const WEB_APP_DEV_SERVER_PORT = 5_173
 const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -68,20 +67,6 @@ interface LeonServerConfig {
   port: number
 }
 
-interface ModelCatalogModule {
-  getPublicModelCatalog: () => ModelProvider[]
-  getPublicModelProviderLabels: () => Record<string, string>
-}
-
-async function readModelCatalog(): Promise<{ providers: ModelProvider[], providerLabels: Record<string, string> }> {
-  // Resolve the server's aliases in the build process and serialize public model metadata.
-  const catalog = await createImporter(import.meta.url).import<ModelCatalogModule>(
-    '../../server/src/core/llm-manager/public-model-catalog.ts'
-  )
-
-  return { providers: catalog.getPublicModelCatalog(), providerLabels: catalog.getPublicModelProviderLabels() }
-}
-
 function readLeonServerConfig(): LeonServerConfig {
   if (!fs.existsSync(PROFILE_CONFIG_PATH)) {
     throw new Error(`Profile config file not found at "${PROFILE_CONFIG_PATH}".`)
@@ -100,16 +85,11 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
   // Only the development proxy needs backend configuration. Static builds and
   // isolated previews remain independent of any owner profile or live server.
   const leonServer = command === 'serve' && !isPreview ? readLeonServerConfig() : undefined
-  const { providers, providerLabels } = await readModelCatalog()
-  const providerIconFiles = fs.readdirSync(new URL('./public/img/providers/', import.meta.url))
-    .filter((name) => name.endsWith('.svg')).sort()
 
   return {
     root: 'apps/web',
     define: {
-      LEON_MODEL_PROVIDERS: JSON.stringify(providers),
-      LEON_MODEL_PROVIDER_LABELS: JSON.stringify(providerLabels),
-      LEON_PROVIDER_ICON_FILES: JSON.stringify(providerIconFiles),
+      ...await readModelDefines(),
       LEON_BUILD_VERSION_LABEL: JSON.stringify(readBuildVersionLabel(PROJECT_ROOT, PACKAGE.version))
     },
     resolve: {

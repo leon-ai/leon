@@ -1,6 +1,6 @@
 # Desktop
 
-**Leon (Alpha)** is an Electron host in `apps/desktop/` using the shared web app. It opens the root/new-session page, automatically connects to a compatible Leon server or prepares one, and shows progress, details and retry controls when needed.
+**Leon (Alpha)** is an Electron host in `apps/desktop/` using the shared web app. It opens the root/new-session page, automatically connects to a compatible Leon server or prepares one, and shows the current step during startup and offers a retry if setup fails.
 
 | Operation | Runtime and behavior |
 | --- | --- |
@@ -19,11 +19,11 @@ Leon stores these files under `~/.leon/` unless you set `LEON_HOME`.
 - `profiles/<profile>/` holds profile data across updates.
 - `desktop/` holds installation settings, supervisor configuration and logs.
 
-On macOS, the red cross hides the window and preserves its draft; the Dock restores it. **Cmd+Q** quits Desktop. The server survives quitting Desktop. The native **Server** menu provides start/stop, logs and opt-in startup at sign-in, using launchd, systemd user services or Windows Task Scheduler. Native turn-completion notifications work while Desktop runs, including hidden/minimized; they contain no answer content and reject cross-profile events and replay.
+On macOS, the red cross hides the window and preserves its draft; the Dock restores it. **Cmd+Q** quits Desktop. The server survives quitting Desktop. The native **Server** menu provides start/stop, setup cancellation, logs and opt-in startup at sign-in, using launchd, systemd user services or Windows Task Scheduler. Native turn-completion notifications work while Desktop runs, including hidden/minimized; they contain no answer content and reject cross-profile events and replay.
 
 UI preferences use the renderer's `localStorage`, backed by `servers/<server-hash>/preferences.json` under Electron's user-data directory (`~/Library/Application Support/Leon/` on macOS). Theme, accent, sidebar, sound and recent-model preferences are isolated per server; regular browsers keep their own copies. The server stores its settings in the profile. Credential persistence initializes OS encryption lazily through async APIs; local ad-hoc macOS builds keep authentication in memory while retaining preferences on disk.
 
-Electron retains the main window's size, position and display state across launches. The draggable title bar follows Leon's saved Light/Dark/System preference, keeps native window controls and shares the sidebar border color. The macOS Dock icon follows the OS appearance independently.
+Electron retains the main window's size, position and display state across launches. The draggable title bar follows Leon's saved Light/Dark/System preference, keeps native window controls and shares the sidebar border color.
 
 Desktop uses Cmd/Ctrl+O for a new session (Shift+O remains an alias), Cmd/Ctrl+K for search and Cmd/Ctrl+, for settings. Cmd/Ctrl+W hides the main window on macOS or minimizes it on Windows/Linux. Native menus retain editing, zoom and full-screen controls. Browser new-session shortcuts keep Shift to leave Open to the browser.
 
@@ -55,4 +55,6 @@ On Linux, if AppArmor prevents Electron from initializing its sandbox, run `pnpm
 
 `pnpm test:desktop` checks host contracts. After building diagnostics with `node apps/desktop/scripts/build.mjs --diagnostics`, `pnpm check:desktop` runs hidden checks with disposable profiles. `pnpm bench:desktop --runs 3` measures macOS host resources, excluding server/models; it does not establish visible GPU performance or other-platform results. Generated output and signing material stay out of Git.
 
-Linux and Windows use the black-background app icon. The Linux artwork fills its icon canvas, with dock padding supplied by the desktop shell. macOS uses layered `packaging/Leon.icon` artwork with Xcode 26+; local fallback builds select full-resolution light/dark images with a static shiny rim. Their bundled ICNS matches macOS appearance at build time to prevent a different icon on exit; rebuild that fallback after changing OS appearance. The native layered source has no baked lighting. OS icon rendering, notification delivery and signed installer/update behavior require native verification.
+Desktop uses the Dark Matte Pink icon in both themes. macOS builds use `packaging/Leon.icon` with Xcode 26+ and the matching ICNS for local builds without it. Linux and Windows use `packaging/icons/icon.png`. Run `node apps/desktop/scripts/build-icons.mjs` after replacing the PNG to regenerate the Windows ICO.
+
+OS icon rendering, notification delivery and signed installer/update behavior require native verification.

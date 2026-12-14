@@ -82,10 +82,12 @@ void (async () => {
       'live native completion notification')
     checks.push('Live turn completion reaches native notifications without an OS banner')
     const auth = await fetch('/api/v1/profile-auth').then((response) => response.json())
-    const incompatible = await fetch('/api/v1/updates/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tag: `v${Number(auth.version.split('.')[0]) + 1}.0.0` }) })
-    if (incompatible.status !== 409) {
-      throw new Error('Desktop must reject a breaking server update before forwarding installation')
+    for (const action of ['prepare', 'apply']) {
+      const incompatible = await fetch(`/api/v1/updates/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tag: `v${Number(auth.version.split('.')[0]) + 1}.0.0` }) })
+      if (incompatible.status !== 409) {
+        throw new Error(`Desktop must reject a breaking server update before forwarding ${action}`)
+      }
     }
     checks.push('Breaking server updates are rejected before installation')
     // Exercise the real Aurora bootstrap under the inherited desktop policy;

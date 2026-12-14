@@ -14,9 +14,10 @@ import { parse, stringify } from 'yaml'
 import { parse as parseEnvironment } from 'dotenv'
 import semver from 'semver'
 
+import { isGitHubPrerelease, isMainVersion } from './release-version.js'
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform, installRuntimeArchive,
-  activateRuntime, runtimeEnvironment, readInstalledRuntime, readRuntimeMetadata, readRuntimeManifest, selectRuntimeAsset,
+  activateRuntime, runtimeEnvironment, readInstalledRuntime, listRuntimeReleases, readRuntimeManifest, selectRuntimeAsset,
   restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
 
 const BOOTSTRAP_VERSION = '0.0.0-runtime.0'
@@ -39,9 +40,8 @@ export async function verifyRuntimeOTA(directory) {
   try {
     let previous = null
     if (process.env.GITHUB_REPOSITORY) {
-      const releases = await readRuntimeMetadata(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=100`)
-      previous = releases.filter((release) => !release.draft && semver.valid(release.tag_name) &&
-        Boolean(semver.prerelease(release.tag_name)) === Boolean(semver.prerelease(metadata.version)) &&
+      const releases = await listRuntimeReleases(process.env.GITHUB_REPOSITORY)
+      previous = releases.filter((release) => !release.draft && isMainVersion(release.tag_name) &&
         semver.lt(release.tag_name, metadata.version) &&
         release.assets.some((asset) => asset.name === RUNTIME_RELEASE_ASSET) &&
         release.assets.some((asset) => asset.name === runtimeArchiveName(semver.valid(release.tag_name), runtimePlatform())))
@@ -130,7 +130,7 @@ export async function verifyRuntimeOTA(directory) {
     const baseURL = `http://127.0.0.1:${server.address().port}/`
     await writeRuntimeJSON(fixturePath, { manifest: metadata, baseURL, releases: [{ tag_name: `v${metadata.version}`,
       name: 'Verified server release', published_at: new Date().toISOString(), body: 'A built server release.',
-      html_url: `${baseURL}release`, draft: false, prerelease: Boolean(semver.prerelease(metadata.version)) }] })
+      html_url: `${baseURL}release`, draft: false, prerelease: isGitHubPrerelease(metadata.version) }] })
     child = spawn(initial.node, [path.join(initial.root, 'scripts/run-runtime.js')], { cwd: initial.root,
       windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env,
         LEON_RUNTIME_FIXTURE: fixturePath, NODE_OPTIONS: `--import=${pathToFileURL(path.join(source, 'scripts/ci/runtime-server-bootstrap.js')).href}` } })

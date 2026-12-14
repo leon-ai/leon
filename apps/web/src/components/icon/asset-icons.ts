@@ -1,6 +1,7 @@
 // Interface glyphs inherit the text color. Catalog logos belong to their packages
 // and must not replace these monochrome icons in tool activities.
 export const ASSET_ICONS: Readonly<Record<string, { path: string, service?: boolean }>> = {
+  'leon-logo': { path: 'img/logo-color.svg' },
   'cake-2': { path: 'img/icons/cake-2.svg' },
   discord: { path: 'img/icons/discord.svg', service: true },
   github: { path: 'img/icons/github.svg', service: true },

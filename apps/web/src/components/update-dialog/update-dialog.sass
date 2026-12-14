@@ -3,7 +3,7 @@
   flex-direction: column
   gap: var(--space-lg)
 
-  // Keep the corner close control clear of progress and custom preview content.
+  // Leave room for the close button above warnings.
   &:not(:has(> .update-panel:first-child > .update-release-notes:first-child))
     padding-block-start: var(--space-xl)
 
@@ -63,70 +63,9 @@
   > time
     display: inline-flex
 
-.update-steps
-  list-style: none
-  padding: 0
-  margin: 0
-  display: grid
-  gap: var(--space-md)
-
-  > li
-    display: grid
-    gap: var(--space-sm)
-
-  p
-    margin: 0
-    font-size: var(--font-size-sm)
-    color: var(--color-text-secondary)
-
-.update-step-heading,
-.update-actions
-  display: flex
-  flex-wrap: wrap
-  align-items: center
-  gap: var(--space-sm)
-
-.update-step-heading > span
-  color: var(--color-text-secondary)
-  font-size: var(--font-size-sm)
-
-  &:last-child
-    margin-left: auto
-
-.update-step-heading > strong
-  color: var(--color-text)
-
-.update-step-heading > .update-step-marker
-  display: grid
-  place-items: center
-  width: 24px
-  height: 24px
-  flex: 0 0 24px
-  box-sizing: border-box
-  border: 1px solid var(--color-border)
-  border-radius: var(--border-radius-pill)
-
-.update-steps > [data-status='completed'] .update-step-marker
-  color: var(--color-success)
-  background: var(--color-success-soft)
-
-.update-steps > [data-status='running'] .update-step-marker
-  color: var(--color-accent)
-  border-color: var(--color-accent)
-
-.update-step-content
-  display: grid
-  gap: var(--space-sm)
-  padding-left: calc(24px + var(--space-sm))
-
-.update-dialog .dialog-footer > .update-actions
-  width: 100%
-  justify-content: flex-end
-
 @media (max-width: 480px)
   .update-dialog .dialog-footer
     flex-wrap: wrap
 
-    > .button,
-    .update-actions > .button
+    > .button
       flex: 1 1 auto

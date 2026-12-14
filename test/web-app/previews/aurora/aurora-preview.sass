@@ -47,6 +47,9 @@ body
   padding-block: var(--space-lg)
   border-block: 1px solid var(--color-border)
 
+  > nav
+    column-gap: var(--space-xs)
+
   > .input
     flex: 1 1 240px
     max-width: 320px
@@ -84,6 +87,11 @@ body
   display: grid
   gap: var(--space-lg)
   min-width: 0
+
+.aurora-gallery .desktop-startup-frame
+  place-self: center
+  width: min(100%, 320px)
+  aspect-ratio: 1
 
 .gallery-query
   display: grid

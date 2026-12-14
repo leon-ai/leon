@@ -1,11 +1,11 @@
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
+import { releaseDownloadURL } from '../../../bridges/runtime/contracts/distribution.js'
 import contract from '../runtime/bootstrap-contract.mjs'
-import { semver, RUNTIME_RELEASE_ASSET, selectRuntimeAsset, readRuntimeManifest, runtimeArchiveName, runtimePlatform } from '../runtime/bootstrap-runtime.mjs'
+import { isMainVersion, semver, RUNTIME_RELEASE_ASSET, selectRuntimeAsset, readRuntimeFeed, readRuntimeManifest, runtimeArchiveName, runtimePlatform } from '../runtime/bootstrap-runtime.mjs'
 import type { RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
 
 export interface PublishedRuntime {
   draft: boolean
-  prerelease: boolean
   tag_name: string
   assets?: { name: string }[]
 }
@@ -45,7 +45,7 @@ export function assertCoreCompatibility(value: { version?: unknown, desktop_prot
  */
 export async function assertCoreUpdateCompatibility(tag: string): Promise<void> {
   assertCoreCompatibility({ version: tag, desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION })
-  const baseURL = `${contract.repository}/releases/download/${encodeURIComponent(tag)}/`
+  const baseURL = releaseDownloadURL(contract.repository, tag)
   const metadata = await readRuntimeManifest(new URL(RUNTIME_RELEASE_ASSET, baseURL)) as {
     desktopProtocolVersion?: number
   }
@@ -54,13 +54,28 @@ export async function assertCoreUpdateCompatibility(tag: string): Promise<void> 
 }
 
 /**
+ * An older installer may need a previous server after a major or protocol change.
+ * Never fall back when authentication or archive validation fails.
+ */
+export async function resolveCoreAsset(feed: Awaited<ReturnType<typeof readRuntimeFeed>>,
+  list: () => Promise<PublishedRuntime[]>, readManifest: (url: URL) => Promise<unknown>,
+  platform = runtimePlatform()): Promise<RuntimeAsset> {
+  const { manifest, baseURL } = feed
+  if (supportsCore({ version: manifest.version, desktop_protocol_version: manifest.desktopProtocolVersion }) &&
+    manifest.assets.some((asset) => asset.platform === platform)) {
+    return selectRuntimeAsset(manifest, manifest.version, platform, baseURL)
+  }
+
+  return findCoreAsset(await list(), readManifest, platform)
+}
+
+/**
  * Skips unsupported platforms/protocols before choosing a downloadable release.
  * Malformed manifests still fail closed instead of silently hiding tampering.
  */
 export async function findCoreAsset(releases: PublishedRuntime[], readManifest: (url: URL) => Promise<unknown>,
   platform = runtimePlatform()): Promise<RuntimeAsset> {
-  const candidates = releases.filter((item) => !item.draft && semver.valid(item.tag_name) &&
-    (contract.channel === 'preview' || !item.prerelease && !item.tag_name.includes('-')) &&
+  const candidates = releases.filter((item) => !item.draft && isMainVersion(item.tag_name) &&
     semver.satisfies(item.tag_name, contract.serverVersionRange, { includePrerelease: true }) &&
     item.assets?.some((asset) => asset.name === RUNTIME_RELEASE_ASSET))
     .sort((a, b) => semver.rcompare(a.tag_name, b.tag_name))
@@ -71,7 +86,7 @@ export async function findCoreAsset(releases: PublishedRuntime[], readManifest: 
     if (!release.assets?.some((asset) => asset.name === name)) {
       continue
     }
-    const baseURL = `${contract.repository}/releases/download/${encodeURIComponent(release.tag_name)}/`
+    const baseURL = releaseDownloadURL(contract.repository, release.tag_name)
     const metadata = await readManifest(new URL(RUNTIME_RELEASE_ASSET, baseURL)) as {
       desktopProtocolVersion?: number
       assets?: { platform: string }[]

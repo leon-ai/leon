@@ -1,21 +1,24 @@
 import { useEffect, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH } from '../../../../../bridges/runtime/contracts/desktop-client'
+import { Button } from '@/components/button'
 import { DesktopSetupView, SetupPhase, type SetupState } from './desktop-setup'
 import { DesktopStartupView } from './desktop-startup'
 
 const STATE_KEY = ['desktop-setup'] as const
 const bootstrap = document.querySelector<HTMLMetaElement>(`meta[name="${DESKTOP_BOOTSTRAP_META_NAME}"]`)
+const startup = bootstrap?.hasAttribute('data-startup')
 
 /**
  * Keeps profile requests behind real server readiness, on the shared root URL.
- * One reload switches the bootstrap document to the selected server's web assets.
+ * Electron replaces the startup window. An existing main window reloads in place.
  */
 export function DesktopServerBoundary({ children }: { children: ReactNode }) {
   if (!bootstrap) {
     return children
   }
-  return <ManagedCore>{children}</ManagedCore>
+  const content = <ManagedCore>{children}</ManagedCore>
+  return startup ? <div className="desktop-startup-frame">{content}</div> : content
 }
 
 async function request<T>(action: string, body?: object): Promise<T> {
@@ -43,18 +46,24 @@ function ManagedCore({ children }: { children: ReactNode }) {
     return () => events.close()
   }, [cache])
   useEffect(() => {
-    if (ready && bootstrap?.content === 'pending') {
+    if (ready && bootstrap?.content === 'pending' && !startup) {
       window.location.reload()
     }
   }, [ready])
 
-  if (ready && bootstrap?.content === 'complete') {
+  if (bootstrap?.content === 'complete' && (ready || query.isPending)) {
     return children
   }
-  if (!data || ready) {
-    return query.error ? <main className="setup"><p role="alert">{query.error.message}</p></main> : <DesktopStartupView />
+  if (!data && query.error) {
+    return <main className="setup">
+      <p role="alert">{query.error.message}</p>
+      <Button variant="primary" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry</Button>
+    </main>
+  }
+  if (!data || ready || (startup && data.phase === SetupPhase.Idle)) {
+    return <DesktopStartupView />
   }
   return <DesktopSetupView data={data} pending={action.isPending} error={action.error?.message ?? null}
-    onStart={() => action.mutate('start')} onCancel={() => action.mutate('cancel')}
+    onStart={() => action.mutate('start')}
     onLogs={() => action.mutate('logs')} />
 }

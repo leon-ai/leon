@@ -5,7 +5,7 @@ import path from 'node:path'
 import semver from 'semver'
 import YAML from 'yaml'
 
-import { REQUIRED_RUNTIME_PLATFORMS } from '../../../bridges/runtime/contracts/distribution.js'
+import { REQUIRED_RUNTIME_PLATFORMS, UPDATE_FEED_TAG, releaseDownloadURL } from '../../../bridges/runtime/contracts/distribution.js'
 import { fileDigest } from './file-digest.mjs'
 
 const INSTALLERS = {
@@ -17,7 +17,7 @@ const INSTALLERS = {
 const MAXIMUM_NOTES_LENGTH = 100_000
 
 /**
- * Both channels select their feed by URL. Electron reads the same filenames in each.
+ * Match the metadata filename Electron requests for each platform.
  */
 export function desktopMetadataName(platform) {
   const [os, arch] = platform.split('-')
@@ -37,13 +37,14 @@ export function desktopMetadataName(platform) {
 export async function collectDesktopAssets(directory, verified, output, repository, title) {
   const { version, tag } = verified
   assert(semver.valid(version) && tag === `v${version}`, 'Invalid desktop release version')
-  const channel = semver.prerelease(version) ? 'preview' : 'stable'
-  const base = `https://github.com/${repository}/releases/download/${tag}/`
+  const repositoryURL = `https://github.com/${repository}`
+  const feedURL = releaseDownloadURL(repositoryURL, UPDATE_FEED_TAG)
+  const base = releaseDownloadURL(repositoryURL, tag)
   const notes = await readFile(path.join(output, 'release-notes.md'), 'utf8')
   const assets = []
   const feeds = []
+  const downloads = new Map()
   const names = new Set()
-  const platforms = new Set()
 
   for (const folder of await readdir(directory, { withFileTypes: true })) {
     if (!folder.isDirectory()) {
@@ -53,11 +54,10 @@ export async function collectDesktopAssets(directory, verified, output, reposito
     const receipt = JSON.parse(await readFile(path.join(root, 'desktop-verification.json'), 'utf8'))
     const { platform, files } = receipt
     assert.equal(receipt.version, version)
-    assert.equal(receipt.channel, channel)
+    assert.equal(receipt.feedURL, feedURL)
     assert.equal(receipt.commit, verified.commit)
     assert.equal(receipt.runId, verified.runId)
-    assert(REQUIRED_RUNTIME_PLATFORMS.includes(platform) && !platforms.has(platform), 'Unexpected or duplicated platform')
-    platforms.add(platform)
+    assert(REQUIRED_RUNTIME_PLATFORMS.includes(platform) && !downloads.has(platform), 'Unexpected or duplicated platform')
     assert(platform.startsWith('linux-') || receipt.signed === true, 'Native signing verification is required')
     assert(platform !== 'darwin-arm64' || receipt.notarized === true, 'macOS notarization is required')
 
@@ -81,9 +81,13 @@ export async function collectDesktopAssets(directory, verified, output, reposito
     const metadata = YAML.parse(await readFile(path.join(root, metadataName), 'utf8'))
     assert.equal(metadata.version, version)
     const payloads = files.filter(({ name }) => name !== metadataName && !name.endsWith('.blockmap'))
-    for (const extension of INSTALLERS[platform]) {
-      assert(payloads.some(({ name }) => name.endsWith(extension)), `Missing ${platform} ${extension} installer`)
-    }
+    const installers = INSTALLERS[platform].map((extension) => {
+      const matches = payloads.filter(({ name }) => name.endsWith(extension))
+      assert.equal(matches.length, 1, `Expected one ${platform} ${extension} installer`)
+      return matches[0].name
+    })
+    // The macOS ZIP is for the updater. Owners install the DMG.
+    downloads.set(platform, installers.filter((name) => !name.endsWith('.zip')))
     if (metadata.path) {
       assert(metadata.files.some(({ url }) => url === metadata.path), 'Unverified update path')
       metadata.path = new URL(metadata.path, base).href
@@ -102,31 +106,6 @@ export async function collectDesktopAssets(directory, verified, output, reposito
     await writeFile(feed, YAML.stringify(metadata))
     feeds.push(feed)
   }
-  assert(platforms.size === REQUIRED_RUNTIME_PLATFORMS.length, 'All desktop platform checks are required')
-  return { assets, feeds }
-}
-
-/**
- * Run only after publication. A stable release can also supersede a preview,
- * while a retry must never move either feed backwards.
- */
-export async function advanceDesktopFeeds({ feeds, verified, repository, getRelease, run }) {
-  const { version, commit } = verified
-  const channels = semver.prerelease(version) ? ['preview'] : ['stable', 'preview']
-  for (const channel of channels) {
-    const tag = `desktop-${channel}`
-    const prior = await getRelease(tag)
-    if (prior) {
-      const previous = prior.body.trim()
-      assert(semver.valid(previous) && !prior.draft, 'Invalid Desktop update feed')
-      if (semver.gt(previous, version)) {
-        continue
-      }
-      await run('gh', ['release', 'upload', tag, ...feeds, '--repo', repository, '--clobber'])
-      await run('gh', ['release', 'edit', tag, '--repo', repository, '--notes', version])
-    } else {
-      await run('gh', ['release', 'create', tag, ...feeds, '--repo', repository, '--target', commit,
-        '--title', `Desktop ${channel} update feed`, '--notes', version, '--prerelease', '--latest=false'])
-    }
-  }
+  assert(downloads.size === REQUIRED_RUNTIME_PLATFORMS.length, 'All desktop platform checks are required')
+  return { assets, feeds, downloads }
 }

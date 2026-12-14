@@ -21,8 +21,8 @@ const git = async (...args: string[]): Promise<string> =>
   (await execute('git', args, { cwd: root })).stdout.trim()
 const content = {
   schemaVersion: 1, version: VERSION, desktop: { minimumServerVersion: PREVIOUS_VERSION },
-  title: 'A quieter update', summary: 'Keep my profiles and projects close.',
-  highlights: [], changes: { new: [], improvements: ['Preserve owner data.'], fixes: [], removed: [] }
+  date: '2026-12-11', title: 'A quieter update', summary: ['Keep my profiles and projects close.'],
+  changes: { new: [], improvements: ['Preserve owner data.'], fixes: [], removed: [] }
 }
 
 beforeEach(async () => {
@@ -54,9 +54,11 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve))
   vi.stubEnv('GITHUB_API_URL', `http://127.0.0.1:${(api.address() as { port: number }).port}`)
   vi.stubEnv('GH_TOKEN', '')
-  vi.stubEnv('LEON_RELEASE_FIXTURE_RELEASES', JSON.stringify([[{
-    tag_name: `v${PREVIOUS_VERSION}`, draft: false, prerelease: true, assets: []
-  }]]))
+  vi.stubEnv('LEON_RELEASE_FIXTURE_RELEASES', JSON.stringify([[
+    { tag_name: 'updates-main', draft: false, prerelease: true, assets: [] },
+    { tag_name: 'v2.0.0-nightly.1', draft: false, prerelease: true, assets: [] },
+    { tag_name: `v${PREVIOUS_VERSION}`, draft: false, prerelease: true, assets: [] }
+  ]]))
 })
 
 afterEach(async () => {
@@ -74,7 +76,7 @@ const commitContent = async (): Promise<void> => {
 it.skipIf(process.platform === 'win32')('prepares reviewable content before tagging only a clean, pushed release commit', async () => {
   await release({ root })
   expect(JSON.parse(await fs.readFile(path.join(root, 'release.json'), 'utf8'))).toMatchObject({
-    version: VERSION, desktop: { minimumServerVersion: VERSION }, summary: ''
+    version: VERSION, desktop: { minimumServerVersion: VERSION }, summary: []
   })
   expect(await git('ls-remote', '--tags', 'origin')).toBe('')
   await commitContent()

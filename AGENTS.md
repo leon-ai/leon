@@ -42,7 +42,8 @@ These expectations guide agents. The MIT license governs copying, modification, 
 - Merge reviewed work into `develop` as it's ready for source builds. Once the release batch, version bump and notes are ready on `develop`, cut `release/<version>` from that reviewed `origin/develop` commit. Keep merging reviewed work into `develop` while release CI verifies the candidate.
 - For each Leon-owned component, use its latest version on the upstream integration branch (`origin/develop` for the product), in an upstream release tag or in a published distribution as the baseline. Topic-branch bumps stay pending until then. Apply one bump to combined changes and reuse it for follow-ups and reviews. Recalculate from the baseline if the SemVer level changes. Inspect upstream history or metadata as needed and preserve established versions. Update third-party dependencies through upstream releases.
 - Keep release tooling minimal and independent of legacy entry points. Share binary selection, verification and preparation across source setup, packaging and OTA. Keep storage and recovery specific to each installation method.
-- Match source versions, tags and metadata. Preserve preview and stable channel continuity and publish after applicable checks pass and required assets are ready.
+- Match source versions, tags and metadata. Use the shared [release rules](scripts/distribution/release-version.js) for GitHub Latest and the single `updates-main` feed. Publish only after checks pass and all required assets are ready.
+- Review [OTA minimum versions](docs/reference/OTA.md#how-leon-checks-for-updates) before releasing. Raise `desktop.minimumServerVersion` only when Desktop needs a newer server. Once enforced, raise `desktop.minimumSupportedVersion` or `server.minimumSupportedVersion` only when older builds of that component must stop running.
 
 ## Third-party downloads
 

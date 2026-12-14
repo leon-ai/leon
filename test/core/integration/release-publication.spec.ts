@@ -10,12 +10,18 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
 import { createDesktopReceipts, createRuntimeReceipts } from '../../fixtures/distribution'
+import { formatReleaseNotes, type ReleaseContent } from '../../../scripts/release/release-content'
 
 const keys = generateKeyPairSync('ed25519')
 const publisher = pathToFileURL(path.resolve('scripts/release/publish-distribution.js')).href
 const execute = promisify(execFile)
-const VERSION = '2.0.0-alpha.0.2'
+const VERSION = '2.0.0-alpha.1'
 const TAG = `v${VERSION}`
+const content: ReleaseContent = {
+  schemaVersion: 1, version: VERSION, date: '2026-12-11', desktop: { minimumServerVersion: VERSION },
+  title: 'A quieter home', summary: ['My latest improvements.'],
+  changes: { new: [], improvements: ['Reduced background activity.'], fixes: [], removed: [] }
+}
 let root: string
 let commit: string
 let api: http.Server
@@ -38,8 +44,9 @@ beforeEach(async () => {
   await git('remote', 'add', 'origin', root)
   const directory = path.join(root, 'verified')
   await fs.mkdir(directory)
-  await fs.writeFile(path.join(directory, 'leon-release.json'), JSON.stringify({ version: VERSION, title: 'A quieter home' }))
-  await fs.writeFile(path.join(directory, 'release-notes.md'), 'My latest improvements.\n')
+  await fs.writeFile(path.join(directory, 'leon-release.json'), JSON.stringify(content))
+  await fs.writeFile(path.join(directory, 'release-notes.md'), formatReleaseNotes(content))
+  await fs.writeFile(path.join(directory, 'github-notes.md'), formatReleaseNotes(content, 'github'))
   await fs.writeFile(path.join(directory, 'verification.json'), JSON.stringify({ commit, tag: TAG, version: VERSION,
     runId: '42', mode: 'upgrade' }))
   evaluationPath = path.join(directory, 'leon-quick-evals.json')
@@ -61,17 +68,29 @@ beforeEach(async () => {
     const args = process.argv.slice(2);
     let state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : null;
     const action = args[1];
-    if (args[2] === 'desktop-preview') {
-      if (action !== 'create' || state.draft || !state.installers) process.exit(1);
+    if (args[2] === 'updates-main') {
+      if (state.draft) process.exit(1);
+      if (action === 'edit') {
+        state.feedVersion = args[args.indexOf('--notes') + 1];
+        fs.writeFileSync(file, JSON.stringify(state));
+        process.exit(0);
+      }
+      if (action === 'create' && (!args.includes('--prerelease') || !args.includes('--latest=false'))) process.exit(1);
+      if (action === 'upload' && !args.includes('--clobber')) process.exit(1);
+      const manifest = args.find(name => name.endsWith('leon-runtime-assets.json'));
+      const digest = 'sha256:' + require('node:crypto').createHash('sha256').update(fs.readFileSync(manifest)).digest('hex');
+      if (!state.assets.some(asset => asset.name === 'leon-runtime-assets.json' && asset.digest === digest)) process.exit(1);
+      if (process.env.FAIL_FEED) process.exit(1);
       const feeds = args.filter(arg => arg.endsWith('.yml')).map(file => fs.readFileSync(file, 'utf8'));
-      if (feeds.length !== 4 || !feeds.every(body => body.includes('https://github.com/fixture/leon/releases/download/${TAG}/') &&
-        body.includes('My latest improvements.'))) process.exit(1);
+      if (feeds.length !== (state.installers ? 4 : 0) || !feeds.every(body => body.includes('https://github.com/fixture/leon/releases/download/${TAG}/') &&
+        body.includes('My latest improvements.') && !body.includes('Download Leon Desktop'))) process.exit(1);
+      state.feedVersion = '${VERSION}';
       state.actions.push('feed');
       fs.writeFileSync(file, JSON.stringify(state));
       process.exit(0);
     }
     if (action === 'create') {
-      if (state || !args.includes('--draft')) process.exit(1);
+      if (state || !args.includes('--draft') || args.includes('--prerelease')) process.exit(1);
       state = { draft: true, uploaded: false, actions: [], assets: [] };
     } else if (!state?.draft) process.exit(1);
     if (action === 'upload') {
@@ -81,7 +100,7 @@ beforeEach(async () => {
       if (evaluation.sha !== process.env.GITHUB_SHA || evaluation.version !== '${VERSION}') process.exit(1);
       if (args.filter(name => name.endsWith('.tar.gz')).length !== 4 || args.some(name => name.endsWith('.yml'))) process.exit(1);
       const manifest = JSON.parse(fs.readFileSync(args.find(name => name.endsWith('leon-runtime-assets.json'))));
-      if (!manifest.signature || manifest.assets.length !== 4) process.exit(1);
+      if (!manifest.signature || manifest.assets.length !== 4 || manifest.release.notes.includes('Download Leon')) process.exit(1);
       if (process.env.LEON_DESKTOP_ASSETS) {
         if (args.filter(name => name.endsWith('.blockmap')).length !== 2) process.exit(1);
         state.installers = true;
@@ -94,8 +113,12 @@ beforeEach(async () => {
       state.uploaded = true;
     }
     if (action === 'edit') {
-      if (!state.uploaded || !args.includes('--draft=false') || !args.includes('--prerelease=true') || !args.includes('--latest=false')) process.exit(1);
+      if (!state.uploaded || !args.includes('--draft=false') || !args.includes('--prerelease=false') || !args.includes('--latest=true')) process.exit(1);
       state.draft = false;
+    }
+    if (action === 'create' || action === 'edit') {
+      state.title = args[args.indexOf('--title') + 1];
+      state.body = fs.readFileSync(args[args.indexOf('--notes-file') + 1], 'utf8');
     }
     state.actions.push(action);
     fs.writeFileSync(file, JSON.stringify(state));
@@ -103,12 +126,20 @@ beforeEach(async () => {
   api = http.createServer(async (request, response) => {
     expect(request.headers.authorization).toBe('Bearer fixture-token')
     try {
-      if (request.url?.endsWith('/desktop-preview')) {
-        response.writeHead(404).end()
-        return
-      }
       response.setHeader('Content-Type', 'application/json')
       const state = JSON.parse(await fs.readFile(statePath, 'utf8'))
+      if (request.url?.endsWith('/latest') && state.latest) {
+        response.end(JSON.stringify({ tag_name: state.latest }))
+        return
+      }
+      if (request.url?.endsWith('/updates-main')) {
+        if (state.feedVersion) {
+          response.end(JSON.stringify({ body: state.feedVersion, prerelease: true, draft: false }))
+        } else {
+          response.writeHead(404).end()
+        }
+        return
+      }
       if (request.url?.includes('?per_page=')) {
         response.end(JSON.stringify([{ ...state, tag_name: TAG }]))
       } else if (state.draft) {
@@ -140,10 +171,33 @@ const publish = (): Promise<unknown> => execute(process.execPath, ['--input-type
   await publishDistribution({ publicKey: ${JSON.stringify(keys.publicKey.export({ format: 'pem', type: 'spki' }))} })`],
 { cwd: root, env })
 
-it.skipIf(process.platform === 'win32')('uploads verified content while private and publishes the completed prerelease afterward', async () => {
+it.skipIf(process.platform === 'win32')('publishes the first public alpha as Latest only after verifying the draft', async () => {
   await publish()
-  expect(JSON.parse(await fs.readFile(statePath, 'utf8'))).toMatchObject({ draft: false, uploaded: true,
-    actions: ['create', 'upload', 'edit'] })
+  const state = JSON.parse(await fs.readFile(statePath, 'utf8'))
+  expect(state).toMatchObject({ draft: false, uploaded: true,
+    actions: ['create', 'upload', 'edit', 'feed'] })
+  expect(state.body).toContain('Download Leon server')
+  expect(state.body).not.toContain('Desktop')
+  expect(state.body.match(/\.tar\.gz\)/g)).toHaveLength(4)
+})
+
+it.skipIf(process.platform === 'win32')('keeps a stale draft from reclaiming Latest on a retry', async () => {
+  await fs.writeFile(statePath, JSON.stringify({ draft: true, actions: [], assets: [], latest: 'v2.0.0-beta.1' }))
+  await expect(publish()).rejects.toThrow('newer release is already Latest')
+  expect(JSON.parse(await fs.readFile(statePath, 'utf8')).draft).toBe(true)
+})
+
+it.skipIf(process.platform === 'win32')('repairs a failed server-only feed without replacing the published release', async () => {
+  env['FAIL_FEED'] = 'true'
+  await expect(publish()).rejects.toThrow()
+  const state = JSON.parse(await fs.readFile(statePath, 'utf8'))
+  expect(state.draft).toBe(false)
+  delete env['FAIL_FEED']
+  await publish()
+  expect(JSON.parse(await fs.readFile(statePath, 'utf8')).actions).toEqual(['create', 'upload', 'edit', 'feed'])
+  state.assets[0].digest = 'sha256:changed'
+  await fs.writeFile(statePath, JSON.stringify(state))
+  await expect(publish()).rejects.toThrow('different digest')
 })
 
 it.skipIf(process.platform === 'win32')('blocks unverified content, changed tags and replacement of an already public release', async () => {
@@ -159,7 +213,7 @@ it.skipIf(process.platform === 'win32')('blocks unverified content, changed tags
   await expect(fs.access(statePath)).rejects.toThrow()
   await git('tag', '-f', TAG, commit)
   await fs.writeFile(statePath, JSON.stringify({ draft: false, uploaded: true }))
-  await expect(publish()).rejects.toThrow('already published')
+  await expect(publish()).rejects.toThrow('missing or unexpected assets')
   expect(JSON.parse(await fs.readFile(statePath, 'utf8'))).toEqual({ draft: false, uploaded: true })
 })
 
@@ -171,7 +225,7 @@ it.skipIf(process.platform === 'win32')('rejects evaluation measurements from a 
   await expect(fs.access(statePath)).rejects.toThrow()
 })
 
-it.skipIf(process.platform === 'win32')('publishes installers in the product draft and only then advances the preview feed', async () => {
+it.skipIf(process.platform === 'win32')('publishes installers in the product draft and only then advances the main feed', async () => {
   env['LEON_DESKTOP_ASSETS'] = path.join(root, 'desktop')
   await createDesktopReceipts(env['LEON_DESKTOP_ASSETS'], { version: VERSION, commit, runId: '42' })
   env['INCOMPLETE_UPLOAD'] = 'true'
@@ -182,12 +236,31 @@ it.skipIf(process.platform === 'win32')('publishes installers in the product dra
   delete env['INCOMPLETE_UPLOAD']
   await publish()
   const actions = ['create', 'upload', 'upload', 'edit', 'feed']
-  expect(JSON.parse(await fs.readFile(statePath, 'utf8')).actions).toEqual(actions)
+  const state = JSON.parse(await fs.readFile(statePath, 'utf8'))
+  expect(state.actions).toEqual(actions)
+  expect(state.title).toBe(`Leon 2.0 Alpha 1 — ${content.title}`)
+  expect(state.body).not.toContain(content.title)
+  const [table, notes] = state.body.split('\n\n## Summary\n\n')
+  expect(notes).toBe('My latest improvements.\n\n## Changes\n\n### Improvements\n\n- Reduced background activity.\n')
+  expect(table).toContain('Download Leon Desktop')
+  const links = [...table.matchAll(/\[Download ([^\]]+)\]\(([^)]+)\)/g)]
+  const installers = state.assets.filter(({ name }: { name: string }) => /\.(dmg|exe|AppImage|deb)$/.test(name))
+  expect(installers).toHaveLength(6)
+  expect(links.map((match) => match[2]).sort()).toEqual(installers.map(({ name }: { name: string }) =>
+    `https://github.com/fixture/leon/releases/download/${TAG}/${name}`).sort())
+  for (const [, label, url] of links) {
+    expect(label).toBe(path.basename(url!).toLowerCase())
+  }
+  const linuxRows = table.split('\n').filter((row: string) => row.startsWith('| Linux |'))
+  expect(linuxRows).toHaveLength(2)
+  for (const row of linuxRows) {
+    expect(row).toMatch(/\.appimage\]\([^)]+\)<br>\[Download [^|]+\.deb\]/)
+  }
   await publish()
   expect(JSON.parse(await fs.readFile(statePath, 'utf8')).actions).toEqual([...actions, 'feed'])
 })
 
-it.skipIf(process.platform === 'win32').each(['version', 'commit', 'platform', 'tampering', 'signature'])(
+it.skipIf(process.platform === 'win32').each(['version', 'commit', 'platform', 'tampering', 'signature', 'feed'])(
   'rejects Desktop %s failures before a publication write', async (failure) => {
     const directory = path.join(root, 'desktop')
     env['LEON_DESKTOP_ASSETS'] = directory
@@ -198,9 +271,10 @@ it.skipIf(process.platform === 'win32').each(['version', 'commit', 'platform', '
       await fs.rm(folder, { recursive: true })
     } else if (failure === 'tampering') {
       await fs.writeFile(path.join(folder, `leon-desktop-${VERSION}-win32-x64.exe`), 'tampered')
-    } else if (failure === 'signature') {
+    } else if (failure === 'signature' || failure === 'feed') {
       const receipt = path.join(folder, 'desktop-verification.json')
-      await fs.writeFile(receipt, JSON.stringify({ ...JSON.parse(await fs.readFile(receipt, 'utf8')), signed: false }))
+      const mismatch = failure === 'signature' ? { signed: false } : { feedURL: 'https://example.com/other-feed/' }
+      await fs.writeFile(receipt, JSON.stringify({ ...JSON.parse(await fs.readFile(receipt, 'utf8')), ...mismatch }))
     }
     await expect(publish()).rejects.toThrow()
     await expect(fs.access(statePath)).rejects.toThrow()

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import semver from 'semver'
 
 import contract from '../.generated/runtime/bootstrap-contract.mjs'
-import { assertCoreCompatibility, findCoreAsset } from '../.generated/src/compatibility.js'
+import { assertCoreCompatibility, findCoreAsset, resolveCoreAsset } from '../.generated/src/compatibility.js'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/distribution.js'
 
 const major = semver.major(contract.sourceVersion)
@@ -28,6 +28,23 @@ test('accepts supported server versions and rejects unknown protocols, older cod
     { version: `${major + 1}.0.0-alpha.1`, desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION }]) {
     assert.throws(() => assertCoreCompatibility(value), /compatible Leon server/)
   }
+})
+
+test('uses the signed feed directly and only looks back for an incompatible server', async () => {
+  const tag = `v${compatible}`
+  const baseURL = `${contract.repository}/releases/download/${tag}/`
+  const feed = { tag, baseURL, manifest: manifest(compatible) }
+  const unexpected = async () => assert.fail('No release history request expected')
+  const result = await resolveCoreAsset(feed, unexpected, unexpected, platform)
+  assert.equal(result.url, baseURL + feed.manifest.assets[0].name)
+
+  const newer = `${major + 1}.0.0`
+  const fallback = await resolveCoreAsset({ ...feed, manifest: manifest(newer) },
+    async () => [release(newer), release(compatible)], async () => manifest(compatible), platform)
+  assert.equal(fallback.url, result.url)
+
+  feed.manifest.assets[0].sha256 = 'invalid'
+  await assert.rejects(resolveCoreAsset(feed, unexpected, unexpected, platform), /metadata is incomplete/)
 })
 
 test('selects the newest eligible platform archive while skipping drafts, missing platforms and incompatible protocols', async () => {
@@ -56,14 +73,11 @@ test('fails clearly without a compatible release and refuses malformed archive i
   }, platform), /metadata is incomplete/)
 })
 
-test('stable discovery excludes prereleases even when their GitHub flag is incorrect', async () => {
-  const channel = contract.channel
-  contract.channel = 'stable'
-  try {
-    const result = await findCoreAsset([release(`${major}.2.0-alpha.1`, platform, { prerelease: false }), release(compatible)],
-      async () => manifest(compatible), platform)
-    assert.equal(result.version, compatible)
-  } finally {
-    contract.channel = channel
-  }
+test('compatible release history ignores nightlies regardless of GitHub labels', async () => {
+  const alpha = `${major}.2.0-alpha.1`
+  const result = await findCoreAsset([
+    release(`${major}.2.0-nightly.1`, platform, { prerelease: false }),
+    release(alpha, platform, { prerelease: true }), release(compatible)
+  ], async () => manifest(alpha), platform)
+  assert.equal(result.version, alpha)
 })

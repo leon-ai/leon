@@ -31,6 +31,7 @@ export class Updater {
       const check = await UPDATE_SERVICE.check()
       if (check.release) {
         LogHelper.info(`A new version is available: ${check.release.version}`)
+        await UPDATE_SERVICE.downloadAvailable(check)
       }
     } catch (e) {
       LogHelper.warning(`Failed to check for updates: ${e}`)

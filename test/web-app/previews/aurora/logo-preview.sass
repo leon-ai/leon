@@ -1,0 +1,109 @@
+.logo-preview
+  display: grid
+  gap: var(--space-lg)
+  min-width: 0
+
+  .gallery-grid
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr))
+    align-items: stretch
+
+  .gallery-example
+    grid-template-rows: auto 1fr
+
+    > header p
+      color: var(--color-feed-text)
+
+.logo-preview-intro
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  gap: var(--space-xl)
+
+  > div
+    flex: 1 1 280px
+    display: grid
+    gap: var(--space-sm)
+
+  h2
+    font-size: var(--font-size-xl)
+    font-weight: var(--font-weight-semi-bold)
+
+  .logo-preview-original
+    width: 110px
+    height: 115px
+    background: var(--app-icon-image) center / contain no-repeat
+
+.logo-preview-colors,
+.logo-preview-sizes
+  display: flex
+  flex-wrap: wrap
+  gap: var(--space-xl)
+  font-size: var(--font-size-sm)
+
+.logo-preview-colors
+  row-gap: var(--space-xs)
+
+  span
+    display: flex
+    align-items: center
+    gap: var(--space-sm)
+
+    &::before
+      content: ''
+      width: var(--space-md)
+      height: var(--space-md)
+      border-radius: 50%
+      background: var(--color-palette-blue)
+
+    &:last-child::before
+      background: var(--color-accent-pink)
+
+  code
+    font-family: var(--font-family-code)
+
+.logo-preview-sizes
+  align-items: center
+  justify-content: center
+  color: var(--color-feed-text)
+
+  img
+    object-fit: contain
+
+  figure
+    display: grid
+    justify-items: center
+    align-items: center
+    gap: var(--space-sm)
+    height: 100%
+    grid-template-rows: 1fr auto
+
+.logo-preview-themes
+  display: flex
+  flex-wrap: wrap
+  overflow: hidden
+  border-radius: var(--border-radius-md)
+  border: 1px solid var(--color-border)
+
+  > div
+    flex: 1 1 112px
+    display: grid
+    place-items: center
+    gap: var(--space-sm)
+    padding: var(--space-lg) 0
+    background: var(--color-background)
+    color: var(--color-text)
+    font-size: var(--font-size-sm)
+
+  .logo-preview-sizes
+    flex-direction: column
+    gap: var(--space-md)
+
+    figure
+      height: auto
+      gap: var(--space-xs)
+
+.logo-preview-alternative
+  display: flex
+  align-items: center
+  gap: var(--space-sm)
+  font-size: var(--font-size-sm)

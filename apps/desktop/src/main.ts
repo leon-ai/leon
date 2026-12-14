@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, Menu, MenuItem, nativeTheme, Notification, safeStorage, session, shell } from 'electron'
+import { once } from 'node:events'
 import path from 'node:path'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -34,10 +35,11 @@ const diagnostics = manifest.diagnostics === true
 const background = diagnostics && process.env['LEON_DESKTOP_BACKGROUND'] !== '0'
 const nativeThrottling = process.env['LEON_DESKTOP_NATIVE_THROTTLING'] === '1'
 const frontend = fileURLToPath(new URL('../web/', import.meta.url))
-const icons = fileURLToPath(new URL('../icons/', import.meta.url))
+const windowIcon = fileURLToPath(new URL('../icons/icon.png', import.meta.url))
 // Match the shared themes while the renderer prepares its first painted frame.
 const WINDOW_BACKGROUNDS = { dark: '#000', light: '#FFF' }
 const TITLE_BAR_HEIGHT = 36
+const STARTUP_WINDOW_SIZE = 344
 const MAIN_WINDOW_NAME = 'leon-main'
 // Display-name changes must not move existing sessions and preferences. Native
 // diagnostics also get an isolated Chromium cache, not just ephemeral app state.
@@ -47,6 +49,7 @@ mkdirSync(dataDirectory, { recursive: true })
 app.setPath('userData', dataDirectory)
 let gateway: Gateway | undefined
 let window: BrowserWindow | undefined
+let startupWindow: BrowserWindow | undefined
 let state: DesktopState | undefined
 let device: ReturnType<typeof createDesktopDevice> | undefined
 let quitting = false
@@ -78,15 +81,16 @@ if (!ownsInstance) {
   app.quit()
 }
 function restoreWindow(): boolean {
-  if (!window || window.isDestroyed()) {
+  const target = startupWindow ?? window
+  if (!target || target.isDestroyed()) {
     return false
   }
   if (!background) {
-    if (window.isMinimized()) {
-      window.restore()
+    if (target.isMinimized()) {
+      target.restore()
     }
-    window.show()
-    window.focus()
+    target.show()
+    target.focus()
   }
   return true
 }
@@ -140,30 +144,40 @@ function clientTheme(): WebTheme {
 }
 
 function updateWindowAppearance(): void {
-  if (window && !window.isDestroyed()) {
-    const theme = clientTheme()
-
-    window.setBackgroundColor(WINDOW_BACKGROUNDS[theme])
+  const theme = clientTheme()
+  for (const target of [startupWindow, window]) {
+    if (!target || target.isDestroyed()) {
+      continue
+    }
+    target.setBackgroundColor(WINDOW_BACKGROUNDS[theme])
     if (process.platform !== 'darwin') {
-      window.setTitleBarOverlay({ color: WINDOW_BACKGROUNDS[theme],
+      target.setTitleBarOverlay({ color: WINDOW_BACKGROUNDS[theme],
         symbolColor: WINDOW_BACKGROUNDS[theme === 'dark' ? 'light' : 'dark'] })
     }
   }
 }
 
-function createWindow(clientSession: Session): BrowserWindow {
+function createWindow(clientSession: Session, startup = false): BrowserWindow {
   const theme = clientTheme()
   const target = new BrowserWindow({
-    name: MAIN_WINDOW_NAME,
-    // Electron persists geometry and handles changes to the display layout.
-    // Hidden checks restore bounds without activating a saved fullscreen mode.
-    windowStatePersistence: { bounds: true, displayMode: !background },
+    // The setup window never writes to Electron's saved main window bounds or display mode.
+    ...(startup ? {
+      width: STARTUP_WINDOW_SIZE,
+      height: STARTUP_WINDOW_SIZE,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      autoHideMenuBar: true
+    } : {
+      name: MAIN_WINDOW_NAME,
+      windowStatePersistence: { bounds: true, displayMode: !background },
+      width: configuration.viewport?.width ?? 1_230,
+      height: configuration.viewport?.height ?? 820,
+      minWidth: 760,
+      minHeight: 560
+    }),
     title: manifest.productName,
-    width: configuration.viewport?.width ?? 1_230,
-    height: configuration.viewport?.height ?? 820,
     useContentSize: true,
-    minWidth: 760,
-    minHeight: 560,
     show: false,
     focusable: !background,
     // A diagnostic paint control can exercise decoding without showing a window.
@@ -174,7 +188,7 @@ function createWindow(clientSession: Session): BrowserWindow {
     titleBarOverlay: { height: TITLE_BAR_HEIGHT, color: WINDOW_BACKGROUNDS[theme],
       symbolColor: WINDOW_BACKGROUNDS[theme === 'dark' ? 'light' : 'dark'] },
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 11 } } : {}),
-    ...(process.platform !== 'darwin' ? { icon: path.join(icons, 'dark.png') } : {}),
+    ...(process.platform !== 'darwin' ? { icon: windowIcon } : {}),
     webPreferences: {
       session: clientSession,
       nodeIntegration: false,
@@ -187,16 +201,17 @@ function createWindow(clientSession: Session): BrowserWindow {
   })
   target.webContents.on('page-title-updated', (event) => event.preventDefault())
   target.on('close', (event) => {
+    if (startup && process.platform !== 'darwin' && !quitRequested) {
+      // The hidden main window would otherwise keep the process alive.
+      event.preventDefault()
+      setImmediate(() => app.quit())
+      return
+    }
     if (process.platform === 'darwin' && !quitRequested && !quitting) {
       // Keep the draft and live completion stream while macOS hides the window.
       // Native background throttling pauses unnecessary renderer work.
       event.preventDefault()
       target.hide()
-    }
-  })
-  target.once('ready-to-show', () => {
-    if (!background && !target.isDestroyed()) {
-      target.show()
     }
   })
   target.webContents.on('will-prevent-unload', (event) => {
@@ -278,7 +293,10 @@ async function showClient(server: string): Promise<void> {
       }
     })
   }
-  gateway = await createGateway({ frontend: bootstrapController ? async (): Promise<string> => await bootstrapController?.frontend() ?? frontend : frontend, backendSession, state,
+  let loadingStartup = false
+  gateway = await createGateway({
+    startupFrontend: () => loadingStartup ? frontend : undefined,
+    frontend: bootstrapController ? async (): Promise<string> => await bootstrapController?.frontend() ?? frontend : frontend, backendSession, state,
     backendOrigin: server,
     openOAuthURL: (url) => shell.openExternal(url),
     deviceCredential: async () => device?.credential(),
@@ -326,7 +344,11 @@ async function showClient(server: string): Promise<void> {
         return true
       }
     }),
-    desktopUpdates: desktopUpdatesAPI(desktopUpdater, async (): Promise<import('../../../bridges/runtime/contracts/updates').UpdateState | null> => await bootstrapController?.updateState() ?? null),
+    desktopUpdates: desktopUpdatesAPI(desktopUpdater, async () => await bootstrapController?.updateState() ?? null,
+      diagnostics ? undefined : (): void => {
+        app.relaunch()
+        app.quit()
+      }),
     reportPath: diagnostics ? process.env['LEON_DESKTOP_REPORT_PATH'] : undefined,
     onDiagnosticWindow: diagnostics ? (action): object => {
       if (action === 'close') {
@@ -351,6 +373,7 @@ async function showClient(server: string): Promise<void> {
     onDiagnosticPaste: diagnostics ? (): Promise<void> => pasteAttachments(window, gateway, { diagnostic: true,
       paths: configuration.clipboard_files ?? [] }) : undefined })
   window = createWindow(clientSession)
+  const painted = background ? undefined : once(window, 'ready-to-show')
   if (device && bootstrapController) {
     const localDevice = device
     const { store } = bootstrapController
@@ -370,10 +393,51 @@ async function showClient(server: string): Promise<void> {
   configureNavigation(window, { origin: gateway.origin, clientSession, background })
   configurePermissions(clientSession, window, gateway.origin)
 
+  installCoreMenu()
   await installDiagnosticScript(window)
 
   try {
+    let startupShown = false
+    const store = bootstrapController?.store
+    const ready = (): boolean => store?.state.phase === SetupPhase.Complete
+    if (store && !ready()) {
+      loadingStartup = true
+      startupWindow = createWindow(clientSession, true)
+      configureNavigation(startupWindow, { origin: gateway.origin, clientSession, background })
+      if (configuration.bootstrap) {
+        await installDiagnosticScript(startupWindow)
+      }
+      if (!background) {
+        const splash = startupWindow
+        splash.once('ready-to-show', () => {
+          if (!quitRequested && !splash.isDestroyed()) {
+            startupShown = true
+            splash.show()
+          }
+        })
+      }
+      await loadClientURL(startupWindow, gateway.entry)
+      // Cancellation and retries stay in the same window until setup succeeds.
+      while (!ready()) {
+        await once(store.events, 'change')
+      }
+      loadingStartup = false
+    }
+
     await loadClientURL(window, gateway.entry)
+    await painted
+    if (!background && !quitRequested && !window.isDestroyed()) {
+      // Preserve a minimize, hide or focus change made while setup was running.
+      if (startupWindow?.isMinimized()) {
+        window.minimize()
+      } else if (!startupShown || startupWindow?.isFocused()) {
+        window.show()
+      } else if (startupWindow?.isVisible()) {
+        window.showInactive()
+      }
+    }
+    startupWindow?.destroy()
+    startupWindow = undefined
   } catch (error) {
     if (!quitRequested && !quitting) {
       throw error
@@ -395,6 +459,7 @@ function installCoreMenu(): void {
   }
   const start = new MenuItem({ label: 'Start the server',
     click: (): void => run(() => bootstrapController!.start()) })
+  const cancel = new MenuItem({ label: 'Cancel setup', click: (): void => bootstrapController!.cancel() })
   const startup = new MenuItem({ label: 'Start the server when I sign in', type: 'checkbox',
     click: (item): void => run(() => bootstrapController!.setStartup(item.checked)) })
   const logs = new MenuItem({ label: 'Open server logs', click: (): void => run(async () => {
@@ -405,7 +470,7 @@ function installCoreMenu(): void {
   }) })
   const stop = new MenuItem({ label: 'Stop the server', click: (): void => run(() => bootstrapController!.stop()) })
   const submenu = new Menu()
-  for (const item of [start, startup, logs, stop]) {
+  for (const item of [start, cancel, startup, logs, stop]) {
     submenu.append(item)
   }
   menu.append(new MenuItem({ label: 'Server', submenu }))
@@ -435,6 +500,7 @@ function installCoreMenu(): void {
     const data = bootstrapController!.store.state
     const managed = data.phase === 'complete' && !data.external
     start.enabled = data.phase !== 'running' && data.phase !== 'complete'
+    cancel.enabled = data.phase === SetupPhase.Running
     startup.enabled = managed
     startup.checked = data.service
     logs.enabled = Boolean(bootstrapController!.log)
@@ -446,20 +512,7 @@ function installCoreMenu(): void {
 }
 
 async function start(): Promise<void> {
-  const updateAppearance = (): void => {
-    if (quitRequested || quitting) {
-      return
-    }
-    const theme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
-    if (process.platform === 'darwin' && !background && !manifest.nativeMacIcon) {
-      // Raster fallback builds lack the system's light/dark asset catalog.
-      app.dock?.setIcon(path.join(icons, `${theme}.png`))
-    }
-    // Keep Dock appearance tied to macOS, independently of Leon's saved theme.
-    updateWindowAppearance()
-  }
-  updateAppearance()
-  nativeTheme.on('updated', updateAppearance)
+  nativeTheme.on('updated', updateWindowAppearance)
   configuration = diagnostics
     ? JSON.parse(await readFile(process.env['LEON_DESKTOP_DIAGNOSTIC_CONFIG']!, 'utf8'))
     : {}
@@ -491,7 +544,6 @@ async function start(): Promise<void> {
   // choose an installation. Authentication starts only after the server is ready.
   void bootstrapController.start()
   await showClient(origin ?? await profileOrigin())
-  installCoreMenu()
 }
 
 if (ownsInstance) {

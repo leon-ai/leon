@@ -35,7 +35,9 @@ test('a startup page retains its assets until navigation opens the ready fronten
   await Promise.all([fixtureFrontend(bundled, 'setup-entry'), fixtureFrontend(managed, 'client-entry')])
 
   let phase = 'running'
+  let startup
   const gateway = await createGateway({
+    startupFrontend: () => startup,
     async frontend() {
       const root = phase === 'complete' ? managed : bundled
 
@@ -69,6 +71,13 @@ test('a startup page retains its assets until navigation opens the ready fronten
   assert.equal(asset.status, 200)
   assert.equal(await asset.text(), 'export default \'setup-entry\'')
   assert.match(initial, /name="leon-desktop-bootstrap" content="pending"/)
+
+  // A fast connection must still open the bundled view in the compact window.
+  startup = bundled + path.sep
+  const compact = await request('/', { headers: navigation }).then((response) => response.text())
+  assert.match(compact, /\/assets\/setup-entry\.js/)
+  assert.match(compact, /name="leon-desktop-bootstrap" content="pending" data-startup/)
+  startup = undefined
 
   const reloaded = await request('/session/example', { headers: navigation }).then((response) => response.text())
   assert.match(reloaded, /\/assets\/client-entry\.js/)

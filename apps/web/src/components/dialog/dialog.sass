@@ -1,3 +1,5 @@
+@use './frame' as dialog
+
 .dialog-overlay,
 .mobile-sidebar-backdrop
   background-color: rgba(0, 0, 0, .2)
@@ -45,14 +47,12 @@
       translate: none
 
 .dialog
+  @include dialog.frame
   display: flex
   flex-direction: column
   box-sizing: border-box
   max-height: 100%
   overflow: hidden
-  background: linear-gradient(var(--color-surface-elevated), var(--color-surface-elevated)) padding-box, var(--gradient-border) border-box
-  border: 1px solid transparent
-  border-radius: var(--border-radius-lg)
   color: var(--color-text)
   opacity: 0
   scrollbar-color: var(--color-scrollbar-thumb-muted) transparent

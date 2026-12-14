@@ -65,7 +65,7 @@ async function packageSignedApp() {
   const { default: contract } = await import('../.generated/runtime/bootstrap-contract.mjs')
   const output = path.dirname(build.output)
   const config = distributionConfig({ root: ROOT, staging: WORK, output, manifest: desktop,
-    contract, diagnostics: false, release: true, channel: build.channel })
+    contract, diagnostics: false, release: true })
 
   assert(build.release && !build.diagnostics && build.version === version)
   assert.deepEqual((await readdir(SIGNED)).sort(), [APPLICATION, UNINSTALLER].sort())

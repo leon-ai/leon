@@ -6,9 +6,9 @@ import type { DesktopUpdateSnapshot } from '../../../../bridges/runtime/contract
 
 const KEY = ['desktop-updates'] as const
 
-async function request(action: string, version?: string): Promise<DesktopUpdateSnapshot> {
+async function request(action: string, body?: { version?: string, id?: string }): Promise<DesktopUpdateSnapshot> {
   const response = await fetch(`${DESKTOP_UPDATES_PATH}${action}`, action === 'state' ? {} : {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version })
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {})
   })
   const result = await response.json()
   if (!response.ok) {
@@ -26,6 +26,7 @@ export function useDesktopUpdates(): {
   check: UseMutationResult<DesktopUpdateSnapshot, Error, void>
   download: UseMutationResult<DesktopUpdateSnapshot, Error, void>
   install: UseMutationResult<DesktopUpdateSnapshot, Error, void>
+  relaunch: UseMutationResult<DesktopUpdateSnapshot, Error, string>
 } {
   const queryClient = useQueryClient()
   const enabled = Boolean(document.querySelector(`meta[name="${DESKTOP_UPDATES_META_NAME}"]`))
@@ -43,11 +44,13 @@ export function useDesktopUpdates(): {
   }, [enabled, queryClient])
   const check = useMutation({ mutationFn: () => request('check'),
     meta: { errorTitle: 'I couldn’t check desktop updates' }, onSuccess: (state) => queryClient.setQueryData(KEY, state) })
-  const download = useMutation({ mutationFn: () => request('download', query.data?.version ?? undefined),
+  const download = useMutation({ mutationFn: () => request('download', { version: query.data?.version ?? '' }),
     meta: { errorTitle: 'I couldn’t download my desktop update' },
     onSuccess: (state) => queryClient.setQueryData(KEY, state) })
-  const install = useMutation({ mutationFn: () => request('install', query.data?.version ?? undefined),
+  const install = useMutation({ mutationFn: () => request('install', { version: query.data?.version ?? '' }),
     meta: { errorTitle: 'I couldn’t restart my desktop app' },
     onSuccess: (state) => queryClient.setQueryData(KEY, state) })
-  return { query, check, download, install }
+  const relaunch = useMutation({ mutationFn: (id: string) => request('relaunch', { id }),
+    meta: { errorToast: false } })
+  return { query, check, download, install, relaunch }
 }

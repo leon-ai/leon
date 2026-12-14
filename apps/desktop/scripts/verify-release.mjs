@@ -110,7 +110,7 @@ if (process.platform === 'win32' && process.env.SIGNPATH_TEST_CERTIFICATE) {
   process.exit(0)
 }
 
-const receipt = { version: manifest.version, channel: BUILD.channel, platform: `${process.platform}-${process.arch}`,
+const receipt = { version: manifest.version, feedURL: BUILD.feedURL, platform: `${process.platform}-${process.arch}`,
   commit: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null,
   signed: process.platform !== 'linux', notarized: process.platform === 'darwin', files }
 await writeFile(path.join(output, 'desktop-verification.json'), JSON.stringify(receipt, null, 2) + '\n')

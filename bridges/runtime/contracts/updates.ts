@@ -51,6 +51,7 @@ export interface UpdateRelease {
 }
 
 export interface UpdateState {
+  tag?: string
   id: string
   phase: typeof UpdatePhase[keyof typeof UpdatePhase]
   version: string
@@ -61,7 +62,7 @@ export interface UpdateState {
 
 export interface UpdateCheck {
   currentVersion: string
-  channel: 'stable' | 'development'
+  channel: 'main'
   release: UpdateRelease | null
   canInstall: boolean
   reason: string | null

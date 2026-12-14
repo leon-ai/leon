@@ -43,7 +43,6 @@ if (release && process.platform === 'darwin') {
 
 const manifest = JSON.parse(await readFile(path.join(REPOSITORY, 'package.json'), 'utf8'))
 const desktop = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'))
-const channel = manifest.version.includes('-') ? 'preview' : 'stable'
 const output = path.join(ROOT, 'dist', diagnostics ? 'diagnostics' : 'release')
 const artifacts = path.join(ROOT, '.artifacts')
 const staging = path.join(artifacts, diagnostics ? 'staging-diagnostics' : 'staging-release')
@@ -93,7 +92,7 @@ try {
 
   const { default: contract } = await import('../.generated/runtime/bootstrap-contract.mjs')
   const config = distributionConfig({ root: ROOT, staging, output,
-    manifest: desktop, contract, diagnostics, release, channel })
+    manifest: desktop, contract, diagnostics, release })
   // A checkout launcher must not shadow an installed copy in the app menu.
   const desktopName = process.platform === 'linux'
     ? `${config.appId}${release || diagnostics ? '' : '.checkout'}.desktop`
@@ -142,14 +141,10 @@ try {
     await cp(path.join(ROOT, '.generated/runtime', filename), path.join(staging, 'runtime', filename))
   }
   await cp(path.join(REPOSITORY, 'LICENSE.md'), path.join(staging, 'LICENSE.md'))
-  if (process.platform !== 'darwin' || !iconCompiler) {
-    const darkIcon = process.platform === 'linux' ? config.icon : path.join(ROOT, 'packaging/icons/dark.png')
-
-    await mkdir(path.join(staging, 'icons'))
-    await cp(darkIcon, path.join(staging, 'icons/dark.png'))
-    if (process.platform === 'darwin') {
-      await cp(path.join(ROOT, 'packaging/icons/light.png'), path.join(staging, 'icons/light.png'))
-    }
+  const windowIcon = path.join(staging, 'icons/icon.png')
+  if (process.platform !== 'darwin') {
+    await mkdir(path.dirname(windowIcon))
+    await cp(config.icon, windowIcon)
   }
   await cp(path.join(REPOSITORY, 'apps/web/dist'), path.join(staging, 'web'), { recursive: true })
   await writeFile(path.join(staging, 'package.json'), JSON.stringify({
@@ -167,25 +162,11 @@ try {
     description: desktop.description,
     diagnostics,
     release,
-    desktopUpdates: false,
-    nativeMacIcon: Boolean(iconCompiler),
+    desktopUpdates: release && process.env.LEON_RELEASE_DESKTOP === 'true',
     dependencies: {}
   }, null, 2))
   if (process.platform === 'darwin' && !iconCompiler) {
-    let fallbackIcon = 'icon.icns'
-    try {
-      const appearance = execFileSync('/usr/bin/defaults', ['read', '-g', 'AppleInterfaceStyle'], {
-        encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'pipe']
-      }).trim()
-      if (appearance === 'Dark') {
-        fallbackIcon = 'dark.icns'
-      }
-    } catch {
-      // macOS omits AppleInterfaceStyle when the light appearance is selected.
-    }
-    // Dock restores the bundle icon on exit. Match the local Mac before signing,
-    // rather than modifying an installed bundle or relying on a runtime override.
-    config.mac.icon = path.join(ROOT, 'packaging/icons', fallbackIcon)
+    config.mac.icon = path.join(ROOT, 'packaging/icons/icon.icns')
   }
   config.electronDist = path.join(electronDirectory, 'dist')
   const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'
@@ -195,10 +176,9 @@ try {
     : process.platform === 'win32'
       ? `win${process.arch === 'arm64' ? '-arm64' : ''}-unpacked`
       : `linux${process.arch === 'arm64' ? '-arm64' : ''}-unpacked`)
-  const linuxArtwork = path.join(staging, 'icons/dark.png')
   let linuxLauncher
   if (desktopName && !release && !diagnostics) {
-    const digest = await fileDigest(linuxArtwork, 'sha256')
+    const digest = await fileDigest(windowIcon, 'sha256')
     // Give the shell a new icon path when the packaged artwork changes.
     const icon = path.join(directory, 'resources', `leon-icon-${digest}.png`)
 
@@ -208,7 +188,7 @@ try {
     version: manifest.version, output: directory, bundleName: executableName,
     executableName, iconFormat: path.extname(config[platform]?.icon ?? config.icon).slice(1),
     ...(linuxLauncher ? { linuxLauncher } : {}),
-    diagnostics, release, channel }
+    diagnostics, release, feedURL: config.publish?.url }
   const cacheKey = cacheBundle
     ? await bundleCacheKey(config, path.join(REPOSITORY, 'pnpm-lock.yaml'), iconCompiler).catch(() => null)
     : null
@@ -235,7 +215,7 @@ try {
     }
 
     if (linuxLauncher) {
-      await cp(linuxArtwork, linuxLauncher.icon)
+      await cp(windowIcon, linuxLauncher.icon)
     }
 
     const outputDigest = cacheKey ? await bundleOutputDigest(build).catch(() => null) : null

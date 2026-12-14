@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -13,12 +14,16 @@ import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { readStoredProfileToken, PROFILE_TOKEN_HEADER_NAME } from '@/core/profile-runtime/profile-auth'
 import { LEON_PROFILE_NAME, PROFILE_TOKEN_SEPARATOR } from '@/leon-roots'
 import { UpdatePhase, type UpdateSnapshot } from '../../bridges/runtime/contracts/updates'
-import { RELEASE_ASSET_NAME, RELEASE_SOURCE_NAME, formatReleaseNotes, isPreviewVersion, selectPreviousDistribution,
+import { isGitHubPrerelease } from '../distribution/release-version.js'
+import { RELEASE_ASSET_NAME, RELEASE_SOURCE_NAME, formatReleaseNotes, selectPreviousDistribution,
   validateReleaseContent, type PublishedDistribution } from '../release/release-content'
 import { getFullInstallEnvironment } from '../setup/setup-ci.js'
 import { forwardSafeOutput, stopProcessGroup } from './test-fresh-install.js'
 
 const execute = promisify(execFile)
+const semver = createRequire(import.meta.url)('semver') as {
+  inc: (version: string, release: 'prerelease' | 'patch') => string | null
+}
 const COMMAND_TIMEOUT_MS = 60_000
 const INSTALL_TIMEOUT_MS = 45 * 60_000
 const START_TIMEOUT_MS = 3 * 60_000
@@ -167,7 +172,7 @@ export async function verifyReleaseOTA(): Promise<void> {
     }
     const published = { tag_name: tag, name: content.title, published_at: new Date().toISOString(),
       body: formatReleaseNotes(content), html_url: `https://github.com/${repository}/releases/tag/${tag}`,
-      draft: false, prerelease: isPreviewVersion(version) }
+      draft: false, prerelease: isGitHubPrerelease(version) }
     const fixture = { repository: upstream, boots: bootsPath, releases: [published] }
     fs.writeFileSync(fixturePath, JSON.stringify(fixture))
     const bootstrap = pathToFileURL(path.join(source, 'scripts', 'ci', 'ota-server-bootstrap.js')).href
@@ -231,15 +236,17 @@ export async function verifyReleaseOTA(): Promise<void> {
     })
     assert.equal(ping.output.trim(), challenge, 'The restarted server must answer the live LLM challenge')
     assert(ping.usedOutputTokens > 0, 'The LLM must report generated tokens')
-    // A preview must stay eligible for another preview after installing one.
-    fixture.releases = [{ ...published, tag_name: `${tag}.1` }]
+    // Check the next update from the newly installed server, including after a final release.
+    const nextVersion = semver.inc(version, version.includes('-') ? 'prerelease' : 'patch')
+    assert(nextVersion)
+    const nextTag = `v${nextVersion}`
+    fixture.releases = [{ ...published, tag_name: nextTag, prerelease: isGitHubPrerelease(nextVersion) }]
     fs.writeFileSync(fixturePath, JSON.stringify(fixture))
-    if (isPreviewVersion(content.version)) {
-      assert.equal((await request<UpdateSnapshot>('updates/check', {})).check?.release?.tag, `${tag}.1`)
-    }
+    assert.equal((await request<UpdateSnapshot>('updates/check', {})).check?.release?.tag, nextTag)
     fs.mkdirSync(output, { recursive: true })
     fs.writeFileSync(path.join(output, RELEASE_ASSET_NAME), `${JSON.stringify(content, null, 2)}\n`)
     fs.writeFileSync(path.join(output, 'release-notes.md'), formatReleaseNotes(content))
+    fs.writeFileSync(path.join(output, 'github-notes.md'), formatReleaseNotes(content, 'github'))
     fs.writeFileSync(path.join(output, 'verification.json'), `${JSON.stringify({ commit, tag, version,
       baseVersion: installedVersion, mode: previous ? 'upgrade' : 'bootstrap', runId: process.env['GITHUB_RUN_ID'] })}\n`)
     console.log(`OTA ${previous ? 'upgrade' : 'bootstrap'} and live inference passed: ${installedVersion} -> ${version}`)

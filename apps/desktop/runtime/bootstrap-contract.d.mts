@@ -7,7 +7,6 @@ export interface BootstrapContract {
   minimumVersion: string
   serverVersionRange: string
   sourceVersion: string
-  channel: 'preview' | 'stable'
   author: { name: string, email: string }
 }
 

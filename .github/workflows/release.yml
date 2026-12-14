@@ -108,14 +108,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name leon-quick-evals --dir "$RUNNER_TEMP/leon-release"
 
-      # Publication requires verification receipts for all four platforms.
       - uses: pnpm/action-setup@v6.1.1
-        if: vars.LEON_RELEASE_DESKTOP == 'true'
         with:
           run_install: false
 
-      - name: Install Desktop feed tooling
-        if: vars.LEON_RELEASE_DESKTOP == 'true'
+      - name: Install update feed tooling
         run: pnpm install --frozen-lockfile --ignore-scripts --prod
 
       - name: Read verified Desktop builds

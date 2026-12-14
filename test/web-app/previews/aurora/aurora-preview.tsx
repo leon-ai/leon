@@ -39,7 +39,9 @@ const COLLECTIONS = [
   { value: 'component', label: 'Components' }, { value: 'widget', label: 'Widgets' },
   { value: 'connection', label: 'Connections' }, { value: 'generated', label: 'Generated UI' },
   { value: 'answer', label: 'Answer preview' }, { value: 'feed', label: 'Feed' },
-  { value: 'updates', label: 'Updates' }, { value: 'icons', label: 'Icons' }, { value: 'sounds', label: 'Sounds' }, { value: 'files', label: 'Files' }, { value: 'markdown', label: 'Markdown' }
+  { value: 'updates', label: 'Updates' }, { value: 'icons', label: 'Icons' },
+  { value: 'logo', label: 'Logo usage' }, { value: 'sounds', label: 'Sounds' },
+  { value: 'files', label: 'Files' }, { value: 'markdown', label: 'Markdown' }
 ] as const
 
 type GalleryKind = typeof COLLECTIONS[number]['value']
@@ -64,6 +66,7 @@ const UpdatesPreview = lazy(() => import('./updates-preview'))
 const FeedPreview = lazy(() => import('./feed-preview'))
 const SoundsPreview = lazy(() => import('./sounds-preview'))
 const IconsPreview = lazy(() => import('./icons-preview'))
+const LogoPreview = lazy(() => import('./logo-preview'))
 const FilesPreview = lazy(() => import('./files-preview'))
 const MarkdownPreview = lazy(() => import('./markdown-preview'))
 const CHOICES = [
@@ -248,7 +251,7 @@ function ButtonDemo() {
         onClick={() => setSelected((value) => !value)}>{selected ? 'Pinned' : 'Pin'}</Button>
       <CopyButton text="A little more than words." label="Copy example" />
       <AppButton compact feedback="color" iconName="more-2" ariaLabel="Compact action" />
-      <SidebarUpdateButton available onClick={() => setShowUpdate(true)} />
+      <SidebarUpdateButton ready onClick={() => setShowUpdate(true)} />
       <SidebarUpdateButton onClick={() => setShowUpdate(true)} />
     </div>
     <div className="aurora-actions">
@@ -259,7 +262,7 @@ function ButtonDemo() {
         options={[{ value: 'cards', label: 'Cards' }, { value: 'list', label: 'List' }]} />
       <Button variant="secondary" onClick={() => setShowUpdate(true)}>Preview release notes</Button>
     </div>
-    <UpdateDialog check={PREVIEW_UPDATE} open={showUpdate} updating={false}
+    <UpdateDialog check={PREVIEW_UPDATE} open={showUpdate}
       onClose={() => setShowUpdate(false)} onAfterClose={() => undefined} onUpdate={() => setShowUpdate(false)} />
   </div>
 }
@@ -435,7 +438,8 @@ function App() {
   const results = searchIndex(SEARCH_INDEX, query).filter(({ item }) => item.kind === kind)
   const searchable = kind === 'component' || kind === 'widget' || kind === 'generated'
   const content = kind === 'updates' ? <UpdatesPreview /> : kind === 'feed' ? <FeedPreview /> : kind === 'files' ? <FilesPreview />
-    : kind === 'markdown' ? <MarkdownPreview /> : kind === 'icons' ? <IconsPreview /> : kind === 'sounds' ? <SoundsPreview /> : null
+    : kind === 'markdown' ? <MarkdownPreview /> : kind === 'icons' ? <IconsPreview />
+      : kind === 'logo' ? <LogoPreview /> : kind === 'sounds' ? <SoundsPreview /> : null
 
   return <ToastProvider><VisualPreviewProvider><main className="aurora-gallery">
     <header className="aurora-gallery-header">

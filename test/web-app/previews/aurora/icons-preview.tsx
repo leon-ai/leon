@@ -3,7 +3,7 @@ import { useMemo, useState, type CSSProperties } from 'react'
 import { Button } from '@/components/button'
 import { Input } from '@/components/input'
 import { Icon } from '@/components/icon'
-import { LLMProviderIcon } from '@/components/llm-provider-icon'
+import { LLMProviderIcon, PROVIDER_ICON_FILES } from '@/components/llm-provider-icon'
 import { ThoughtIcon } from '@/components/thought-icon'
 import { useTheme } from '@/hooks/use-theme'
 import { getPublicAssetPath } from '@/config'
@@ -16,8 +16,7 @@ import { createSearchIndex, searchIndex } from '@/utils/search'
 
 import './icons-preview.sass'
 
-const PROVIDERS = Object.keys(import.meta.glob('../../../../apps/web/public/img/providers/*.svg'))
-  .map((file) => file.slice(file.lastIndexOf('/') + 1, -'.svg'.length)).sort()
+const PROVIDERS = Array.from(PROVIDER_ICON_FILES, (file) => file.slice(0, -'.svg'.length))
 const PACKAGE_LOGOS = Object.entries(import.meta.glob<string>('../../../../tools/*/*/logo.svg', {
   eager: true, query: '?url&no-inline', import: 'default'
 })).map(([file, src]) => ({ name: file.split('/').slice(-3, -1).join('/'), src }))

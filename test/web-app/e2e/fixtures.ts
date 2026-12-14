@@ -218,9 +218,10 @@ export const test = base.extend<{ ui: UIFixture }>({
         return
       }
       if (parts[2] === 'updates') {
-        await json(route, request.method() === 'POST' && parts.at(-1) === 'apply'
+        const installation = request.method() === 'POST' && ['prepare', 'apply'].includes(parts.at(-1) ?? '')
+        await json(route, installation
           ? { message: 'This fixture has no installer.' } : ui.updates,
-        request.method() === 'POST' && parts.at(-1) === 'apply' ? 409 : 200)
+        installation ? 409 : 200)
         return
       }
       if (parts[2] === 'workspaces') {

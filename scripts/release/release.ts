@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 
+import { isGitHubPrerelease } from '../distribution/release-version.js'
 import { RELEASE_SOURCE_NAME, selectPreviousDistribution, validateReleaseContent,
   type PublishedDistribution } from './release-content'
 
@@ -17,9 +18,6 @@ const MAXIMUM_RELEASE_RESPONSE_BYTES = 16 * 1_024 * 1_024
 const semver = createRequire(import.meta.url)('semver') as {
   valid: (value: string) => string | null
   parse: (value: string) => { build: string[] } | null
-  prerelease: (value: string) => readonly (string | number)[] | null
-  gt: (left: string, right: string) => boolean
-  rcompare: (left: string, right: string) => number
 }
 
 /**
@@ -78,11 +76,8 @@ export async function release({ root = process.cwd(), dryRun = false } = {}): Pr
   assert(!refs.includes(`${TAG_PREFIX}${tag}`), `${tag} already exists upstream. Check its Actions run; do not reuse published tags.`)
   // Pushed tags count as used versions even if their release gates failed.
   selectPreviousDistribution([...published, ...tags.map((tag_name) => ({
-    tag_name, draft: false, prerelease: Boolean(semver.prerelease(tag_name)), assets: []
+    tag_name, draft: false, prerelease: isGitHubPrerelease(tag_name), assets: []
   }))], version)
-  const stable = published.filter((item) => !item.draft && semver.valid(item.tag_name) && !semver.prerelease(item.tag_name))
-    .sort((left, right) => semver.rcompare(left.tag_name, right.tag_name))[0]
-  assert(!stable || semver.gt(version, stable.tag_name), 'The new version must advance the latest stable release too.')
 
   const filename = path.join(root, RELEASE_SOURCE_NAME)
   let content = await fs.readFile(filename, 'utf8').then(JSON.parse).catch((error: NodeJS.ErrnoException) => {
@@ -100,7 +95,7 @@ export async function release({ root = process.cwd(), dryRun = false } = {}): Pr
     const date = new Date().toISOString().slice(0, 10)
     content = content ? { ...content, version, date } : {
       schemaVersion: 1, version, date, desktop: { minimumServerVersion: version },
-      title: `Leon ${version}`, summary: [],
+      title: '', summary: [],
       changes: { new: [], improvements: [], fixes: [], removed: [] }
     }
     await fs.writeFile(filename, JSON.stringify(content, null, 2) + '\n')

@@ -15,6 +15,7 @@ const result = await build({
   stdin: {
     contents: `
 export * from './scripts/distribution/runtime.js'
+export { isMainVersion } from './scripts/distribution/release-version.js'
 export { getUpdateStatePath } from './scripts/update/paths.js'
 export { UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS, UPDATE_STAGE_LABELS } from './bridges/runtime/contracts/update-status.js'
 export { FileDownloader } from './bridges/runtime/nodejs/file-downloader.ts'

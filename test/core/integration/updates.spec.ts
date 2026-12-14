@@ -47,13 +47,13 @@ describe('Git-clone updates', () => {
       .toMatchObject({ improvements: '- Better browsing', fixes: '- Correct labels' })
   })
 
-  it('selects newer published releases for the channel and never reports downgrades', async () => {
+  it('selects newer main releases and never reports downgrades', async () => {
     const check = await service.check()
-    expect(check).toMatchObject({ channel: 'development', canInstall: true,
+    expect(check).toMatchObject({ channel: 'main', canInstall: true,
       release: { version: RELEASE_VERSION, title: release.name, publishedAt: release.published_at } })
     await fs.writeFile(path.join(checkout, 'package.json'), JSON.stringify({ version: '1.0.0' }))
     const stable = await service.check()
-    expect(stable.channel).toBe('stable')
+    expect(stable.channel).toBe('main')
     expect(stable.release).toBeNull()
     const older = new UpdateService({ root: checkout, home, managed: true, releases: async (): Promise<typeof release[]> => [{ ...release, prerelease: false }] })
     expect((await older.check()).release).toBeNull()
@@ -61,7 +61,9 @@ describe('Git-clone updates', () => {
 
   it('pins a reviewed release, defers checkout changes until shutdown and completes after restart', async () => {
     await service.check()
-    const pending = await service.prepare(TAG)
+    const prepared = await service.prepare(TAG)
+    expect(prepared.state?.phase).toBe(UpdatePhase.Ready)
+    const pending = await service.schedule(TAG, prepared.state!.id)
     expect(pending.state?.phase).toBe(UpdatePhase.Scheduled)
     expect(pending.state).not.toHaveProperty('root')
     expect(await git(checkout, 'rev-parse', 'HEAD')).toBe(before)
@@ -76,19 +78,19 @@ describe('Git-clone updates', () => {
     expect((await restarted.check()).release).toBeNull()
   })
 
-  it.each(['2.0.0-alpha.0.1', '2.0.0-beta.1', '2.0.0-rc.1', '2.0.0+dev'])(
-    'continues offering published previews to a %s installation', async (version) => {
+  it.each(['2.0.0-alpha.0.1', '2.0.0-beta.1', '2.0.0-rc.1', '2.0.0+dev', '2.0.0'])(
+    'offers main releases to a %s installation regardless of its maturity', async (version) => {
       await fs.writeFile(path.join(checkout, 'package.json'), JSON.stringify({ version }))
-      const previews = new UpdateService({ root: checkout, home, managed: true,
+      const updates = new UpdateService({ root: checkout, home, managed: true,
         releases: async (): Promise<typeof release[]> => [{ ...release, tag_name: 'v2.1.0-alpha.0' }] })
-      expect((await previews.check()).release?.tag).toBe('v2.1.0-alpha.0')
+      expect((await updates.check()).release?.tag).toBe('v2.1.0-alpha.0')
     }
   )
 
-  it('keeps stable installations out of previews even when GitHub labels them stable', async () => {
+  it('excludes nightly builds even when GitHub labels them as regular releases', async () => {
     await fs.writeFile(path.join(checkout, 'package.json'), JSON.stringify({ version: '2.0.0' }))
     const stable = new UpdateService({ root: checkout, home, managed: true,
-      releases: async (): Promise<typeof release[]> => [{ ...release, tag_name: 'v2.1.0-alpha.0', prerelease: false }] })
+      releases: async (): Promise<typeof release[]> => [{ ...release, tag_name: 'v2.1.0-nightly.1', prerelease: false }] })
     expect((await stable.check()).release).toBeNull()
   })
 
@@ -107,7 +109,7 @@ describe('Git-clone updates', () => {
 
   it('restores the previous revision and rebuilds it after setup fails', async () => {
     await service.check()
-    await service.prepare(TAG)
+    await service.schedule(TAG)
     await prepareInstallerFixture({ checkout, statePath })
     const installer = path.join(checkout, 'install')
     const normalInstall = await fs.readFile(installer, 'utf8')
@@ -131,7 +133,7 @@ describe('Git-clone updates', () => {
 
   it('runs the real worker with noninteractive setup and recorded runtime/install/build ordering', async () => {
     await service.check()
-    await service.prepare(TAG)
+    await service.schedule(TAG)
     await prepareInstallerFixture({ checkout, statePath })
     await execute(process.execPath, [path.resolve('scripts/update/run-update.js'), statePath])
     expect(await fs.readFile(path.join(checkout, 'step-log.json'), 'utf8')).toBe('runtimes\ninstall\nsetup\n')
@@ -140,7 +142,7 @@ describe('Git-clone updates', () => {
 
   it('hands updates through the managed launcher and boots the installed version afterward', async () => {
     await service.check()
-    await service.prepare(TAG)
+    await service.schedule(TAG)
     const job = await prepareInstallerFixture({ checkout, statePath })
     await fs.rm(statePath)
     for (const filename of ['scripts/update/run-update.js', 'scripts/update/progress.js', 'bridges/runtime/contracts/update-status.js']) {

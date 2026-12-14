@@ -9,6 +9,8 @@ import { RELEASE_ASSET_NAME, formatReleaseNotes, selectPreviousDistribution,
 import { parseReleaseNotes } from '@/core/ota/release-notes'
 
 import { createRuntimeReceipts } from '../../fixtures/distribution'
+import { listRuntimeReleases, readRuntimeFeed } from '../../../scripts/distribution/runtime.js'
+import { isGitHubPrerelease, isMainVersion } from '../../../scripts/distribution/release-version.js'
 import { verifyRuntimeManifest } from '../../../scripts/distribution/signatures.js'
 import { collectRuntimeAssets } from '../../../scripts/distribution/collect-assets.js'
 import { REQUIRED_RUNTIME_PLATFORMS, RUNTIME_RELEASE_ASSET } from '../../../bridges/runtime/contracts/distribution.js'
@@ -51,12 +53,27 @@ describe('release distribution content', () => {
     }
   })
 
-  it('selects the newest published OTA-capable baseline in the requested channel', () => {
+  it.each([
+    ['2.0.0-alpha.0', true, true],
+    ['2.0.0-alpha.0.33', true, true],
+    ['2.0.0-alpha.1', true, false],
+    ['2.0.0-beta.0', true, false],
+    ['2.0.0-rc.1', true, false],
+    ['2.0.0', true, false],
+    ['2.0.0-nightly.1', false, true],
+    ['2.0.0-alpha.2.nightly.1', false, true],
+    ['2.0.0+dev', false, true]
+  ] as const)('separates OTA eligibility from GitHub prerelease status for %s', (version, main, prerelease) => {
+    expect(isMainVersion(version)).toBe(main)
+    expect(isGitHubPrerelease(version)).toBe(prerelease)
+  })
+
+  it('uses the newest OTA baseline across milestones and ignores nightly and component tags', () => {
     const releases = [published('2.0.0-alpha.0.1'), published('2.0.0-alpha.0'),
       published('2.0.0-alpha.0.9', { draft: true }), published('1.0.0', { prerelease: false }),
-      published('2.0.0-alpha.0.1.1', { assets: [] }), published('bridge_v9.0.0')]
+      published('2.0.0-alpha.0.1.1', { assets: [] }), published('bridge_v9.0.0'), published('2.0.0-nightly.1')]
     expect(selectPreviousDistribution(releases, VERSION)?.tag_name).toBe('v2.0.0-alpha.0.1')
-    expect(selectPreviousDistribution(releases, '2.0.0')?.tag_name).toBe('v1.0.0')
+    expect(selectPreviousDistribution(releases, '2.0.0')?.tag_name).toBe('v2.0.0-alpha.0.1')
   })
 
   it('identifies a first OTA distribution and refuses to reuse or decrease published versions', () => {
@@ -99,6 +116,45 @@ describe('verified server runtime publication', () => {
     expect(() => verifyRuntimeManifest(manifest, keys.publicKey)).toThrow('invalid')
     expect(manifest.assets.map((asset: { platform: string }) => asset.platform).sort()).toEqual([...REQUIRED_RUNTIME_PLATFORMS].sort())
     await expect(collectRuntimeAssets(directory, { ...verified, commit: 'another-commit' }, directory, keys)).rejects.toThrow()
+  })
+
+  it('retains older candidates across history pages and stops at the last partial page', async () => {
+    const history = Array.from({ length: 23 }, (_, index) => published(`2.0.${index}`))
+    const releases = await listRuntimeReleases('fixture/leon', async (url: string) => {
+      const params = new URL(url).searchParams
+      const size = Number(params.get('per_page'))
+      const offset = (Number(params.get('page')) - 1) * size
+      expect(offset).toBeLessThan(history.length)
+      return history.slice(offset, offset + size)
+    })
+    expect(releases).toEqual(history)
+  })
+
+  it('authenticates update notes and resolves archives from the signed version on the main feed', async () => {
+    await prepare()
+    const release = { title: content.title, date: content.date, notes: formatReleaseNotes(content) }
+    await collectRuntimeAssets(directory, verified, directory, { ...keys, release })
+    const signed = JSON.parse(await fs.readFile(path.join(directory, RUNTIME_RELEASE_ASSET), 'utf8'))
+    const repository = 'https://github.com/fixture/leon'
+    const read = async (url: string): Promise<unknown> => {
+      expect(url).toBe(`${repository}/releases/download/updates-main/${RUNTIME_RELEASE_ASSET}`)
+      return signed
+    }
+    const feed = await readRuntimeFeed(repository, read, keys.publicKey)
+    expect(feed.baseURL).toBe(`${repository}/releases/download/v${VERSION}/`)
+    expect(feed.release).toEqual(release)
+    signed.release.notes = 'Unverified changes'
+    await expect(readRuntimeFeed(repository, read, keys.publicKey)).rejects.toThrow('signature')
+  })
+
+  it('rejects a signed nightly manifest on the main feed', async () => {
+    const nightly = { ...verified, version: '2.0.0-nightly.1' }
+    directory = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-release-runtime-'))
+    await createRuntimeReceipts(directory, nightly)
+    await collectRuntimeAssets(directory, nightly, directory, keys)
+    const signed = JSON.parse(await fs.readFile(path.join(directory, RUNTIME_RELEASE_ASSET), 'utf8'))
+    await expect(readRuntimeFeed('https://github.com/fixture/leon', async () => signed, keys.publicKey))
+      .rejects.toThrow('main feed')
   })
 
   it('refuses a missing or mismatched release signing key', async () => {

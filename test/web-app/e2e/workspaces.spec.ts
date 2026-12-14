@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 
 import { readBuildVersionLabel } from '../../../apps/web/vite/development-version'
+import { UpdatePhase } from '../../../bridges/runtime/contracts/updates'
 import { WorkspaceResourceKind } from '../../../bridges/runtime/contracts/workspace'
 import PACKAGE from '../../../package.json' with { type: 'json' }
 
@@ -172,13 +173,15 @@ for (const { theme, motion, width } of [
     await page.emulateMedia({ reducedMotion: motion })
     await page.addInitScript((value) => localStorage.setItem('leon.web-app.theme', value), theme)
     await mockFolders(page)
+    const release = ui.updates.check!.release!
+    ui.updates.state = { id: 'prepared', phase: UpdatePhase.Ready, tag: release.tag, version: release.version, error: null }
     await page.goto('./')
     const sidebar = page.locator('.sidebar')
     await expect(sidebar.locator('.sidebar-footer-status-label')).toHaveText(SIDEBAR_VERSION)
-    const update = sidebar.getByRole('button', { name: 'New update available!', exact: true })
+    const update = sidebar.getByRole('button', { name: 'Restart now', exact: true })
     await expect(update).toHaveText('New')
     await update.hover()
-    await expect(page.getByRole('tooltip')).toHaveText('New update available!')
+    await expect(page.getByRole('tooltip')).toHaveText('Restart now')
     const updateColor = await update.locator('.app-icon').evaluate((icon) => getComputedStyle(icon).color)
     await expect(update.locator('.button-label')).toHaveCSS('color', updateColor)
     const positions = await sidebar.locator('.sidebar-header').evaluate((header) => {

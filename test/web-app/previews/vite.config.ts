@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { auroraSandbox } from '../../../apps/web/vite/aurora-sandbox.ts'
+import { readModelDefines } from '../../../apps/web/vite/model-defines.ts'
 import { createConnectionPreview } from '../../fixtures/connection-preview.ts'
 
 const TOOLS_ROOT = fileURLToPath(new URL('../../../tools/', import.meta.url))
@@ -60,11 +61,14 @@ function previewRoot(): Plugin {
 }
 
 // Design studies use real app components, without profile configuration or API access.
-export default defineConfig({
+export default defineConfig(async () => ({
   root: fileURLToPath(new URL('./', import.meta.url)),
   publicDir: fileURLToPath(new URL('../../../apps/web/public', import.meta.url)),
   cacheDir: fileURLToPath(new URL('../../../node_modules/.cache/vite-web-previews', import.meta.url)),
-  define: { AURORA_CONNECTION_PREVIEWS: JSON.stringify(CONNECTIONS) },
+  define: {
+    ...await readModelDefines(),
+    AURORA_CONNECTION_PREVIEWS: JSON.stringify(CONNECTIONS)
+  },
   resolve: {
     alias: [
       { find: '@', replacement: fileURLToPath(new URL('../../../apps/web/src', import.meta.url)) },
@@ -100,4 +104,4 @@ export default defineConfig({
     }
   },
   plugins: [previewRoot(), previewFavicons(), auroraSandbox(), react()]
-})
+}))

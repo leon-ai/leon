@@ -4,6 +4,8 @@ import { createRequire } from 'node:module'
 import { Type, type Static, type TArray, type TString } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 
+import { isMainVersion } from '../distribution/release-version.js'
+
 import { formatReleaseChanges, isReleaseDate, RELEASE_DATE_COMMENT_PREFIX, RELEASE_DATE_COMMENT_SUFFIX,
   UPDATE_CHANGELOG_SECTIONS, type ReleaseChangeScope } from '../../bridges/runtime/contracts/updates'
 import { RELEASE_ASSET_NAME } from '../../bridges/runtime/contracts/update-status.js'
@@ -14,7 +16,6 @@ const semver = createRequire(import.meta.url)('semver') as {
   valid: (value: string) => string | null
   gt: (left: string, right: string) => boolean
   major: (version: string) => number
-  prerelease: (version: string) => readonly (string | number)[] | null
 }
 const MAXIMUM_CONTENT_BYTES = 100_000
 export const RELEASE_SOURCE_NAME = 'release.json'
@@ -40,13 +41,6 @@ export interface PublishedDistribution {
   draft: boolean
   prerelease: boolean
   assets: { name: string }[]
-}
-
-/**
- * Keeps release preparation aligned with SemVer prerelease ordering.
- */
-export function isPreviewVersion(version: string): boolean {
-  return Boolean(semver.prerelease(version))
 }
 
 /**
@@ -84,8 +78,11 @@ export function validateReleaseContent(value: unknown, version: string, tag: str
 /**
  * Generates the public Markdown and app payload from one reviewed document.
  */
-export function formatReleaseNotes(content: ReleaseContent): string {
-  const sections = [`${RELEASE_DATE_COMMENT_PREFIX}${content.date}${RELEASE_DATE_COMMENT_SUFFIX}`, ...content.summary, '## Full changelog']
+export function formatReleaseNotes(content: ReleaseContent, target: 'app' | 'github' = 'app'): string {
+  // Installed clients parse the date marker and changelog heading from the app notes.
+  const sections = target === 'github'
+    ? ['## Summary', ...content.summary, '## Changes']
+    : [`${RELEASE_DATE_COMMENT_PREFIX}${content.date}${RELEASE_DATE_COMMENT_SUFFIX}`, ...content.summary, '## Full changelog']
   for (const { id, label } of UPDATE_CHANGELOG_SECTIONS) {
     if (content.changes[id].length) {
       sections.push(`### ${label}\n\n${formatReleaseChanges(content.changes[id])}`)
@@ -96,15 +93,13 @@ export function formatReleaseNotes(content: ReleaseContent): string {
 }
 
 /**
- * Chooses the last OTA-capable distribution in the candidate's channel, ignoring
- * component releases. Published versions cannot be reused, including retries.
+ * Use the most recent OTA-capable main release across milestone transitions.
+ * Published versions cannot be reused, including retries.
  */
 export function selectPreviousDistribution(releases: PublishedDistribution[], version: string): PublishedDistribution | null {
-  const preview = isPreviewVersion(version)
-  const channel = releases.filter((release) => !release.draft && semver.valid(release.tag_name)
-    && isPreviewVersion(release.tag_name) === preview)
-  assert(channel.every((release) => semver.gt(version, release.tag_name)), 'The release must advance its published channel')
+  const main = releases.filter((release) => !release.draft && isMainVersion(release.tag_name))
+  assert(main.every((release) => semver.gt(version, release.tag_name)), 'The release must advance the main feed')
 
-  return channel.filter((release) => release.assets.some(({ name }) => name === RELEASE_ASSET_NAME))
+  return main.filter((release) => release.assets.some(({ name }) => name === RELEASE_ASSET_NAME))
     .sort((left, right) => semver.gt(left.tag_name, right.tag_name) ? -1 : 1)[0] ?? null
 }

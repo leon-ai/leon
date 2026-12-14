@@ -72,6 +72,5 @@ await writeFile(path.join(OUTPUT, 'bootstrap-contract.mjs'), 'export default ' +
   defaultPort: defaultPort!,
   minimumVersion: minimumServerVersion,
   serverVersionRange: `>=${minimumServerVersion} <${semver.major(minimumServerVersion) + 1}.0.0-0`,
-  sourceVersion: manifest.version,
-  channel: manifest.version.includes('-') ? 'preview' : 'stable'
+  sourceVersion: manifest.version
 } satisfies BootstrapContract, null, 2) + '\n')

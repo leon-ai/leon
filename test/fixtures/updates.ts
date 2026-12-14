@@ -30,7 +30,7 @@ const changelog = {
 
 export const UPDATE_FIXTURE: UpdateSnapshot = {
   check: {
-    currentVersion: '1.0.0-beta.10+dev', channel: 'development', canInstall: true, reason: null,
+    currentVersion: '1.0.0-beta.10+dev', channel: 'main', canInstall: true, reason: null,
     release: {
       tag: 'v1.0.0-beta.11', version: '1.0.0-beta.11', title: 'A little more room for your projects',
       publishedAt: '2026-11-17T04:00:00Z', url: 'https://github.com/leon-ai/leon/releases/tag/v1.0.0-beta.11',

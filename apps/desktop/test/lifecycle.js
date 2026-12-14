@@ -33,7 +33,7 @@ void (async () => {
     button('Settings').click()
     await waitFor(() => button('Appearance'), 'appearance settings').then((control) => control.click())
     for (const [label, scheme] of [['Light', 'light'], ['Dark', 'dark'], ['System', 'system']]) {
-      await waitFor(() => button(label), `${label} theme`).then((control) => control.click())
+      await waitFor(() => document.querySelector(`input[type="radio"][value="${scheme}"]`), `${label} theme`).then((control) => control.click())
       await waitFor(async () => {
         const host = await action('status')
         const theme = scheme === 'system' ? (host.systemDark ? 'dark' : 'light') : scheme
@@ -47,8 +47,11 @@ void (async () => {
       }, `${label} native and rendered appearance`)
       checks.push(`${label} preference colors the native window and draggable strip without activation`)
     }
-    button('Close dialog').click()
-    await waitFor(() => !document.querySelector('[role="dialog"]'), 'closed settings')
+    // At the restored width the sidebar can also be a dialog.
+    const closeSettings = button('Close dialog')
+    const settings = closeSettings.closest('[role="dialog"]')
+    closeSettings.click()
+    await waitFor(() => !settings.isConnected, 'closed settings')
     const content = document.querySelector('.app-main')
     const transfer = new DataTransfer()
     transfer.items.add(new File(['notes'], 'notes.txt', { type: 'text/plain' }))

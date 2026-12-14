@@ -38,6 +38,9 @@ on:
 permissions:
   contents: read
 
+env:
+  LEON_RELEASE_DESKTOP: ${{ vars.LEON_RELEASE_DESKTOP }}
+
 concurrency:
   # A manual check of a tag must not cancel that tag's release verification.
   group: desktop-build-${{ github.event_name }}-${{ github.ref }}

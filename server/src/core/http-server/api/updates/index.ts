@@ -18,20 +18,27 @@ export const updatesPlugin: FastifyPluginAsync<APIOptions & { service?: UpdateSe
 
     return service.snapshot()
   })
-  fastify.post<{ Body: { tag: string } }>(`${base}/apply`, {
-    schema: { body: Type.Object({ tag: Type.String({ minLength: 1, maxLength: 256 }) }, { additionalProperties: false }) }
+  const tag = Type.String({ minLength: 1, maxLength: 256 })
+  fastify.post<{ Body: { tag: string } }>(`${base}/prepare`, {
+    schema: { body: Type.Object({ tag }, { additionalProperties: false }) }
   }, async (request, reply) => {
     try {
-      const snapshot = await service.prepare(request.body.tag)
+      return reply.code(202).send(await service.prepare(request.body.tag))
+    } catch (error) {
+      return reply.code(409).send({ message: error instanceof Error ? error.message : String(error) })
+    }
+  })
+  fastify.post<{ Body: { tag: string, id?: string } }>(`${base}/apply`, {
+    schema: { body: Type.Object({ tag, id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })) }, { additionalProperties: false }) }
+  }, async (request, reply) => {
+    try {
+      const snapshot = await service.schedule(request.body.tag, request.body.id)
+      // Finish the accepted response before the launcher takes over.
       const delivered = new Promise<void>((resolve) => {
         reply.raw.once('finish', resolve)
         reply.raw.once('close', resolve)
       })
-      void delivered.then(() => service.waitUntilPrepared()).then(() => requestShutdown(LEON_UPDATE_EXIT_CODE)).catch(() => {
-        // Staging failures stay visible in the update receipt; keep the server alive
-        // so the owner can inspect the error and retry.
-      })
-
+      void delivered.then(() => requestShutdown(LEON_UPDATE_EXIT_CODE))
       return reply.code(202).send(snapshot)
     } catch (error) {
       return reply.code(409).send({ message: error instanceof Error ? error.message : String(error) })

@@ -14,7 +14,13 @@ The Leon server, web app and Desktop share **one version and one set of release 
 <details>
 <summary>Choosing a version</summary>
 
-Advance from `2.0.0-alpha.0` to `2.0.0-alpha.0.1`, `2.0.0-alpha.0.2` and so on. Reserve `2.0.0-alpha.1` for the announcement. Omit build metadata such as `+dev`. [Tools, skills and bridges](../../AGENTS.md#releases-publishing-and-distribution) have their own versions.
+| Stage | Version | GitHub |
+| --- | --- | --- |
+| Pre-alpha | `2.0.0-alpha.0`, `2.0.0-alpha.0.1`, … | Pre-release |
+| Public announcement | `2.0.0-alpha.1` | Latest |
+| Subsequent releases | `2.0.0-alpha.2`, `2.0.0-beta.1`, `2.0.0-rc.1`, `2.0.0`, … | Latest |
+
+Keep the stage in the tag and omit build metadata such as `+dev`. [Tools, skills and bridges](../../AGENTS.md#releases-publishing-and-distribution) have their own versions.
 
 Set `desktop.minimumServerVersion` to the oldest compatible server in the same major version. Raise it only when Desktop needs a newer capability.
 
@@ -25,13 +31,14 @@ Updates use `package.json`. Rebuild the web app after switching branches to refr
 <details>
 <summary>Writing release notes</summary>
 
-- Use the UTC release date (`YYYY-MM-DD`). Give the release a plain-English title. Write one to three Markdown paragraphs in Leon’s voice, one per `summary` item.
+- Use the UTC release date (`YYYY-MM-DD`). Write a plain-English title without the version. CI adds the version and stage on GitHub, for example **Leon 2.0 Alpha 1 — Introducing the new Leon**. Write one to three Markdown paragraphs in Leon’s voice, one per `summary` item.
 - Group changes by what owners can do. Lead each category with the most important change. Start each entry with a bold sentence beginning with a past-tense verb, then explain the benefit.
 
   > **Added a web search fallback.** If your model’s search comes up short, I can look for public sources with Keenable.
 
 - Check previous releases before calling something new. Verify dependency changes against upstream notes and Leon’s code. Give exact versions and evidence for performance claims.
-- List prebuilt binaries, platforms, architectures and runtime versions. Use a table when versions differ by platform.
+- List prebuilt binaries, supported architectures and runtime versions. Use a table when versions differ by platform.
+- CI puts a download table below the GitHub release title, followed by **Summary** and **Changes**. It links verified Desktop installers or, for server-only releases, server archives. Leave download links out of `release.json`.
 
 </details>
 
@@ -39,7 +46,9 @@ Updates use `package.json`. Rebuild the web app after switching branches to refr
 
 Builds, lint, tests, Quick Evals, fresh installs and OTA checks must all pass.
 
-CI prepares a GitHub draft with release notes, evaluation results, a signed manifest and one server archive per platform. It verifies every file and SHA-256 hash before publishing. Only stable releases can become **Latest**.
+CI prepares a GitHub draft with release notes, evaluation results, a signed manifest and one server archive per platform. It verifies every file and SHA-256 hash before publishing.
+
+After publication, [CI](../../scripts/release/publish-distribution.js) updates the signed manifest on `updates-main`. This technical GitHub pre-release never takes **Latest**. Keep its assets replaceable. If the upload fails, retry the publish job with the original artifacts. Nightly builds are excluded from the feed and **Latest**.
 
 <details>
 <summary>Server archives and signing</summary>
@@ -48,7 +57,7 @@ CI builds `leon-server-<version>-<platform>.tar.gz` for `darwin-arm64`, `linux-x
 
 We ship the tagged source for Leon’s self-awareness. Leon can inspect its source code locally without extra network requests.
 
-CI tests source and archive updates for profile preservation, server restart and live inference. The first release in each channel establishes its baseline.
+CI tests source and archive upgrades from the previous eligible release, including RC to stable. It checks profile preservation, server restart and live inference.
 
 The publish step signs `leon-runtime-assets.json` with `LEON_RUNTIME_SIGNING_KEY` (Ed25519, PKCS#8 PEM). Restrict the GitHub Actions `release` environment to `v*` tags. Desktop and the server verify the signature with the [public key](../../scripts/distribution/signatures.js).
 
@@ -103,14 +112,12 @@ Before distributing signed builds, publish the [required code signing policy](ht
 </details>
 
 <details>
-<summary>Enabling installers and update feeds</summary>
+<summary>Enabling installers and Desktop updates</summary>
 
-Set `LEON_RELEASE_DESKTOP=true` only when the release run produces a verified `desktop-release-<platform>` artifact for every target. Include installers, generated `.blockmap` files, updater metadata and [desktop-verification.json](../../apps/desktop/scripts/verify-release.mjs). A missing or invalid artifact blocks publication.
+Verify installation and relaunch on each platform first. Set `LEON_RELEASE_DESKTOP=true` only when the release run produces a verified `desktop-release-<platform>` artifact for every target. Include installers, generated `.blockmap` files, updater metadata and [desktop-verification.json](../../apps/desktop/scripts/verify-release.mjs). A missing or invalid artifact blocks publication.
 
 macOS and Windows use the signing checks above.
 
-Verify installation and relaunch on each platform before enabling automatic updates. Prereleases advance `desktop-preview`. Stable releases advance `desktop-stable` and any older preview feed. Server-only releases leave both unchanged.
-
-Allow [feed files](../../apps/desktop/scripts/publish-release.mjs) to be replaced. If a feed update fails, retry the publish job with the original artifacts.
+The same switch enables automatic downloads in release builds. Owners choose when to restart. CI adds [Desktop metadata](../../apps/desktop/scripts/publish-release.mjs) to `updates-main`. Server-only releases preserve the existing Desktop files.
 
 </details>

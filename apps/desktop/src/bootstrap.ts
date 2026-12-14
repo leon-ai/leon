@@ -3,14 +3,14 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { LEON_HOME_PATH, LEON_PROFILE_NAME, getProfilePaths, YAML, dotenv,
-  FileDownloader, readRuntimeMetadata, readRuntimeManifest, installRuntimeArchive,
+  FileDownloader, readRuntimeFeed, listRuntimeReleases, readRuntimeMetadata, readRuntimeManifest, installRuntimeArchive,
   currentRuntime, activateRuntime, runtimeEnvironment, acquireRuntimeLock, getUpdateStatePath,
   semver, writeRuntimeJSON, UPDATE_STAGE_LABELS } from '../runtime/bootstrap-runtime.mjs'
 import contract from '../runtime/bootstrap-contract.mjs'
 import { createProgressStore, SetupPhase, type ProgressStore } from './progress.js'
 import { runCommand } from './process.js'
 import { controlCore, createCoreService, stopCoreAndWait, type CoreService } from './service.js'
-import { assertCoreCompatibility, CoreCompatibilityError, findCoreAsset, supportsCore, type PublishedRuntime } from './compatibility.js'
+import { assertCoreCompatibility, CoreCompatibilityError, resolveCoreAsset, supportsCore } from './compatibility.js'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
 import type { CoreRuntime, RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
 import type { DesktopDeviceRuntime, HostError, ServiceConfiguration } from './types.js'
@@ -161,9 +161,12 @@ export async function createBootstrap({ dependencies = {}, origin }: {
   }
 
   async function releaseAsset(signal: AbortSignal): Promise<RuntimeAsset> {
-    const repository = new URL(contract.repository).pathname.slice(1)
-    const releases = await readRuntimeMetadata(`https://api.github.com/repos/${repository}/releases?per_page=100`, { signal }) as PublishedRuntime[]
-    return findCoreAsset(releases, (url) => readRuntimeManifest(url, { signal }))
+    const read = (url: string): Promise<unknown> => readRuntimeMetadata(url, { signal })
+    const feed = await readRuntimeFeed(contract.repository, read)
+
+    return resolveCoreAsset(feed,
+      () => listRuntimeReleases(new URL(contract.repository).pathname.slice(1), read),
+      (url) => readRuntimeManifest(url, { signal }))
   }
 
   async function runningConfiguration(): Promise<ServiceConfiguration | undefined> {
@@ -328,7 +331,7 @@ export async function createBootstrap({ dependencies = {}, origin }: {
             await mkdir(path.dirname(statePath), { recursive: true, mode: 0o700 })
             updateLock = await acquireRuntimeLock(`${statePath}.lock`)
             const existing = await readUpdateJob(statePath)
-            if (existing && [UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === existing.phase)) {
+            if (existing && [UpdatePhase.Preparing, UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === existing.phase)) {
               // A stopped supervisor cannot still be applying an update under
               // this lock. Its previous selection can be reused for this attempt.
               if (managed || !('kind' in existing) || existing.expectedVersion !== previous.manifest.version) {
@@ -469,7 +472,7 @@ export async function createBootstrap({ dependencies = {}, origin }: {
         return null
       }
       const job = await readUpdateJob(getUpdateStatePath(home, config.codebase, config.runtimeHome))
-      return job ? { id: job.id, phase: job.phase, version: job.version, error: job.error,
+      return job ? { id: job.id, ...(job.tag && { tag: job.tag }), phase: job.phase, version: job.version, error: job.error,
         progress: job.progress ?? null, steps: job.steps ?? [] } : null
     },
     async frontend(): Promise<string | undefined> {

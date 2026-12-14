@@ -1,14 +1,14 @@
-import assert from 'node:assert/strict'
 import path from 'node:path'
+
+import { releaseDownloadURL, UPDATE_FEED_TAG } from '../../../bridges/runtime/contracts/distribution.js'
 
 /**
  * Uses native installers for signed releases and a minimal directory build for
  * local experiments. Credentials are supplied by CI, never embedded in assets.
  */
-export function distributionConfig({ root, staging, output, manifest, contract, diagnostics, release, channel }) {
-  assert(['preview', 'stable'].includes(channel), 'Unknown desktop release channel')
+export function distributionConfig({ root, staging, output, manifest, contract, diagnostics, release }) {
   const appId = diagnostics ? `${manifest.appId}.diagnostics` : manifest.appId
-  const icon = path.join(root, 'packaging/icons/linux.png')
+  const icon = path.join(root, 'packaging/icons/icon.png')
 
   return {
     appId, productName: manifest.productName, executableName: manifest.name,
@@ -26,7 +26,7 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
       enableCookieEncryption: release || process.platform !== 'darwin',
       enableNodeCliInspectArguments: diagnostics, enableEmbeddedAsarIntegrityValidation: true, onlyLoadAppFromAsar: true },
     files: ['test/bootstrap-fixture.mjs', 'src/**', 'runtime/**', 'icons/**', 'web/**', 'package.json', 'LICENSE.md', '!node_modules/**', '!**/*.map', '!**/.DS_Store'],
-    publish: release ? { provider: 'generic', channel: 'latest', url: `${contract.repository}/releases/download/desktop-${channel}/` } : null,
+    publish: release ? { provider: 'generic', channel: 'latest', url: releaseDownloadURL(contract.repository, UPDATE_FEED_TAG) } : null,
     mac: { target: release ? ['dmg', 'zip'] : ['dir'], category: 'public.app-category.productivity',
       // macOS also derives the .app filename from the executable name.
       executableName: manifest.productName,

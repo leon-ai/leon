@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import Fastify, { type FastifyInstance } from 'fastify'
+import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fastify'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { updatesPlugin } from '@/core/http-server/api/updates'
@@ -51,7 +51,7 @@ afterEach(async () => {
 })
 
 it('requires an existing profile cookie before checking or scheduling any update', async () => {
-  for (const [method, url] of [['GET', '/api/v1/updates'], ['POST', '/api/v1/updates/check'], ['POST', '/api/v1/updates/apply']] as const) {
+  for (const [method, url] of [['GET', '/api/v1/updates'], ['POST', '/api/v1/updates/check'], ['POST', '/api/v1/updates/prepare'], ['POST', '/api/v1/updates/apply']] as const) {
     expect((await app.inject({ method, url })).statusCode).toBe(401)
     expect((await app.inject({ method, url, headers: { cookie: `${PROFILE_AUTH_COOKIE_NAME}=alice%3Aincorrect` } })).statusCode).toBe(401)
   }
@@ -75,4 +75,22 @@ it('schedules only reviewed releases and keeps installation paths host-owned', a
   expect(response.json().state).not.toHaveProperty('root')
   await expect.poll(() => exits).toEqual([LEON_UPDATE_EXIT_CODE])
   expect(JSON.parse(await fs.readFile(install.statePath, 'utf8'))).toMatchObject({ profile: 'alice', root: install.checkout, expectedHead: install.before })
+})
+
+it('keeps serving until the owner confirms the exact prepared update once', async () => {
+  const post = (action: string, payload: Record<string, string>): Promise<LightMyRequestResponse> => {
+    return app.inject({ method: 'POST', url: `/api/v1/updates/${action}`, headers: { cookie }, payload })
+  }
+  const tag = UPDATE_FIXTURE.check!.release!.tag
+  await post('check', {})
+  const prepared = await post('prepare', { tag })
+  expect(prepared.statusCode).toBe(202)
+  const { id, phase } = prepared.json().state
+  expect(phase).toBe('ready')
+  expect((await post('apply', { tag, id: 'stale' })).statusCode).toBe(409)
+  expect((await post('apply', { tag: 'another-release', id })).statusCode).toBe(409)
+  expect(exits).toEqual([])
+  expect((await post('apply', { tag, id })).statusCode).toBe(202)
+  expect((await post('apply', { tag, id })).statusCode).toBe(409)
+  await expect.poll(() => exits).toEqual([LEON_UPDATE_EXIT_CODE])
 })

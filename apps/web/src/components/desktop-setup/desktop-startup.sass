@@ -1,13 +1,64 @@
-.desktop-startup
-  min-height: var(--app-viewport-height)
+@use '../dialog/frame' as dialog
+
+.desktop-startup-frame
+  @include dialog.frame(var(--color-background), var(--border-radius-xl))
+  --app-viewport-height: 100%
   box-sizing: border-box
+  overflow: hidden
+
+// Include the draggable title strip inside the same border as the setup controls.
+html[data-desktop] .desktop-startup-frame
+  position: fixed
+  inset: 0
+  padding-top: var(--desktop-titlebar-height)
+
+.desktop-titlebar:has(+ .desktop-startup-frame)
+  background: transparent
+  border: 0
+
+.desktop-startup
+  width: 100%
+  height: var(--app-viewport-height)
   display: flex
   flex-direction: column
-  align-items: center
   justify-content: center
+  align-items: center
   gap: var(--space-xl)
+  box-sizing: border-box
   padding: var(--space-xl)
+  padding-bottom: calc(var(--space-xl) + var(--desktop-titlebar-height))
+  text-align: center
+  background: var(--color-background)
 
-  h1
-    font-size: var(--font-size-3xl)
-    font-weight: var(--font-weight-semi-bold)
+  // The shared icon mask clips the moving highlight to Leon's original artwork.
+  .desktop-startup-logo
+    position: relative
+    width: 88px
+    height: 92px
+    background: var(--app-icon-image) center / contain no-repeat
+
+  &[data-animate='true'] .desktop-startup-logo::after
+    content: ''
+    position: absolute
+    inset: -30% -15%
+    background: linear-gradient(transparent, var(--color-accent-contrast), transparent) center / 100% 32% no-repeat
+    opacity: .65
+    animation: desktop-logo-wave 2.1s linear infinite
+
+.desktop-startup-status
+  width: 100%
+  max-width: 256px
+  display: grid
+  place-items: center
+  min-height: 36px
+  overflow-wrap: anywhere
+  font-size: var(--font-size-md)
+  line-height: var(--line-height-md)
+  text-wrap: balance
+
+// A steady sweep spends more time over the artwork and repeats without a pause.
+@keyframes desktop-logo-wave
+  from
+    transform: translateY(55%) rotate(-20deg)
+  to
+    transform: translateY(-55%) rotate(20deg)
