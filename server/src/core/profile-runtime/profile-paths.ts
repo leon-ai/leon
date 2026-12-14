@@ -27,14 +27,15 @@ export interface ProfilePaths {
  * Resolve every profile-owned path from an explicit or request-scoped profile.
  */
 export function getProfilePaths(
-  profileName = getActiveProfileName()
+  profileName = getActiveProfileName(),
+  profilesDirectory = LEON_PROFILES_PATH
 ): ProfilePaths {
   if (!isValidProfileName(profileName)) {
     throw new Error(`Invalid Leon profile name "${profileName}".`)
   }
 
   const name = profileName.trim()
-  const root = path.join(LEON_PROFILES_PATH, name)
+  const root = path.join(profilesDirectory, name)
   const skills = path.join(root, 'skills')
 
   return {

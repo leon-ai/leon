@@ -9,7 +9,7 @@ import { DEFAULT_INSTALLED_LLM_PATH, LLM_DIR_PATH, LLAMACPP_PATH } from '@/const
 import { LLMProviders } from '@/core/llm-manager/types'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { resolveConfiguredLLMTarget } from '@/core/llm-manager/llm-routing'
-import type { ConversationSession } from '@/core/session-manager'
+import { getActiveProfileModel } from '../../../scripts/development-profile'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { listAgentScenarios, selectAgentScenarios } from '../../../scripts/agent-scenarios'
 import { stopScenarioProcesses, withAgentScenarioHome } from '../scenario-home'
@@ -23,25 +23,7 @@ const TIMEOUT_MS = 300_000
 // Only the scenario command opts in; broad Vitest runs never make paid calls.
 it.skipIf(!SELECTION).concurrent.each(SCENARIOS)('%s', async (scenario) => {
   const profile = getProfilePaths()
-  const indexPath = path.join(profile.sessions, 'index.json')
-  const index = await fs.readFile(indexPath, 'utf8').then(
-    (content) => JSON.parse(content) as {
-      activeSessionId: string
-      sessions: ConversationSession[]
-    },
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') {
-        throw error
-      }
-      return null
-    }
-  )
-  const config = CONFIG_MANAGER.getConfig().llm
-  const activeSession = index?.sessions.find(
-    (session) => session.id === index.activeSessionId
-  )
-  const targetValue = activeSession?.modelTarget ||
-    (config.agent ?? config.default ?? '')
+  const targetValue = await getActiveProfileModel(profile, CONFIG_MANAGER.getConfig().llm)
   const target = resolveConfiguredLLMTarget(targetValue, {
     defaultInstalledLLMPath: DEFAULT_INSTALLED_LLM_PATH,
     llmDirPath: LLM_DIR_PATH
