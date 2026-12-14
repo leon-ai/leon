@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  getLowestEnabledReasoning,
   LLM_MODEL_CATALOG,
   LLM_MODEL_REASONING_VALUES,
   LLM_MODEL_SPEED_VALUES
@@ -14,6 +15,15 @@ import {
 } from '@/core/llm-manager/model-context-windows'
 
 describe('LLM model catalog', () => {
+  it.each([
+    { levels: ['auto', 'none', 'high', 'low'], expected: 'low' },
+    { levels: ['minimal', 'low', 'none'], expected: 'minimal' },
+    { levels: ['auto', 'on', 'none'], expected: 'on' },
+    { levels: ['auto'], expected: undefined }
+  ])('chooses the lowest enabled reasoning setting from $levels', ({ levels, expected }) => {
+    expect(getLowestEnabledReasoning(levels)).toBe(expected)
+  })
+
   it('exposes installed local filenames without assuming model-specific inference controls', () => {
     expect(getPublicModelCatalog().some((provider) => provider.id === 'llamacpp')).toBe(false)
     expect(getPublicModelProviderLabels()[LLMProviders.LlamaCPP]).toBe('llama.cpp')

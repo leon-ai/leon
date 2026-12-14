@@ -7043,6 +7043,36 @@ describe('model response status', () => {
   })
 
   it.each([
+    { configured: 'high', expected: 'low' },
+    { configured: 'none', expected: 'none' }
+  ] as const)('respects $configured reasoning during desktop focus and recovery', async ({ configured, expected }) => {
+    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
+      provider: LLMProviders.DeepSeek, model: 'deepseek-flash'
+    })
+    vi.spyOn(CONFIG_STATE.getModelSettingsState(), 'getSettings').mockReturnValue({
+      reasoning: configured, speed: 'auto'
+    })
+    coreMocks.prompt.mockResolvedValue({ output: 'Done.' })
+    const duty = new ReActLLMDuty({ input: 'Check the window.' })
+    Object.assign(duty, { writeAgentPromptLog: vi.fn() })
+
+    for (const restoreReasoning of [false, true]) {
+      await duty['callAgentModel']([], 'Check the window.', [], {
+        isRecoveryAttempt: false, isDesktopDecision: true
+      }, {
+        originalInput: 'Check the window.', trackedSteps: [], loadedToolkitIds: [], activeSkillId: null,
+        executionHistory: [{
+          function: 'computer_use.cua.click', status: 'success', observation: '{}',
+          desktopConvergence: { targetKey: 'window', restoreReasoning }
+        }]
+      })
+    }
+
+    expect(coreMocks.prompt.mock.calls.map(([, params]) => params.reasoningEffort))
+      .toEqual([expected, configured])
+  })
+
+  it.each([
     {
       provider: LLMProviders.OpenAI,
       model: 'gpt-6.1-sol',

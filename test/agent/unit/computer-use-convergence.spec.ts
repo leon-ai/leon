@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  buildComputerUseConvergenceHint,
+  getComputerUseConvergence,
   getComputerUseRetryBlocker
 } from '@/core/llm-manager/llm-duties/react-llm-duty/computer-use-convergence'
 import type { ExecutionRecord } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
@@ -10,6 +10,10 @@ const CLICK = 'computer_use.cua.click'
 const BATCH = 'computer_use.cua.perform_actions'
 const TARGET = { kind: 'desktop', display_id: 'primary' }
 const INPUT = { target: TARGET, x: 500, y: 300 }
+
+function buildComputerUseConvergenceHint(history: ExecutionRecord[]): string | null {
+  return getComputerUseConvergence(history)?.hint ?? null
+}
 
 function click(visualStateId = 'unchanged'): ExecutionRecord {
   return {
@@ -23,19 +27,19 @@ function click(visualStateId = 'unchanged'): ExecutionRecord {
   }
 }
 
-function batch(): ExecutionRecord {
+function batch(key = 'space', target = TARGET, repetitions = 1): ExecutionRecord {
+  const inputs = [
+    { action: 'click', parameters: { x: INPUT.x, y: INPUT.y } },
+    { action: 'press_key', parameters: { key } }
+  ]
+  const steps = Array.from({ length: repetitions }, () => inputs).flat()
+
   return {
     ...click(),
     function: BATCH,
-    requestedToolInput: JSON.stringify({ target: TARGET, steps: [
-      { action: 'click', parameters: { x: INPUT.x, y: INPUT.y } },
-      { action: 'press_key', parameters: { key: 'space' } }
-    ] }),
+    requestedToolInput: JSON.stringify({ target, steps }),
     observation: JSON.stringify({ data: { output: {
-      steps: [
-        { action: 'click', success: true, result: { effect: 'unverifiable' } },
-        { action: 'press_key', success: true, result: { effect: 'unverifiable' } }
-      ],
+      steps: steps.map(({ action }) => ({ action, success: true, result: { effect: 'unverifiable' } })),
       post_action_state: { visual_state_id: 'unchanged' }
     } } })
   }
@@ -251,6 +255,48 @@ describe('computer-use retry guard', () => {
 })
 
 describe('computer-use convergence hints', () => {
+  it('recognizes a repeated sequence across changing frames without blocking the next action', () => {
+    const actions = [INPUT, { key: 'escape' }, { ...INPUT, y: 100 }, { key: 'delete' }]
+    const history = [...actions, ...actions].map((input, index) => ({
+      ...click(String(index)),
+      function: 'key' in input ? 'computer_use.cua.press_key' : CLICK,
+      requestedToolInput: JSON.stringify({ target: TARGET, ...input })
+    }))
+
+    expect(buildComputerUseConvergenceHint(history.slice(0, -1))).not.toContain('sequence')
+    expect(buildComputerUseConvergenceHint(history)).toContain('click → press_key → click → press_key')
+    expect(getComputerUseRetryBlocker(history, CLICK, JSON.stringify(INPUT))).toBeNull()
+  })
+
+  it('restores configured reasoning on a cycle even within the first warned result', () => {
+    const cycle = batch('space', TARGET, 2)
+
+    expect(getComputerUseConvergence([cycle])?.desktopConvergence?.restoreReasoning).toBe(true)
+  })
+
+  it('escalates consecutive warnings and clears the streak with confirmed progress', () => {
+    const history = [click('a'), click('b'), click('c')]
+    const warning = getComputerUseConvergence(history)
+
+    expect(warning?.desktopConvergence?.restoreReasoning).toBe(false)
+    history.at(-1)!.desktopConvergence = warning!.desktopConvergence!
+    history.push(click('d'))
+    const continued = getComputerUseConvergence(history)
+
+    expect(continued?.desktopConvergence?.restoreReasoning).toBe(true)
+    expect(continued?.hint).not.toContain('sequence')
+    history.push({ ...click(), observation: JSON.stringify({ result: { effect: 'confirmed' } }) })
+    expect(getComputerUseConvergence(history)).toBeNull()
+    expect(getComputerUseConvergence([...history, click('e')])).toBeNull()
+  })
+
+  it('keeps actions on different targets and different keys out of a cycle', () => {
+    const other = batch('space', { ...TARGET, display_id: 'secondary' })
+
+    expect(buildComputerUseConvergenceHint([batch(), batch('enter')])).not.toContain('sequence')
+    expect(buildComputerUseConvergenceHint([batch(), other, batch()])).not.toContain('sequence')
+  })
+
   it('does not classify a long successful inspection as ineffective', () => {
     const executions = Array.from({ length: 8 }, (_, index) => ({
       function: 'computer_use.cua.scroll',

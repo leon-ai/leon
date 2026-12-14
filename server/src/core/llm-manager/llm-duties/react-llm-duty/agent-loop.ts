@@ -72,7 +72,7 @@ import {
   AGENT_TOOL_CALL_TITLE_MAX_CHARS
 } from './agent-constants'
 import {
-  buildComputerUseConvergenceHint,
+  getComputerUseConvergence,
   getComputerUseRetryBlocker
 } from './computer-use-convergence'
 import {
@@ -3294,20 +3294,24 @@ async function executeAgentToolCall(
   }
 
   executionHistory.push(execution)
-  const convergenceHint = buildComputerUseConvergenceHint(executionHistory)
+  const convergence = getComputerUseConvergence(executionHistory)
+  if (convergence?.desktopConvergence) {
+    execution.desktopConvergence = convergence.desktopConvergence
+  }
+
   const shouldHandoff =
     handoffSignal?.intent !== 'answer' || params.allowDirectAnswerHandoff
 
   return {
     // Keep diagnostics inside the result envelope so continuity can still read
     // its status and evidence as JSON after a convergence warning is added.
-    content: convergenceHint
+    content: convergence
       ? JSON.stringify({
           ...(parseToolCallArguments(execution.observation) || {
             status: execution.status,
             message: execution.observation
           }),
-          computer_use_convergence: convergenceHint
+          computer_use_convergence: convergence.hint
         })
       : execution.observation,
     ...(modelFiles ? { files: modelFiles } : {}),

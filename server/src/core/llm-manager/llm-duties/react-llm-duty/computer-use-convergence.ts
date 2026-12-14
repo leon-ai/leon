@@ -23,6 +23,7 @@ interface ParsedComputerUseExecution {
   backgroundUnavailable: boolean
   direction?: string
   frameOnlyAccessibility: boolean
+  effectConfirmed: boolean
   effectUnverifiable: boolean
   failureCode?: string
   focusRecovered: boolean
@@ -253,6 +254,8 @@ function parseComputerUseExecution(
         (record) => record['code'] === 'background_unavailable' ||
           record['error_code'] === 'background_unavailable'
       ),
+      effectConfirmed: !browserUse && execution.status === 'success' &&
+        hasNestedRecord(observation, (record) => record['effect'] === 'confirmed'),
       effectUnverifiable: hasNestedRecord(
         observation,
         (record) => isComputerUseEffectUncertain(record['effect'])
@@ -324,20 +327,53 @@ function getUnchangedStateExecutions(
 }
 
 /**
- * Detects visual interaction loops that should converge before the hard limit.
+ * A cleanup action can undo the preceding input, changing every frame while
+ * the same sequence repeats. Compare the last two runs using input alone.
  */
-export function buildComputerUseConvergenceHint(
+function findRepeatedDesktopSequence(
+  recent: ParsedComputerUseExecution[]
+): ParsedComputerUseExecution[] | null {
+  for (let length = 2; length * 2 <= recent.length; length += 1) {
+    const sequence = recent.slice(-length)
+    const previous = recent.slice(-2 * length, -length)
+
+    const distinct = sequence.some((action) => !isEquivalentAction(action, sequence[0]!))
+    if (distinct && sequence.every((action, index) => isEquivalentAction(previous[index]!, action))) {
+      return sequence
+    }
+  }
+
+  return null
+}
+
+/**
+ * Keep cycle warnings advisory because a repeated input sequence can be intentional.
+ */
+export function getComputerUseConvergence(
   executionHistory: ExecutionRecord[]
-): string | null {
-  if (!isInterfaceExecution(executionHistory.at(-1)?.function || '')) return null
-  const executions = executionHistory
-    .flatMap((execution) => parseComputerUseExecutions(execution))
-  const current = executions.at(-1)
+): { hint: string, desktopConvergence?: ExecutionRecord['desktopConvergence'] } | null {
+  const latest = executionHistory.at(-1)
+  if (!latest?.function || !isInterfaceExecution(latest.function)) {
+    return null
+  }
+
+  // An empty or rejected batch cannot repeat the previous action's warning.
+  const actions = parseComputerUseExecutions(latest)
+  const current = actions.at(-1)
   if (!current) {
     return null
   }
 
-  const matchingTargetExecutions = executions.slice(-AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT).filter(
+  const executions = executionHistory.slice(0, -1)
+    .flatMap((execution) => parseComputerUseExecutions(execution))
+    .concat(actions)
+  const desktop = latest.function.startsWith(`${COMPUTER_USE_PROVIDER_ID}.`)
+  const recent = executions.slice(-AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT)
+  // A confirmed action, refocus or target switch ends the desktop streak.
+  const lastReset = desktop ? recent.findLastIndex((execution) =>
+    execution.targetKey !== current.targetKey || execution.focusRecovered || execution.effectConfirmed
+  ) : -1
+  const matchingTargetExecutions = recent.slice(lastReset + 1).filter(
     (execution) => execution.targetKey === current.targetKey
   )
   const scrollDirections = matchingTargetExecutions
@@ -354,8 +390,9 @@ export function buildComputerUseConvergenceHint(
   // effect. It catches changing guesses without declaring them failed input.
   const unverifiedActions = current.effectUnverifiable
     ? matchingTargetExecutions.filter((execution) => execution.effectUnverifiable &&
-        COMPUTER_USE_RETRY_ACTIONS.has(execution.action)).length
-    : 0
+        COMPUTER_USE_RETRY_ACTIONS.has(execution.action))
+    : []
+  const cycle = desktop ? findRepeatedDesktopSequence(unverifiedActions) : null
   const backgroundUnavailable = matchingTargetExecutions.some(
     (execution) => execution.backgroundUnavailable
   )
@@ -371,10 +408,13 @@ export function buildComputerUseConvergenceHint(
       ).length
     : 0
   const reasons = [
+    ...(cycle
+      ? [`the same unverified sequence ran twice (${cycle.map((step) => step.action).join(' → ')})`]
+      : []),
     ...(scrollReversals >= AGENT_COMPUTER_USE_SCROLL_REVERSAL_THRESHOLD
       ? ['the same target has been scrolled back and forth repeatedly']
       : []),
-    ...(unverifiedActions >= AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD
+    ...(unverifiedActions.length >= AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD
       ? ['several recent inputs lack driver verification; their intended effects need checking in the observed state']
       : []),
     ...(repeatedVisualStateCount >=
@@ -392,9 +432,21 @@ export function buildComputerUseConvergenceHint(
     return null
   }
 
-  return `<computer_use_convergence>
+  const hint = `<computer_use_convergence>
 Visual interaction may be looping because ${reasons.join(' and ')}. Inspect existing evidence and the tool's recovery diagnostics before another action. An unchanged refresh does not reset an ineffective-action streak. Prefer an available dedicated tool or documented application API/CLI when it can perform and verify the requested operation. For read-only inspection, answer once the needed facts are available. For edits, verify the intended effect before continuing. Ask the owner only for genuinely missing information or authorization, not routine internal recovery.
 </computer_use_convergence>`
+  if (!desktop) {
+    return { hint }
+  }
+
+  const previous = executionHistory.at(-2)?.desktopConvergence
+  return {
+    hint,
+    desktopConvergence: {
+      targetKey: current.targetKey,
+      restoreReasoning: Boolean(cycle) || previous?.targetKey === current.targetKey
+    }
+  }
 }
 
 /**
