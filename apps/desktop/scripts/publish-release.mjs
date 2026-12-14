@@ -34,7 +34,7 @@ export function desktopMetadataName(platform) {
  * Validate every native receipt before creating the product draft. Feed files
  * point at immutable product assets and are kept out of the versioned release.
  */
-export async function collectDesktopAssets(directory, verified, output, repository, title) {
+export async function collectDesktopAssets(directory, verified, output, repository, title, signedManifest) {
   const { version, tag } = verified
   assert(semver.valid(version) && tag === `v${version}`, 'Invalid desktop release version')
   const repositoryURL = `https://github.com/${repository}`
@@ -100,6 +100,10 @@ export async function collectDesktopAssets(directory, verified, output, reposito
       item.url = new URL(item.url, base).href
     }
     assert(metadata.files.some(({ url }) => url.endsWith(INSTALLERS[platform][0])), 'Missing desktop update payload')
+    // Preserve the exact signed JSON field order across YAML serializers.
+    if (signedManifest) {
+      metadata.leonManifest = JSON.stringify(signedManifest)
+    }
     metadata.releaseName = title
     metadata.releaseNotes = notes.slice(0, MAXIMUM_NOTES_LENGTH)
     const feed = path.join(output, metadataName)

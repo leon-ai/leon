@@ -353,3 +353,34 @@ test('relaunches a managed Desktop once after a server-only restart succeeds', a
   ui.updates.state = { ...state, phase: UpdatePhase.Completed }
   await expect.poll(() => restarts).toBe(1)
 })
+
+test('shows installed notes once, independently of the next offer', async ({ page, ui }) => {
+  const release = ui.updates.check!.release!
+  ui.updates.installed = { ...release, title: 'What changed in this installation' }
+  ui.updates.state = { id: 'installed', phase: UpdatePhase.Completed, version: release.version, error: null }
+  await page.goto('./')
+  const dialog = page.getByRole('dialog', { name: 'I’ve grown a little' })
+  await expect(dialog.getByText(ui.updates.installed.title)).toBeVisible()
+  await expect(dialog.getByText('Improvements', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Got it' }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'New update available!' })).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('explains a required update and protects a running turn until the server is idle', async ({ page, ui }) => {
+  const release = ui.updates.check!.release!
+  const requiredReason = 'I need a fix to keep your profile safe.'
+  ui.updates.busy = true
+  ui.updates.state = { id: 'required', phase: UpdatePhase.Ready, version: release.version,
+    tag: release.tag, error: null, requiredReason }
+  await page.goto('./')
+  const dialog = page.getByRole('dialog', { name: 'I need an update' })
+  await expect(dialog.getByText(requiredReason)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Later' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const restart = dialog.getByRole('button', { name: 'Restart now' })
+  await expect(restart).toBeDisabled()
+  ui.updates.busy = false
+  await expect(restart).toBeEnabled()
+})

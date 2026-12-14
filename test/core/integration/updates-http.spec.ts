@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { updatesPlugin } from '@/core/http-server/api/updates'
 import { authenticateProfileHTTPRequest } from '@/core/http-server/profile-auth-routes'
 import { PROFILE_AUTH_COOKIE_NAME, PROFILE_TOKEN_ENV_NAME } from '@/core/profile-runtime/profile-auth'
-import { setShutdownHandler } from '@/core/server-lifecycle'
+import { beginServerWork, setShutdownHandler } from '@/core/server-lifecycle'
 import { LEON_UPDATE_EXIT_CODE } from '../../../bridges/runtime/contracts/updates'
 import { createGitUpdateFixture, type GitUpdateFixture } from '../../fixtures/git-update'
 import { UPDATE_FIXTURE } from '../../fixtures/updates'
@@ -87,6 +87,16 @@ it('keeps serving until the owner confirms the exact prepared update once', asyn
   expect(prepared.statusCode).toBe(202)
   const { id, phase } = prepared.json().state
   expect(phase).toBe('ready')
+  const finish = beginServerWork()
+  try {
+    const status = await app.inject({ method: 'GET', url: '/api/v1/updates', headers: { cookie } })
+    expect(status.json().busy).toBe(true)
+    expect((await post('apply', { tag, id })).statusCode).toBe(409)
+    expect(exits).toEqual([])
+    expect((await install.service.snapshot()).state?.phase).toBe('ready')
+  } finally {
+    finish()
+  }
   expect((await post('apply', { tag, id: 'stale' })).statusCode).toBe(409)
   expect((await post('apply', { tag: 'another-release', id })).statusCode).toBe(409)
   expect(exits).toEqual([])

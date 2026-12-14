@@ -1,0 +1,89 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { UpdatePhase, type UpdateSnapshot, type UpdateState } from '../../../bridges/runtime/contracts/updates'
+import { supportsCore } from './compatibility.js'
+import type { DesktopUpdater } from './updates.js'
+
+const REQUEST_TIMEOUT_MS = 3_000
+const RESTART_TIMEOUT_MS = 120_000
+const RESTART_POLL_MS = 500
+
+/**
+ * Only the managed, local server may authorize a cold-launch installation.
+ * A missing idle signal, an offline feed or a changed receipt defers to the UI.
+ */
+export async function installOnLaunch({ server, credential, updater, prepared, launchedAt, signal, status }: {
+  launchedAt: number
+  server: string
+  credential: string | undefined
+  updater: DesktopUpdater
+  prepared: UpdateState | null
+  signal: AbortSignal
+  status: (message: string) => void
+}): Promise<string | undefined> {
+  const headers = credential ? { authorization: 'Bearer ' + credential } : undefined
+  const request = async (apply = false): Promise<UpdateSnapshot | undefined> => {
+    try {
+      const url = new URL('/api/v1/updates' + (apply ? '/apply' : ''), server)
+      const response = await fetch(url, {
+        method: apply ? 'POST' : 'GET', redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+        headers: { ...headers, ...(apply && { 'content-type': 'application/json' }) },
+        ...(apply && { body: JSON.stringify({ id: prepared?.id, tag: prepared?.tag }) })
+      })
+      if (response.ok) {
+        return await response.json() as UpdateSnapshot
+      }
+    } catch {
+      // The HTTP server is unavailable briefly as the supervisor switches versions.
+    }
+    return
+  }
+
+  const native = updater.preparedVersion
+  // The protocol comes from the verified archive. Older receipts need a
+  // manual restart through the gateway's compatibility check.
+  if (prepared && (prepared.phase !== UpdatePhase.Ready || !prepared.tag || prepared.requiredReason ||
+    !prepared.readyAt || prepared.readyAt >= launchedAt || !supportsCore({
+      version: prepared.version, desktop_protocol_version: prepared.desktopProtocolVersion
+    }))) {
+    return
+  }
+  if (native && (prepared && native !== prepared.version || !await updater.restore())) {
+    return
+  }
+  const snapshot = await request()
+  if (snapshot?.busy !== false || signal.aborted) {
+    return
+  }
+  if (!prepared) {
+    // Avoid splitting a combined update while the server is still downloading.
+    return native && !snapshot.check?.release && (!snapshot.state || snapshot.state.phase === UpdatePhase.Completed)
+      ? native : undefined
+  }
+  if (snapshot.state?.id !== prepared.id || snapshot.state.phase !== UpdatePhase.Ready || snapshot.state.requiredReason ||
+    snapshot.state.version !== prepared.version || snapshot.state.tag !== prepared.tag) {
+    return
+  }
+
+  status('Installing my server update')
+  const result = await request(true)
+  if (result?.state?.id !== prepared.id || result.state.phase !== UpdatePhase.Scheduled) {
+    return
+  }
+  status('Restarting my server')
+  const deadline = Date.now() + RESTART_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    await delay(RESTART_POLL_MS, undefined, { signal })
+    const current = await request()
+    if (current?.state?.id === prepared.id) {
+      if (current.state.phase === UpdatePhase.Completed && current.state.version === prepared.version) {
+        return current.busy === false ? native ?? undefined : undefined
+      }
+      if (current.state.phase === UpdatePhase.Failed) {
+        return
+      }
+    }
+  }
+  throw new Error('My server update is taking longer than expected. Retry when my server is ready.')
+}

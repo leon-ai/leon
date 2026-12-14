@@ -65,6 +65,7 @@ describe('Git-clone updates', () => {
     expect(prepared.state?.phase).toBe(UpdatePhase.Ready)
     const pending = await service.schedule(TAG, prepared.state!.id)
     expect(pending.state?.phase).toBe(UpdatePhase.Scheduled)
+    expect(pending.installed).toBeUndefined()
     expect(pending.state).not.toHaveProperty('root')
     expect(await git(checkout, 'rev-parse', 'HEAD')).toBe(before)
     const installations: string[] = []
@@ -75,7 +76,10 @@ describe('Git-clone updates', () => {
     expect(installations).toEqual([await git(upstream, 'rev-parse', 'HEAD')])
     const restarted = new UpdateService({ root: checkout, home, managed: true, releases: async (): Promise<typeof release[]> => [] })
     expect((await restarted.snapshot()).state).toMatchObject({ id: pending.state!.id, phase: UpdatePhase.Completed })
+    expect((await restarted.snapshot()).installed).toMatchObject({ version: RELEASE_VERSION, title: release.name })
     expect((await restarted.check()).release).toBeNull()
+    await git(checkout, 'reset', '--hard', before)
+    expect((await restarted.snapshot()).installed).toBeUndefined()
   })
 
   it.each(['2.0.0-alpha.0.1', '2.0.0-beta.1', '2.0.0-rc.1', '2.0.0+dev', '2.0.0'])(

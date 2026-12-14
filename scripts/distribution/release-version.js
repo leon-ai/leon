@@ -26,3 +26,26 @@ export function isMainVersion(value) {
 export function isGitHubPrerelease(version) {
   return !isMainVersion(version) || semver.lt(version, FIRST_PUBLIC_RELEASE)
 }
+
+/**
+ * Only signed main releases may require a restart. Each component evaluates
+ * its own installed version, independently of Desktop protocol compatibility.
+ * @param {{server?: {minimumSupportedVersion?: string}, desktop?: {minimumSupportedVersion?: string}, requiredUpdateReason?: string}} release
+ * @param {string} version
+ * @param {'server' | 'desktop'} [component]
+ * @param {string} [installed]
+ */
+export function requiredUpdateReason(release, version, component, installed) {
+  const floors = [release.server?.minimumSupportedVersion, release.desktop?.minimumSupportedVersion]
+    .filter((value) => value !== undefined)
+  const reason = release.requiredUpdateReason
+  if (floors.some((value) => !value || semver.valid(value) !== value || !isMainVersion(value) || semver.gt(value, version))) {
+    throw new Error('minimumSupportedVersion must be a main version at or below the release version.')
+  }
+  if (floors.length ? typeof reason !== 'string' || !reason.trim() || reason.length > 500 : reason !== undefined) {
+    throw new Error('Specify requiredUpdateReason only with a minimumSupportedVersion.')
+  }
+  const floor = component && release[component]?.minimumSupportedVersion
+
+  return floor && installed && semver.lt(installed, floor) ? reason : undefined
+}

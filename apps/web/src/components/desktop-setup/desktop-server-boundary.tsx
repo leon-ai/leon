@@ -60,7 +60,7 @@ function ManagedCore({ children }: { children: ReactNode }) {
       <Button variant="primary" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry</Button>
     </main>
   }
-  if (!data || ready || (startup && data.phase === SetupPhase.Idle)) {
+  if (!data || (ready && !startup) || (startup && data.phase === SetupPhase.Idle)) {
     return <DesktopStartupView />
   }
   return <DesktopSetupView data={data} pending={action.isPending} error={action.error?.message ?? null}

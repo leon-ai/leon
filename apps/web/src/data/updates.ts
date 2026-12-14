@@ -13,7 +13,7 @@ const updatesKey = ['updates'] as const
  * Keeps host update status visible across reconnects without retrying writes or
  * presenting an expected restart outage as repeated connection-error toasts.
  */
-export function useUpdates(profile: string): {
+export function useUpdates(profile: string, waitingForRestart = false): {
   query: UseQueryResult<UpdateSnapshot, Error>
   check: UseMutationResult<UpdateSnapshot, Error, void>
   prepare: UseMutationResult<UpdateSnapshot, Error, string>
@@ -48,7 +48,7 @@ export function useUpdates(profile: string): {
     refetchInterval: (query) => {
       const phase = query.state.data?.state?.phase
 
-      return applying || phase && [UpdatePhase.Preparing, UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((value) => value === phase)
+      return applying || query.state.data?.busy && (phase === UpdatePhase.Ready || waitingForRestart) || phase && [UpdatePhase.Preparing, UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((value) => value === phase)
         ? UPDATE_STATUS_POLL_MS : UPDATE_IDLE_POLL_MS
     }
   })

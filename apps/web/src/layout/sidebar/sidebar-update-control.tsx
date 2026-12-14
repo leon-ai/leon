@@ -1,20 +1,28 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
+import { saveWebPreference, WebPreferenceKey } from '@/utils/web-preferences'
 import { useProfile } from '@/data/profile'
 import { useDesktopUpdates } from '@/data/desktop-updates'
 import { useUpdates } from '@/data/updates'
 import { useToast } from '@/components/toast'
 import { RestartDialog } from '@/components/update-dialog/restart-dialog'
 import { SidebarUpdateButton } from './sidebar-update-button'
-import { UpdatePhase, UpdateStage, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
+import { UpdatePhase, UpdateStage, type InstalledRelease, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
+
+const InstalledUpdateDialog = lazy(async () => ({
+  default: (await import('@/components/update-dialog/update-dialog')).InstalledUpdateDialog
+}))
 
 /**
  * Connects explicit owner actions to shared update state while keeping checking
  * motion independent of the cloud icon's artwork and the button's label.
  */
 export function SidebarUpdateControl() {
-  const { query, check, prepare, apply } = useUpdates(useProfile())
+  const profile = useProfile()
   const desktop = useDesktopUpdates()
+  const { query, check, prepare, apply } = useUpdates(profile, desktop.query.data?.phase === 'ready')
+  const [notes, setNotes] = useState<InstalledRelease | null>(null)
+  const seenKey = `${WebPreferenceKey.InstalledRelease}.${profile}` as const
   const { showToast } = useToast()
   const [releaseCheck, setReleaseCheck] = useState<UpdateCheck | null>(null)
   const [UpdateDialog, setUpdateDialog] = useState<typeof import('@/components/update-dialog/update-dialog').UpdateDialog>()
@@ -45,6 +53,32 @@ export function SidebarUpdateControl() {
   const ready = !checking && !updating && !nativeVersion &&
     (serverReady && (!native?.version || desktopReady) ||
       desktopReady && (check.isError || (!query.isPending && (!offer?.release || !offer.canInstall))))
+
+  const requiredReason = (serverReady && state?.requiredReason) || (desktopReady && native.requiredReason) || undefined
+  const busy = query.data?.busy
+  const serverRelease = query.data?.installed
+  const desktopRelease = native?.installed
+  const checkedNotes = useRef<string | null>(null)
+  const noteVersions = [serverRelease?.version, desktopRelease?.version].filter(Boolean).join(',')
+  const rememberNotes = useCallback(() => saveWebPreference(seenKey, noteVersions), [seenKey, noteVersions])
+
+  useEffect(() => {
+    // Only the newly loaded client should show completion. The previous page
+    // may briefly see the very same receipt while coordinating a restart.
+    if (!query.data || desktop.query.isLoading || checkedNotes.current === profile) {
+      return
+    }
+    checkedNotes.current = profile
+    setNotes(null)
+    if (installing || pending || nativeVersion || !serverRelease && !desktopRelease) {
+      return
+    }
+    const seen = (localStorage.getItem(seenKey) ?? '').split(',')
+    const release = [serverRelease, desktopRelease].find((item) => item && !seen.includes(item.version))
+    if (release) {
+      setNotes(release)
+    }
+  }, [desktop.query.isLoading, desktopRelease, installing, nativeVersion, pending, profile, query.data, seenKey, serverRelease])
 
   useEffect(() => {
     if (!installing) {
@@ -126,6 +160,10 @@ export function SidebarUpdateControl() {
   }, [prompt, preparing, state, native, showToast])
 
   function restart(): void {
+    if (busy) {
+      setPrompt(true)
+      return
+    }
     if (!ready) {
       return
     }
@@ -199,7 +237,11 @@ export function SidebarUpdateControl() {
   return <>
     <SidebarUpdateButton available={Boolean(offer?.release || native?.version)} ready={ready}
       activity={activity} onClick={ready ? restart : checkForUpdates} />
-    <RestartDialog open={ready && prompt} onLater={() => setPrompt(false)} onRestart={restart} />
+    <RestartDialog open={ready && (prompt || Boolean(requiredReason))} requiredReason={requiredReason}
+      busy={busy} onLater={() => setPrompt(false)} onRestart={restart} />
+    {notes && !open && !prompt && !requiredReason && <Suspense fallback={null}>
+      <InstalledUpdateDialog release={notes} onShown={rememberNotes} onClose={() => setNotes(null)} />
+    </Suspense>}
     {UpdateDialog && <UpdateDialog check={releaseCheck} open={open} desktop={native}
       onClose={() => setOpen(false)} onAfterClose={() => {
         setReleaseCheck(null)

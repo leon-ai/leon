@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import contract from '../.generated/runtime/bootstrap-contract.mjs'
+import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/distribution.js'
+import { installOnLaunch } from '../.generated/src/launch-updates.js'
 import { test } from 'node:test'
 import { createDesktopUpdater, desktopUpdatesAPI } from '../.generated/src/updates.js'
 
@@ -108,4 +115,98 @@ test('relaunches Desktop once after the requested local server update succeeds',
   await assert.rejects(restart(receipt.id), { status: 409 })
   assert.equal(restarts, 1)
   controller.close()
+})
+
+test('restores only a cached, reverified package and reports notes only after installing its version', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'leon-desktop-update-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const receiptFile = path.join(directory, 'receipt.json')
+  const launch = (currentVersion, engine = new Engine()) => {
+    const updater = createDesktopUpdater({ engine, currentVersion, receiptFile })
+    t.after(() => updater.close())
+    return updater
+  }
+  const first = launch('0.1.0')
+  assert.equal(first.state.installed, undefined)
+  assert.equal(first.preparedVersion, null)
+  await first.check()
+  assert.equal(launch('0.1.1').state.installed, undefined)
+  assert.equal(await launch('0.1.0').restore(), false)
+
+  const cached = new Engine()
+  cached.downloadUpdate = async () => {
+    cached.emit('update-downloaded', { version: '0.1.1' })
+  }
+  const next = launch('0.1.0', cached)
+  assert.equal(await next.restore(), true)
+  await next.install(next.preparedVersion)
+  assert.equal(cached.installs, 1)
+  assert.equal(launch('0.1.0').state.installed, undefined)
+  assert.equal(launch('0.1.0').preparedVersion, null)
+  assert.equal(launch('0.1.1').state.installed.highlights, 'Native improvements.')
+  assert.equal(launch('0.1.2').state.installed, undefined)
+})
+
+test('rejects a forged required update even if the native download completes', async () => {
+  const engine = new Engine()
+  const updater = createDesktopUpdater({ engine, currentVersion: '0.1.0' })
+  engine.emit('update-available', { version: '0.1.1', leonManifest: JSON.stringify({ signature: 'invalid' }) })
+  engine.emit('update-downloaded', { version: '0.1.1' })
+  assert.equal(updater.state.phase, 'failed')
+  await assert.rejects(updater.install('0.1.1'))
+  updater.close()
+})
+
+test('cold launch checks for idle and waits for the exact server receipt before replacing Desktop', async (t) => {
+  const version = contract.sourceVersion
+  const launchedAt = Date.now()
+  const prepared = { id: 'prepared', tag: 'v' + version, phase: 'ready', version,
+    readyAt: launchedAt - 1, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION }
+  let snapshot = { state: null, busy: false }
+  const applications = []
+  let outcome = 'completed'
+  const host = createServer(async (request, response) => {
+    if (request.headers.authorization !== 'Bearer fixture') {
+      response.writeHead(401).end()
+      return
+    }
+    if (request.method === 'POST' && request.url === '/api/v1/updates/apply') {
+      let body = ''
+      for await (const chunk of request) {
+        body += chunk
+      }
+      applications.push(JSON.parse(body))
+      response.writeHead(202).end(JSON.stringify({ state: { ...prepared, phase: 'scheduled' } }))
+      snapshot.state = { ...prepared, phase: outcome }
+      return
+    }
+    response.end(JSON.stringify(snapshot))
+  })
+  await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve))
+  t.after(() => host.close())
+  const launch = (job, native = version) => installOnLaunch({
+    server: 'http://127.0.0.1:' + host.address().port, credential: 'fixture',
+    updater: { preparedVersion: native, restore: async () => true }, prepared: job,
+    launchedAt, signal: AbortSignal.timeout(5_000), status: () => undefined
+  })
+  assert.equal(await launch(null), version)
+  snapshot = { state: prepared, busy: true }
+  assert.equal(await launch(prepared), undefined)
+  assert.equal(await launch(null), undefined)
+  snapshot.busy = false
+  assert.equal(await launch({ ...prepared, requiredReason: 'I need a fix.' }), undefined)
+  assert.equal(await launch({ ...prepared, readyAt: launchedAt }), undefined)
+  assert.equal(await launch({ ...prepared, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION + 1 }), undefined)
+  assert.equal(await launch({ ...prepared, id: 'stale' }), undefined)
+  assert.equal(await launch(prepared, '0.1.2'), undefined)
+  assert.deepEqual(applications, [])
+  assert.equal(await launch(prepared), version)
+  assert.deepEqual(applications, [{ id: prepared.id, tag: prepared.tag }])
+  snapshot.state = prepared
+  assert.equal(await launch(prepared, null), undefined)
+  assert.equal(applications.length, 2)
+  snapshot.state = prepared
+  outcome = 'failed'
+  assert.equal(await launch(prepared), undefined)
+  assert.equal(applications.length, 3)
 })

@@ -5,6 +5,7 @@ import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 
+import { beginServerWork } from '@/core/server-lifecycle'
 import PACKAGE from '@@/package.json' with { type: 'json' }
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
@@ -706,9 +707,11 @@ export async function runWithTurnTiming<T>(
     state: { sessionId, timings: new Map(), closed: false, omitted: 0 }
   }
   return storage.run(scope, async () => {
+    const finish = beginServerWork()
     try {
       return await runTurnPhase(scope.stage === TurnStage.PostTurn ? TurnPhase.PostTurn : TurnPhase.Turn, execute)
     } finally {
+      finish()
       scope.state.closed = true
       for (const timing of scope.state.timings.values()) {
         if (timing.outcome === 'started') {

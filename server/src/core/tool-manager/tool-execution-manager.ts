@@ -1,3 +1,4 @@
+import { beginServerWork } from '@/core/server-lifecycle'
 import { randomUUID } from 'node:crypto'
 import { TOOL_EXECUTION_WAIT_MS, TOOL_EXECUTION_MAX_WAIT_MS } from '@/constants'
 
@@ -59,7 +60,9 @@ export class ToolExecutionManager {
     signal?.addEventListener('abort', abort, { once: true })
     // Progress consumers need the returned handle before dispatch can report.
     execution.settled = Promise.resolve().then(async () => {
+      let finish: (() => void) | undefined
       try {
+        finish = beginServerWork()
         execution.result = await execute(controller.signal, (progress) => {
           execution.progress = progress
         })
@@ -74,6 +77,7 @@ export class ToolExecutionManager {
           execution.state = ToolExecutionState.Canceled
         }
 
+        finish?.()
         execution.completedAt = Date.now()
         signal?.removeEventListener('abort', abort)
       }

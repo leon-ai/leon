@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { Type, type Static, type TArray, type TString } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 
-import { isMainVersion } from '../distribution/release-version.js'
+import { isMainVersion, requiredUpdateReason } from '../distribution/release-version.js'
 
 import { formatReleaseChanges, isReleaseDate, RELEASE_DATE_COMMENT_PREFIX, RELEASE_DATE_COMMENT_SUFFIX,
   UPDATE_CHANGELOG_SECTIONS, type ReleaseChangeScope } from '../../bridges/runtime/contracts/updates'
@@ -20,7 +20,7 @@ const semver = createRequire(import.meta.url)('semver') as {
 const MAXIMUM_CONTENT_BYTES = 100_000
 export const RELEASE_SOURCE_NAME = 'release.json'
 const versionString = Type.String({ minLength: 1, maxLength: 128 })
-const desktopSchema = Type.Object({ minimumServerVersion: versionString }, { additionalProperties: false })
+const desktopSchema = Type.Object({ minimumServerVersion: versionString, minimumSupportedVersion: Type.Optional(versionString) }, { additionalProperties: false })
 const markdown = Type.String({ minLength: 1, maxLength: 8_000 })
 const changes = Object.fromEntries(UPDATE_CHANGELOG_SECTIONS.map(({ id }) => [id,
   Type.Array(markdown, { maxItems: 100 })])) as Record<ReleaseChangeScope, TArray<TString>>
@@ -29,6 +29,8 @@ const releaseSchema = Type.Object({
   version: versionString,
   date: Type.String({ minLength: 10, maxLength: 10 }),
   desktop: desktopSchema,
+  server: Type.Optional(Type.Object({ minimumSupportedVersion: versionString }, { additionalProperties: false })),
+  requiredUpdateReason: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
   title: Type.String({ minLength: 1, maxLength: 160 }),
   summary: Type.Array(markdown, { minItems: 1 }),
   changes: Type.Object(changes, { additionalProperties: false })
@@ -68,6 +70,7 @@ export function validateReleaseContent(value: unknown, version: string, tag: str
   assert(Value.Check(releaseSchema, value), 'release.json does not match the release content schema')
   assert.equal(value.version, version, 'Release content must match package.json')
   getMinimumServerVersion(value.desktop, version)
+  requiredUpdateReason(value, version)
   assert(isReleaseDate(value.date), 'Release date must be a UTC calendar day in YYYY-MM-DD format')
   assert(value.title.trim() && value.summary.every((paragraph) => paragraph.trim()), 'Release title and summary paragraphs must not be blank')
   assert(Buffer.byteLength(JSON.stringify(value)) <= MAXIMUM_CONTENT_BYTES, 'Release content is too large')

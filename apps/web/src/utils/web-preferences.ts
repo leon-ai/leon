@@ -2,7 +2,7 @@ import { DESKTOP_META_NAME, WebPreferenceKey } from '../../../../bridges/runtime
 
 export { WebPreferenceKey }
 
-type WebPreferenceStorageKey = WebPreferenceKey | `${WebPreferenceKey.RecentModels}.${string}`
+type WebPreferenceStorageKey = WebPreferenceKey | `${WebPreferenceKey.RecentModels | WebPreferenceKey.InstalledRelease}.${string}`
 
 const pending = new Map<WebPreferenceStorageKey, string>()
 let saving = false

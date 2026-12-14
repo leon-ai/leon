@@ -6,6 +6,7 @@ import { createReadStream } from 'node:fs'
 import { create } from 'tar'
 import { copyRuntimeDependencies, runtimeDependencyLinks } from '../../scripts/distribution/dependencies.js'
 
+import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../bridges/runtime/contracts/distribution.js'
 import { RUNTIME_MANIFEST, runtimePlatform } from '../../scripts/distribution/runtime.js'
 
 /**
@@ -34,8 +35,7 @@ process.send?.({ kind: 'leon:core-ready', version })
 http.createServer((request,response) => {
   if(request.url === '/update') { response.end('updating'); process.exit(78) }
   response.end(version)
-}).listen(Number(process.env.FIXTURE_PORT), '127.0.0.1')`,
-    [RUNTIME_MANIFEST]: JSON.stringify({ schemaVersion: 1, version, platform: runtimePlatform(), links: [] })
+}).listen(Number(process.env.FIXTURE_PORT), '127.0.0.1')`
   }
   for (const [name, content] of Object.entries(files)) {
     const file = path.join(root, name)
@@ -65,7 +65,7 @@ http.createServer((request,response) => {
     links.push({ path: '../../../../profiles/owner/private', target: 'package.json', directory: false })
   }
   await fs.writeFile(path.join(root, RUNTIME_MANIFEST), JSON.stringify({ schemaVersion: 1, version,
-    platform: runtimePlatform(), links, binaries }))
+    desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, platform: runtimePlatform(), links, binaries }))
   const name = `leon-server-${version}-${runtimePlatform()}.tar.gz`
   const archive = path.join(directory, name)
   await create({

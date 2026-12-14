@@ -8,13 +8,15 @@ import { LEON_HOME_PATH, LEON_PROFILE_NAME, getProfilePaths, YAML, dotenv,
   semver, writeRuntimeJSON, UPDATE_STAGE_LABELS } from '../runtime/bootstrap-runtime.mjs'
 import contract from '../runtime/bootstrap-contract.mjs'
 import { createProgressStore, SetupPhase, type ProgressStore } from './progress.js'
+import { installOnLaunch } from './launch-updates.js'
+import type { DesktopUpdater } from './updates.js'
 import { runCommand } from './process.js'
 import { controlCore, createCoreService, stopCoreAndWait, type CoreService } from './service.js'
 import { assertCoreCompatibility, CoreCompatibilityError, resolveCoreAsset, supportsCore } from './compatibility.js'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
 import type { CoreRuntime, RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
 import type { DesktopDeviceRuntime, HostError, ServiceConfiguration } from './types.js'
-import { UpdatePhase, type RuntimeUpdateJob, type UpdateState, type UpdateJob } from '../../../bridges/runtime/contracts/updates'
+import { publicUpdateState, UpdatePhase, type RuntimeUpdateJob, type UpdateState, type UpdateJob } from '../../../bridges/runtime/contracts/updates'
 
 interface BootstrapDependencies {
   probe?: typeof coreReady
@@ -29,6 +31,7 @@ interface InstallationSettings {
 }
 export interface BootstrapController {
   store: ProgressStore
+  desktopInstall?: string
   start: () => Promise<void>
   cancel: () => void
   setStartup: (enabled: boolean) => Promise<void>
@@ -115,10 +118,13 @@ export async function profileOrigin(): Promise<string> {
  * Installs built server releases into a shared version store, independent of the
  * desktop bundle and owner profiles. Host-only adapters support local fixtures.
  */
-export async function createBootstrap({ dependencies = {}, origin }: {
+export async function createBootstrap({ dependencies = {}, origin, updater }: {
+  updater?: DesktopUpdater
   dependencies?: BootstrapDependencies
   origin?: string | undefined
 } = {}): Promise<BootstrapController> {
+  const launchedAt = Date.now()
+  let firstLaunch = true
   const home = LEON_HOME_PATH
   const directory = path.join(home, 'desktop')
   const installation = path.join(home, 'runtimes', 'core')
@@ -222,6 +228,29 @@ export async function createBootstrap({ dependencies = {}, origin }: {
     }))
   }
 
+  async function installPrepared(signal: AbortSignal): Promise<void> {
+    if (!firstLaunch || !updater || !service?.configuration.runtimeHome || !server) {
+      return
+    }
+    firstLaunch = false
+    const backend = server
+    const job = await controller.updateState()
+    const prepared = job?.phase === UpdatePhase.Ready ? job : null
+    if (!prepared && !updater.preparedVersion) {
+      return
+    }
+
+    await step('update', 'Checking my prepared update', async () => {
+      const version = await installOnLaunch({
+        server: backend, signal, launchedAt, updater, prepared, credential: await controller.deviceOwnerCredential(backend),
+        status: (label) => store.step('update', label)
+      })
+      if (version) {
+        controller.desktopInstall = version
+      }
+    })
+  }
+
   async function run(): Promise<void> {
     const signal = operation!.signal
     let lock: (() => Promise<void>) | undefined
@@ -260,6 +289,7 @@ export async function createBootstrap({ dependencies = {}, origin }: {
         await realpath(runningHome).catch(() => null) === await realpath(home) ? running : undefined
       if (ready) {
         service = managed ? await createService({ ...managed, home, profile: LEON_PROFILE_NAME }) : undefined
+        await installPrepared(signal)
         store.update({ phase: SetupPhase.Complete, external: !service, server })
         return
       }
@@ -394,6 +424,11 @@ export async function createBootstrap({ dependencies = {}, origin }: {
       })
       Object.assign(saved, { codebase, runtimeHome })
       await persist()
+      if (!recovery) {
+        // Once ready, the supervisor owns any accepted update even if Desktop quits.
+        started = false
+        await installPrepared(signal)
+      }
       store.update({ phase: SetupPhase.Complete, external: false, server, installation: codebase })
     } catch (error) {
       let message = error instanceof Error ? error.message : String(error)
@@ -472,8 +507,7 @@ export async function createBootstrap({ dependencies = {}, origin }: {
         return null
       }
       const job = await readUpdateJob(getUpdateStatePath(home, config.codebase, config.runtimeHome))
-      return job ? { id: job.id, ...(job.tag && { tag: job.tag }), phase: job.phase, version: job.version, error: job.error,
-        progress: job.progress ?? null, steps: job.steps ?? [] } : null
+      return publicUpdateState(job)
     },
     async frontend(): Promise<string | undefined> {
       if (store.state.phase !== SetupPhase.Complete) {

@@ -147,11 +147,13 @@ export async function publishDistribution({ publicKey } = {}) {
   const notes = await fs.readFile(path.join(directory, 'release-notes.md'), 'utf8')
   assert(content.title && notes.trim() && Number.isFinite(Date.parse(content.date)), 'Incomplete release notes')
   const runtimeFiles = await collectRuntimeAssets(process.env.LEON_RUNTIME_ASSETS, verified, directory, {
-    signingKey, publicKey, release: { title: content.title, date: content.date, notes }
+    signingKey, publicKey, release: { title: content.title, date: content.date, notes,
+      ...(content.requiredUpdateReason && { requiredUpdateReason: content.requiredUpdateReason,
+        server: content.server, desktop: content.desktop }) }
   })
   const desktop = desktopDirectory ? await import('../../apps/desktop/scripts/publish-release.mjs') : null
   const { assets, feeds, downloads } = desktop
-    ? await desktop.collectDesktopAssets(desktopDirectory, verified, directory, repository, content.title)
+    ? await desktop.collectDesktopAssets(desktopDirectory, verified, directory, repository, content.title, await read(RUNTIME_RELEASE_ASSET))
     : { assets: [], feeds: [], downloads: null }
   const files = [path.join(directory, RELEASE_ASSET_NAME), evaluationFile, ...runtimeFiles, ...assets]
   const names = files.map((file) => path.basename(file))

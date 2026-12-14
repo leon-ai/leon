@@ -400,7 +400,7 @@ async function showClient(server: string): Promise<void> {
     let startupShown = false
     const store = bootstrapController?.store
     const ready = (): boolean => store?.state.phase === SetupPhase.Complete
-    if (store && !ready()) {
+    if (store && (!ready() || bootstrapController?.desktopInstall)) {
       loadingStartup = true
       startupWindow = createWindow(clientSession, true)
       configureNavigation(startupWindow, { origin: gateway.origin, clientSession, background })
@@ -420,6 +420,17 @@ async function showClient(server: string): Promise<void> {
       // Cancellation and retries stay in the same window until setup succeeds.
       while (!ready()) {
         await once(store.events, 'change')
+      }
+      const target = bootstrapController?.desktopInstall
+      if (target) {
+        store.step('desktop-update', 'Installing my desktop update')
+        try {
+          await desktopUpdater.install(target)
+          return
+        } catch (error) {
+          store.step('desktop-update', 'I couldn’t install my desktop update', { phase: SetupPhase.Failed })
+          console.error(error)
+        }
       }
       loadingStartup = false
     }
@@ -524,6 +535,7 @@ async function start(): Promise<void> {
     engine = updater.default.autoUpdater
   }
   desktopUpdater = createDesktopUpdater({ engine, currentVersion: app.getVersion(),
+    receiptFile: path.join(dataDirectory, 'desktop-update.json'),
     reason: engine ? null : 'Automatic desktop updates are unavailable for this installation.',
     beforeInstall: async () => {
       if (bootstrapController?.store.state.phase === 'running') {
@@ -539,7 +551,7 @@ async function start(): Promise<void> {
   const dependencies = diagnostics && configuration.bootstrap
     ? (await import('../test/bootstrap-fixture.mjs')).bootstrapFixture(configuration.bootstrap) : {}
   const origin = diagnostics && configuration.bootstrap ? undefined : process.env['LEON_DESKTOP_SERVER']
-  bootstrapController = await createBootstrap({ dependencies, origin })
+  bootstrapController = await createBootstrap({ dependencies, origin, updater: desktopUpdater })
   // The shared root opens while preparation advances; it never asks owners to
   // choose an installation. Authentication starts only after the server is ready.
   void bootstrapController.start()

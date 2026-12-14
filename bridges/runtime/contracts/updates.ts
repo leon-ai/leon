@@ -39,6 +39,7 @@ export function isReleaseDate(value: string): boolean {
 }
 
 export interface UpdateRelease {
+  requiredReason?: string
   date?: string
   tag: string
   version: string
@@ -50,7 +51,18 @@ export interface UpdateRelease {
   url: string
 }
 
+export interface InstalledRelease {
+  version: string
+  title: string
+  date?: string
+  highlights: string
+  changelog?: Record<ReleaseChangeScope, string>
+}
+
 export interface UpdateState {
+  requiredReason?: string
+  readyAt?: number
+  desktopProtocolVersion?: number
   tag?: string
   id: string
   phase: typeof UpdatePhase[keyof typeof UpdatePhase]
@@ -69,11 +81,15 @@ export interface UpdateCheck {
 }
 
 export interface UpdateSnapshot {
+  busy?: boolean
+  installed?: InstalledRelease
   check: UpdateCheck | null
   state: UpdateState | null
 }
 
 export interface DesktopUpdateSnapshot {
+  installed?: InstalledRelease
+  requiredReason?: string | undefined
   supported: boolean
   currentVersion: string
   phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'failed'
@@ -108,4 +124,22 @@ export interface RuntimeUpdateJob extends UpdateState {
   }
 }
 
-export type UpdateJob = GitUpdateJob | RuntimeUpdateJob
+export type UpdateJob = (GitUpdateJob | RuntimeUpdateJob) & { release?: InstalledRelease }
+
+/**
+ * Share the same public receipt while the server is online and during restarts.
+ * Paths, commands and profile details stay with the host.
+ */
+export function publicUpdateState(job: UpdateJob | null): UpdateState | null {
+  if (!job) {
+    return null
+  }
+
+  const { id, tag, phase, version, error, progress, steps, requiredReason, readyAt, desktopProtocolVersion } = job
+
+  return {
+    id, phase, version, error, progress: progress ?? null, steps: steps ?? [],
+    ...(tag && { tag }), ...(requiredReason && { requiredReason }), ...(readyAt && { readyAt }),
+    ...(desktopProtocolVersion !== undefined && { desktopProtocolVersion })
+  }
+}

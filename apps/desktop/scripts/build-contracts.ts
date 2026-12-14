@@ -59,7 +59,7 @@ await writeFile(path.join(OUTPUT, 'desktop-contract.mjs'), 'export default ' + J
   updatesMetaName: DESKTOP_UPDATES_META_NAME,
   profileCookieName: PROFILE_AUTH_COOKIE_NAME,
   preferenceKeys: Object.values(WebPreferenceKey),
-  preferencePrefixes: [`${WebPreferenceKey.RecentModels}.`],
+  preferencePrefixes: [`${WebPreferenceKey.RecentModels}.`, `${WebPreferenceKey.InstalledRelease}.`],
   maximumFiles: OWNER_ATTACHMENT_MAX_COUNT,
   maximumBytes: OWNER_ATTACHMENT_MAX_FILE_BYTES,
   formats: OWNER_ATTACHMENT_FORMATS.map((format) => ({

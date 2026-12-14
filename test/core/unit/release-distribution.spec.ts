@@ -10,7 +10,7 @@ import { parseReleaseNotes } from '@/core/ota/release-notes'
 
 import { createRuntimeReceipts } from '../../fixtures/distribution'
 import { listRuntimeReleases, readRuntimeFeed } from '../../../scripts/distribution/runtime.js'
-import { isGitHubPrerelease, isMainVersion } from '../../../scripts/distribution/release-version.js'
+import { isGitHubPrerelease, isMainVersion, requiredUpdateReason } from '../../../scripts/distribution/release-version.js'
 import { verifyRuntimeManifest } from '../../../scripts/distribution/signatures.js'
 import { collectRuntimeAssets } from '../../../scripts/distribution/collect-assets.js'
 import { REQUIRED_RUNTIME_PLATFORMS, RUNTIME_RELEASE_ASSET } from '../../../bridges/runtime/contracts/distribution.js'
@@ -44,6 +44,23 @@ describe('release distribution content', () => {
     }
     expect(() => validateReleaseContent(content, VERSION, 'v2.0.0')).toThrow('tag')
     expect(() => validateReleaseContent(content, `${VERSION}+dev`, `v${VERSION}+dev`)).toThrow('without build metadata')
+  })
+
+  it('requires a signed explanation only for components below their own support floor', () => {
+    const older = content.desktop.minimumServerVersion
+    const policy = { ...content, server: { minimumSupportedVersion: VERSION },
+      requiredUpdateReason: 'I need a fix to keep your profile safe.' }
+    const validate = (value: unknown): ReleaseContent => validateReleaseContent(value, VERSION, `v${VERSION}`)
+    expect(requiredUpdateReason(validate(policy), VERSION, 'server', older)).toBe(policy.requiredUpdateReason)
+    expect(requiredUpdateReason(policy, VERSION, 'desktop', older)).toBeUndefined()
+    expect(requiredUpdateReason(policy, VERSION, 'server', VERSION)).toBeUndefined()
+    const desktop = { ...content.desktop, minimumSupportedVersion: VERSION }
+    const native = validate({ ...content, desktop, requiredUpdateReason: policy.requiredUpdateReason })
+    expect(requiredUpdateReason(native, VERSION, 'desktop', older)).toBe(policy.requiredUpdateReason)
+    expect(requiredUpdateReason(native, VERSION, 'server', older)).toBeUndefined()
+    expect(() => validate({ ...policy, requiredUpdateReason: ' ' })).toThrow()
+    expect(() => validate({ ...content, server: policy.server })).toThrow()
+    expect(() => validate({ ...policy, server: { minimumSupportedVersion: '3.0.0' } })).toThrow()
   })
 
   it('requires a server compatibility floor covered by the Desktop release', () => {

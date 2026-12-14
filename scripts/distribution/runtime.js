@@ -10,7 +10,7 @@ import semver from 'semver'
 import {
   RUNTIME_BINARIES, isSHA256, runtimeBinary, runtimeExecutable, stageRuntimeBinary
 } from '../runtime/binaries.js'
-import { isMainVersion } from './release-version.js'
+import { isMainVersion, requiredUpdateReason } from './release-version.js'
 import { verifyRuntimeManifest } from './signatures.js'
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName, releaseDownloadURL, UPDATE_FEED_TAG } from '../../bridges/runtime/contracts/distribution.js'
 
@@ -128,7 +128,17 @@ export async function readRuntimeManifest(url, options = {}) {
  */
 export async function readRuntimeFeed(repository, read, publicKey) {
   const feed = releaseDownloadURL(repository, UPDATE_FEED_TAG)
-  const manifest = verifyRuntimeManifest(await read(feed + RUNTIME_RELEASE_ASSET), publicKey)
+  return verifyUpdateFeed(repository, await read(feed + RUNTIME_RELEASE_ASSET), publicKey)
+}
+
+/**
+ * Authenticate both the server feed and its copy in Electron's update metadata.
+ * @param {string} repository
+ * @param {unknown} payload
+ * @param {string} [publicKey]
+ */
+export function verifyUpdateFeed(repository, payload, publicKey) {
+  const manifest = verifyRuntimeManifest(payload, publicKey)
   const version = validateRuntimeVersion(manifest.version)
   assert(semver.valid(version) === version && isMainVersion(version),
     'The server version does not belong on the main feed.')
@@ -137,6 +147,7 @@ export async function readRuntimeFeed(repository, read, publicKey) {
   const { release } = manifest
   assert(typeof release?.title === 'string' && typeof release.notes === 'string' &&
     typeof release.date === 'string' && Number.isFinite(Date.parse(release.date)), 'Invalid server release notes.')
+  requiredUpdateReason(release, version)
   const tag = `v${version}`
 
   return { manifest, tag, release, baseURL: releaseDownloadURL(repository, tag) }

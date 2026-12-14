@@ -11,13 +11,14 @@ import { FileHelper } from '@/helpers/file-helper'
 import { FileDownloader } from '@@/bridges/runtime/nodejs/file-downloader'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
-import { isMainVersion } from '@@/scripts/distribution/release-version.js'
+import { serverBusy } from '@/core/server-lifecycle'
+import { isMainVersion, requiredUpdateReason } from '@@/scripts/distribution/release-version.js'
 import { currentRuntime, readRuntimeFeed, selectRuntimeAsset, installRuntimeArchive } from '@@/scripts/distribution/runtime.js'
 import { getUpdateStatePath } from '@@/scripts/update/paths.js'
 import { parseReleaseNotes } from './release-notes'
 import { createReleaseSource } from './release-source'
 import { recordUpdateProgress, finishUpdateProgress } from '@@/scripts/update/progress.js'
-import { UpdatePhase, type UpdateCheck, type UpdateJob, type UpdateSnapshot, type RuntimeUpdateJob } from '@@/bridges/runtime/contracts/updates'
+import { publicUpdateState, UpdatePhase, type UpdateCheck, type UpdateJob, type UpdateSnapshot, type RuntimeUpdateJob } from '@@/bridges/runtime/contracts/updates'
 
 const execute = promisify(execFile)
 const semver = createRequire(import.meta.url)('semver') as {
@@ -35,6 +36,7 @@ interface PublishedRelease {
   body: string | null
   html_url: string
   draft: boolean
+  policy?: Parameters<typeof requiredUpdateReason>[0]
   runtime?: { manifest: unknown, baseURL: string }
 }
 
@@ -80,7 +82,7 @@ export class UpdateService {
 
       return [{
         tag_name: tag, name: release.title, body: release.notes, published_at: release.date,
-        html_url: `${GITHUB_URL}/releases/tag/${tag}`, draft: false, runtime
+        html_url: `${GITHUB_URL}/releases/tag/${tag}`, draft: false, runtime, policy: release
       }]
     })
   }
@@ -111,16 +113,22 @@ export class UpdateService {
    */
   public async snapshot(): Promise<UpdateSnapshot> {
     const job = await this.job()
-    if (job?.phase === UpdatePhase.Restarting && !('kind' in job && job.kind === 'runtime')) {
-      job.phase = UpdatePhase.Completed
+    const installed = job && (job.phase === UpdatePhase.Completed || job.phase === UpdatePhase.Restarting) &&
+      job.version === await this.version()
+    if (job?.phase === UpdatePhase.Restarting && !('kind' in job)) {
+      job.phase = installed ? UpdatePhase.Completed : UpdatePhase.Failed
+      if (!installed) {
+        job.error = 'My installed version does not match the requested update.'
+      }
       finishUpdateProgress(job)
       await FileHelper.writeAtomicJSON(this.statePath, job)
       this.latest = null
     }
 
-    return { check: this.latest, state: job ? {
-      id: job.id, ...(job.tag && { tag: job.tag }), phase: job.phase, version: job.version, error: job.error, progress: job.progress ?? null, steps: job.steps ?? []
-    } : null }
+    return {
+      check: this.latest, busy: serverBusy(), state: publicUpdateState(job),
+      ...(installed && job.phase === UpdatePhase.Completed && job.release?.version === job.version && { installed: job.release })
+    }
   }
 
   /**
@@ -178,10 +186,12 @@ export class UpdateService {
         reason = 'I can install updates in Git-clone installations.'
       }
     }
+    const requiredReason = release?.policy && requiredUpdateReason(release.policy, release.tag_name, 'server', currentVersion)
     this.latest = {
       currentVersion, channel: 'main',
       canInstall: reason === null, reason,
       release: release ? {
+        ...(requiredReason && { requiredReason }),
         tag: release.tag_name, version: semver.valid(release.tag_name)!,
         title: release.name || release.tag_name, publishedAt: release.published_at,
         markdown: (release.body ?? '').slice(0, MAXIMUM_RELEASE_NOTES), url: release.html_url,
@@ -217,7 +227,7 @@ export class UpdateService {
    * Authorize exactly the prepared update shown by the client. Older clients
    * send only a reviewed tag and explicitly request installation in one call.
    */
-  public async schedule(tag: string, id?: string): Promise<UpdateSnapshot> {
+  public async schedule(tag: string, id?: string, beforeRestart?: () => void): Promise<UpdateSnapshot> {
     if (!id) {
       const previous = await this.job()
       if (previous?.tag !== tag || (previous.phase !== UpdatePhase.Ready && previous.phase !== UpdatePhase.Preparing)) {
@@ -241,6 +251,10 @@ export class UpdateService {
       } else if (await this.git('rev-parse', 'HEAD') !== job.expectedHead || await this.git('status', '--porcelain')) {
         throw new Error('I need an unchanged, clean checkout before applying this update.')
       }
+      if (serverBusy()) {
+        throw new Error('Let me finish my current work before I restart.')
+      }
+      beforeRestart?.()
       job.profile = getActiveProfileName()
       job.phase = UpdatePhase.Scheduled
       await FileHelper.writeAtomicJSON(this.statePath, job)
@@ -273,6 +287,10 @@ export class UpdateService {
       if (!check.canInstall || check.release?.tag !== tag) {
         throw new Error(check.reason ?? 'The available release changed. Check for updates again.')
       }
+      // Retain the reviewed notes even if the feed advances while Leon restarts.
+      const { title, version, date, highlights, changelog, requiredReason } = check.release
+      const receipt = { release: { title, version, ...(date && { date }), highlights, changelog },
+        ...(requiredReason && { requiredReason }) }
       if (this.runtimeHome) {
         const installation = this.runtimeHome
         const asset = this.runtimeAsset
@@ -280,7 +298,8 @@ export class UpdateService {
           asset.url !== reviewedAsset.url) {
           throw new Error('The runtime payload changed. Check for updates again before installing.')
         }
-        const job: RuntimeUpdateJob = {
+        const job: UpdateJob = {
+          ...receipt,
           id: randomUUID(), tag, kind: 'runtime', phase: UpdatePhase.Preparing, version: asset.version, error: null,
           root: this.root, installation: this.runtimeHome, expectedVersion: check.currentVersion,
           asset, profile: getActiveProfileName()
@@ -296,7 +315,7 @@ export class UpdateService {
           let writing = Promise.resolve()
           let writeError: unknown
           try {
-            await installRuntimeArchive({ installation, asset,
+            const runtime = await installRuntimeArchive({ installation, asset,
               download: FileDownloader.downloadFile.bind(FileDownloader),
               onStage: async (stage): Promise<void> => {
                 await writing
@@ -319,6 +338,8 @@ export class UpdateService {
             if (writeError) {
               throw writeError
             }
+            job.desktopProtocolVersion = runtime.manifest.desktopProtocolVersion
+            job.readyAt = Date.now()
             job.phase = UpdatePhase.Ready
             finishUpdateProgress(job)
             await FileHelper.writeAtomicJSON(this.statePath, job)
@@ -352,7 +373,7 @@ export class UpdateService {
         throw new Error('The release version does not match its source. I have not changed your checkout.')
       }
       const job: UpdateJob = {
-        id: randomUUID(), tag, phase: UpdatePhase.Ready, version: release.version, error: null,
+        ...receipt, id: randomUUID(), tag, phase: UpdatePhase.Ready, version: release.version, error: null,
         root: this.root, expectedHead, revision, pnpm: RuntimeHelper.getPNPMBinPath(), profile: getActiveProfileName()
       }
       await FileHelper.writeAtomicJSON(this.statePath, job)

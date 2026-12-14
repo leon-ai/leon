@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
+import YAML from 'yaml'
+import { verifyUpdateFeed } from '../../../scripts/distribution/runtime.js'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
 import { createDesktopReceipts, createRuntimeReceipts } from '../../fixtures/distribution'
@@ -226,6 +228,10 @@ it.skipIf(process.platform === 'win32')('rejects evaluation measurements from a 
 })
 
 it.skipIf(process.platform === 'win32')('publishes installers in the product draft and only then advances the main feed', async () => {
+  const policy = { ...content, desktop: { ...content.desktop, minimumSupportedVersion: VERSION },
+    requiredUpdateReason: 'I need a newer desktop runtime.' }
+  const output = env['LEON_RELEASE_OUTPUT']!
+  await fs.writeFile(path.join(output, 'leon-release.json'), JSON.stringify(policy))
   env['LEON_DESKTOP_ASSETS'] = path.join(root, 'desktop')
   await createDesktopReceipts(env['LEON_DESKTOP_ASSETS'], { version: VERSION, commit, runId: '42' })
   env['INCOMPLETE_UPLOAD'] = 'true'
@@ -235,6 +241,10 @@ it.skipIf(process.platform === 'win32')('publishes installers in the product dra
   })
   delete env['INCOMPLETE_UPLOAD']
   await publish()
+  const metadata = YAML.parse(await fs.readFile(path.join(output, 'latest.yml'), 'utf8'))
+  const feed = verifyUpdateFeed('https://github.com/fixture/leon', JSON.parse(metadata.leonManifest),
+    keys.publicKey.export({ format: 'pem', type: 'spki' }).toString())
+  expect(feed.release).toMatchObject({ desktop: policy.desktop, requiredUpdateReason: policy.requiredUpdateReason })
   const actions = ['create', 'upload', 'upload', 'edit', 'feed']
   const state = JSON.parse(await fs.readFile(statePath, 'utf8'))
   expect(state.actions).toEqual(actions)

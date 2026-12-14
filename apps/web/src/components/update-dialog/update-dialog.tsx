@@ -1,7 +1,9 @@
+import { useEffect } from 'react'
+
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/button'
 import { Callout } from '@/components/callout/callout'
-import type { DesktopUpdateSnapshot, UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
+import type { DesktopUpdateSnapshot, InstalledRelease, UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
 import { UpdateReleaseNotes } from './update-release-notes'
 
 import './update-dialog.sass'
@@ -37,6 +39,24 @@ export function UpdateDialog({ check, open, desktop, onClose, onAfterClose, onUp
       {desktop?.error && <Callout variant="warning">{desktop.error}</Callout>}
       {!release && !nativeAvailable && <p className="update-description">I have no update ready to install.</p>}
       {notes}
+    </section>
+  </Dialog>
+}
+
+/**
+ * Show the installed version's notes, even when a newer release is available.
+ */
+export function InstalledUpdateDialog({ release, onShown, onClose }: {
+  release: InstalledRelease
+  onShown: () => void
+  onClose: () => void
+}) {
+  useEffect(onShown, [onShown])
+
+  return <Dialog open centered size="large" className="update-dialog" fadeBodyEdges title="I’ve grown a little"
+    onClose={onClose} actions={[{ label: 'Got it', variant: 'primary', onClick: onClose }]}>
+    <section className="update-panel">
+      <UpdateReleaseNotes id={`installed:${release.version}`} {...release} summary={release.highlights} />
     </section>
   </Dialog>
 }

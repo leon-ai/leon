@@ -14,6 +14,7 @@ import { UpdateService } from '@/core/ota/update-service'
 import { installRuntimeArchive, currentRuntime, activateRuntime, readInstalledRuntime, runtimeEnvironment, pruneRuntimeVersions } from '../../../scripts/distribution/runtime.js'
 import { getUpdateStatePath } from '../../../scripts/update/paths.js'
 import { createRuntimeArchive, runtimeFixtureHome } from '../../fixtures/runtime-update'
+import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/distribution.js'
 import { UpdatePhase } from '../../../bridges/runtime/contracts/updates'
 
 let home: string
@@ -175,6 +176,7 @@ it('stages a prebuilt release in the background and waits for explicit restart',
   await activateRuntime(installation, versions[0])
   archive = await createRuntimeArchive(home, versions[1])
   const release = { tag_name: `v${versions[1]}`, name: 'A new server', published_at: new Date().toISOString(),
+    policy: { server: { minimumSupportedVersion: versions[1] }, requiredUpdateReason: 'I need a server fix.' },
     body: 'Ready to use.', html_url: `${origin}/release`, draft: false, prerelease: true }
   const service = new UpdateService({ root: initial.root, home, runtimeHome: installation, managed: true,
     releases: async (): Promise<typeof release[]> => [release], runtimeAssets: async (): Promise<{ baseURL: string, manifest: unknown }> => ({ baseURL: `${origin}/`,
@@ -194,6 +196,9 @@ it('stages a prebuilt release in the background and waits for explicit restart',
   await download
   const ready = (await service.snapshot()).state!
   expect(ready.phase).toBe(UpdatePhase.Ready)
+  expect(ready.readyAt).toBeGreaterThan(0)
+  expect(ready.desktopProtocolVersion).toBe(DESKTOP_CORE_PROTOCOL_VERSION)
+  expect(ready.requiredReason).toBe(release.policy.requiredUpdateReason)
   await service.downloadAvailable(check)
   expect((await service.snapshot()).state?.id).toBe(ready.id)
   await pruneRuntimeVersions(installation, [], ready.version)

@@ -1,8 +1,10 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import contract from '../runtime/bootstrap-contract.mjs'
 import type { AppUpdater } from 'electron-updater'
 import type { AppUpdaterEvents } from 'electron-updater/out/AppUpdater'
-import { UpdatePhase, type DesktopUpdateSnapshot, type UpdateState } from '../../../bridges/runtime/contracts/updates'
-import { isMainVersion, UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS } from '../runtime/bootstrap-runtime.mjs'
+import { UpdatePhase, type DesktopUpdateSnapshot, type InstalledRelease, type UpdateState } from '../../../bridges/runtime/contracts/updates'
+import { isMainVersion, requiredUpdateReason, verifyUpdateFeed, semver, writeRuntimeJSON, UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS } from '../runtime/bootstrap-runtime.mjs'
 import type { HostAPI } from './types.js'
 
 export interface DesktopUpdater {
@@ -11,10 +13,35 @@ export interface DesktopUpdater {
   check: () => Promise<DesktopUpdateSnapshot>
   download: (version: string) => Promise<DesktopUpdateSnapshot>
   install: (version: string) => Promise<void>
+  preparedVersion: string | null
+  restore: () => Promise<boolean>
   start: () => void
   close: () => void
 }
 
+interface DesktopReceipt {
+  from: string
+  stage: 'ready' | 'installing'
+  release: InstalledRelease
+}
+
+function readReceipt(file: string | undefined): DesktopReceipt | undefined {
+  if (!file) {
+    return
+  }
+  try {
+    const receipt = JSON.parse(readFileSync(file, 'utf8')) as DesktopReceipt
+    if (semver.gt(receipt.release.version, receipt.from) && typeof receipt.release.title === 'string' &&
+      typeof receipt.release.highlights === 'string') {
+      return receipt
+    }
+  } catch {
+    // An absent or interrupted receipt never authorizes installation.
+  }
+  return
+}
+
+const RESTORE_TIMEOUT_MS = 5_000
 const INITIAL_CHECK_DELAY_MS = 10_000
 const PUBLISH_INTERVAL_MS = 200
 const MAXIMUM_RELEASE_NOTES = 100_000
@@ -23,7 +50,8 @@ const MAXIMUM_RELEASE_NOTES = 100_000
  * Owns native update state independently of the server, exposing only bounded metadata.
  * The packaged updater verifies checksums/signatures and installs its own files.
  */
-export function createDesktopUpdater({ engine, currentVersion, beforeInstall, reason }: {
+export function createDesktopUpdater({ engine, currentVersion, beforeInstall, reason, receiptFile }: {
+  receiptFile?: string
   engine?: AppUpdater | undefined
   currentVersion: string
   beforeInstall?: () => Promise<void>
@@ -32,6 +60,20 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
   const events = new EventEmitter()
   const state: DesktopUpdateSnapshot = { supported: Boolean(engine), currentVersion, phase: 'idle', version: null,
     releaseNotes: '', progress: null, error: null, reason: reason ?? null }
+  const previous = readReceipt(receiptFile)
+  if (previous?.stage === 'installing' && previous.release.version === currentVersion) {
+    state.installed = previous.release
+  }
+  let transferred = false
+  let release: InstalledRelease | undefined
+  let saved = Promise.resolve()
+  const save = (stage: DesktopReceipt['stage']): Promise<void> => {
+    if (receiptFile && release) {
+      const receipt: DesktopReceipt = { stage, from: currentVersion, release }
+      saved = saved.catch(() => undefined).then(() => writeRuntimeJSON(receiptFile, receipt))
+    }
+    return saved
+  }
   const listeners: (() => void)[] = []
   let timer: NodeJS.Timeout | undefined
   let publishTimer: NodeJS.Timeout | undefined
@@ -65,17 +107,38 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
     engine.allowDowngrade = false
     listen('checking-for-update', () => publish({ phase: 'checking', error: null }))
     listen('update-not-available', () => publish({ phase: 'idle', version: null, error: null }))
-    listen('update-available', (info) => publish({ phase: 'downloading', version: info.version,
-      releaseNotes: String(typeof info.releaseNotes === 'string' ? info.releaseNotes :
-        (info.releaseNotes ?? []).map((item) => item.note).join('\n')).slice(0, MAXIMUM_RELEASE_NOTES), error: null }))
-    listen('download-progress', (progress) => publish({ phase: 'downloading',
-      progress: { downloadedBytes: progress.transferred, totalBytes: progress.total } }))
+    listen('update-available', (info) => {
+      release = undefined
+      try {
+        const metadata = info as typeof info & { leonManifest?: string }
+        const signed = metadata.leonManifest === undefined ? undefined :
+          verifyUpdateFeed(contract.repository, JSON.parse(metadata.leonManifest))
+        if (signed && signed.tag !== `v${info.version}`) {
+          throw new Error('My desktop version does not match the signed release.')
+        }
+        const notes = signed?.release.notes ?? (typeof info.releaseNotes === 'string' ? info.releaseNotes :
+          (info.releaseNotes ?? []).map((item) => item.note).join('\n'))
+        release = { version: info.version, title: signed?.release.title ?? info.releaseName ?? 'Release notes',
+          ...(signed && { date: signed.release.date }), highlights: notes.slice(0, MAXIMUM_RELEASE_NOTES) }
+        publish({ phase: 'downloading', version: info.version, releaseNotes: release.highlights,
+          requiredReason: signed && requiredUpdateReason(signed.release, info.version, 'desktop', currentVersion), error: null })
+      } catch (error) {
+        fail(error)
+      }
+    })
+    listen('download-progress', (progress) => {
+      if (release) {
+        transferred = true
+        publish({ phase: 'downloading', progress: { downloadedBytes: progress.transferred, totalBytes: progress.total } })
+      }
+    })
     listen('update-downloaded', (info) => {
-      if (info.version !== state.version) {
+      if (!release || info.version !== state.version || state.phase === 'failed') {
         fail(new Error('My prepared desktop version changed. Check for updates again.'))
         return
       }
       publish({ phase: 'ready', progress: null, error: null })
+      void save('ready').catch(fail)
     })
     listen('error', fail)
   }
@@ -93,6 +156,29 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
   }
   const controller: DesktopUpdater = {
     state, events,
+    preparedVersion: engine && previous?.stage === 'ready' && previous.from === currentVersion
+      ? previous.release.version : null,
+    async restore() {
+      if (!controller.preparedVersion) {
+        return false
+      }
+      // A receipt is only a hint. Electron must revalidate its cached package.
+      return new Promise<boolean>((resolve) => {
+        const finish = (ready: boolean): void => {
+          clearTimeout(timeout)
+          events.off('change', observe)
+          resolve(ready)
+        }
+        const observe = (): void => {
+          if (state.phase !== 'checking' && state.phase !== 'downloading') {
+            finish(!transferred && state.phase === 'ready' && state.version === controller.preparedVersion && !state.requiredReason)
+          }
+        }
+        const timeout = setTimeout(() => finish(false), RESTORE_TIMEOUT_MS)
+        events.on('change', observe)
+        void controller.check().then(observe, () => finish(false))
+      })
+    },
     check() {
       // Keep a verified prepared package pinned until the owner installs it.
       if (['ready', 'installing', 'downloading'].includes(state.phase)) {
@@ -101,6 +187,7 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
       return run(async () => {
         const result = await engine!.checkForUpdates()
         void result?.downloadPromise?.catch(fail)
+        await saved
         return state
       })
     },
@@ -119,8 +206,9 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
         throw new Error('My verified desktop update is not ready to install.')
       }
       try {
-        await beforeInstall?.()
         publish({ phase: 'installing' })
+        await save('installing')
+        await beforeInstall?.()
         engine!.quitAndInstall(false, true)
       } catch (error) {
         fail(error)
