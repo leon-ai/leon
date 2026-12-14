@@ -6,7 +6,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { createRoot } from 'react-dom/client'
 import {
   AURORA_CATALOG, Status, Chip, BooleanChoiceWidget, Button, ChoiceWidget,
-  FormWidget, Input, Loader, PreparationStatus, PreparationWidget, Progress,
+  FormWidget, Input, Loader, PreparationStatus, PreparationWidget, Progress, Steps,
   Selection, Range, Surface, Switch, Segmented, Tabs, NumberStepper, SearchSelect,
   DataTableWidget, ComparisonWidget, CollapsibleList
 } from '../../../../aurora/src/v2'
@@ -39,6 +39,7 @@ const COLLECTIONS = [
   { value: 'component', label: 'Components' }, { value: 'widget', label: 'Widgets' },
   { value: 'connection', label: 'Connections' }, { value: 'generated', label: 'Generated UI' },
   { value: 'answer', label: 'Answer preview' }, { value: 'feed', label: 'Feed' },
+  { value: 'startup', label: 'Desktop startup' }, { value: 'onboarding', label: 'Onboarding' },
   { value: 'updates', label: 'Updates' }, { value: 'icons', label: 'Icons' },
   { value: 'logo', label: 'Logo usage' }, { value: 'sounds', label: 'Sounds' },
   { value: 'files', label: 'Files' }, { value: 'markdown', label: 'Markdown' }
@@ -62,6 +63,8 @@ const FEEDBACK_EXAMPLES = [
 const SEARCH_INDEX = createSearchIndex(AURORA_CATALOG, (entry) => [entry.title, entry.description])
 const GeneratedFrame = lazy(() => import('@/components/aurora-answer/generated/generated-frame'))
 const ChartWidget = lazy(() => import('@/components/aurora-answer/chart-widget'))
+const StartupPreview = lazy(() => import('./startup-preview'))
+const OnboardingPreview = lazy(() => import('./onboarding-preview'))
 const UpdatesPreview = lazy(() => import('./updates-preview'))
 const FeedPreview = lazy(() => import('./feed-preview'))
 const SoundsPreview = lazy(() => import('./sounds-preview'))
@@ -396,6 +399,10 @@ function Example({ id }: { id: string }) {
         <output aria-label="Selected moments">{selected.join(', ')}</output></div>
     case 'loader':
       return <div className="aurora-actions"><Loader size="xs" label="A moment…" /><Loader size="sm" label="Getting ready…" /><Loader size="md" label="Getting things ready…" /></div>
+    case 'steps':
+      return <Steps label="Setup progress" current="profile" steps={[
+        { id: 'server', label: 'Server' }, { id: 'profile', label: 'Profile' }, { id: 'ready', label: 'Ready' }
+      ]} />
     case 'progress':
       return <div className="demo-stack"><Progress label="Preparing a workspace" /><Progress label="Files downloaded" value={64} /></div>
     case 'collapsible-list': {
@@ -437,7 +444,8 @@ function App() {
   const [narrow, setNarrow] = useState(false)
   const results = searchIndex(SEARCH_INDEX, query).filter(({ item }) => item.kind === kind)
   const searchable = kind === 'component' || kind === 'widget' || kind === 'generated'
-  const content = kind === 'updates' ? <UpdatesPreview /> : kind === 'feed' ? <FeedPreview /> : kind === 'files' ? <FilesPreview />
+  const content = kind === 'startup' ? <StartupPreview /> : kind === 'onboarding' ? <OnboardingPreview />
+    : kind === 'updates' ? <UpdatesPreview /> : kind === 'feed' ? <FeedPreview /> : kind === 'files' ? <FilesPreview />
     : kind === 'markdown' ? <MarkdownPreview /> : kind === 'icons' ? <IconsPreview />
       : kind === 'logo' ? <LogoPreview /> : kind === 'sounds' ? <SoundsPreview /> : null
 

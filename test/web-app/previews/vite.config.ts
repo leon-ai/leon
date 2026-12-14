@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { globSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { createImporter } from '@oxc-node/core/importer'
 
 import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -11,6 +12,9 @@ import { createConnectionPreview } from '../../fixtures/connection-preview.ts'
 
 const TOOLS_ROOT = fileURLToPath(new URL('../../../tools/', import.meta.url))
 const PREVIEW_PAGE = '/aurora.html'
+const { ORNITH_LOCAL_MODEL_NAME } = await createImporter(import.meta.url).import<{ ORNITH_LOCAL_MODEL_NAME: string }>(
+  '../../../server/src/core/llm-manager/local-model-catalog.ts'
+)
 // Discover metadata at build time so the browser never loads tool implementations
 // or the full function schemas merely to populate the connection chooser.
 const CONNECTIONS = [...globSync('*/*/tool.json', { cwd: TOOLS_ROOT })].flatMap((file) => {
@@ -67,6 +71,7 @@ export default defineConfig(async () => ({
   cacheDir: fileURLToPath(new URL('../../../node_modules/.cache/vite-web-previews', import.meta.url)),
   define: {
     ...await readModelDefines(),
+    AURORA_LOCAL_MODEL: JSON.stringify(ORNITH_LOCAL_MODEL_NAME),
     AURORA_CONNECTION_PREVIEWS: JSON.stringify(CONNECTIONS)
   },
   resolve: {

@@ -1,4 +1,5 @@
 import { DesktopStartupView } from '@/components/desktop-setup/desktop-startup'
+import { LeonArtwork } from '@/components/leon-artwork/leon-artwork'
 import { Icon } from '@/components/icon'
 import { getPublicAssetPath } from '@/config'
 
@@ -42,6 +43,14 @@ export default function LogoPreview() {
         </div>
       </div>
     </header>
+    <article className="gallery-example">
+      <header>
+        <h2>Onboarding artwork</h2>
+        <p>Use the interactive 3D logo during configuration. Move your pointer over the brain to tilt it.
+          The original logo appears with reduced motion or when WebGL is unavailable.</p>
+      </header>
+      <LeonArtwork />
+    </article>
     <div className="gallery-grid">
       <article className="gallery-example">
         <header>
