@@ -210,7 +210,7 @@ function ModelSettingsMenu({
         />
         {model.supportedInputs?.length ? (
           <section className="model-settings-section">
-            <h3 className="model-settings-section-title">Supported attachments</h3>
+            <h3 className="model-settings-section-title">Capabilities</h3>
             <p className="model-settings-managed">{model.supportedInputs.join(' · ')}</p>
           </section>
         ) : null}
