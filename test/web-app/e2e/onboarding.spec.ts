@@ -17,7 +17,7 @@ async function useDesktop(page: Page, bootstrap = false): Promise<void> {
 
 test('first install opens on progress without the ready screen notice or extra actions', async ({ page }) => {
   await useDesktop(page, true)
-  await page.setViewportSize({ width: 800, height: 520 })
+  await page.setViewportSize(CONFIGURATION_WINDOW)
   await page.route(DESKTOP_BOOTSTRAP_PATH + 'state', (route) => route.fulfill({ json: {
     phase: 'running', firstRun: { machine: 'computer', shareMetrics: true }, steps: [
       { id: 'download', phase: 'running', sublabel: 'leon-server.tar.gz', value: 32, total: 50 }
@@ -301,7 +301,7 @@ test('setup retries an invalid key and opens the first conversation without repl
 
 test('local setup waits for approval and follows each file through a reload before activation', async ({ page, ui }) => {
   await useDesktop(page)
-  await page.setViewportSize({ width: 800, height: 520 })
+  await page.setViewportSize(CONFIGURATION_WINDOW)
   const localJob: LocalModelJob = {
     id: 'assessment', progress: { stage: 'fitting', steps: ['Assessing Example Q8_0...', 'Assessing Example Q4_K_M...'] }
   }

@@ -48,7 +48,7 @@
 .configuration-plan
   --scroll-container-surface: var(--color-background)
   --activity-node-gap: var(--space-md)
-  max-height: min(180px, 35vh)
+  max-height: min(240px, 40vh)
   min-width: 0
 
   .scroll-container-content
@@ -64,7 +64,7 @@
 // Leave room for the native title bar and the owner’s connection controls.
 @container (min-width: 561px) and (max-width: 800px)
   .configuration-body
-    padding-block: 0
+    padding-block-end: 0
 
     .machine
       max-width: 270px
@@ -73,7 +73,7 @@
     gap: var(--space-md)
 
     .configuration-choices
-      max-height: 246px
+      max-height: clamp(180px, 100vh - 274px - var(--space-xl), 326px)
 
 @container (max-width: 560px)
   .configuration-body

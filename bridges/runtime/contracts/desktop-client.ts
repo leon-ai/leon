@@ -11,7 +11,7 @@ export interface DesktopAttachmentFile {
 }
 
 export const DESKTOP_FILES_EVENT = 'leon:desktop-files'
-export const CONFIGURATION_WINDOW = { width: 800, height: 520 } as const
+export const CONFIGURATION_WINDOW = { width: 800, height: 600 } as const
 export const DESKTOP_SIGN_IN_RETURN_PATH = '/__desktop/sign-in-return'
 export const DESKTOP_PERSONALIZATION_PATH = '/__desktop/personalization'
 export const DESKTOP_FILES_PATH = '/__desktop/files/'

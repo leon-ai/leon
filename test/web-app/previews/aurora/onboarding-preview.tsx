@@ -73,7 +73,8 @@ export default function OnboardingPreview() {
   const [tick, setTick] = useState(0)
   const frame = useRef<HTMLDivElement>(null)
   const index = CONFIGURATION_STEPS.findIndex((item) => item.id === step)
-  const sampleProgress = step === 'tools' ? 0.84 : 0.54
+  // Show the final tool step so the taller configuration window still demonstrates scrolling.
+  const sampleProgress = step === 'tools' ? (TASKS.tools.length - 1) / TASKS.tools.length : 0.54
 
   // Only the gallery simulates elapsed setup time. Manual navigation stops playback.
   useEffect(() => {
