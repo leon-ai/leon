@@ -105,10 +105,6 @@ export async function buildRuntime({ source = process.cwd(), output, development
     for (const generated of ['core/data', 'schemas']) {
       await fs.cp(path.join(source, generated), path.join(payload, generated), { recursive: true })
     }
-    const { lockReleaseDependencies } = await import(pathToFileURL(path.join(serverDist, 'scripts/setup/sync-source-dependencies.js')).href)
-    await lockReleaseDependencies(payload, files)
-    await fs.cp(serverDist, path.join(payload, 'server/dist'), { recursive: true })
-    await fs.cp(webDist, path.join(payload, 'apps/web/dist'), { recursive: true })
     // Source skills and tools run against the shipped server JavaScript. Keep
     // their aliases available without the development-only tsconfig presets.
     const { compilerOptions } = JSON.parse(await fs.readFile(path.join(source, 'tsconfig.json'), 'utf8'))
@@ -127,6 +123,11 @@ export async function buildRuntime({ source = process.cwd(), output, development
     await fs.writeFile(path.join(payload, 'bridges/nodejs/tsconfig.json'), JSON.stringify({
       extends: '../../tsconfig.json'
     }, null, 2))
+    // Tool dependency hooks load the TypeScript configs above during lock generation.
+    const { lockReleaseDependencies } = await import(pathToFileURL(path.join(serverDist, 'scripts/setup/sync-source-dependencies.js')).href)
+    await lockReleaseDependencies(payload, files)
+    await fs.cp(serverDist, path.join(payload, 'server/dist'), { recursive: true })
+    await fs.cp(webDist, path.join(payload, 'apps/web/dist'), { recursive: true })
     // Source workers keep their bridge-owned dependencies, apart from the server's.
     await copyRuntimeDependencies(path.join(source, 'bridges/nodejs'), path.join(payload, 'bridges/nodejs/node_modules'))
     const binaries = await runtimeBinaryPins(payload, serverDist)
