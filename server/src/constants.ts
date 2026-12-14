@@ -7,6 +7,7 @@ import LANG_CONFIGS from '@@/core/langs.json' with { type: 'json' }
 import type { LongLanguageCode } from '@/types'
 import {
   CODEBASE_PATH,
+  LEON_FILE_PATH,
   LEON_HOME_PATH,
   LEON_PROFILE_NAME,
   LEON_PROFILES_PATH,
@@ -25,6 +26,7 @@ dotenv.config({ path: PROFILE_DOT_ENV_PATH })
 
 export {
   CODEBASE_PATH,
+  LEON_FILE_PATH,
   LEON_HOME_PATH,
   LEON_PROFILE_NAME,
   LEON_PROFILES_PATH,
@@ -124,7 +126,6 @@ export const SERVER_PATH = path.join(
 )
 export const TMP_PATH = path.join(LEON_HOME_PATH, 'tmp')
 export const SERVER_CORE_PATH = path.join(SERVER_PATH, 'core')
-export const LEON_FILE_PATH = path.join(LEON_HOME_PATH, 'leon.json')
 export const PROFILE_ERRORS_FILE_PATH = path.join(
   PROFILE_LOGS_PATH,
   'errors.log'

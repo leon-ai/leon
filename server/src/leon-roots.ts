@@ -49,6 +49,7 @@ export const LEON_HOME_PATH = (() : string => {
 export const LEON_PROFILE_NAME =
   String(process.env['LEON_PROFILE'] || '').trim() || DEFAULT_LEON_PROFILE
 
+export const LEON_FILE_PATH = path.join(LEON_HOME_PATH, 'leon.json')
 export const LEON_PROFILES_PATH = path.join(LEON_HOME_PATH, 'profiles')
 export const LEON_PROFILE_PATH = path.join(
   LEON_PROFILES_PATH,

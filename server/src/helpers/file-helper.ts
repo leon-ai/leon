@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import { execFile, execFileSync } from 'node:child_process'
 
+import { writeAtomicJSON } from './atomic-json'
 import type { DownloadFileOptions } from '@/helpers/network-helper'
 
 const execFileAsync = promisify(execFile)
@@ -148,28 +149,7 @@ export class FileHelper {
     }
   }
 
-  /**
-   * Publishes complete profile state atomically, optionally without replacing a
-   * file created concurrently. Partial writes never become visible to readers.
-   */
-  public static async writeAtomicJSON(
-    filename: string,
-    value: unknown,
-    options: { exclusive?: boolean } = {}
-  ): Promise<void> {
-    const temporary = `${filename}.${randomUUID()}.tmp`
-    await fs.promises.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 })
-    try {
-      await fs.promises.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
-      if (options.exclusive) {
-        await fs.promises.link(temporary, filename)
-      } else {
-        await fs.promises.rename(temporary, filename)
-      }
-    } finally {
-      await fs.promises.unlink(temporary).catch(() => undefined)
-    }
-  }
+  public static writeAtomicJSON = writeAtomicJSON
 
   /**
    * Page UTF-8 text with JavaScript character offsets without loading the file.
