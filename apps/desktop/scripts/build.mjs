@@ -19,14 +19,19 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const REPOSITORY = fileURLToPath(new URL('../../../', import.meta.url))
 const MINIMUM_ICON_COMPILER_VERSION = '26.0.0'
 const require = createRequire(import.meta.url)
-const { values: { diagnostics, release, webDist } } = parseArgs({
+const { values: { diagnostics, release, webDist, previewDir } } = parseArgs({
   options: {
     diagnostics: { type: 'boolean', default: false },
     webDist: { type: 'string' },
+    previewDir: { type: 'string' },
     release: { type: 'boolean', default: false }
   }
 })
 const signing = {}
+
+if (previewDir && (!diagnostics || !webDist)) {
+  throw new Error('Desktop previews require diagnostics and a local web build.')
+}
 
 if (release) {
   if (diagnostics) {
@@ -46,14 +51,14 @@ const manifest = JSON.parse(await readFile(path.join(REPOSITORY, 'package.json')
 const desktop = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'))
 const output = path.join(ROOT, 'dist', diagnostics ? 'diagnostics' : 'release')
 const artifacts = path.join(ROOT, '.artifacts')
-const staging = path.join(artifacts, diagnostics ? 'staging-diagnostics' : 'staging-release')
+const staging = previewDir ? path.resolve(previewDir) : path.join(artifacts, diagnostics ? 'staging-diagnostics' : 'staging-release')
 const buildPath = path.join(artifacts, diagnostics ? 'diagnostics-build.json' : 'build.json')
 // A Windows signing certificate can change outside the checkout's build inputs.
 const windowsSigning = process.platform === 'win32' && (process.env.WIN_CSC_LINK ?? process.env.CSC_LINK)
 const cacheBundle = !diagnostics && !release && process.env.CI !== 'true' && !windowsSigning
 let iconCompiler = null
 
-if (process.platform === 'darwin') {
+if (process.platform === 'darwin' && !previewDir) {
   try {
     const compiler = execFileSync('xcrun', ['--find', 'actool'], {
       encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'pipe']
@@ -79,27 +84,7 @@ if (process.platform === 'darwin') {
   }
 }
 
-await mkdir(artifacts, { recursive: true })
-// Generated inputs and the final bundle are shared by builds in this checkout.
-const unlock = await acquireRuntimeLock(path.join(artifacts, 'build.lock'))
-try {
-  process.chdir(REPOSITORY)
-  execFileSync(process.execPath, [
-    '--import', '@oxc-node/core/register', path.join(ROOT, 'scripts/build-contracts.ts')
-  ], { cwd: REPOSITORY, stdio: 'inherit' })
-  await import('./build-runtime.mjs')
-  await import('./build-updater.mjs')
-  await import('./build-host.mjs')
-
-  const { default: contract } = await import('../.generated/runtime/bootstrap-contract.mjs')
-  const config = distributionConfig({ root: ROOT, staging, output,
-    manifest: desktop, contract, diagnostics, release })
-  // A checkout launcher must not shadow an installed copy in the app menu.
-  const desktopName = process.platform === 'linux'
-    ? `${config.appId}${release || diagnostics ? '' : '.checkout'}.desktop`
-    : undefined
-  const electronDirectory = path.dirname(require.resolve('electron/package.json'))
-  const electronVersion = desktop.devDependencies.electron
+async function installElectron(electronDirectory, electronVersion) {
   const archive = `electron-v${electronVersion}-${process.platform}-${process.arch}.zip`
   const environment = { ...process.env }
   const explicitMirror = environment.ELECTRON_MIRROR || environment.npm_config_electron_mirror || environment.NPM_CONFIG_ELECTRON_MIRROR
@@ -126,8 +111,32 @@ try {
       env: process.env, timeout: 180_000, stdio: 'inherit'
     })
   }
+}
 
-  await rm(staging, { recursive: true, force: true })
+async function buildDesktop() {
+  process.chdir(REPOSITORY)
+  execFileSync(process.execPath, [
+    '--import', '@oxc-node/core/register', path.join(ROOT, 'scripts/build-contracts.ts')
+  ], { cwd: REPOSITORY, stdio: 'inherit' })
+  await import('./build-runtime.mjs')
+  await import('./build-updater.mjs')
+  await import('./build-host.mjs')
+
+  const { default: contract } = await import('../.generated/runtime/bootstrap-contract.mjs')
+  const config = distributionConfig({ root: ROOT, staging, output,
+    manifest: desktop, contract, diagnostics, release })
+  // A checkout launcher must not shadow an installed copy in the app menu.
+  const desktopName = process.platform === 'linux'
+    ? `${config.appId}${release || diagnostics ? '' : '.checkout'}.desktop`
+    : undefined
+  const electronDirectory = path.dirname(require.resolve('electron/package.json'))
+  const electronVersion = desktop.devDependencies.electron
+  if (previewDir) {
+    await mkdir(staging)
+  } else {
+    await installElectron(electronDirectory, electronVersion)
+    await rm(staging, { recursive: true, force: true })
+  }
   await mkdir(path.join(staging, 'runtime'), { recursive: true })
   await mkdir(path.join(staging, 'src'))
   for (const filename of ['main.js', 'server-runner.js']) {
@@ -166,6 +175,10 @@ try {
     desktopUpdates: release && process.env.LEON_RELEASE_DESKTOP === 'true',
     dependencies: {}
   }, null, 2))
+  // Local previews run the staged app directly with the installed Electron.
+  if (previewDir) {
+    return
+  }
   if (process.platform === 'darwin' && !iconCompiler) {
     config.mac.icon = path.join(ROOT, 'packaging/icons/icon.icns')
   }
@@ -224,9 +237,18 @@ try {
       ...(outputDigest ? { bundleCache: { key: cacheKey, outputDigest } } : {}) })
     console.log(`Desktop ready: ${directory}`)
   }
+}
+
+await mkdir(artifacts, { recursive: true })
+// Generated inputs and the final bundle are shared by builds in this checkout.
+const unlock = await acquireRuntimeLock(path.join(artifacts, 'build.lock'))
+try {
+  await buildDesktop()
 } finally {
   try {
-    await rm(staging, { recursive: true, force: true })
+    if (!previewDir) {
+      await rm(staging, { recursive: true, force: true })
+    }
   } finally {
     await unlock()
   }

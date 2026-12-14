@@ -71,6 +71,15 @@ export function Setup() {
       client.setQueryData(key, { ...status, introduction, playOpening: true })
     }
   })
+  const preview = import.meta.env.MODE === 'personalization-preview'
+  const started = useRef(false)
+  useEffect(() => {
+    if (preview && connected && !started.current) {
+      started.current = true
+      meet.mutate()
+    }
+  }, [preview, connected, meet.mutate])
+
   const job = attempt?.localJob
   const local = useQuery({
     enabled: Boolean(job),
@@ -184,6 +193,10 @@ export function Setup() {
 
   // Only the isolated dev:setup build previews the notice with reporting disabled.
   const showMetricsNotice = status?.shareMetrics === true || import.meta.env.MODE === 'setup-preview'
+
+  if (preview && connected && !meet.isError) {
+    return null
+  }
 
   return <ConfigurationView showMetricsNotice={showMetricsNotice}
     distribution={status?.distribution} machine={status?.machine ?? 'computer'} step={connected ? 'ready' : 'model'}

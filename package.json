@@ -55,6 +55,7 @@
     "dev:aurora": "pnpm run dev:web-app:previews",
     "dev:aurora:legacy": "vite --config aurora/preview/vite.config.js",
     "dev:setup": "node scripts/run-with-managed-node.js --once --import @oxc-node/core/register scripts/distribution/dev-setup.js",
+    "dev:personalization": "node scripts/run-with-managed-node.js --once --import @oxc-node/core/register scripts/distribution/dev-setup.js --personalization",
     "dev:server": "pnpm --silent run build:web-app && pnpm --silent run train && cross-env LEON_NODE_ENV=development nodemon",
     "dev:server:no-lint": "pnpm --silent run build:web-app && pnpm --silent run train && cross-env LEON_NODE_ENV=development nodemon --config nodemon.nolint.json",
     "dev:satellite": "cross-env LEON_NODE_ENV=development oxnode server/src/satellite.ts",

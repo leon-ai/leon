@@ -18,6 +18,8 @@ Run `pnpm dev:setup` to try a first install from your checkout. Each run builds 
 
 Quit Desktop to stop the test server and remove the temporary home. Use `pnpm dev:setup --keep` to keep the installation at the printed path. It may contain credentials. The next run still starts fresh.
 
+Run `pnpm dev:personalization` to start at Leon’s greeting with the active model from your last-used profile. Set `LEON_PROFILE` to choose another profile. Replies use real inference and may incur charges. Quitting Desktop removes the temporary credentials, conversation and `OWNER.md`.
+
 Use `pnpm test:desktop` for host tests. For native checks, run `pnpm --filter leon-desktop build:diagnostics` followed by `pnpm check:desktop`.
 
 ## Server compatibility

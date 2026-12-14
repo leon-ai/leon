@@ -10,7 +10,7 @@ import {
 } from '@/core/profile-runtime/profile-context'
 import { ProfileHelper } from '@/helpers/profile-helper'
 
-const CONNECTION_KEY_ENV_NAME = 'LEON_CONNECTIONS_ENCRYPTION_KEY'
+export const CONNECTION_KEY_ENV_NAME = 'LEON_CONNECTIONS_ENCRYPTION_KEY'
 const ENCRYPTION_ALGORITHM = 'aes-256-gcm'
 const TOKEN_REFRESH_WINDOW_MS = 60_000
 const encryptionKeyPromises = new Map<string, Promise<Buffer>>()
@@ -205,7 +205,10 @@ export class ConnectionStore {
     }
   }
 
-  private getConnectionPath(provider: string, profileName?: string): string {
+  /**
+   * Resolve a validated account file within this store's profile directory.
+   */
+  public getConnectionPath(provider: string, profileName?: string): string {
     return path.join(
       this.getDirectory(profileName),
       `${validateProvider(provider)}.json`

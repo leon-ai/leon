@@ -9,17 +9,24 @@ import { parseArgs } from 'node:util'
 import { execa } from 'execa'
 import psList from 'ps-list'
 
-import { desktopBinary } from '../../apps/desktop/scripts/desktop-binary.mjs'
+import { desktopBinary, installedElectron } from '../../apps/desktop/scripts/desktop-binary.mjs'
 import { RUNTIME_BINARIES, resolveLeonHomePath, runtimeExecutable } from '../runtime/binaries.js'
 import { buildRuntime } from './build-runtime.js'
 
 const WORKER_TIMEOUT_MS = 30_000
-const { values: { keep } } = parseArgs({ options: { keep: { type: 'boolean' } } })
+const { values: { keep, personalization } } = parseArgs({
+  options: { keep: { type: 'boolean' }, personalization: { type: 'boolean' } }
+})
+if (keep && personalization) {
+  throw new Error('Personalization previews always remove temporary model credentials.')
+}
+const sourceProfile = process.env.LEON_PROFILE?.trim()
 const desktop = path.resolve('apps/desktop')
 const home = await mkdtemp(path.join(tmpdir(), 'leon-first-run-'))
 const profile = 'first-run'
 const output = path.join(home, 'build')
 const webDist = path.join(output, 'web')
+const previewDir = path.join(output, 'desktop-preview')
 const controller = new AbortController()
 const interrupt = () => controller.abort()
 const run = (file, args, options = {}) => execa(file, args, {
@@ -42,13 +49,21 @@ async function setupPorts() {
   }
 }
 
+async function buildDesktop(mode) {
+  await run('vite', ['build', '--mode', mode, '--config', 'apps/web/vite.config.ts', '--outDir', webDist, '--logLevel', 'warn'])
+  const args = ['apps/desktop/scripts/build.mjs', '--diagnostics', '--webDist', webDist]
+  if (personalization) {
+    args.push('--previewDir', previewDir)
+  }
+  await run(process.execPath, args)
+}
+
 async function packageSetup(serverDist) {
   // Import profile-aware modules only after isolating the build from the normal Leon home.
   const { default: buildServer } = await import('../build-server.js')
   await buildServer({ isolatedOutput: serverDist })
   controller.signal.throwIfAborted()
-  await run('vite', ['build', '--mode', 'setup-preview', '--config', 'apps/web/vite.config.ts', '--outDir', webDist, '--logLevel', 'warn'])
-  await run(process.execPath, ['apps/desktop/scripts/build.mjs', '--diagnostics', '--webDist', webDist])
+  await buildDesktop('setup-preview')
   console.info('Packaging the local Leon server…')
   return buildRuntime({ output, development: { serverDist, webDist } })
 }
@@ -68,16 +83,18 @@ async function startSetup(asset) {
   await mkdir(root, { recursive: true })
   // Leave config.yml absent so packaged setup creates the onboarding marker itself.
   await writeFile(dotEnv, 'LEON_PORT=' + initialPort + '\nLEON_PY_TCP_SERVER_PORT=' + pythonPort + '\n', { mode: 0o600 })
+  await openDesktop({ initialPort, asset: { ...asset, version, url: path.join(output, asset.name) } })
+}
+
+async function openDesktop(bootstrap, origin) {
   const config = path.join(output, 'desktop.json')
-  await writeFile(config, JSON.stringify({
-    bootstrap: { initialPort, asset: { ...asset, version, url: path.join(output, asset.name) } },
-    paint_when_hidden: true
-  }))
+  await writeFile(config, JSON.stringify({ bootstrap, paint_when_hidden: true }))
   console.info('Opening Desktop. Quit the app to stop this test server.')
-  const { binary } = await desktopBinary(desktop, true)
-  await run(binary, [], {
+  const binary = personalization ? await installedElectron() : (await desktopBinary(desktop, true)).binary
+  await run(binary, personalization ? [previewDir] : [], {
     cwd: desktop,
     env: {
+      ...(origin && { LEON_DESKTOP_SERVER: origin }),
       LEON_DESKTOP_DIAGNOSTIC_CONFIG: config,
       LEON_DESKTOP_DIAGNOSTIC_DATA: path.join(home, 'electron'),
       LEON_DESKTOP_BACKGROUND: process.env.LEON_DESKTOP_BACKGROUND ?? '0'
@@ -135,12 +152,26 @@ delete process.env.LEON_PORT
 delete process.env.LEON_PY_TCP_SERVER_PORT
 
 try {
-  // The server build relocates relative imports assuming a sibling of server/src.
-  const serverDist = await mkdtemp(path.resolve('server/.dev-setup-'))
-  const asset = await packageSetup(serverDist).finally(() => rm(serverDist, { recursive: true, force: true }))
+  if (personalization) {
+    process.env.LEON_NODE_ENV = 'testing'
+    delete process.env.LEON_PROFILE_TOKEN
+    delete process.env.LEON_OPEN_BROWSER
+    const { previewPersonalization } = await import('./dev-personalization.js')
+    await previewPersonalization({
+      home, buildHome, sourceProfile, ports: await setupPorts(),
+      launch: async (origin) => {
+        await buildDesktop('personalization-preview')
+        await openDesktop(undefined, origin)
+      }
+    })
+  } else {
+    // The server build relocates relative imports assuming a sibling of server/src.
+    const serverDist = await mkdtemp(path.resolve('server/.dev-setup-'))
+    const asset = await packageSetup(serverDist).finally(() => rm(serverDist, { recursive: true, force: true }))
 
-  controller.signal.throwIfAborted()
-  await startSetup(asset)
+    controller.signal.throwIfAborted()
+    await startSetup(asset)
+  }
 } catch (error) {
   if (!controller.signal.aborted) {
     throw error
