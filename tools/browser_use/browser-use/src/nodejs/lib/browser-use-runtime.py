@@ -13,9 +13,13 @@ from browser_harness import helpers as _leon_helpers
 
 
 _LEON_WAIT_SECONDS = 10
+_LEON_ACTION_LIMIT = 8
+_LEON_CONTROL_WAIT_SECONDS = 2
+_LEON_CONTROLS = 'a,button,input,textarea,select,[role="button"],[role="dialog"],dialog,tr,[role="row"],[role="checkbox"],[role="tab"],[role="switch"]'
 _LEON_MAX_WAIT_SECONDS = 30
 _LEON_DOWNLOAD_SECONDS = 20
 _LEON_POLL_SECONDS = 0.1
+_LEON_MUTATION_WAKES = 2
 _LEON_DEFAULT_ITEMS = 40
 _LEON_MAX_ITEMS = 80
 _LEON_TEXT_LIMIT = 3_000
@@ -262,14 +266,24 @@ def _leon_operation(name):
         def execute(target, *args, **kwargs):
             record = {'action': name, 'target': target, 'tab_id': current_tab()['targetId'],
                       'effect': 'not_sent', 'success': False}
-            if name == 'fill':
+            if isinstance(target, dict) and target.get('ref'):
+                record['ref'] = target['ref']
+            if name in ('fill', 'append'):
                 value = args[0] if args else kwargs.get('value', '')
                 record['value_hash'] = hashlib.sha256(str(value).encode()).hexdigest()
             _LEON_ACTIONS.append(record)
             _leon_save_actions()
+            result = None
             try:
                 result = function(target, *args, **kwargs)
-                record.update({'success': True, 'effect': 'observed'})
+                # A page refresh is evidence to inspect, not proof of the
+                # requested effect. Preserve uncertainty in the action journal.
+                changed = name == 'click' and isinstance(result, dict) and result.get('page_changed')
+                record.update({'success': True, 'effect': 'unverifiable' if changed else 'observed'})
+                # Batches omit intermediate results. Keep the control-specific
+                # check distinct from a click that only moved focus.
+                if name == 'click' and isinstance(result, dict) and result.get('state_changed') is True:
+                    record['state_changed'] = True
                 return result
             except BaseException as error:
                 record['error_code'] = getattr(error, 'code', 'outcome_timeout' if isinstance(error, TimeoutError) else 'operation_failed')
@@ -277,9 +291,18 @@ def _leon_operation(name):
                 raise
             finally:
                 try:
-                    observation = _leon_snapshot('button,a,input,textarea,select,[role="dialog"]', 0, 20)
+                    # A normal click already read the changed page. Reuse
+                    # only a helper-owned result, never an expect callback.
+                    observation = None
+                    if name == 'click' and not args and kwargs.get('expect') is None and isinstance(result, dict):
+                        observation = result.get('observation')
+                    if observation is None:
+                        observation = _leon_snapshot(_LEON_CONTROLS, 0, _LEON_DEFAULT_ITEMS)
                     record['state_id'] = observation['state_id']
-                    if not record['success']:
+                    # Reuse the verification read for a single input. Click
+                    # already returns its own outcome, which can be a new tab.
+                    if not record['success'] or (_LEON_FUNCTION == 'act' and name in ('fill', 'append', 'select')
+                                                 and observation.get('tab_id') == record['tab_id']):
                         record['observation'] = observation
                 except Exception:
                     # Preserve the action outcome if navigation interrupted inspection.
@@ -301,6 +324,8 @@ signal.signal(signal.SIGINT, _leon_interrupted)
 _LEON_DOM = r"""
 const visible = e => e.checkVisibility({checkVisibilityCSS:true, checkOpacity:true}) &&
   !e.closest('[inert],[aria-hidden="true"]');
+// A matching layout box can have no clickable area, including a collapsed row.
+const rendered = e => visible(e) && Array.from(e.getClientRects()).some(r => r.width > 0 && r.height > 0);
 const text = (root, limit) => {
   if (!root) return '';
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -314,6 +339,15 @@ const context = (e, limit) => {
   const row = e.closest('tr,[role="row"],li,[role="listitem"]');
   return row ? text(row, limit) : '';
 };
+const controlState = e => {
+  const state = {};
+  for (const name of ['pressed', 'expanded', 'checked', 'selected']) {
+    const value = e.getAttribute('aria-' + name);
+    if (value !== null) state[name] = value;
+  }
+  if (e.matches('input[type=checkbox],input[type=radio]')) state.checked = String(e.checked);
+  return state;
+};
 const selectorFor = e => {
   const parts = [];
   while (e && e !== document.documentElement) {
@@ -323,7 +357,9 @@ const selectorFor = e => {
     }
     parts.unshift(e.localName + ':nth-child(' + (Array.from(e.parentElement.children).indexOf(e) + 1) + ')');
     const candidate = parts.join(' > ');
-    if (Array.from(document.querySelectorAll(candidate)).filter(visible).length === 1) return candidate;
+    // Later focus checks and the browser helper use querySelector, which
+    // also sees hidden siblings. The selector must be unique in the DOM.
+    if (document.querySelectorAll(candidate).length === 1) return candidate;
     e = e.parentElement;
   }
   return ['html', ...parts].join(' > ');
@@ -363,9 +399,9 @@ def _leon_snapshot(selector, offset, limit):
     if dialog := _leon_dialog_observation():
         return dialog
     result = js("(() => {" + _LEON_DOM + f"""
-      const nodes = Array.from(document.querySelectorAll({json.dumps(selector)})).filter(visible);
+      const nodes = Array.from(document.querySelectorAll({json.dumps(selector)})).filter(rendered);
       const items = nodes.slice({offset}, {offset + limit}).map(e => ({{
-        selector: selectorFor(e), tag: e.localName, role: e.getAttribute('role'),
+        selector: selectorFor(e), ...controlState(e), tag: e.localName, role: e.getAttribute('role'),
         text: text(e, {_LEON_ITEM_TEXT_LIMIT}), label: (e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').slice(0, {_LEON_LABEL_LIMIT}),
         context: context(e, {_LEON_ITEM_TEXT_LIMIT}),
         href: e.getAttribute('href')?.length <= {_LEON_HREF_LIMIT} ? e.getAttribute('href') : null,
@@ -378,18 +414,38 @@ def _leon_snapshot(selector, offset, limit):
             value:o.value, label:o.label, selected:o.selected, disabled:o.matches(':disabled')
           }}))}} : {{}})
       }}));
-      return {{url: location.href, title: document.title, text: text(document.body, {_LEON_TEXT_LIMIT}),
+      // The convergence guard compares the same scope even for filtered reads.
+      const controls = Array.from(document.querySelectorAll(
+        'select,input[type=checkbox],input[type=radio],[aria-pressed],[aria-expanded],[aria-checked],[aria-selected]'
+      )).slice(0, {_LEON_MAX_ITEMS}).map(e => [e.selectedIndex, controlState(e)]);
+      return {{controls, generation: performance.timeOrigin, url: location.href, title: document.title, text: text(document.body, {_LEON_TEXT_LIMIT}),
         items, total: nodes.length, next_offset: nodes.length > {offset + limit} ? {offset + limit} : null}};
     }})()""")
     result['tab_id'] = current_tab()['targetId']
-    # Inspection scope must not affect the state used to recognize repeated input.
-    evidence = js("(() => {" + _LEON_DOM + f"return [location.href, text(document.body, {_LEON_TEXT_LIMIT})];" + "})()")
+    # Bind short references to this document and control identity. Mutable
+    # values and selections are verified separately, never copied into a ref.
+    document = (result['tab_id'], result['url'], result.pop('generation'))
+    for item in result['items']:
+        identity = [item[key] for key in ('selector', 'tag', 'role', 'text', 'label', 'context', 'href')]
+        item['ref'] = hashlib.sha256(json.dumps([document, identity]).encode()).hexdigest()[:12]
+    evidence = [result['url'], result['text'], result.pop('controls')]
     result['state_id'] = hashlib.sha256(json.dumps(evidence).encode()).hexdigest()[:16]
     return result
 
 
-def leon_observe(selector='a,button,input,textarea,select,[role="button"],[role="dialog"],dialog,tr,[role="row"]', offset=0, limit=_LEON_DEFAULT_ITEMS):
+class _LeonPage(dict):
+    """Keep dictionary access in scripts and emit a structured page for print(page)."""
+
+    def __str__(self):
+        return json.dumps(self, ensure_ascii=False)
+
+
+def leon_observe(selector=_LEON_CONTROLS, offset=0, limit=_LEON_DEFAULT_ITEMS):
     """Return a ready, compact page inventory with reusable target descriptors."""
+    # A script may inspect before any explicit switch. Resolve a read just
+    # as inspect does, before a renderer command can create an empty tab.
+    if _LEON_TARGET_ID is None:
+        _leon_select_tab(recover=True)
     try:
         _leon_ready()
     except BrowserWorkflowError as error:
@@ -410,7 +466,20 @@ def leon_observe(selector='a,button,input,textarea,select,[role="button"],[role=
             return error.observation
         except TimeoutError:
             result['ready'] = False
-    return result
+    return _LeonPage(result)
+
+
+def _leon_screenshot(path, max_dim):
+    """Pair visual evidence with a read from the same bound renderer."""
+    _leon_select_tab(recover=True)
+    capture_screenshot(path=path, max_dim=max_dim)
+    try:
+        return _leon_snapshot(_LEON_CONTROLS, 0, _LEON_DEFAULT_ITEMS)
+    except BrowserWorkflowError:
+        raise
+    except (RuntimeError, TimeoutError):
+        # Navigation can interrupt the extra read. Preserve the original image.
+        return None
 
 
 def leon_navigate(url, tab_id=None):
@@ -427,14 +496,40 @@ def leon_navigate(url, tab_id=None):
     else:
         # Same-document navigation, such as a fragment link, keeps its loader.
         leon_wait('location.href === ' + json.dumps(url))
-    return {**leon_observe(), 'requested_url': url}
+    return _LeonPage(leon_observe(), requested_url=url)
 
 
-def leon_wait(condition, timeout=_LEON_WAIT_SECONDS):
+def _leon_wait_for_mutation(delay):
+    """Wake a verification read early. Only the original predicate can confirm an effect."""
+    try:
+        # Bound the IPC wait too. A background tab may throttle its own timer.
+        cdp('Runtime.evaluate', awaitPromise=True, _response_timeout=delay + _LEON_POLL_SECONDS,
+            expression="""new Promise(resolve => {
+          const finish = () => {
+            observer.disconnect();
+            clearTimeout(timer);
+            resolve(true);
+          };
+          const observer = new MutationObserver(finish);
+          const timer = setTimeout(finish, """ + str(int(delay * 1_000)) + """);
+          observer.observe(document, {subtree:true, childList:true, characterData:true});
+        })""")
+    except BrowserWorkflowError:
+        raise
+    except TimeoutError:
+        return
+    except RuntimeError:
+        # Navigation can replace the observed document. Recheck the exact tab
+        # through the normal read path, including its pending-dialog guard.
+        time.sleep(delay)
+
+
+def leon_wait(condition, timeout=_LEON_WAIT_SECONDS, *, wake_on_change=False):
     """Wait for a read-only JS expression or Python predicate; never repeat input."""
     if not 0 < timeout <= _LEON_MAX_WAIT_SECONDS:
         raise ValueError(f"Wait timeout must be between 0 and {_LEON_MAX_WAIT_SECONDS} seconds.")
     deadline = time.monotonic() + timeout
+    wakes = _LEON_MUTATION_WAKES if wake_on_change else 0
     while True:
         if dialog := _leon_dialog_observation():
             raise BrowserWorkflowError(_LEON_DIALOG_PENDING, _LEON_DIALOG_RECOVERY, dialog)
@@ -443,7 +538,14 @@ def leon_wait(condition, timeout=_LEON_WAIT_SECONDS):
             return result
         if time.monotonic() >= deadline:
             raise TimeoutError("Expected browser outcome was not observed. Inspect before retrying input.")
-        time.sleep(min(_LEON_POLL_SECONDS, max(0, deadline - time.monotonic())))
+        delay = min(_LEON_POLL_SECONDS, max(0, deadline - time.monotonic()))
+        # Bound early reads on busy pages. A missed event, a new tab or an
+        # attribute-only change still gets the normal polling fallback.
+        if wakes:
+            wakes -= 1
+            _leon_wait_for_mutation(delay)
+        else:
+            time.sleep(delay)
 
 
 def _leon_target(target, filling=False):
@@ -455,7 +557,7 @@ def _leon_target(target, filling=False):
     def resolve():
         return js("(() => {" + _LEON_DOM + f"""
       const target = {json.dumps(descriptor)};
-      const nodes = Array.from(document.querySelectorAll({json.dumps(selector)})).filter(visible)
+      const nodes = Array.from(document.querySelectorAll({json.dumps(selector)})).filter(rendered)
         .filter(e => (!target.text || text(e, {_LEON_ITEM_TEXT_LIMIT}) === target.text) &&
           (!target.tag || e.localName === target.tag) && (!target.label ||
           (e.getAttribute('aria-label') || e.getAttribute('placeholder') || '') === target.label) &&
@@ -472,7 +574,7 @@ def _leon_target(target, filling=False):
       const y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2;
       const hit = document.elementFromPoint(x, y);
       if (!hit || !e.contains(hit)) return {{code:'target_covered'}};
-      return {{point:[x, y], selector:selectorFor(e), tag:e.localName}};
+      return {{point:[x, y], selector:selectorFor(e), tag:e.localName, state:controlState(e)}};
     }})()""")
     result = resolve()
     if result.get('code') in ('target_not_ready', 'target_covered'):
@@ -493,21 +595,78 @@ def _leon_dispatch(point):
     click_at_xy(*point)
 
 
+def _leon_selection():
+    """Read one unambiguous active position among sibling controls."""
+    return js("(() => {" + _LEON_DOM + """
+      const groups = [];
+      for (const attr of ['aria-selected', 'aria-pressed']) {
+        for (const node of document.querySelectorAll('[' + attr + '="true"]')) {
+          if (!rendered(node)) continue;
+          const parent = node.parentElement;
+          const peers = Array.from(parent.children).filter(e => e.localName === node.localName &&
+            e.getAttribute('role') === node.getAttribute('role') && e.hasAttribute(attr) && rendered(e));
+          if (peers.length < 2) continue;
+          groups.push({document:performance.timeOrigin, url:location.href, parent:selectorFor(parent),
+            attr, size:peers.length, index:peers.indexOf(node)});
+          if (groups.length > 1) return null;
+        }
+      }
+      return groups[0] || null;
+    })()""")
+
+
 @_leon_operation('click')
-def leon_click(target, expect=None, timeout=_LEON_WAIT_SECONDS):
+def leon_click(target, expect=None, timeout=_LEON_WAIT_SECONDS, *, move=None):
     """Click once with trusted input and require a new, explicit postcondition."""
     if expect is not None and not callable(expect) and not isinstance(expect, str):
         raise ValueError("expect must be a read-only JS expression or Python predicate.")
     if not 0 < timeout <= _LEON_MAX_WAIT_SECONDS:
         raise ValueError(f"Click timeout must be between 0 and {_LEON_MAX_WAIT_SECONDS} seconds.")
     resolved = _leon_target(target)
-    before = _leon_snapshot('button,a,[role="dialog"]', 0, 20)
+    state = resolved.get('state')
+    selector = json.dumps(resolved['selector'])
+    if move:
+        position = _leon_selection()
+        if not position or move not in ('previous', 'next') or state or expect is not None:
+            raise BrowserWorkflowError('ambiguous_selection', 'Need one active group and a separate move button.')
+        expected = {**position, 'index': position['index'] + (1 if move == 'next' else -1)}
+        if not 0 <= expected['index'] < position['size']:
+            raise BrowserWorkflowError('selection_boundary', 'The selection cannot move further.')
+    before = None if move else _leon_snapshot(_LEON_CONTROLS, 0, _LEON_DEFAULT_ITEMS)
     tabs = {t['targetId'] for t in list_tabs()}
     if expect is not None and (expect() if callable(expect) else js(expect)):
         raise BrowserWorkflowError('already_satisfied', 'Expected outcome already holds. No input sent.')
     _leon_dispatch(resolved['point'])
     if expect is not None:
         return leon_wait(expect, timeout)
+
+    if move:
+        # A banner, navigation or a different group cannot authorize the next input.
+        def moved():
+            current = _leon_selection()
+            if current == expected:
+                return True
+            if current and current != position:
+                raise BrowserWorkflowError('selection_changed', 'Unexpected selection. Inspect before continuing.')
+            return False
+
+        leon_wait(moved, min(timeout, _LEON_CONTROL_WAIT_SECONDS), wake_on_change=True)
+        if any(tab['targetId'] not in tabs for tab in list_tabs()):
+            raise BrowserWorkflowError('tab_changed', 'A new tab opened. Inspect before continuing.')
+        return {'movement_verified': True, 'observation': leon_observe(limit=_LEON_MAX_ITEMS)}
+
+    if state:
+        # A ticker or a status banner cannot confirm a toggle. Require
+        # the same control to expose a changed, still-present state.
+        def toggled():
+            after = js("(() => {" + _LEON_DOM + f"""
+              const node = document.querySelector({selector});
+              return node && rendered(node) ? controlState(node) : null;
+            }})()""")
+            return after and any(key in after and after[key] != value for key, value in state.items())
+
+        leon_wait(toggled, timeout)
+        return {'state_changed': True, 'observation': leon_observe()}
 
     # Focusing a form control need not navigate or change the page's text.
     # Report focus only; selecting a value and submitting are separate actions.
@@ -519,21 +678,61 @@ def leon_click(target, expect=None, timeout=_LEON_WAIT_SECONDS):
         new_tabs = [t for t in list_tabs() if t['targetId'] not in tabs]
         if new_tabs:
             return {'new_tabs': new_tabs}
-        after = _leon_snapshot('button,a,[role="dialog"]', 0, 20)
-        return {'observation': after} if before['state_id'] != after['state_id'] else None
+        after = _leon_snapshot(_LEON_CONTROLS, 0, _LEON_DEFAULT_ITEMS)
+        if before['state_id'] != after['state_id'] or before['items'] != after.get('items'):
+            return {'observation': after, 'page_changed': True}
 
-    return leon_wait(changed, timeout)
+    return leon_wait(changed, timeout, wake_on_change=True)
 
 
 @_leon_operation('fill')
 def leon_fill(target, value):
     """Focus a visible text field with trusted input and verify the entered value."""
+    return _leon_edit(target, value, append=False)
+
+
+@_leon_operation('append')
+def leon_append(target, value):
+    """Insert only the suffix and verify the complete value on the device."""
+    return _leon_edit(target, value, append=True)
+
+
+def _leon_edit(target, value, *, append):
     resolved = _leon_target(target, filling=True)
     selector = resolved['selector']
+    if append and (resolved['tag'] != 'textarea' or not value):
+        raise BrowserWorkflowError('not_editable', 'Append requires nonempty text and a textarea.')
     _leon_dispatch(resolved['point'])
-    if not js(f"document.activeElement === document.querySelector({json.dumps(selector)})"):
-        raise RuntimeError("Target did not receive focus. No text sent.")
-    fill_input(selector, value)
+    # Frameworks may focus the field on the next render. Wait for the
+    # resolved field without clicking again or typing into a different one.
+    try:
+        leon_wait(f"((nodes) => nodes.length === 1 && nodes[0] === document.activeElement)"
+                  f"(document.querySelectorAll({json.dumps(selector)}))", timeout=2)
+    except TimeoutError as error:
+        raise RuntimeError("Target did not receive focus. No text sent.") from error
+    if resolved['tag'] == 'textarea' and (append or '\n' in value or '\r' in value):
+        # The CLI sends one key per character and drops literal newlines.
+        # Insert one edit into the verified selection, never an Enter key
+        # that could submit a form or send a message.
+        value = value.replace('\r\n', '\n').replace('\r', '\n')
+        selection = js(f"""(() => {{
+          const e = document.querySelector({json.dumps(selector)});
+          if (!e || e !== document.activeElement || e.localName !== 'textarea' ||
+              e.readOnly || e.disabled || getComputedStyle(e).webkitTextSecurity !== 'none') return false;
+          const end = e.value.length, start = {json.dumps(append)} ? end : 0;
+          e.setSelectionRange(start, end);
+          if (e !== document.activeElement || e.selectionStart !== start || e.selectionEnd !== end) return false;
+          return {json.dumps(append)} ? e.value : true;
+        }})()""")
+        if (append and not isinstance(selection, str)) or (not append and selection is not True):
+            raise BrowserWorkflowError('focus_lost', 'Field selection changed. No text sent.')
+        if append and selection.endswith(value):
+            raise BrowserWorkflowError('already_satisfied', 'Text already ends with that value. No text sent.')
+        cdp('Input.insertText', text=value)
+        if append:
+            value = selection + value
+    else:
+        fill_input(selector, value)
     leon_wait(f"document.querySelector({json.dumps(selector)})?.value === {json.dumps(value)}")
     # Do not echo potentially sensitive input such as authentication codes.
     return {"value_verified": True}
@@ -548,8 +747,8 @@ def leon_select(target, value):
         raise BrowserWorkflowError('not_select', 'Use click and inspect for a custom combobox; select requires an HTML select control.')
     state = js(f"""(() => {{
       const e = document.querySelector({selector});
-      return {{multiple:e.multiple, options:Array.from(e.options).map((o,index) => ({{
-        index, value:o.value, disabled:o.matches(':disabled') || o.hidden || o.parentElement.hidden
+      return {{multiple:e.multiple, selected:e.selectedIndex, options:Array.from(e.options).map((o,index) => ({{
+        index, value:o.value, initial:o.label.trim().slice(0,1).toLowerCase(), disabled:o.matches(':disabled') || o.hidden || o.parentElement.hidden
       }}))}};
     }})()""")
     if state['multiple']:
@@ -559,16 +758,126 @@ def leon_select(target, value):
         raise BrowserWorkflowError('option_unavailable', 'Use a unique, enabled option value from inspect. No input sent.')
     enabled = [o for o in state['options'] if not o['disabled']]
     option = matches[0]
-    _leon_dispatch(resolved['point'])
-    leon_wait(f"document.activeElement === document.querySelector({selector})")
-    # Navigate the real picker; never assign .value or synthesize change events.
-    press_key('Home')
-    for _ in range(enabled.index(option)):
-        press_key('ArrowDown')
-    press_key('Enter')
+    initial = option.get('initial', '')
+    if state.get('selected') == option['index']:
+        return {'selection_verified': True, 'selected_index': option['index']}
+    # A native picker can swallow navigation keys sent to the renderer.
+    # One key can choose a unique initial or advance between two matching
+    # options. Longer prefixes could commit intermediate values on autosave.
+    matching = [item['index'] for item in state['options'] if item.get('initial') == initial]
+    adjacent = matching == [state.get('selected'), option['index']]
+    if len(initial) == 1 and initial.isalnum() and (len(matching) == 1 or adjacent):
+        root = cdp('DOM.getDocument', depth=0)['root']
+        node = cdp('DOM.querySelector', nodeId=root['nodeId'], selector=resolved['selector'])
+        _LEON_ACTIONS[-1]['effect'] = 'unverifiable'
+        _leon_save_actions()
+        cdp('DOM.focus', nodeId=node['nodeId'])
+        leon_wait(f"document.activeElement === document.querySelector({selector})")
+        press_key(initial)
+    else:
+        _leon_dispatch(resolved['point'])
+        leon_wait(f"document.activeElement === document.querySelector({selector})")
+        press_key('Home')
+        for _ in range(enabled.index(option)):
+            press_key('ArrowDown')
+        press_key('Enter')
+    # Selection is local to the control. Reactive page updates need a
+    # separate condition and must never cause the selection to be resent.
     leon_wait(f"""(() => {{const e=document.querySelector({selector});
-      return e?.selectedIndex === {option['index']} && e.value === {json.dumps(value)};}})()""")
+      return e?.selectedIndex === {option['index']} && e.value === {json.dumps(value)};}})()""",
+              timeout=_LEON_CONTROL_WAIT_SECONDS)
     return {'selection_verified': True, 'selected_index': option['index']}
+
+
+def _leon_steps(steps):
+    """Validate the entire plan, then resolve each observed ref again before input."""
+    if not isinstance(steps, list) or not 1 <= len(steps) <= _LEON_ACTION_LIMIT:
+        raise ValueError(f'Use 1 to {_LEON_ACTION_LIMIT} steps.')
+    operations = {'click': leon_click, 'fill': leon_fill, 'append': leon_append, 'select': leon_select}
+    expanded = []
+    for step in steps:
+        if (not isinstance(step, dict) or not isinstance(step.get('action'), str)
+                or step['action'] not in operations or not isinstance(step.get('ref'), str)):
+            raise ValueError('Each step requires action and an observed ref.')
+        fields = {'action', 'ref'} if step['action'] == 'click' else {'action', 'ref', 'value'}
+        count = step.get('repeat', 1)
+        if step['action'] == 'click' and 'move' in step:
+            if step['move'] not in ('previous', 'next'):
+                raise ValueError('Use previous or next for move.')
+            fields.add('move')
+            if 'repeat' in step:
+                fields.add('repeat')
+        if set(step) != fields or not isinstance(step.get('value', ''), str):
+            raise ValueError('Use value for edits and selections. Only a verified move click can repeat.')
+        if type(count) is not int or count < 1 or len(expanded) + count > _LEON_ACTION_LIMIT:
+            raise ValueError(f'Use at most {_LEON_ACTION_LIMIT} inputs including repetitions.')
+        expanded.extend([step] * count)
+    steps = expanded
+
+    def resolve(page, step, *, pending=False):
+        if page.get('dialog') or page.get('ready') is False:
+            raise BrowserWorkflowError('page_pending', 'Inspect before continuing.', page)
+        matches = [item for item in page.get('items', []) if item['ref'] == step['ref']]
+        if len(matches) != 1 or (matches[0]['disabled'] and not pending):
+            raise BrowserWorkflowError('stale_target', 'Inspect the current controls before continuing.', page)
+        return matches[0]
+
+    page = leon_observe(limit=_LEON_MAX_ITEMS)
+    for index, step in enumerate(steps):
+        # A selection can enable a later control. Its identity must already
+        # exist, and the execution pass still checks enabled state every time.
+        item = resolve(page, step, pending=index > 0 and bool(step.get('move')))
+        if step['action'] == 'append' and (item['tag'] != 'textarea' or not step['value']):
+            raise BrowserWorkflowError('not_editable', 'Append requires nonempty text and a textarea.', page)
+        if step.get('move') and (item['tag'] != 'button' and item.get('role') != 'button'):
+            raise BrowserWorkflowError('not_a_button', 'Use a separate button to move the selection.', page)
+        if step['action'] == 'click' and not step.get('move') and index + 1 < len(steps) and not any(
+                key in item for key in ('pressed', 'checked', 'expanded', 'selected')):
+            raise BrowserWorkflowError('check_effect', 'Put a click without a verifiable control state last.', page)
+        if step['action'] == 'select':
+            if item.get('multiple'):
+                raise BrowserWorkflowError('multiple_select', 'Inspect multi-select controls separately.', page)
+            choices = [o for o in item.get('options', []) if o['value'] == step['value'] and not o['disabled']]
+            if len(choices) != 1:
+                raise BrowserWorkflowError('option_unavailable', 'Inspect available option values.', page)
+        if step['action'] == 'fill' and item['tag'] not in ('input', 'textarea'):
+            raise BrowserWorkflowError('not_editable', 'Inspect editable controls.', page)
+
+    for index, step in enumerate(steps):
+        item = resolve(page, step)
+        target = {k: item[k] for k in ('ref', 'selector', 'tag', 'text', 'label', 'context') if item.get(k)}
+        op = step['action']
+        if op == 'click':
+            result = leon_click(target, move=step.get('move'))
+            if result.get('new_tabs'):
+                if index + 1 != len(steps):
+                    raise BrowserWorkflowError('tab_changed', 'A new tab opened. Inspect it before continuing.')
+                return result
+            page = result['observation']
+            # A changed page alone cannot authorize further clicks.
+            if index + 1 < len(steps) and not (result.get('state_changed') or result.get('movement_verified')):
+                raise BrowserWorkflowError('check_effect', 'Check the click outcome before continuing.', page)
+        else:
+            operations[op](target, step['value'])
+            page = _LEON_ACTIONS[-1].pop('observation', None)
+            if not page or page.get('next_offset'):
+                page = leon_observe(limit=_LEON_MAX_ITEMS)
+        if page.get('dialog') or page.get('ready') is False:
+            raise BrowserWorkflowError('page_pending', 'Inspect before continuing.', page)
+    return {'completed': len(steps), 'observation': page}
+
+
+def _leon_act(params):
+    """Keep the single-action API alongside bounded, reference-based input."""
+    switch_tab(params.pop('tab_id'))
+    if 'steps' in params:
+        if len(params) != 1:
+            raise ValueError('Use either steps or a single action.')
+        return _leon_steps(params['steps'])
+    operation = {'click': leon_click, 'fill': leon_fill, 'select': leon_select, 'download': leon_download}
+    if params.get('action') not in operation or not isinstance(params.get('target'), dict):
+        raise ValueError('Supply steps, or an action and target.')
+    return operation[params.pop('action')](**params)
 
 
 @_leon_operation('download')
@@ -660,12 +969,6 @@ def leon_download(target, expected_text=None, timeout=_LEON_DOWNLOAD_SECONDS):
         _leon_save_actions()
 
 
-def _leon_act(params):
-    switch_tab(params.pop('tab_id'))
-    operation = {'click': leon_click, 'fill': leon_fill, 'select': leon_select, 'download': leon_download}
-    return operation[params.pop('action')](**params)
-
-
 def _leon_command(name, parameters):
     """Start each structured request with fresh evidence and an unbound tab."""
     global _LEON_FUNCTION, _LEON_TARGET_ID, _LEON_SESSION_ID
@@ -703,9 +1006,28 @@ def _leon_execute(code):
             exec(compile(code, '<browser-script>', 'exec'), globals())
     except BaseException as error:
         result = {'error_code': getattr(error, 'code', 'script_failed'), 'message': str(error)}
+        if _LEON_FUNCTION == 'act':
+            result['completed'] = sum(action['success'] for action in _LEON_ACTIONS)
+            # A failed batch preflight did not dispatch anything. Never infer
+            # this from the last step if earlier steps may have changed the UI.
+            if not _LEON_ACTIONS and isinstance(error, BrowserWorkflowError):
+                result['effect'] = 'not_sent'
         if observation := getattr(error, 'observation', None):
             result['observation'] = observation
         print(json.dumps(result))
         raise SystemExit(1)
+    else:
+        # A script can change the page again after its last helper. Read only
+        # the final active target, never reuse an intermediate action snapshot.
+        if _LEON_FUNCTION == 'run' and _LEON_ACTIONS and all(action['success'] for action in _LEON_ACTIONS):
+            last = _LEON_ACTIONS[-1]
+            if last['action'] != 'download' and last['tab_id'] == _LEON_TARGET_ID:
+                try:
+                    page = _leon_snapshot(_LEON_CONTROLS, 0, _LEON_DEFAULT_ITEMS)
+                    if page.get('tab_id') == last['tab_id']:
+                        last['observation'] = page
+                except Exception:
+                    # Never retry an input merely because its page navigated.
+                    pass
     finally:
         _leon_save_actions()

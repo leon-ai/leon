@@ -146,8 +146,8 @@ export class BrowserUseTool extends Tool {
   /**
    * Apply an observed action and verify its outcome.
    */
-  public act(tab_id: string, action: string, target: Record<string, unknown>, value?: string, expect?: string, expected_text?: string[], timeout?: number): Promise<Record<string, unknown>> {
-    return this.invoke('act', { tab_id, action, target, value, expect, expected_text, timeout })
+  public act(tab_id: string, action?: string, target?: Record<string, unknown>, value?: string, expect?: string, expected_text?: string[], timeout?: number, steps?: Record<string, unknown>[]): Promise<Record<string, unknown>> {
+    return this.invoke('act', { tab_id, action, target, value, expect, expected_text, timeout, steps })
   }
 
   /**
@@ -418,7 +418,12 @@ export class BrowserUseTool extends Tool {
         // Preserve raw diagnostic output if the CLI exits before returning JSON.
       }
     }
-    observation ??= actions.findLast((action) => action['observation'])?.['observation'] as Record<string, unknown> | undefined
+    // The exact last observation wins over any intermediate journal entry.
+    if (parameters['steps'] && actionResult?.['observation']) {
+      observation = actionResult['observation'] as Record<string, unknown>
+      delete actionResult['observation']
+    }
+    observation ??= actions.at(-1)?.['observation'] as Record<string, unknown> | undefined
     // Keep one recovery snapshot; action records remain compact in predictable batches.
     actions = actions.map((action) => {
       const compact = { ...action }
@@ -449,7 +454,7 @@ export class BrowserUseTool extends Tool {
       ...(actions.length ? { browser_actions: actions } : {}),
       ...(pointerEvents.length ? { pointer_events: pointerEvents, pointer_events_path: pointerPath } : {}),
       ...(existsSync(inputActivityPath) ? { input_activity_path: inputActivityPath } : {}),
-      ...(!success ? { effect: tabError ? 'not_sent' : actions.findLast((action) => action['success'] !== true)?.['effect'] ?? 'unverifiable' } : {})
+      ...(!success ? { effect: tabError || actionResult?.['effect'] === 'not_sent' ? 'not_sent' : actions.findLast((action) => action['success'] !== true)?.['effect'] ?? 'unverifiable' } : {})
     }
   }
 
