@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   generate: vi.fn(() => '> Local app inventory')
 }))
 vi.mock('@/core', () => ({
-  TOOLKIT_REGISTRY: {}, LLM_PROVIDER: {}
+  TOOLKIT_REGISTRY: {}
 }))
 vi.mock('@/config', () => ({ CONFIG_MANAGER: { getConfig: vi.fn(() => ({
   context: { disabled_files: state.disabled }, satellite: { tools: state.bindings }
@@ -36,8 +36,8 @@ vi.mock('@/constants', () => ({
 vi.mock('@/core/config-states/config-state', () => ({ CONFIG_STATE: {
   getRoutingModeState: vi.fn(() => ({ getRoutingMode: vi.fn(() => 'agent') })),
   getModelState: vi.fn(() => ({
-    getWorkflowTarget: vi.fn(() => ({ provider: 'openai', model: 'fixture' })),
-    getAgentTarget: vi.fn(() => ({ provider: 'openai', model: 'fixture' }))
+    getWorkflowTarget: currentTarget,
+    getAgentTarget: currentTarget
   }))
 } }))
 vi.mock('@/core/context-manager/context-probe-helper', () => ({ ContextProbeHelper: class {} }))
@@ -53,11 +53,20 @@ vi.mock('@/core/satellite/satellite-registry', () => ({
     owner === 'owner-a' && device === 'device-a' ? state.snapshot : null) }
 }))
 
+import { getActiveConversationSessionModelTarget, runWithConversationSession } from '@/core/session-manager/session-context'
+import { resolveConfiguredLLMTarget, type ResolvedLLMTarget } from '@/core/llm-manager/llm-routing'
+import { createContextFiles } from '@/core/context-manager/context-file-factory'
 import ContextManager from '@/core/context-manager/context-manager'
 import { LeonRuntimeContextFile } from '@/core/context-manager/context-files/leon-runtime-context-file'
 import { ContextProbeHelper, type CommandProbe } from '@/core/context-manager/context-probe-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 import { resolveToolBinaryPath } from '@@/bridges/runtime/nodejs/tool-binary'
+
+function currentTarget(): ResolvedLLMTarget {
+  return resolveConfiguredLLMTarget(getActiveConversationSessionModelTarget() || 'openai/default', {
+    defaultInstalledLLMPath: '', llmDirPath: ''
+  })
+}
 
 beforeEach(() => {
   state.context = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-discovery-'))
@@ -112,6 +121,48 @@ it('keeps local generation when no device binding exists and omits disabled devi
   expect(await new ContextManager().getDeviceDiscoverySnapshot(['LOCAL_INVENTORY.md'])).toEqual({ files: {} })
 })
 
+it('keeps cached host inventory while each turn sees its own model in prompts and context reads', async () => {
+  const filename = 'LEON_RUNTIME.md'
+  const snapshot = [
+    '> LLM openai/default; managed node /bin/node',
+    '- Active LLM provider: openai',
+    '## Managed Binaries',
+    '- git: available'
+  ].join('\n')
+  const file = path.join(state.context, filename)
+
+  fs.writeFileSync(file, snapshot)
+  fs.writeFileSync(path.join(state.context, 'ACTIVITY.md'), '> Shared activity')
+  vi.mocked(createContextFiles).mockImplementationOnce((probe, ttl, runtime) => [
+    new LeonRuntimeContextFile(probe, runtime, ttl),
+    { filename: 'ACTIVITY.md', ttlMs: ttl, generate: state.generate }
+  ])
+  const manager = new ContextManager()
+  Object.assign(manager, { _isLoaded: true })
+
+  expect(manager.getManifest()).toContain('openai/default')
+  await Promise.all(['deepseek/flash', 'anthropic/sonnet'].map(async (modelTarget, index) => {
+    await runWithConversationSession({ sessionId: String(index), modelTarget }, async () => {
+      await Promise.resolve()
+      const manifest = manager.getManifest()
+      const content = manager.getContextFileContent(filename)
+
+      expect(manifest).toContain(modelTarget)
+      expect(manifest).not.toContain('openai/default')
+      expect(manifest).toContain('Shared activity')
+      expect(manifest).toContain('managed node /bin/node')
+      expect(content).toContain(modelTarget)
+      expect(content).toContain(`Active LLM provider: ${modelTarget.split('/')[0]}`)
+      expect(content).not.toContain('openai/default')
+      expect(content).toContain('git: available')
+      expect(manager.getSessionContextFiles()[filename]).toEqual(content)
+    })
+  }))
+
+  expect(manager.getManifest()).toContain('openai/default')
+  expect(fs.readFileSync(file, 'utf8')).toBe(snapshot)
+})
+
 it('grounds runtime context in the server process and exact host tool installations', () => {
   const toolkitPath = path.join(state.context, 'tools', 'documents')
   const manifestPath = path.join(toolkitPath, 'search', 'tool.json')
@@ -133,10 +184,7 @@ it('grounds runtime context in the server process and exact host tool installati
     formatCommandProbe: (result: CommandProbe) => result.version
   })
   const definition = new LeonRuntimeContextFile(probe, {
-    getWorkflowLLMName: (): string => 'fixture',
-    getAgentLLMName: (): string => 'fixture',
-    getLocalLLMName: (): string => 'fixture',
-    runtime: { nodeVersion: 'live 0.9', executable: '/running/node', pid: 123 }
+    nodeVersion: 'live 0.9', executable: '/running/node', pid: 123
   }, 600_000)
   const content = definition.generate()
 

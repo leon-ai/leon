@@ -11,8 +11,9 @@ import {
   NODE_RUNTIME_BIN_PATH,
   OXC_NODE_REGISTER
 } from '@/constants'
-import { TOOLKIT_REGISTRY, LLM_PROVIDER } from '@/core'
+import { TOOLKIT_REGISTRY } from '@/core'
 import { LogHelper } from '@/helpers/log-helper'
+import { LeonRuntimeContextFile } from '@/core/context-manager/context-files/leon-runtime-context-file'
 import { ContextFile } from '@/core/context-manager/context-file'
 import {
   createContextFiles,
@@ -87,6 +88,7 @@ export default class ContextManager {
   private readonly profilePaths = getProfilePaths()
   private _isLoaded = false
   private manifest = ''
+  private runtimeSummary = ''
   private refreshIntervalId: NodeJS.Timeout | null = null
   private isBootRefreshInProgress = false
   private isBackgroundRefreshInProgress = false
@@ -97,14 +99,7 @@ export default class ContextManager {
   private readonly allContextFiles: ContextFile[] = createContextFiles(
     this.probeHelper,
     DEFAULT_CONTEXT_REFRESH_TTL_MS,
-    {
-      getWorkflowLLMName: () => LLM_PROVIDER.workflowLLMName,
-      getAgentLLMName: () => LLM_PROVIDER.agentLLMName,
-      getLocalLLMName: () => LLM_PROVIDER.localLLMName,
-      runtime: {
-        nodeVersion: process.version, executable: process.execPath, pid: process.pid
-      }
-    }
+    { nodeVersion: process.version, executable: process.execPath, pid: process.pid }
   )
   private readonly hasDisabledAllContextFiles =
     this.hasDisableAllContextFilesValue(
@@ -119,6 +114,10 @@ export default class ContextManager {
     (definition) =>
       !this.hasDisabledAllContextFiles &&
       !this.disabledContextFiles.has(definition.filename)
+  )
+
+  private readonly runtime = this.contextFiles.find(
+    (definition) => definition instanceof LeonRuntimeContextFile
   )
 
   public constructor() {
@@ -240,7 +239,28 @@ export default class ContextManager {
       this.manifest = this.buildManifest()
     }
 
-    return this.manifest
+    // Only the inventory is shared. A session can override the profile model on any turn.
+    if (!this.runtime) {
+      return this.manifest
+    }
+
+    const summary = this.extractSummary(this.runtime.getSessionContent(this.runtimeSummary))
+
+    return [`- ${this.runtime.filename}: ${summary}`, this.manifest].filter(Boolean).join('\n')
+  }
+
+  /**
+   * Give the context tool the same session-specific view as the prompt.
+   */
+  public getSessionContextFiles(): Record<string, string> {
+    if (!this.runtime) {
+      this.synchronizeDeviceContext()
+      return {}
+    }
+
+    const content = this.getContextFileContent(this.runtime.filename)
+
+    return content ? { [this.runtime.filename]: content } : {}
   }
 
   public getContextFileContent(filename: string): string | null {
@@ -266,7 +286,11 @@ export default class ContextManager {
     }
 
     try {
-      return fs.readFileSync(filePath, 'utf-8')
+      const content = fs.readFileSync(filePath, 'utf-8')
+
+      return definition instanceof LeonRuntimeContextFile
+        ? definition.getSessionContent(content)
+        : content
     } catch (e) {
       LogHelper.title('Context Manager')
       LogHelper.error(`Failed to read context file "${definition.filename}": ${e}`)
@@ -555,12 +579,6 @@ export default class ContextManager {
       ...this.getContextRefreshWorkerArgs(),
       '--filename',
       definition.filename,
-      '--workflow-llm-name',
-      LLM_PROVIDER.workflowLLMName,
-      '--agent-llm-name',
-      LLM_PROVIDER.agentLLMName,
-      '--local-llm-name',
-      LLM_PROVIDER.localLLMName,
       '--runtime-node-version',
       process.version,
       '--runtime-executable',
@@ -822,6 +840,7 @@ export default class ContextManager {
     this.synchronizeDeviceContext()
     const summaryLines: string[] = []
 
+    this.runtimeSummary = ''
     for (const definition of this.contextFiles) {
       const filePath = this.getContextFilePath(definition.filename)
       if (!fs.existsSync(filePath)) {
@@ -831,6 +850,11 @@ export default class ContextManager {
       const content = fs.readFileSync(filePath, 'utf-8')
       const summary = this.extractSummary(content)
       if (!summary) {
+        continue
+      }
+
+      if (definition === this.runtime) {
+        this.runtimeSummary = summary
         continue
       }
 

@@ -197,12 +197,12 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     model: 'deepseek-flash',
     deferredToolLoading: DeferredToolLoading.ToolReferences,
     contextWindowTokens: 1_048_576,
-    label: 'DeepSeek-V4.1-Flash-1017',
+    label: 'DeepSeek-V4.1-Flash-1214',
     recommended: true,
     defaultReasoningEffort: 'high',
     reasoning: DEEPSEEK_REASONING,
     speed: AUTO_SPEED,
-    inputMediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+    inputMediaTypes: IMAGE_INPUTS
   },
 
   /**
@@ -874,13 +874,13 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     inputMediaTypes: VIDEO_INPUTS
   },
   /**
-   * @see https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017
+   * @see https://openrouter.ai/deepseek/deepseek-v4.1-flash-1214
    */
   {
     provider: LLMProviders.OpenRouter,
-    model: 'deepseek/deepseek-v4.1-flash-1017',
+    model: 'deepseek/deepseek-v4.1-flash-1214',
     contextWindowTokens: 1_048_576,
-    label: 'deepseek/deepseek-v4.1-flash-1017',
+    label: 'deepseek/deepseek-v4.1-flash-1214',
     reasoning: DEEPSEEK_REASONING,
     speed: ROUTABLE_SPEED,
     inputMediaTypes: IMAGE_INPUTS
@@ -1608,8 +1608,9 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
    */
   {
     provider: LLMProviders.HuggingFace,
-    model: 'deepseek-ai/DeepSeek-V4.1-Flash-1017',
-    label: 'DeepSeek-V4.1-Flash-1017',
+    model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214',
+    contextWindowTokens: 1_048_576,
+    label: 'DeepSeek-V4.1-Flash-1214',
     reasoning: AUTO_REASONING,
     speed: AUTO_SPEED,
     inputMediaTypes: IMAGE_INPUTS
