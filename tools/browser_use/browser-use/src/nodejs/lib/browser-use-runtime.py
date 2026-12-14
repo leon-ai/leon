@@ -23,16 +23,14 @@ _LEON_ITEM_TEXT_LIMIT = 300
 _LEON_LABEL_LIMIT = 200
 _LEON_HREF_LIMIT = 1_000
 _LEON_TAB_RECOVERY_LIMIT = 10
+_LEON_FUNCTION = os.environ.get('LEON_BROWSER_FUNCTION')
 _LEON_ACTIONS = []
 _LEON_POINTERS = []
 _LEON_PAGE_POINTERS = []
 _LEON_INPUT_ACTIVITY = []
 _LEON_DIALOG_PENDING = 'browser_dialog_pending'
 _LEON_TAB_UNAVAILABLE = 'browser_tab_unavailable'
-# The harness collapses missing current targets and transport failures into
-# the same error. A browser-wide tab query distinguishes them.
-_LEON_CURRENT_TAB_ERRORS = ('cdp_disconnected', 'not_attached')
-_LEON_MISSING_TARGET = 'No target with given id found'
+_LEON_TAB_ERRORS = ('tab-closed', 'tab-released', 'tab-changed', 'tab-taken')
 _LEON_DIALOG_RECOVERY = (
     'Inspect the dialog message and confirm its tab before responding through '
     'Browser Use run with Page.handleJavaScriptDialog. Accept or dismiss only '
@@ -54,6 +52,7 @@ class BrowserWorkflowError(RuntimeError):
 # Keep upstream helpers, but never let their implicit-session recovery choose
 # another page. This adapter lives only in this tool's CLI subprocess.
 _leon_native_send = _leon_helpers._send
+_leon_native_switch = _leon_helpers.switch_tab
 _LEON_TARGET_ID = None
 _LEON_SESSION_ID = None
 _LEON_RECORDING_TAB_ID = None
@@ -80,47 +79,48 @@ def switch_tab(target, activate=False):
         if activate:
             activate_tab(target_id)
         return _LEON_SESSION_ID
-    # Clear the previous binding before attach: a failed switch must not leave
-    # subsequent commands able to edit the previous page accidentally.
-    _LEON_TARGET_ID, _LEON_SESSION_ID = target_id if isinstance(target_id, str) else '', None
-    if not _LEON_TARGET_ID:
+    # Let the daemon validate ownership and the observed URL and reuse its
+    # attachment. A failed switch must never fall back to the previous page.
+    _LEON_TARGET_ID, _LEON_SESSION_ID = '', None
+    if not isinstance(target_id, str) or not target_id:
         raise BrowserWorkflowError('invalid_tab', 'Use an observed, nonempty tab ID. No page command sent.')
     try:
-        response = _leon_native_send({'method': 'Target.attachToTarget',
-                                     'params': {'targetId': target_id, 'flatten': True}})
+        session = _leon_native_switch(target, activate=activate)
     except RuntimeError as error:
-        if _LEON_MISSING_TARGET not in str(error):
+        if str(error).partition(':')[0] not in _LEON_TAB_ERRORS:
             raise
-        raise _leon_tab_unavailable(list_tabs(include_chrome=False)) from error
-    session_id = response['result']['sessionId']
-    _leon_native_send({'meta': 'set_session', 'session_id': session_id, 'target_id': target_id})
-    _LEON_SESSION_ID = session_id
-    if activate:
-        activate_tab(target_id)
-    return session_id
+        raise _leon_tab_unavailable(_leon_available_tabs()) from error
+    _LEON_TARGET_ID, _LEON_SESSION_ID = target_id, session
+    return session
+
+
+def _leon_available_tabs():
+    return [tab for tab in list_tabs(include_chrome=False) if tab.get('owner') != 'taken']
 
 
 def _leon_select_tab(tab_id=None, recover=False):
-    """Resolve the current tab before binding commands to a concrete target ID."""
+    """Discover an existing page for reads without creating a blank tab."""
     if tab_id not in (None, 'current'):
         switch_tab(tab_id)
         return
-    try:
-        target = current_tab()
-    except RuntimeError as error:
-        if str(error) not in _LEON_CURRENT_TAB_ERRORS:
-            raise
-        tabs = list_tabs(include_chrome=False)
-        if not recover or len(tabs) != 1:
-            raise _leon_tab_unavailable(tabs) from error
-        # Recover only for a read with an unambiguous replacement.
-        target = tabs[0]
-    switch_tab(target)
+    if not recover:
+        switch_tab(current_tab())
+        return
+    # current_tab() creates a fresh tab for a new owner. Inspection should
+    # use a single unambiguous page, or ask for a choice without sending input.
+    status = _leon_native_send({'meta': 'connection_status'})
+    if status.get('page'):
+        switch_tab(status['page'])
+        return
+    tabs = _leon_available_tabs()
+    if len(tabs) != 1:
+        raise _leon_tab_unavailable(tabs)
+    switch_tab(tabs[0])
 
 
 def _leon_send(request, **kwargs):
     """Use explicit sessions so daemon recovery cannot replay input on another tab."""
-    if _LEON_TARGET_ID == '':
+    if _LEON_TARGET_ID == '' and request.get('meta') not in ('tabs', 'switch_tab'):
         raise BrowserWorkflowError('invalid_tab', 'Select an observed tab before continuing.')
     if request.get('meta') == 'current_tab' and _LEON_TARGET_ID is not None:
         return _leon_native_send({'method': 'Target.getTargetInfo',
@@ -142,8 +142,13 @@ def _leon_send(request, **kwargs):
 
 def new_tab(url='about:blank'):
     """Create a distinct tab and navigate once, preserving its identity on failure."""
-    target_id = cdp('Target.createTarget', url='about:blank', background=True)['targetId']
-    switch_tab(target_id)
+    global _LEON_TARGET_ID, _LEON_SESSION_ID
+    if _LEON_RECORDING_TAB_ID is not None:
+        raise BrowserWorkflowError('recording_tab_changed', 'Keep the demonstration in the recorded tab.')
+    _LEON_TARGET_ID, _LEON_SESSION_ID = '', None
+    tab = _leon_native_send({'meta': 'new_tab', 'reuse': False})
+    target_id = tab['target_id']
+    _LEON_TARGET_ID, _LEON_SESSION_ID = target_id, tab['session_id']
     if url != 'about:blank':
         goto_url(url)
     return target_id
@@ -655,6 +660,35 @@ def leon_download(target, expected_text=None, timeout=_LEON_DOWNLOAD_SECONDS):
         _leon_save_actions()
 
 
+def _leon_act(params):
+    switch_tab(params.pop('tab_id'))
+    operation = {'click': leon_click, 'fill': leon_fill, 'select': leon_select, 'download': leon_download}
+    return operation[params.pop('action')](**params)
+
+
+def _leon_command(name, parameters):
+    """Start each structured request with fresh evidence and an unbound tab."""
+    global _LEON_FUNCTION, _LEON_TARGET_ID, _LEON_SESSION_ID
+    _LEON_FUNCTION = name
+    _LEON_TARGET_ID = _LEON_SESSION_ID = None
+    _LEON_ACTIONS.clear()
+    _LEON_POINTERS.clear()
+    _LEON_PAGE_POINTERS.clear()
+    _LEON_INPUT_ACTIVITY.clear()
+
+    def dispatch():
+        if name == 'inspect':
+            _leon_select_tab(parameters.pop('tab_id', None), recover=True)
+            return leon_observe(**parameters)
+        if name == 'navigate':
+            return leon_navigate(**parameters)
+        if name == 'act' and parameters.get('action') != 'download':
+            return _leon_act(parameters)
+        raise ValueError('Unsupported browser worker command.')
+
+    _leon_execute(dispatch)
+
+
 def _leon_execute(code):
     """Verify the browser connection before running and journaling task code."""
     # The daemon can outlive remote debugging access. Recheck it using only a
@@ -663,7 +697,10 @@ def _leon_execute(code):
     _leon_save_actions()
 
     try:
-        exec(compile(code, '<browser-script>', 'exec'), globals())
+        if callable(code):
+            print(json.dumps(code()))
+        else:
+            exec(compile(code, '<browser-script>', 'exec'), globals())
     except BaseException as error:
         result = {'error_code': getattr(error, 'code', 'script_failed'), 'message': str(error)}
         if observation := getattr(error, 'observation', None):

@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 helpers = types.ModuleType('browser_harness.helpers')
 helpers._send = Mock()
+helpers.switch_tab = Mock()
 package = types.ModuleType('browser_harness')
 package.helpers = helpers
 sys.modules['browser_harness'] = package
