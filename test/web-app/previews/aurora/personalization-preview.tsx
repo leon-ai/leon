@@ -2,13 +2,16 @@ import { createContext, useContext, useLayoutEffect, type ReactNode, useRef, use
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-import { introductionNameQuestion, INTRODUCTION_OPENING, INTRODUCTION_QUESTIONS, INTRODUCTION_SAVES, HOME_MESSAGE } from '../../../../bridges/runtime/contracts/onboarding'
+import {
+  introductionFellowsQuestion, introductionNameQuestion, introductionReply, nextIntroductionStep, INTRODUCTION_OPENING, INTRODUCTION_QUESTIONS,
+  HOME_MESSAGE, type IntroductionDetails, type IntroductionStep
+} from '../../../../bridges/runtime/contracts/onboarding'
 import { AMBIENT_CONDITIONS_QUERY_KEY } from '@/data/ambient-conditions'
 import { sessionsQueryOptions, SessionStatus, type SessionsPage } from '@/data/sessions'
 import { workspaceListQueryKey } from '@/data/workspaces'
 import { FeedTurnStatus, type FeedEntry } from '@/data/feed'
 import { Button } from '@/components/button'
-import { useIntroductionControls, IntroductionChoices } from '@/components/onboarding/personalization'
+import { useIntroductionControls } from '@/components/onboarding/personalization'
 import { Vibes } from '@/components/vibes'
 import { useMobileLayout } from '@/layout/app-layout/mobile-layout'
 import { Sidebar } from '@/layout/sidebar'
@@ -56,9 +59,7 @@ function previewClient(): QueryClient {
 interface IntroductionTurn {
   question: string
   answer: string
-  remembered?: string | undefined
   saved?: string | undefined
-  skipped?: boolean
 }
 
 function leonMessage(id: string, finalAnswer: string, saved?: string): FeedEntry {
@@ -67,7 +68,10 @@ function leonMessage(id: string, finalAnswer: string, saved?: string): FeedEntry
     : [], durationMs: 0, finalAnswer }
 }
 
-const PROMPTS = ['name', 'music', 'city', 'interest', 'folder', 'confirm', 'home'] as const
+const SOURCES = [
+  { id: 'hermes', fellow: 'Hermes Agent', details: { interest: 'planning a garden' } },
+  { id: 'codex', fellow: 'Codex', details: { work: 'illustration' } }
+]
 const REVIEW = 'What do you remember about me?'
 
 /** Use the full session view with sample answers, isolated from the owner's history and profile. */
@@ -86,36 +90,22 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName }: {
   }
   const [turns, setTurns] = useState<IntroductionTurn[]>([])
   const [mode, setMode] = useState<'talking' | 'finished' | 'review'>('talking')
-  const name = turns[0]?.remembered ? turns[0].answer : undefined
-  const questions = {
-    ...INTRODUCTION_QUESTIONS,
-    name: introductionNameQuestion(suggestedName),
-    music: (name ? `Nice to meet you, ${name}. ` : '') + INTRODUCTION_QUESTIONS.music,
-    folder: 'Would you like me to look at a sample folder? I’d share what I read with your chosen model. You decide what I remember.',
-    confirm: 'I found sketches and planting notes in the sample folder. Should I remember that you’re planning a garden?'
-  }
-  const stage = PROMPTS[turns.length] ?? 'home'
-  // Skipping the sample folder also removes its dependent consent question.
-  const step = stage === 'confirm' && turns.at(-1)?.skipped ? 'home' : stage
-  const sample = step === 'folder' || step === 'confirm'
-  const remembered = turns.flatMap((turn) => turn.remembered ? [turn.remembered] : [])
-  const review = remembered.length
-    ? `I’ll remember ${new Intl.ListFormat('en').format(remembered)}.`
+  const [searched, setSearched] = useState(false)
+  const [step, setStep] = useState<IntroductionStep>('name')
+  const [details, setDetails] = useState<IntroductionDetails>({})
+  const review = Object.keys(details).length
+    ? 'I’ll remember ' + new Intl.ListFormat('en').format(Object.values(details)) + '.'
     : 'I haven’t saved any details about you.'
-  const question = mode === 'talking' ? questions[step] : mode === 'finished' ? HOME_MESSAGE : review
+  const greeting = step === 'music' && details.name ? 'Nice to meet you, ' + details.name + '.\n\n' : ''
+  const question = mode === 'finished' ? HOME_MESSAGE : mode === 'review' ? review
+    : step === 'fellows' ? introductionFellowsQuestion(SOURCES.map(({ fellow }) => fellow), searched)
+    : step === 'name' ? introductionNameQuestion(suggestedName) : greeting + INTRODUCTION_QUESTIONS[step]
 
   useLayoutEffect(() => {
     const preview = dialog.current!
     preview.showModal()
     return () => preview.close()
   }, [])
-
-  function reply(answer?: string, memory?: string): void {
-    // Undo changes what Leon remembers, leaving the original conversation and activity intact.
-    const saved = step === 'confirm' && memory ? 'I saved your garden plans in OWNER.md.'
-      : memory && (step === 'name' || step === 'city' || step === 'interest') ? INTRODUCTION_SAVES[step] : undefined
-    setTurns([...turns, { question, answer: answer ?? 'Skip', skipped: !answer, remembered: memory, saved }])
-  }
 
   const entries: FeedEntry[] = INTRODUCTION_OPENING.map((line, index) => leonMessage(`opening-${index}`, line))
   for (const [index, turn] of turns.entries()) {
@@ -126,42 +116,51 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName }: {
   entries.push(leonMessage(questionId, question, turns.at(-1)?.saved))
 
   const introduction = useIntroductionControls(mode === 'talking' ? {
-    step: sample ? 'home' : step,
+    step, details, sources: SOURCES, turn: turns.length,
     playOpening: true,
     suggestedName,
-    memories: turns.flatMap((turn, index) => turn.remembered ? [<Button key={index}
-      onClick={() => setTurns(turns.map((item, i) => i === index ? { ...item, remembered: undefined } : item))}>
-      Undo · {turn.answer}
-    </Button>] : []),
+    memories: Object.entries(details).map(([field, value]) => <Button key={field}
+      onClick={() => setDetails(Object.fromEntries(Object.entries(details).filter(([id]) => id !== field)))}>
+      Undo · {value}
+    </Button>),
     onRespond: (input) => {
       if (input.action === 'finish') {
         previewCompletionSound()
         setMode('finished')
-      } else if (input.action === 'skip') {
-        reply()
-      } else {
-        const value = input.answer
-        reply(value, step === 'name' ? `to call you ${value}` : step === 'city' ? `your city is ${value}`
-          : step === 'interest' ? `your interest in ${value}` : undefined)
+        return
       }
-    },
-    extraChoices: sample ? <IntroductionChoices key={step} title={question} options={[
-      { value: 'accept', label: step === 'folder' ? 'Use sample folder' : 'Remember this' },
-      { value: 'skip', label: 'Skip' }
-    ]} onChoose={(value) => {
-      if (value === 'skip') {
-        reply()
-      } else if (step === 'folder') {
-        reply('Use sample folder')
-      } else {
-        reply('Remember this', 'that you’re planning a garden')
+
+      let next = { ...details }
+      const answer = introductionReply(step, input)
+      if (input.action === 'confirm') {
+        next = input.details
+      } else if (step === 'review') {
+        next = {}
+      } else if (input.action === 'import') {
+        for (const source of SOURCES) {
+          if (input.sources.includes(source.id)) {
+            Object.assign(next, source.details)
+          }
+        }
+      } else if (input.action === 'reply') {
+        if (step === 'fellows') {
+          setSearched(true)
+          setTurns([...turns, { question, answer }])
+          return
+        } else if (step !== 'music' && step !== 'home') {
+          next[step] = answer
+        }
       }
-    }} /> : null
+      const saved = input.action === 'confirm' ? 'I saved your details in OWNER.md.' : undefined
+      setTurns([...turns, { question, answer, saved }])
+      setDetails(next)
+      setStep(nextIntroductionStep(step, next))
+    }
   } : undefined)
   const composer = introduction?.composer ?? <div className="configuration-actions">
     <Button onClick={onRestart}>Replay introduction</Button>
     {mode === 'finished' && <Button variant="primary" onClick={() => {
-      reply(REVIEW)
+      setTurns([...turns, { question, answer: REVIEW }])
       setMode('review')
     }}>{REVIEW}</Button>}
   </div>
@@ -189,7 +188,9 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName }: {
         <main className="app-main" inert={drawerOpen}>
           <PageContainer>
             <SessionView followLatest playOpening={introduction?.playOpening}
-              responseChoices={introduction?.choices} entries={entries} historicalIds={entries.map((entry) => entry.id)} composer={composer} />
+              responseChoices={introduction?.choices} entries={entries} historicalIds={entries.map((entry) => entry.id)} composer={composer}>
+              {introduction?.musicControl}
+            </SessionView>
           </PageContainer>
         </main>
       </div>

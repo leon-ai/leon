@@ -1,7 +1,7 @@
 import { Icon, PULSE_ICON_NAME } from '@/components/icon'
 import { MemoryDetails } from '@/components/activity-details/memory-details'
 import { clsx } from 'clsx'
-import { lazy, memo, Suspense, useContext, type ReactNode } from 'react'
+import { lazy, memo, Suspense, type ReactNode } from 'react'
 import { Loader } from '@/components/loader'
 
 import type {
@@ -25,7 +25,6 @@ import { ToolCallList } from '@/components/tool-call-list'
 import { ToolPreparation } from '@/components/tool-call/tool-preparation'
 import { WorkingMessage } from '@/components/working-message'
 import { ActivityTimestamp } from '@/components/activity-timestamp'
-import { GuidedConversation } from '@/data/conversation-details'
 import { isDesktopClient } from '@/data/turn-client'
 import { ComputerUsePermission } from '@/components/desktop-setup/computer-use-permission'
 import { useActivityNodeEntrance } from '@/hooks/use-activity-node-entrance'
@@ -399,7 +398,6 @@ function renderActivity(activity: LeonFeedActivity, isCurrent: boolean, isWaitin
 }
 
 export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps) {
-  const guided = useContext(GuidedConversation)
   if (entry.browserUsePermission) {
     return <div className="leon-message">
       <Suspense fallback={<Loader size="sm" label="Getting browser access ready…" />}>
@@ -436,7 +434,7 @@ export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps
           {entry.pulseReason ? <p className="leon-message-pulse-reason">{entry.pulseReason}</p> : null}
         </div>
       ) : null}
-      {!guided && entry.status === FeedTurnStatus.Completed && !entry.isMaintenance && !entry.continues && (activities.length > 0 || entry.hasTurnWork) ? (
+      {entry.status === FeedTurnStatus.Completed && !entry.isMaintenance && !entry.continues && (activities.length > 0 || entry.hasTurnWork) ? (
         <ProcessGroup
           active={false}
           animationId={`${entry.id}:completed-work`}

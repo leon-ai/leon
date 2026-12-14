@@ -2,9 +2,14 @@ import { useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { ChoiceWidget, type ChoiceOption } from '../../../../../aurora/src/v2/widgets/choice'
-import { INTRODUCTION_REPLY_LIMIT, MUSIC_CHOICES } from '../../../../../bridges/runtime/contracts/onboarding'
+import {
+  INTRODUCTION_FIELDS, INTRODUCTION_DETAIL_LIMIT, INTRODUCTION_REPLY_LIMIT,
+  FELLOW_CONSENT, MUSIC_CHOICES,
+  type IntroductionResponse, type IntroductionDetails, type IntroductionField
+} from '../../../../../bridges/runtime/contracts/onboarding'
 import { useIntroductionMusic } from './introduction-music'
 import { Button } from '@/components/button'
+import { Input } from '@/components/input'
 import { QueryInput } from '@/components/query-input'
 import { requestAPI } from '@/data/api'
 import { conversationQueryOptions } from '@/data/conversation-queries'
@@ -15,7 +20,6 @@ import { previewCompletionSound } from '@/utils/sounds'
 
 import './personalization.sass'
 
-const LABELS = { name: 'Your preferred name', city: 'City', interest: 'Something you enjoy' }
 const HOME_CHOICES = [
   { value: 'home', label: 'Let’s go home' },
   { value: 'review', label: 'Review what I shared' }
@@ -41,14 +45,15 @@ export function useSessionIntroduction(sessionId: string) {
   const { status, key } = useOnboarding()
   const introduction = status?.introduction
   const step = introduction?.step
+  const conversation = conversationQueryOptions(profile, sessionId).queryKey
   const response = useMutation({
     networkMode: 'always', gcTime: 0, meta: { errorToast: false },
-    mutationFn: (input: ResponseAction) =>
+    mutationFn: (input: IntroductionResponse) =>
       requestAPI<{ introduction: Introduction | null }>('onboarding', {
         method: 'POST', body: JSON.stringify({ step, ...input })
       }),
     onSuccess: async (result) => {
-      await client.invalidateQueries({ queryKey: conversationQueryOptions(profile, sessionId).queryKey })
+      await client.invalidateQueries({ queryKey: conversation, exact: true })
       if (result.introduction) {
         client.setQueryData(key, { ...status, introduction: result.introduction })
       } else {
@@ -59,7 +64,7 @@ export function useSessionIntroduction(sessionId: string) {
     }
   })
   return useIntroductionControls(introduction?.sessionId === sessionId ? {
-    step: introduction.step,
+    ...introduction,
     playOpening: Boolean(status?.playOpening),
     suggestedName: introduction.suggestedName,
     failed: response.isError,
@@ -68,25 +73,17 @@ export function useSessionIntroduction(sessionId: string) {
       await response.mutateAsync(input)
     },
     memories: introduction.remembered.map((field) => <Button key={field}
-      onClick={() => response.mutate({ action: 'undo', step: field })}>Undo · {LABELS[field]}</Button>)
+      onClick={() => response.mutate({ action: 'undo', step: field })}>Undo · {INTRODUCTION_FIELDS[field]}</Button>)
   } : undefined)
 }
 
-type ResponseAction =
-  | { action: 'reply', answer: string }
-  | { action: 'skip' }
-  | { action: 'finish' }
-  | { action: 'undo', step: Introduction['remembered'][number] }
-
-interface IntroductionControlsProps {
-  step: Introduction['step']
+interface IntroductionControlsProps extends Pick<Introduction, 'step' | 'turn' | 'details' | 'sources'> {
   playOpening: boolean
   suggestedName?: string | undefined
   memories: ReactNode[]
-  onRespond: (input: Exclude<ResponseAction, { action: 'undo' }>) => void | Promise<void>
+  onRespond: (input: Exclude<IntroductionResponse, { action: 'undo' }>) => void | Promise<void>
   busy?: boolean
   failed?: boolean
-  extraChoices?: ReactNode
 }
 
 /** Keep choices and music identical in a session and the local Aurora preview. */
@@ -96,17 +93,26 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
     return undefined
   }
 
-  const { step, memories, onRespond, busy, failed, extraChoices } = props
+  const { step, memories, onRespond, busy, failed, sources = [] } = props
   const suggestion = step === 'name' ? props.suggestedName : undefined
-  const acceptsText = step !== 'music' && step !== 'home'
-  const composer = <QueryInput key={step} autoFocus disabled={!acceptsText || Boolean(busy)}
-    replyLimit={INTRODUCTION_REPLY_LIMIT} placeholder={suggestion ? 'Or type another name' : acceptsText ? LABELS[step] : 'Choose a reply above'}
+  const acceptsText = step !== 'music' && step !== 'home' && step !== 'review'
+  const placeholder = step === 'fellows' ? 'Message Leon'
+    : step === 'name' ? (suggestion ? 'Or type your preferred or full name' : 'Preferred or full name')
+    : acceptsText ? INTRODUCTION_FIELDS[step] : 'Choose a reply above'
+  const composer = <QueryInput key={props.turn ?? step} autoFocus disabled={!acceptsText || Boolean(busy)}
+    replyLimit={INTRODUCTION_REPLY_LIMIT} placeholder={placeholder}
     onSubmit={(answer) => onRespond({ action: 'reply', answer })} />
-  const choices = <section key={step} className="introduction-choices" aria-label="Personalization" inert={Boolean(busy)}>
-    {failed && <p role="alert">I couldn’t save that. Please try again.</p>}
-    {music.playing && <Button iconName="volume-mute" onClick={music.stop}>Stop music</Button>}
+  const musicControl = music.playing && <div className="introduction-music">
+    <Button variant="secondary" iconName="volume-mute" onClick={music.stop}>Stop music</Button>
+  </div>
+  const waiting = busy && step !== 'review' && step !== 'home'
+  const choices = waiting ? null : <section key={props.turn ?? step}
+    className="introduction-choices" aria-label="Personalization" inert={Boolean(busy)}>
+    {failed && <p role="alert">I couldn’t finish that step. Please try again or skip it.</p>}
     {music.unavailable && <p role="status">I couldn’t play the music. We can still chat.</p>}
-    {extraChoices ?? (step === 'music' ?
+    {step === 'fellows' && sources.length > 0 && <p>I’ll share excerpts with your model. You decide what I remember.</p>}
+    {step === 'review' ? <ReviewDetails details={props.details ?? {}} onRespond={onRespond} />
+    : step === 'music' ?
       <IntroductionChoices title="Music" options={MUSIC_CHOICES} onChoose={async (choice) => {
         if (choice === 'play') {
           music.play()
@@ -119,14 +125,49 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
         }
       }} />
     : acceptsText ? <IntroductionChoices title="Reply" options={[
+        ...(step === 'fellows' && sources.length ? [{ value: 'import', label: FELLOW_CONSENT }] : []),
         ...(suggestion ? [{ value: 'confirm', label: 'Yes, call me ' + suggestion }] : []),
         { value: 'skip', label: 'Skip' }
-      ]} onChoose={(choice) => onRespond(choice === 'confirm' && suggestion
-        ? { action: 'reply', answer: suggestion } : { action: 'skip' })} />
-      : <IntroductionReview memories={memories} finish={() => onRespond({ action: 'finish' })} />)}
+      ]} onChoose={(choice) => {
+        if (choice === 'import') {
+          return onRespond({ action: 'import', sources: sources.map(({ id }) => id) })
+        }
+        return onRespond(choice === 'confirm' && suggestion
+          ? { action: 'reply', answer: suggestion } : { action: 'skip' })
+      }} />
+      : <IntroductionReview memories={memories} finish={() => onRespond({ action: 'finish' })} />}
   </section>
 
-  return { composer, choices, playOpening: props.playOpening && step === 'name' }
+  return { composer, choices, musicControl, playOpening: props.playOpening && step === 'name' }
+}
+
+function ReviewDetails({ details, onRespond }: Pick<IntroductionControlsProps, 'onRespond'> & { details: IntroductionDetails }) {
+  const [values, setValues] = useState(details)
+
+  return <form className="introduction-details" onSubmit={(event) => {
+    event.preventDefault()
+    void Promise.resolve(onRespond({ action: 'confirm', details: values })).catch(() => {
+      // The mutation reports failures inline and keeps edits available for retry.
+    })
+  }}>
+    <p>I’ll save only the details you keep. Our conversation stays in your history.</p>
+    {(Object.keys(values) as IntroductionField[]).map((field) => <div key={field}>
+      <label>{INTRODUCTION_FIELDS[field]}
+        <Input ariaLabel={INTRODUCTION_FIELDS[field]} type={field === 'email' ? 'email' : 'text'}
+          required maxLength={INTRODUCTION_DETAIL_LIMIT} value={values[field] ?? ''}
+          onChange={(event) => setValues({ ...values, [field]: event.target.value })} />
+      </label>
+      <Button iconName="close" ariaLabel={'Remove ' + INTRODUCTION_FIELDS[field]} onClick={() => {
+        const remaining = { ...values }
+        delete remaining[field]
+        setValues(remaining)
+      }} />
+    </div>)}
+    <div>
+      <Button onClick={() => onRespond({ action: 'skip' })}>Skip</Button>
+      {Object.keys(values).length > 0 && <Button variant="primary" type="submit">Save these details</Button>}
+    </div>
+  </form>
 }
 
 function IntroductionReview({ memories, finish }: {

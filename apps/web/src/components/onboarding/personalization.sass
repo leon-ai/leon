@@ -1,3 +1,9 @@
+.introduction-music
+  position: fixed
+  z-index: 4
+  top: calc(var(--desktop-titlebar-height) + env(safe-area-inset-top) + var(--space-sm))
+  right: max(var(--space-md), env(safe-area-inset-right))
+
 .introduction-choices
   display: grid
   gap: var(--space-md)
@@ -32,3 +38,20 @@
     transform: rotate(20deg)
   40%, 80%
     transform: rotate(-9deg)
+
+.introduction-details
+  display: grid
+  gap: var(--space-md)
+
+  > div
+    display: flex
+    gap: var(--space-sm)
+    align-items: end
+    justify-content: space-between
+
+  label
+    flex: 1
+    min-width: 0
+    display: grid
+    gap: var(--space-xs)
+    color: var(--color-text-secondary)

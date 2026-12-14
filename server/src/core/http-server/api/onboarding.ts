@@ -1,7 +1,11 @@
 import { Type, type Static } from '@sinclair/typebox'
 import type { FastifyPluginAsync } from 'fastify'
 
-import { INTRODUCTION_REPLY_LIMIT, type OnboardingStatus } from '@@/bridges/runtime/contracts/onboarding'
+import { NetworkHelper } from '@/helpers/network-helper'
+import {
+  introductionReplyId, INTRODUCTION_QUESTIONS, INTRODUCTION_FIELDS, INTRODUCTION_DETAIL_LIMIT,
+  INTRODUCTION_REPLY_LIMIT, type OnboardingStatus
+} from '@@/bridges/runtime/contracts/onboarding'
 import { IS_CI, LLM_DIR_PATH } from '@/constants'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
@@ -12,7 +16,10 @@ import { checkModelKey } from '@/core/onboarding/model-check'
 import { hasOnboarding, readSetup, saveSetup, introduction } from '@/core/onboarding/state'
 import { getTelemetrySetting, recordOnboarding } from '@/core/telemetry/profile-telemetry'
 import type { OnboardingMetric } from '@/core/telemetry/onboarding-contract'
+import { publishAgentEvent } from '../http-plugins/leon-services/agent-event-channel'
+import { serializeProgressMessage } from '../http-plugins/leon-services/agent-trace-serializer'
 import { meet, respond } from '@/core/onboarding/introduction'
+import { MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
 import { discoverFellows, FellowAuthType } from '@/core/llm-manager/fellows/fellow-discovery'
 import { connectFellow, saveModelAccount, startModelAccountSignIn, type LLMAccountSignIn } from '@/core/llm-manager/llm-accounts'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
@@ -21,7 +28,8 @@ import { getLLMProviderAccountConfig } from '@/core/llm-manager/llm-provider-acc
 import { LLMProviders } from '@/core/llm-manager/types'
 import type { APIOptions } from '../http-server'
 
-const step = Type.Union([Type.Literal('name'), Type.Literal('music'), Type.Literal('city'), Type.Literal('interest'), Type.Literal('home')])
+const step = Type.Union((Object.keys(INTRODUCTION_QUESTIONS) as (keyof typeof INTRODUCTION_QUESTIONS)[]).map((name) => Type.Literal(name)))
+const field = Type.Union((Object.keys(INTRODUCTION_FIELDS) as (keyof typeof INTRODUCTION_FIELDS)[]).map((name) => Type.Literal(name)))
 const command = Type.Union([
   Type.Object({ action: Type.Literal('key'), provider: Type.Enum(LLMProviders),
     model: Type.String(), key: Type.String({ maxLength: 4_096 }) }),
@@ -31,14 +39,20 @@ const command = Type.Union([
     download: Type.Optional(Type.String()) }),
   Type.Object({ action: Type.Literal('cancel') }),
   Type.Object({ action: Type.Literal('meet') }),
-  Type.Object({ action: Type.Union([Type.Literal('reply'), Type.Literal('skip'), Type.Literal('finish'), Type.Literal('undo')]),
-    step, answer: Type.Optional(Type.String({ maxLength: INTRODUCTION_REPLY_LIMIT })) })
+  Type.Object({ action: Type.Literal('reply'), step, answer: Type.String({ maxLength: INTRODUCTION_REPLY_LIMIT }) }),
+  Type.Object({ action: Type.Union([Type.Literal('skip'), Type.Literal('finish')]), step }),
+  Type.Object({ action: Type.Literal('undo'), step: field }),
+  Type.Object({ action: Type.Literal('import'), step: Type.Literal('fellows'),
+    sources: Type.Array(Type.String({ maxLength: 64 }), { minItems: 1, maxItems: MAX_CONTEXT_SOURCES, uniqueItems: true }) }),
+  Type.Object({ action: Type.Literal('confirm'), step,
+    details: Type.Record(Type.String(), Type.String({ maxLength: INTRODUCTION_DETAIL_LIMIT })) })
 ])
 
 /** Only pending first runs can discover or select model connections. Never return credential material. */
 export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, options) => {
   const route = `/api/${options.apiVersion}/onboarding`
   const active = new Set<string>()
+  // Reuse setup discovery without reading credentials again during the conversation.
   // Runtime binaries and model files are shared across profiles. Serialize writes,
   // but expose progress and controls only to the profile that started the job.
   let local: ReturnType<typeof assessLocalModel> | undefined
@@ -65,14 +79,15 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
     return local.job
   })
 
-  app.get(route, async (): Promise<OnboardingStatus> => {
+  app.get(route, async (request): Promise<OnboardingStatus> => {
     const state = readSetup()
     if (state.step) {
-      return { machine: 'computer', suggestions: [], localModels: [], introduction: introduction(state) }
+      const loopback = NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
+      return { machine: 'computer', suggestions: [], localModels: [], introduction: introduction(state, loopback) }
     }
     const distribution = getLinuxDistribution()
     const [machine, discovery, localModels] = await Promise.all([
-      getMachineKind(), discoverFellows().catch(() => ({ connections: [] })), listInstalledLLMModels(LLM_DIR_PATH)
+      getMachineKind(), discoverFellows().catch(() => ({ connections: [], fellows: [] })), listInstalledLLMModels(LLM_DIR_PATH)
     ])
     return {
       shareMetrics: !IS_CI && getTelemetrySetting().enabled,
@@ -122,11 +137,19 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
         return reply.code(409).send({ message: 'Please cancel local setup before changing connections.' })
       }
       if (body.action === 'meet') {
-        return { introduction: await meet(state) }
+        const result = await meet(state)
+        return { introduction: result }
       }
       if (state.step) {
         if ('step' in body) {
-          return { introduction: await respond(state, body.action, body.step, body.answer) }
+          const localRequest = NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
+          const turn = introductionReplyId(state.turn ?? 0)
+          return { introduction: await respond(state, body, localRequest, { onProgress: (activity) => {
+            publishAgentEvent(profile, {
+              type: 'progress_message', session_id: state.sessionId, turn_id: turn,
+              response_id: turn + ':leon', data: { message: serializeProgressMessage(activity) }
+            })
+          } }) }
         }
         throw new Error('Setup already finished.')
       }

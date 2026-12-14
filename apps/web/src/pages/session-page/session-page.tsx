@@ -135,6 +135,7 @@ function SessionContent({ sessionId, navigationKey }: { sessionId: string, navig
               } : {})}
             />}
       </>}>
+      {introduction?.musicControl}
       {isInitialLoading && showLoading && (
         <RequestFeedback role="status" message="Loading conversation…" />
       )}

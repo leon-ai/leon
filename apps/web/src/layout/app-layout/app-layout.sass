@@ -205,7 +205,13 @@
 
 .app-layout[data-onboarding]
   --active-sidebar-width: 0px
-  --mobile-app-bar-height: 0px
+  &:not(:has(.introduction-music))
+    --mobile-app-bar-height: 0px
+
+  @media (max-width: 960px)
+    // Keep the latest message below the music control on narrow screens.
+    box-sizing: border-box
+    padding-top: var(--mobile-app-bar-height)
 
   .setup-page
     min-height: 100%

@@ -3,14 +3,18 @@ import { randomUUID } from 'node:crypto'
 
 import { getProfilePaths } from '../profile-runtime/profile-paths'
 import { FileHelper } from '@/helpers/file-helper'
-import type { Introduction, IntroductionStep } from '@@/bridges/runtime/contracts/onboarding'
+import type { Introduction, IntroductionStep, IntroductionDetails, IntroductionSource } from '@@/bridges/runtime/contracts/onboarding'
 
 export interface SetupState {
   sessionId: string
   connected?: { provider: string, name: string }
   step?: IntroductionStep
   suggestedName?: string
-  memories: Partial<Record<Introduction['remembered'][number], string>>
+  memories: IntroductionDetails
+  draft?: IntroductionDetails
+  sources?: IntroductionSource[]
+  resumeStep?: IntroductionStep
+  turn?: number
 }
 
 function filename(profile?: string): string {
@@ -45,12 +49,15 @@ export function finishSetup(): void {
 }
 
 /** Share progress, without copying profile facts into authentication or client storage. */
-export function introduction(state: SetupState): Introduction {
+export function introduction(state: SetupState, local = false): Introduction {
   if (!state.step) {
     throw new Error('No introduction is active.')
   }
   return {
     sessionId: state.sessionId,
+    turn: state.turn ?? 0,
+    ...(local && state.step === 'fellows' && { sources: state.sources ?? [] }),
+    ...(state.step === 'review' && { details: state.draft ?? {} }),
     step: state.step,
     ...(state.suggestedName && { suggestedName: state.suggestedName }),
     remembered: Object.keys(state.memories) as Introduction['remembered']

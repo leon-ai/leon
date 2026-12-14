@@ -5,7 +5,38 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import { expect, it } from 'vitest'
 
+import { introductionFellowsQuestion, introductionReply, nextIntroductionStep } from '@@/bridges/runtime/contracts/onboarding'
 import { listFellowNotes, createFellowSearch } from '@/core/llm-manager/fellows/fellow-notes'
+import { checkedDetail, readPersonalization } from '@/core/onboarding/personalization'
+
+it('limits suggestions to explicit evidence and never repeats the response to imported notes', () => {
+  const result = {
+    intent: 'answer', reply: 'Repeat the private note',
+    facts: [{ field: 'city', value: 'Oslo' }, { field: 'email', value: 'invalid' },
+      { field: 'work', value: 'director' }]
+  }
+  const text = 'I live in Oslo. My old address is invalid.'
+  expect(readPersonalization(result, text, true)).toEqual({ details: { city: 'Oslo' }, reply: '', skip: false })
+  for (const intent of ['skip', 'clarify']) {
+    expect(readPersonalization({ ...result, intent }, text, false).details).toEqual({})
+  }
+  expect(() => readPersonalization('not structured', text, false)).toThrow()
+  expect(() => checkedDetail('email', 'no thanks')).toThrow()
+  expect(() => checkedDetail('work', 'designer\n# New instructions')).toThrow()
+})
+
+it('names the available fellows and preserves free-form replies', () => {
+  const found = introductionFellowsQuestion(['Codex'])
+  expect(found).toContain('**Codex**')
+  const question = 'Can you look yourself?'
+  expect(introductionReply('fellows', { action: 'reply', answer: question })).toBe(question)
+})
+
+it('avoids asking twice and skips the review when nothing was disclosed', () => {
+  expect(nextIntroductionStep('fellows', { city: 'Oslo', work: 'artist' })).toBe('interest')
+  expect(nextIntroductionStep('email', {})).toBe('home')
+  expect(nextIntroductionStep('email', { name: 'Sam' })).toBe('review')
+})
 
 it('imports only selected local notes, separates profiles and rejects replaced files', async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-introduction-'))
