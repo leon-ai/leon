@@ -58,7 +58,10 @@ import {
 } from '@/core/llm-manager/types'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import {
-  getLLMModelCatalogEntry, getLLMModelDefaultReasoning, getLowestSupportedReasoningEffort
+  getLLMModelCatalogEntry,
+  getLLMModelDefaultReasoning,
+  getLowestEnabledReasoning,
+  getLowestSupportedReasoningEffort
 } from '@/core/llm-manager/llm-model-catalog'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
@@ -1685,8 +1688,11 @@ export class ReActLLMDuty extends LLMDuty {
         inspectionReasoning = IMAGE_INSPECTION_REASONING_EFFORT
       }
     }
-    const desktopReasoning = options.isDesktopDecision
-      ? getLowestSupportedReasoningEffort(modelCapabilities?.reasoning)
+    // Keep the focused transcript during recovery, but let the configured
+    // reasoning policy take over until the desktop warnings clear.
+    const desktopReasoning = options.isDesktopDecision && modelSettings.reasoning !== 'none' &&
+      !checkpointInput?.executionHistory.at(-1)?.desktopConvergence?.restoreReasoning
+      ? getLowestEnabledReasoning(reasoningEffortLevels ?? modelCapabilities?.reasoning)
       : undefined
     // Private calls choose effort for this request. Continued work still uses
     // the task's configured settings and provider-specific defaults.

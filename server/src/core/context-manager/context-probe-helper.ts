@@ -878,7 +878,8 @@ console.log(JSON.stringify(results))
 
   private fetchIpGeolocationRecords(): IpGeolocationRecord[] {
     const nodeScript = `
-const timeoutMs = 2000
+// Leave time for the child process to start and report results within five seconds.
+const timeoutMs = 4_000
 const endpoints = [
   { provider: 'ipapi', url: 'https://ipapi.co/json/' },
   { provider: 'ipwhois', url: 'https://ipwho.is/' },
@@ -989,16 +990,18 @@ const normalizeRecord = (provider, payload) => {
   return null
 }
 
-const results = []
-for (const endpoint of endpoints) {
-  const payload = await withTimeout(endpoint.url)
-  const record = normalizeRecord(endpoint.provider, payload)
-  if (record) {
-    results.push(record)
-  }
-}
+// Keep provider order for ties regardless of which request finishes first.
+const results = await Promise.all(
+  endpoints.map(async ({ provider, url }) => {
+    const payload = await withTimeout(url)
+    return normalizeRecord(provider, payload)
+  })
+)
 
-console.log(JSON.stringify(results))
+// An aborted connection can keep Node alive past the parent timeout.
+process.stdout.write(JSON.stringify(results.filter(Boolean)), () => {
+  process.exit(0)
+})
     `.trim()
 
     const rawOutput = this.runCommand(process.execPath, [
