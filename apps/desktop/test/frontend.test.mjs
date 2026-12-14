@@ -86,3 +86,27 @@ test('a startup page retains its assets until navigation opens the ready fronten
   assert.equal(client.status, 200)
   assert.equal(await client.text(), 'export default \'client-entry\'')
 })
+
+test('only the local desktop session can bring back or expand the setup window', async (t) => {
+  const actions = []
+  const gateway = await createGateway({
+    frontend: os.tmpdir(),
+    onPersonalization: () => actions.push('personalization'),
+    onSignInReturn: () => actions.push('sign-in-return')
+  })
+  t.after(() => gateway.close())
+
+  const entry = await fetch(gateway.entry, { redirect: 'manual' })
+  const cookie = entry.headers.getSetCookie()[0].split(';')[0]
+  const headers = { cookie, origin: gateway.origin }
+
+  for (const action of ['sign-in-return', 'personalization']) {
+    const target = new URL('/__desktop/' + action, gateway.origin)
+
+    assert.equal((await fetch(target, { method: 'POST', headers: { origin: gateway.origin } })).status, 401)
+    assert.equal((await fetch(target, { method: 'POST', headers: { cookie } })).status, 403)
+    assert.equal((await fetch(target, { headers })).status, 403)
+    assert.equal((await fetch(target, { method: 'POST', headers })).status, 204)
+    assert.deepEqual(actions.splice(0), [action])
+  }
+})

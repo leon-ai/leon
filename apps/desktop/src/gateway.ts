@@ -11,7 +11,7 @@ import { requestBackend, readBackendJSON } from './backend.js'
 import { createFileStore } from './files.js'
 import { assertCoreUpdateCompatibility } from './compatibility.js'
 import contract from '../runtime/desktop-contract.mjs'
-import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
+import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DESKTOP_PERSONALIZATION_PATH, DESKTOP_SIGN_IN_RETURN_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
 import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER, TurnClientOS, TurnClientType } from '../../../bridges/runtime/contracts/turn-client'
 import { isWebAppPath, webAppRedirect } from '../../../bridges/runtime/contracts/web-app-paths'
 import { DEVICE_CREDENTIAL_HEADER } from '../../../bridges/runtime/contracts/device-execution'
@@ -34,6 +34,8 @@ interface GatewayOptions {
   bootstrap?: HostAPI
   desktopUpdates?: HostAPI
   bootstrapPhase?: () => string
+  onPersonalization?: () => void
+  onSignInReturn?: () => void
   notifications?: HostAPI
   openOAuthURL?: (url: string) => Promise<void>
   deviceCredential?: () => Promise<string | undefined>
@@ -90,7 +92,7 @@ async function readBody(request: IncomingMessage, maximumBytes = MAXIMUM_REQUEST
  * Owns one loopback origin, private backend cookies and streamed API responses.
  */
 export async function createGateway({ frontend, startupFrontend, backendOrigin, backendSession, reportPath, onDiagnosticPaste, onDiagnosticWindow, state, bootstrap, desktopUpdates,
-  bootstrapPhase, notifications, openOAuthURL, deviceCredential, computerUse }: GatewayOptions): Promise<Gateway> {
+  bootstrapPhase, onPersonalization, onSignInReturn, notifications, openOAuthURL, deviceCredential, computerUse }: GatewayOptions): Promise<Gateway> {
   const backend = new URL(backendOrigin ?? 'http://127.0.0.1')
   const vibeScenes = new URL(`/${VIBE_SCENES_PATH}/`, backend)
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname)
@@ -98,6 +100,10 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
     backend.username || backend.password || backend.pathname !== '/' || backend.search || backend.hash) {
     throw new Error('LEON_DESKTOP_SERVER must be an HTTPS origin or loopback HTTP origin')
   }
+  const windowActions = new Map([
+    [DESKTOP_PERSONALIZATION_PATH, onPersonalization],
+    [DESKTOP_SIGN_IN_RETURN_PATH, onSignInReturn]
+  ])
   const token = randomUUID()
   const files = createFileStore()
   const oauth = openOAuthURL ? createDesktopOAuth(openOAuthURL) : undefined
@@ -400,6 +406,16 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
     }
     if (desktopUpdates && url.pathname.startsWith(contract.updatesPath)) {
       await desktopUpdates(request, response, url, readBody)
+      return
+    }
+    const windowAction = windowActions.get(url.pathname)
+    if (windowAction) {
+      if (request.method !== 'POST' || request.headers.origin !== origin) {
+        response.writeHead(403).end()
+        return
+      }
+      windowAction()
+      response.writeHead(204).end()
       return
     }
     if (notifications && url.pathname === DESKTOP_NOTIFICATION_PATH) {

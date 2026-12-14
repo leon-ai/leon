@@ -1,12 +1,14 @@
 import type { FileDownloader } from '../../../bridges/runtime/nodejs/file-downloader'
+import type { SetupPhase } from '../../../bridges/runtime/contracts/desktop-setup'
 import type { RuntimeUpdateJob } from '../../../bridges/runtime/contracts/updates'
 
+export { startSetupReporting } from '../../../server/src/core/telemetry/onboarding'
 export { FileDownloader } from '../../../bridges/runtime/nodejs/file-downloader'
 export { LEON_HOME_PATH, LEON_PROFILE_NAME, isValidProfileName } from '../../../server/src/leon-roots'
 /**
  * Resolves the current profile without importing profile services into the host.
  */
-export function getProfilePaths(profileName?: string): { config: string, dotEnv: string }
+export function getProfilePaths(profileName?: string): { config: string, dotEnv: string, onboarding: string }
 export { JsonRedactionHelper } from '../../../server/src/helpers/json-redaction-helper'
 export { getUpdateStatePath } from '../../../scripts/update/paths.js'
 export { UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS, UPDATE_STAGE_LABELS } from '../../../bridges/runtime/contracts/update-status.js'
@@ -91,4 +93,6 @@ export function installRuntimeArchive(options: {
   download: typeof FileDownloader.downloadFile
   onStage?: (stage: 'downloading' | 'verifying' | 'extracting' | 'provisioning') => void
   onProgress?: (progress: { downloadedBytes: number, totalBytes: number | null }) => void
+  onBinary?: (name: string, phase: SetupPhase.Running | SetupPhase.Complete, file?: string,
+    progress?: { downloadedBytes: number, totalBytes: number | null }) => void
 }): Promise<CoreRuntime>

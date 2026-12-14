@@ -2,5 +2,5 @@
  * Supplies a local immutable archive only in explicitly diagnostic packages.
  */
 export function bootstrapFixture(configuration) {
-  return { asset: async () => configuration.asset }
+  return { initialPort: configuration.initialPort, asset: async () => configuration.asset }
 }

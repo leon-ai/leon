@@ -73,6 +73,8 @@ it('reuses verified dependencies and reclaims only versions no longer needed for
   const pins: Record<string, { version: string, sha256: string }> = {}
   const sources = new Map<string, string>()
   const downloads: string[] = []
+  const transfers = new Set<string>()
+  const installed = new Set<string>()
   const addBinary = async (name: string, version: string): Promise<void> => {
     const folder = path.join(home, name, version)
     const executable = process.platform === 'win32' ? `${name}.exe` : ['python', 'node'].includes(name) ? `bin/${name}` : name
@@ -91,6 +93,16 @@ it('reuses verified dependencies and reclaims only versions no longer needed for
     const release = await createRuntimeArchive(home, version, { binaries: pins })
     return installRuntimeArchive({
       installation, asset: { ...release.asset, url: release.archive },
+      onBinary(name, phase, file) {
+        expect(['running', 'complete']).toContain(phase)
+        if (file) {
+          transfers.add(name)
+          expect(path.basename(file)).toBe(file)
+        }
+        if (phase === 'complete') {
+          installed.add(name)
+        }
+      },
       download: (url, file, options) => {
         if (url.startsWith('https:')) {
           const source = sources.get(options?.sha256 ?? '')
@@ -109,10 +121,16 @@ it('reuses verified dependencies and reclaims only versions no longer needed for
   const first = await stage('1.0.0')
   await activateRuntime(installation, first.manifest.version)
   expect(downloads).toHaveLength(5)
+  expect(transfers).toEqual(new Set(Object.keys(pins)))
+  expect(installed).toEqual(transfers)
+  transfers.clear()
+  installed.clear()
   const firstNode = await fs.realpath(first.node)
   await addBinary('node', '1.1.0')
   const second = await stage('1.1.0')
   expect(downloads).toHaveLength(6)
+  expect(transfers).toEqual(new Set(['node']))
+  expect(installed).toEqual(new Set(Object.keys(pins)))
   expect(await fs.realpath(second.python)).toBe(await fs.realpath(first.python))
   await activateRuntime(installation, second.manifest.version)
   await pruneRuntimeVersions(installation)

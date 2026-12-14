@@ -73,7 +73,7 @@ export function runtimeChecksum(versions, platform, variant = undefined) {
  */
 export async function stageRuntimeBinary({
   staging, downloadURL, archiveFileName, executable, sha256, download, signal,
-  cliProgress = false, onDownloaded
+  cliProgress = false, onDownloaded, onProgress
 }) {
   const extracted = path.join(staging, 'extracted')
   const file = archiveFileName ? path.join(staging, archiveFileName) : path.resolve(extracted, executable)
@@ -87,7 +87,7 @@ export async function stageRuntimeBinary({
     await fs.mkdir(path.dirname(file), { recursive: true })
   }
 
-  await download(downloadURL, file, { signal, sha256, cliProgress, parallelStreams: 3, skipExisting: false })
+  await download(downloadURL, file, { signal, sha256, cliProgress, onProgress, parallelStreams: 3, skipExisting: false })
   signal?.throwIfAborted()
   onDownloaded?.()
 

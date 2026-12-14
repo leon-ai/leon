@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, MenuItem, nativeTheme, Notification, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, MenuItem, nativeTheme, Notification, safeStorage, screen, session, shell, systemPreferences } from 'electron'
 import { once } from 'node:events'
 import path from 'node:path'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { bootstrapAPI } from './bootstrap-api.js'
 import { completionNotifications } from './notifications.js'
 import { requestBackend, readBackendJSON } from './backend.js'
-import { DEFAULT_WEB_THEME, DESKTOP_NOTIFICATION_EVENT, type WebTheme } from '../../../bridges/runtime/contracts/desktop-client'
+import { CONFIGURATION_WINDOW, DEFAULT_WEB_THEME, DESKTOP_NOTIFICATION_EVENT, type WebTheme } from '../../../bridges/runtime/contracts/desktop-client'
 import { BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL } from '../../../bridges/runtime/contracts/device-execution'
 import { createDesktopUpdater, desktopUpdatesAPI } from './updates.js'
 import { createGateway } from './gateway.js'
@@ -168,6 +168,10 @@ function createWindow(clientSession: Session, startup = false): BrowserWindow {
       maximizable: false,
       fullscreenable: false,
       autoHideMenuBar: true
+    } : bootstrapController?.configuring ? {
+      ...CONFIGURATION_WINDOW,
+      center: true,
+      autoHideMenuBar: true
     } : {
       name: MAIN_WINDOW_NAME,
       windowStatePersistence: { bounds: true, displayMode: !background },
@@ -298,6 +302,19 @@ async function showClient(server: string): Promise<void> {
     startupFrontend: () => loadingStartup ? frontend : undefined,
     frontend: bootstrapController ? async (): Promise<string> => await bootstrapController?.frontend() ?? frontend : frontend, backendSession, state,
     backendOrigin: server,
+    onSignInReturn: restoreWindow,
+    onPersonalization: () => {
+      if (background || !window || window.isDestroyed() || window.isFullScreen() || window.isMaximized()) {
+        return
+      }
+      // Animate within the current display. Other platforms own their maximize transition.
+      if (process.platform === 'darwin') {
+        const display = screen.getDisplayMatching(window.getBounds())
+        window.setBounds(display.workArea, !systemPreferences.getAnimationSettings().prefersReducedMotion)
+      } else {
+        window.maximize()
+      }
+    },
     openOAuthURL: (url) => shell.openExternal(url),
     deviceCredential: async () => device?.credential(),
     ...(device ? { computerUse: device } : {}),
@@ -400,7 +417,7 @@ async function showClient(server: string): Promise<void> {
     let startupShown = false
     const store = bootstrapController?.store
     const ready = (): boolean => store?.state.phase === SetupPhase.Complete
-    if (store && (!ready() || bootstrapController?.desktopInstall)) {
+    if (store && ((!store.state.firstRun && !ready()) || bootstrapController?.desktopInstall)) {
       loadingStartup = true
       startupWindow = createWindow(clientSession, true)
       configureNavigation(startupWindow, { origin: gateway.origin, clientSession, background })
@@ -510,9 +527,9 @@ function installCoreMenu(): void {
   const update = (): void => {
     const data = bootstrapController!.store.state
     const managed = data.phase === 'complete' && !data.external
-    start.enabled = data.phase !== 'running' && data.phase !== 'complete'
+    start.enabled = data.phase !== SetupPhase.Running && data.phase !== SetupPhase.Complete
     cancel.enabled = data.phase === SetupPhase.Running
-    startup.enabled = managed
+    startup.enabled = !diagnostics && managed
     startup.checked = data.service
     logs.enabled = Boolean(bootstrapController!.log)
     stop.enabled = managed
@@ -551,11 +568,9 @@ async function start(): Promise<void> {
   const dependencies = diagnostics && configuration.bootstrap
     ? (await import('../test/bootstrap-fixture.mjs')).bootstrapFixture(configuration.bootstrap) : {}
   const origin = diagnostics && configuration.bootstrap ? undefined : process.env['LEON_DESKTOP_SERVER']
-  bootstrapController = await createBootstrap({ dependencies, origin, updater: desktopUpdater })
-  // The shared root opens while preparation advances; it never asks owners to
-  // choose an installation. Authentication starts only after the server is ready.
+  bootstrapController = await createBootstrap({ dependencies, origin, updater: desktopUpdater, diagnostics })
   void bootstrapController.start()
-  await showClient(origin ?? await profileOrigin())
+  await showClient(origin ?? await profileOrigin(configuration.bootstrap?.initialPort))
 }
 
 if (ownsInstance) {

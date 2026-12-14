@@ -184,10 +184,11 @@ async function readRuntimeIdentity(root, expected) {
 /**
  * Share complete builds across versions without replacing a running executable.
  */
-async function provisionBinaries(installation, root, pins, download, signal) {
+async function provisionBinaries(installation, root, pins, download, signal, onBinary) {
   const cache = path.resolve(installation, 'binaries')
   await fs.mkdir(cache, { recursive: true, mode: 0o700 })
   await fs.mkdir(path.join(root, RUNTIME_DIRECTORY), { recursive: true })
+
   for (const name of RUNTIME_BINARIES) {
     signal?.throwIfAborted()
     const { version, sha256 } = pins[name]
@@ -198,7 +199,13 @@ async function provisionBinaries(installation, root, pins, download, signal) {
     if (!await fs.stat(target).catch(missingDirectory)) {
       const staging = await fs.mkdtemp(path.join(cache, PENDING_BINARY_PREFIX))
       try {
-        const candidate = await stageRuntimeBinary({ ...asset, staging, sha256, download, signal })
+        const file = decodeURIComponent(path.posix.basename(asset.downloadURL))
+        onBinary?.(name, 'running', file)
+        const candidate = await stageRuntimeBinary({
+          ...asset, staging, sha256, download, signal,
+          onProgress: onBinary && ((progress) => onBinary(name, 'running', file, progress)),
+          onDownloaded: () => onBinary?.(name, 'running')
+        })
         signal?.throwIfAborted()
         await fs.rename(candidate, target)
       } finally {
@@ -208,6 +215,7 @@ async function provisionBinaries(installation, root, pins, download, signal) {
 
     // Directory junctions preserve existing launcher paths without Windows symlink privileges.
     await fs.symlink(target, path.join(root, RUNTIME_DIRECTORY, name), process.platform === 'win32' ? 'junction' : 'dir')
+    onBinary?.(name, 'complete')
   }
 }
 
@@ -245,21 +253,22 @@ export async function currentRuntime(installation) {
  * @param {AbortSignal} [options.signal]
  * @param {(progress: import('../../bridges/runtime/nodejs/file-downloader').DownloadFileProgress) => void} [options.onProgress]
  * @param {(stage: string) => void | Promise<void>} [options.onStage]
+ * @param {(name: string, phase: 'running' | 'complete', file?: string, progress?: import('../../bridges/runtime/nodejs/file-downloader').DownloadFileProgress) => void} [options.onBinary]
  */
-export async function installRuntimeArchive({ installation, asset, download, signal, onProgress, onStage }) {
+export async function installRuntimeArchive({ installation, asset, download, signal, onProgress, onStage, onBinary }) {
   validateRuntimeVersion(asset.version)
   assert(asset.platform === runtimePlatform() && asset.name === runtimeArchiveName(asset.version, asset.platform),
     'The archive does not match this platform and version.')
   await fs.mkdir(installation, { recursive: true, mode: 0o700 })
   const unlock = await acquireRuntimeLock(path.join(installation, ARCHIVE_LOCK))
   try {
-    return await stageArchive({ installation, asset, download, signal, onProgress, onStage })
+    return await stageArchive({ installation, asset, download, signal, onProgress, onStage, onBinary })
   } finally {
     await unlock()
   }
 }
 
-async function stageArchive({ installation, asset, download, signal, onProgress, onStage }) {
+async function stageArchive({ installation, asset, download, signal, onProgress, onStage, onBinary }) {
   const destination = path.join(installation, 'versions', asset.version)
   const existing = await fs.stat(destination).catch((error) => {
     if (error.code !== 'ENOENT') {
@@ -326,7 +335,7 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
     const manifest = await readRuntimeIdentity(staging, asset)
     if (manifest.binaries) {
       await onStage?.('provisioning')
-      await provisionBinaries(installation, staging, manifest.binaries, download, signal)
+      await provisionBinaries(installation, staging, manifest.binaries, download, signal, onBinary)
     }
     signal?.throwIfAborted()
     await readInstalledRuntime(staging, asset)

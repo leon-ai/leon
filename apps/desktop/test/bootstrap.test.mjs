@@ -136,6 +136,107 @@ test('readiness accepts server authentication without hardware or session reques
   }
 })
 
+test('resuming model setup stays compact until the first conversation begins', async () => {
+  await withManagedProfile(async () => {
+    const { onboarding } = getProfilePaths()
+    try {
+      for (const state of [{}, { step: 'name' }]) {
+        await writeFile(onboarding, JSON.stringify(state))
+        const controller = await createBootstrap({})
+        try {
+          assert.equal(controller.configuring, !state.step)
+          assert.equal(controller.store.state.firstRun, undefined)
+        } finally {
+          await controller.close()
+        }
+      }
+    } finally {
+      await rm(onboarding, { force: true })
+    }
+  })
+})
+
+test('new installs report retries under one installation while diagnostics and CI stay silent', async (context) => {
+  const events = []
+  const previousCI = process.env.CI
+  context.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    events.push(JSON.parse(body))
+    return new Response(null, { status: 204 })
+  })
+
+  const version = contract.sourceVersion
+  const platform = runtimePlatform()
+  const name = `leon-server-${version}-${platform}.tar.gz`
+  context.mock.method(FileDownloader, 'downloadFile', async (_url, archive) => {
+    await writeFile(archive, 'bad')
+  })
+  let attempt = 0
+  const dependencies = {
+    probe: async () => false,
+    asset: async () => {
+      if (++attempt % 2) {
+        throw new TypeError('private download error', { cause: { code: 'ENOTFOUND' } })
+      }
+      return { name, platform, version, bytes: 3, sha256: '0'.repeat(64), url: 'https://example.invalid/' + name }
+    }
+  }
+  try {
+    for (const { diagnostics, ci } of [
+      { diagnostics: true, ci: false }, { diagnostics: false, ci: true }, { diagnostics: false, ci: false }
+    ]) {
+      process.env.CI = String(ci)
+      const controller = await createBootstrap({ dependencies, diagnostics })
+      try {
+        assert.equal(events.length, 0)
+        await controller.start()
+        await controller.start()
+        assert.equal(controller.store.state.phase, SetupPhase.Failed)
+        if (!diagnostics && !ci) {
+          await until(() => events.filter((event) => event.outcome === 'failed').length === 2, 'setup failures')
+          assert.equal(events.filter((event) => event.step === 'setup' && event.outcome === 'started').length, 2)
+          assert.deepEqual(events.filter((event) => event.outcome === 'failed').map((event) => event.reason),
+            ['connection', 'archive_verification'])
+          assert.equal(new Set(events.map((event) => event.installation)).size, 1)
+          const metadata = JSON.parse(await readFile(path.join(process.env.LEON_HOME, 'leon.json'), 'utf8'))
+          assert.ok(!JSON.stringify(events).includes(metadata.instanceID))
+          assert.ok(!JSON.stringify(events).includes('private'))
+        } else {
+          assert.equal(events.length, 0)
+          await assert.rejects(readFile(path.join(process.env.LEON_HOME, '.telemetry-key.json')), { code: 'ENOENT' })
+        }
+      } finally {
+        await controller.close()
+      }
+    }
+  } finally {
+    if (previousCI === undefined) {
+      delete process.env.CI
+    } else {
+      process.env.CI = previousCI
+    }
+  }
+})
+
+test('a fresh installation cannot adopt another server on its assigned port', async () => {
+  const server = await httpServer((_request, response) => {
+    response.end(JSON.stringify({ authenticated: false, profile_name: null,
+      version: contract.sourceVersion, desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION }))
+  })
+  const initialPort = Number(new URL(server.origin).port)
+  const controller = await createBootstrap({ dependencies: { initialPort } })
+  try {
+    assert.ok(controller.store.state.firstRun)
+    assert.equal(controller.store.state.phase, SetupPhase.Idle)
+    await controller.start()
+    assert.equal(controller.store.state.phase, SetupPhase.Failed)
+    assert.match(controller.store.state.error, /using the test port/)
+    assert.equal(controller.store.state.external, undefined)
+  } finally {
+    await controller.close()
+    await server.close()
+  }
+})
+
 test('a compatible running external server is connected without executing setup', async () => {
   const controller = await createBootstrap({ dependencies: {
     probe: async () => true,
@@ -147,6 +248,7 @@ test('a compatible running external server is connected without executing setup'
     await controller.start()
     assert.equal(controller.store.state.phase, SetupPhase.Complete)
     assert.equal(controller.store.state.external, true)
+    assert.equal(controller.store.state.firstRun, undefined)
     assert.match(controller.store.state.server, /^http:\/\/127.0.0.1:/)
     await assert.rejects(controller.setStartup(true), /managed local instance/)
     await assert.rejects(controller.stop(), /only the server/)

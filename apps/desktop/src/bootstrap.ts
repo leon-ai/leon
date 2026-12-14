@@ -1,9 +1,10 @@
+import { getLinuxDistribution, getMachineKind } from '../../../bridges/runtime/nodejs/machine'
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { LEON_HOME_PATH, LEON_PROFILE_NAME, getProfilePaths, YAML, dotenv,
-  FileDownloader, readRuntimeFeed, listRuntimeReleases, readRuntimeMetadata, readRuntimeManifest, installRuntimeArchive,
+  FileDownloader, startSetupReporting, readRuntimeFeed, listRuntimeReleases, readRuntimeMetadata, readRuntimeManifest, installRuntimeArchive,
   currentRuntime, activateRuntime, runtimeEnvironment, acquireRuntimeLock, getUpdateStatePath,
   semver, writeRuntimeJSON, UPDATE_STAGE_LABELS } from '../runtime/bootstrap-runtime.mjs'
 import contract from '../runtime/bootstrap-contract.mjs'
@@ -13,12 +14,14 @@ import type { DesktopUpdater } from './updates.js'
 import { runCommand } from './process.js'
 import { controlCore, createCoreService, stopCoreAndWait, type CoreService } from './service.js'
 import { assertCoreCompatibility, CoreCompatibilityError, resolveCoreAsset, supportsCore } from './compatibility.js'
+import { SHARE_METRICS_FLAG } from '../../../bridges/runtime/contracts/desktop-setup'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
 import type { CoreRuntime, RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
 import type { DesktopDeviceRuntime, HostError, ServiceConfiguration } from './types.js'
 import { publicUpdateState, UpdatePhase, type RuntimeUpdateJob, type UpdateState, type UpdateJob } from '../../../bridges/runtime/contracts/updates'
 
 interface BootstrapDependencies {
+  initialPort?: number
   probe?: typeof coreReady
   command?: typeof runCommand
   service?: typeof createCoreService
@@ -30,6 +33,7 @@ interface InstallationSettings {
   startAtLogin?: boolean
 }
 export interface BootstrapController {
+  readonly configuring: boolean
   store: ProgressStore
   desktopInstall?: string
   start: () => Promise<void>
@@ -100,14 +104,14 @@ export async function coreReady(origin: string | undefined, signal?: AbortSignal
 /**
  * Resolves the same profile port for the gateway and its managed server process.
  */
-export async function profileOrigin(): Promise<string> {
+export async function profileOrigin(initialPort = contract.defaultPort): Promise<string> {
   const config = await readFile(getProfilePaths().config, 'utf8').then(YAML.parse).catch((error) => {
     if ((error as HostError).code === 'ENOENT') {
       return {}
     }
     throw error
   })
-  const port = config?.server?.port ?? contract.defaultPort
+  const port = config?.server?.port ?? initialPort
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error('My profile server port is invalid')
   }
@@ -118,13 +122,15 @@ export async function profileOrigin(): Promise<string> {
  * Installs built server releases into a shared version store, independent of the
  * desktop bundle and owner profiles. Host-only adapters support local fixtures.
  */
-export async function createBootstrap({ dependencies = {}, origin, updater }: {
+export async function createBootstrap({ dependencies = {}, origin, updater, diagnostics = false }: {
+  diagnostics?: boolean
   updater?: DesktopUpdater
   dependencies?: BootstrapDependencies
   origin?: string | undefined
 } = {}): Promise<BootstrapController> {
   const launchedAt = Date.now()
   let firstLaunch = true
+  let reporting: ReturnType<typeof startSetupReporting> | undefined
   const home = LEON_HOME_PATH
   const directory = path.join(home, 'desktop')
   const installation = path.join(home, 'runtimes', 'core')
@@ -138,6 +144,23 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
     throw error
   })
   const store = createProgressStore()
+  // First installs use the full configuration view. Existing profiles keep the compact launcher.
+  if (!origin && !process.env['LEON_CODEBASE_PATH'] && !saved.codebase &&
+      !await stat(getProfilePaths().config).catch((error: HostError) => {
+        if (error.code !== 'ENOENT') {
+          throw error
+        }
+        return null
+      })) {
+    const distribution = getLinuxDistribution()
+    const shareMetrics = !diagnostics && process.env['CI'] !== 'true'
+    store.update({ firstRun: { machine: 'computer', distribution, shareMetrics } })
+    void getMachineKind().then((machine) => {
+      if (store.state.firstRun) {
+        store.update({ firstRun: { ...store.state.firstRun, machine } })
+      }
+    })
+  }
   store.addSecrets(await readFile(getProfilePaths().dotEnv, 'utf8').then(dotenv.parse).catch((error) => {
     if ((error as HostError).code === 'ENOENT') {
       return {}
@@ -159,6 +182,9 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
     const signal = operation!.signal
 
     signal.throwIfAborted()
+    if (id === 'download' || id === 'prepare' || id === 'start') {
+      reporting?.advance(id)
+    }
     store.step(id, label, { phase: SetupPhase.Running, value: null, total: null })
     const result = await execute()
     signal.throwIfAborted()
@@ -193,14 +219,23 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
     const runtime = await step('download', 'Downloading and verifying my server', () => installRuntimeArchive({
       installation, asset, signal, download: FileDownloader.downloadFile.bind(FileDownloader),
       onStage: (stage) => {
-        if (stage !== 'downloading') {
+        if (stage === 'downloading') {
+          store.step('download', 'Downloading my server', { sublabel: asset.name })
+        } else {
           store.step(installationStage, installationStage === 'download' ? 'Downloading my server' : UPDATE_STAGE_LABELS[installationStage], { phase: SetupPhase.Complete })
+          reporting?.advance(stage)
           installationStage = stage
           store.step(stage, UPDATE_STAGE_LABELS[stage], { phase: SetupPhase.Running, value: null, total: null })
         }
       },
       onProgress: (value) => store.step('download', 'Downloading my server', {
-        value: value.downloadedBytes, total: value.totalBytes, sublabel: asset.name })
+        value: value.downloadedBytes, total: value.totalBytes ?? asset.bytes, sublabel: asset.name }),
+      onBinary: (name, phase, file, progress) => {
+        store.step(`binary:${name}`, name, {
+          group: 'provisioning', phase, sublabel: file ?? null,
+          value: progress?.downloadedBytes ?? null, total: progress?.totalBytes ?? null
+        })
+      }
     }))
 
     // Verify the extracted release before changing any profile or active runtime.
@@ -211,11 +246,43 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
   }
 
   async function prepareRuntime(runtime: CoreRuntime, signal: AbortSignal): Promise<void> {
-    await step('prepare', 'Preparing my profiles', () => command(runtime.node, [runtime.setup], {
+    const args = store.state.firstRun?.shareMetrics ? [runtime.setup, SHARE_METRICS_FLAG] : [runtime.setup]
+    let activeTask: string | undefined
+    await step('prepare', 'Preparing my profiles', () => command(runtime.node, args, {
       cwd: runtime.root, env: { ...runtimeEnvironment(runtime, installation), LEON_PROFILE: LEON_PROFILE_NAME, LEON_SETUP_PROGRESS: 'json' },
       signal, onLine: (line) => {
         try {
           const event = JSON.parse(line)
+          if (event.kind === 'leon:setup' && event.phase === 'failed' && !event.id) {
+            reporting?.preparationFailed(event.reason)
+            return
+          }
+          if (event.kind === 'leon:setup' && event.phase === 'configuration' &&
+              (event.id === 'vibes' || event.id === 'tools')) {
+            reporting?.advance(event.id)
+            store.update({ preparing: event.id })
+            return
+          }
+          if (event.kind === 'leon:setup' && event.phase === 'task' && event.id && event.label) {
+            const id = `task:${event.id}`
+            activeTask = event.complete ? undefined : id
+            store.step(id, event.label, {
+              group: store.state.preparing ?? 'prepare',
+              phase: event.complete ? SetupPhase.Complete : SetupPhase.Running,
+              sublabel: null, value: null, total: null
+            })
+            return
+          }
+          if (event.kind === 'leon:setup' && event.phase === 'download' && activeTask) {
+            const task = store.state.steps.find((item) => item.id === activeTask)
+            if (task && typeof event.fileName === 'string') {
+              store.step(task.id, task.label, {
+                sublabel: store.redact(path.basename(event.fileName)),
+                value: event.downloadedBytes, total: event.totalBytes
+              })
+            }
+            return
+          }
           if (event.kind === 'leon:setup' && event.id && event.label) {
             store.step(`prepare:${event.id}`, event.label, { phase: event.phase === 'message' ? SetupPhase.Complete : event.phase })
             return
@@ -268,8 +335,8 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
     try {
       // The application lock serializes UI launches; this also protects installers.
       lock = await acquireRuntimeLock(lockPath)
-      store.update({ phase: SetupPhase.Running, steps: [], error: null })
-      server = origin ?? await profileOrigin()
+      store.update({ phase: SetupPhase.Running, steps: [], preparing: undefined, error: null })
+      server = origin ?? await profileOrigin(dependencies.initialPort)
       let mismatch: CoreCompatibilityError | undefined
       const ready = await step('instance', 'Checking my local instance', async () => {
         try {
@@ -287,10 +354,13 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
       const managed = (!origin || new URL(origin).origin === new URL(await profileOrigin()).origin) &&
         running?.environment?.['LEON_PROFILE'] === LEON_PROFILE_NAME && runningHome &&
         await realpath(runningHome).catch(() => null) === await realpath(home) ? running : undefined
+      if (ready && dependencies.initialPort && !managed) {
+        throw new Error('Another server is using the test port. Start a fresh setup to try again.')
+      }
       if (ready) {
         service = managed ? await createService({ ...managed, home, profile: LEON_PROFILE_NAME }) : undefined
         await installPrepared(signal)
-        store.update({ phase: SetupPhase.Complete, external: !service, server })
+        store.update({ phase: SetupPhase.Complete, firstRun: undefined, external: !service, server })
         return
       }
       if (mismatch && (!managed || !mismatch.coreVersion)) {
@@ -338,6 +408,9 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
       } else {
         if (managed && (!managed.runtimeHome || await realpath(managed.runtimeHome) !== await realpath(installation))) {
           throw mismatch ?? new Error('Another managed installation is using this Leon home.')
+        }
+        if (store.state.firstRun?.shareMetrics) {
+          reporting = startSetupReporting(contract.sourceVersion)
         }
         let selected = await currentRuntime(installation).catch((error) => {
           if ((error as HostError).code === 'ENOENT') {
@@ -393,6 +466,9 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
             throw mismatch
           }
           await stopManaged(managed)
+        } else if (store.state.firstRun) {
+          // A new profile may share an already installed runtime.
+          await prepareRuntime(selected, signal)
         }
         activeRuntime = selected
         codebase = selected.root
@@ -417,7 +493,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
             return
           }
           if (Date.now() > deadline) {
-            throw new Error('My server did not become ready. Open server logs, then retry.')
+            throw Object.assign(new Error('My server did not become ready. Open server logs, then retry.'), { code: 'ETIMEDOUT' })
           }
           await delay(READY_INTERVAL_MS, undefined, { signal })
         }
@@ -429,8 +505,10 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
         started = false
         await installPrepared(signal)
       }
-      store.update({ phase: SetupPhase.Complete, external: false, server, installation: codebase })
+      reporting?.finish('completed')
+      store.update({ phase: SetupPhase.Complete, firstRun: undefined, external: false, server, installation: codebase })
     } catch (error) {
+      reporting?.finish(signal.aborted ? 'cancelled' : 'failed', error)
       let message = error instanceof Error ? error.message : String(error)
       try {
         if (recovery) {
@@ -464,11 +542,17 @@ export async function createBootstrap({ dependencies = {}, origin, updater }: {
       if (lock) {
         await lock()
       }
+      reporting = undefined
       operation = undefined
     }
   }
 
-  const controller: BootstrapController = { store,
+  // A completed install can still be waiting for the owner to connect a model.
+  const configuring = Boolean(store.state.firstRun) || (!origin && await readFile(getProfilePaths().onboarding, 'utf8')
+    .then((content) => !JSON.parse(content).step)
+    .catch(() => false))
+
+  const controller: BootstrapController = { store, configuring,
     start(): Promise<void> {
       if (operation) {
         throw new Error('Setup is already running')
