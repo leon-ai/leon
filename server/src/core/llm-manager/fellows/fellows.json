@@ -14,6 +14,7 @@
         "toml"
       ]
     ],
+    "messageHistory": "history.jsonl",
     "upstream": "openai/codex",
     "sources": [
       "codex-rs/utils/home-dir/src/lib.rs",
@@ -37,6 +38,10 @@
         "source": 2,
         "field": "files.1.0"
       }
+    ],
+    "personalNotes": [
+      "memories_v2/memory_summary.md",
+      "memories/memory_summary.md"
     ]
   },
   {
@@ -69,7 +74,10 @@
         "field": "files.1.0"
       }
     ],
-    "unverified": "The credential filename is not documented in the public repository. Claude Code auth status also covers OS keychains."
+    "unverified": "The credential filename is not documented in the public repository. Claude Code auth status also covers OS keychains.",
+    "personalNotes": [
+      "projects/*/memory/user*.md"
+    ]
   },
   {
     "id": "opencode",
@@ -97,6 +105,7 @@
         "jsonc"
       ]
     ],
+    "messageHistory": "opencode.db",
     "upstream": "anomalyco/opencode",
     "sources": [
       "packages/core/src/global.ts",
@@ -145,6 +154,7 @@
         "json"
       ]
     ],
+    "messageHistory": "sessions/*/*.jsonl",
     "upstream": "earendil-works/pi",
     "sources": [
       "packages/coding-agent/docs/configuration.md"
@@ -170,6 +180,9 @@
         "source": 0,
         "field": "files.2.0"
       }
+    ],
+    "personalNotes": [
+      "memory/MEMORY.md"
     ]
   },
   {
@@ -191,6 +204,7 @@
         "json"
       ]
     ],
+    "messageHistory": "state.db",
     "upstream": "NousResearch/hermes-agent",
     "sources": [
       "website/docs/user-guide/configuration.md"
@@ -216,6 +230,9 @@
         "source": 0,
         "field": "files.2.0"
       }
+    ],
+    "personalNotes": [
+      "memories/USER.md"
     ]
   },
   {
@@ -278,6 +295,9 @@
         "source": 2,
         "value": "authProfiles.store"
       }
+    ],
+    "personalNotes": [
+      "workspace/USER.md"
     ]
   },
   {
@@ -291,6 +311,7 @@
         "json"
       ]
     ],
+    "messageHistory": "userdata/statev2.sqlite",
     "upstream": "pingdotgg/t3code",
     "sources": [
       "apps/server/src/os-jank.ts",

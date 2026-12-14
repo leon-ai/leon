@@ -1,0 +1,108 @@
+import { constants } from 'node:fs'
+import fs from 'node:fs/promises'
+
+import Database from 'better-sqlite3'
+
+// Bound local work independently of the much smaller excerpts sent to the model.
+const MAX_HISTORY_BYTES = 4 * 1_024 * 1_024
+const MAX_DATABASE_ROWS = 4_096
+
+// Select owner text only. Exclude responses, tool results, attachments and shared chats.
+const QUERIES: Record<string, string> = {
+  't3-code': `SELECT json_extract(m.payload_json, '$.text') AS content
+    FROM orchestration_v2_projection_messages m JOIN orchestration_v2_projection_threads t USING(thread_id)
+    WHERE m.role = 'user' AND m.streaming = 0 AND t.deleted_at IS NULL
+      AND json_type(m.payload_json, '$.text') = 'text' ORDER BY m.rowid DESC`,
+  hermes: `SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id
+    WHERE m.role = 'user' AND s.parent_session_id IS NULL
+      AND (s.source = 'cli' OR (s.source = 'local' AND s.chat_type = 'dm'))
+      AND m.active = 1 AND m._compressed_summary = 0 AND m.observed = 0 ORDER BY m.id DESC`,
+  opencode: `SELECT json_extract(p.data, '$.text') AS content FROM part p JOIN message m ON m.id = p.message_id
+    WHERE json_extract(m.data, '$.role') = 'user' AND json_extract(p.data, '$.type') = 'text'
+      AND NOT coalesce(json_extract(p.data, '$.synthetic'), 0)
+      AND NOT coalesce(json_extract(p.data, '$.ignored'), 0) ORDER BY p.rowid DESC`
+}
+
+function readDatabase(file: string, query: string): string[] {
+  const db = new Database(file, { readonly: true, fileMustExist: true, timeout: 500 })
+  try {
+    db.exec('PRAGMA trusted_schema = OFF')
+    const rows = db.prepare('SELECT content FROM (' + query + ' LIMIT ?) WHERE length(content) <= ?')
+      .iterate(MAX_DATABASE_ROWS, MAX_HISTORY_BYTES)
+    const messages = new Set<string>()
+    let remaining = MAX_HISTORY_BYTES
+    for (const row of rows) {
+      const content = row['content']
+      if (typeof content !== 'string' || !content.trim()) {
+        continue
+      }
+      remaining -= Buffer.byteLength(content)
+      if (remaining < 0) {
+        break
+      }
+      messages.add(content.trim())
+    }
+    return [...messages]
+  } finally {
+    db.close()
+  }
+}
+
+async function readHistoryTail(file: string, fellow: string, limit: number): Promise<string[]> {
+  const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile()) {
+      return []
+    }
+    const buffer = Buffer.alloc(Math.min(limit, stat.size))
+    const offset = stat.size - buffer.length
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
+    const lines = buffer.toString('utf8', 0, bytesRead).split('\n')
+    const messages = new Set<string>()
+    for (const line of lines.slice(offset ? 1 : 0).reverse()) {
+      try {
+        const entry = JSON.parse(line)
+        const content = fellow === 'codex' && typeof entry.session_id === 'string' ? entry.text
+          : fellow === 'pi' && entry.type === 'message' && entry.message?.role === 'user'
+            ? entry.message.content : undefined
+        const text = Array.isArray(content)
+          ? content.filter((part) => part?.type === 'text' && typeof part.text === 'string')
+            .map((part) => part.text).join('\n')
+          : content
+        if (typeof text === 'string' && text.trim()) {
+          messages.add(text.trim())
+        }
+      } catch {
+        // A running fellow may still be appending its last entry.
+      }
+    }
+    return [...messages]
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Load owner messages newest first across the approved sessions of one fellow.
+ */
+export async function readFellowHistory(files: string[], fellow: string): Promise<string[]> {
+  const query = QUERIES[fellow]
+  if (query && files.length) {
+    return readDatabase(files[0]!, query)
+  }
+
+  const messages: string[] = []
+  let remaining = MAX_HISTORY_BYTES
+  for (const file of files) {
+    const { size } = await fs.lstat(file)
+    for (const message of await readHistoryTail(file, fellow, remaining)) {
+      messages.push(message)
+    }
+    remaining -= size
+    if (remaining <= 0) {
+      break
+    }
+  }
+  return messages
+}

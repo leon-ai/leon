@@ -7,6 +7,7 @@ export const LINUX_DISTRIBUTIONS = {
   linuxmint: 'Linux Mint', manjaro: 'Manjaro', opensuse: 'openSUSE'
 }
 export type LinuxDistribution = keyof typeof LINUX_DISTRIBUTIONS
+export const INTRODUCTION_DETAIL_LIMIT = 160
 export const INTRODUCTION_REPLY_LIMIT = 160
 export const INTRODUCTION_SAVES = {
   name: 'I saved your preferred name in OWNER.md.',
@@ -37,6 +38,11 @@ export function introductionNameQuestion(suggestion?: string): string {
 
 export const MUSIC_CHOICES = [{ value: 'play', label: 'Sounds good' }, { value: 'skip', label: 'Skip' }]
 export type IntroductionStep = keyof typeof INTRODUCTION_QUESTIONS
+export interface IntroductionSource {
+  id: string
+  fellow: string
+}
+
 export interface Introduction {
   sessionId: string
   step: IntroductionStep

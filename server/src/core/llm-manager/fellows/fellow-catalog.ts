@@ -11,6 +11,8 @@ export interface FellowDefinition {
   directoryEnv: string
   root?: string
   files: string[][]
+  personalNotes?: string[]
+  messageHistory?: string
   configFiles?: string[][]
   accountStores?: { shared: string, agent: string, legacy: string }
   upstream: string
