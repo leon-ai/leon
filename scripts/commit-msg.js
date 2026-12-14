@@ -7,6 +7,7 @@ const SCOPES = [
   'context',
   'memory',
   'sessions',
+  'onboarding',
   'llm',
   'tools',
   'runtime',

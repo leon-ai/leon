@@ -189,6 +189,7 @@ Use the scope names listed below, including spaces in multiword names such as `m
 | context | Prompt assembly, context files and persona guidance. |
 | memory | Memory storage, retrieval and consolidation. |
 | sessions | Conversation persistence and lifecycle. |
+| onboarding | First-run configuration and personalization. |
 | llm | Shared inference, routing, caching and usage accounting. |
 | tools | Shared tool discovery, execution, retention and cancellation. |
 | runtime | Startup, profiles and managed runtimes. |

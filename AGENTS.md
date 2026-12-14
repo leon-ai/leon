@@ -33,6 +33,7 @@ These expectations guide agents. The MIT license governs copying, modification, 
 - Preserve unrelated changes and profile isolation. Reuse profile, path and runtime utilities. Avoid hardcoded owner paths, runtime versions and shared owner state. Normalize both paths before comparison and test Windows separators and relative segments.
 - Extend TypeBox schemas by composing raw properties before `Type.Strict` strips optional markers. Verify omitted optional fields remain valid.
 - Suggest one commit message with a subject that matches `scripts/commit-msg.js`. Commit only when asked.
+- Prefer the `onboarding` scope when a change primarily affects first-run configuration or personalization, even across multiple subsystems.
 - Include a body in both suggested and actual commit messages for changes to behavior, performance, compatibility or dependencies. For release-note context, leave a blank line after the subject, then write one or two sentences explaining what changes in Leon, what improves and why it matters. For dependency updates, state the known impact on Leon. Before suggesting the message or committing, check that the body adds information beyond the subject. Use a subject alone only for housekeeping fully described by the subject.
 - Do not create or update changelog files unless the owner explicitly requests it.
 
