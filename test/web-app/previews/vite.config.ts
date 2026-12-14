@@ -12,9 +12,18 @@ import { createConnectionPreview } from '../../fixtures/connection-preview.ts'
 
 const TOOLS_ROOT = fileURLToPath(new URL('../../../tools/', import.meta.url))
 const PREVIEW_PAGE = '/aurora.html'
-const { ORNITH_LOCAL_MODEL_NAME } = await createImporter(import.meta.url).import<{ ORNITH_LOCAL_MODEL_NAME: string }>(
-  '../../../server/src/core/llm-manager/local-model-catalog.ts'
-)
+interface PreviewModel {
+  name: string
+  projectorFileName: string
+  precisions: { name: string }[]
+}
+const { LOCAL_LLM_MODELS, getLocalLLMWeightFiles } = await createImporter(import.meta.url).import<{
+  LOCAL_LLM_MODELS: PreviewModel[]
+  getLocalLLMWeightFiles: (model: PreviewModel, precision: string) => { fileName: string }[]
+}>('../../../server/src/core/llm-manager/local-model-catalog.ts')
+const model = LOCAL_LLM_MODELS[0]!
+const precisions = model.precisions.map(({ name }) => name)
+
 // Discover metadata at build time so the browser never loads tool implementations
 // or the full function schemas merely to populate the connection chooser.
 const CONNECTIONS = [...globSync('*/*/tool.json', { cwd: TOOLS_ROOT })].flatMap((file) => {
@@ -71,7 +80,10 @@ export default defineConfig(async () => ({
   cacheDir: fileURLToPath(new URL('../../../node_modules/.cache/vite-web-previews', import.meta.url)),
   define: {
     ...await readModelDefines(),
-    AURORA_LOCAL_MODEL: JSON.stringify(ORNITH_LOCAL_MODEL_NAME),
+    AURORA_LOCAL_MODEL: JSON.stringify({
+      name: model.name, precisions, projectorFileName: model.projectorFileName,
+      weightFileName: getLocalLLMWeightFiles(model, precisions.at(-1)!)[0]!.fileName
+    }),
     AURORA_CONNECTION_PREVIEWS: JSON.stringify(CONNECTIONS)
   },
   resolve: {

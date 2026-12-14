@@ -7,6 +7,7 @@ import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { getLinuxDistribution, getMachineKind } from '@@/bridges/runtime/nodejs/machine'
 import { classifySetupFailure } from '@/core/onboarding/failure'
+import { assessLocalModel } from '@/core/onboarding/local-model'
 import { checkModelKey } from '@/core/onboarding/model-check'
 import { hasOnboarding, readSetup, saveSetup, introduction } from '@/core/onboarding/state'
 import { getTelemetrySetting, recordOnboarding } from '@/core/telemetry/profile-telemetry'
@@ -26,7 +27,8 @@ const command = Type.Union([
     model: Type.String(), key: Type.String({ maxLength: 4_096 }) }),
   Type.Object({ action: Type.Literal('fellow'), id: Type.String() }),
   Type.Object({ action: Type.Literal('subscription'), provider: Type.Enum(LLMProviders) }),
-  Type.Object({ action: Type.Literal('local'), model: Type.String() }),
+  Type.Object({ action: Type.Literal('local'), model: Type.Optional(Type.String()),
+    download: Type.Optional(Type.String()) }),
   Type.Object({ action: Type.Literal('cancel') }),
   Type.Object({ action: Type.Literal('meet') }),
   Type.Object({ action: Type.Union([Type.Literal('reply'), Type.Literal('skip'), Type.Literal('finish'), Type.Literal('undo')]),
@@ -37,6 +39,9 @@ const command = Type.Union([
 export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, options) => {
   const route = `/api/${options.apiVersion}/onboarding`
   const active = new Set<string>()
+  // Runtime binaries and model files are shared across profiles. Serialize writes,
+  // but expose progress and controls only to the profile that started the job.
+  let local: ReturnType<typeof assessLocalModel> | undefined
   const signedIn = new Set<string>()
   const signIns = new Map<string, LLMAccountSignIn>()
 
@@ -47,9 +52,17 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
     }
   })
   app.addHook('onClose', async () => {
+    await local?.cancel()
     for (const signIn of signIns.values()) {
       signIn.cancel()
     }
+  })
+
+  app.get(route + '/local-model', async (_request, reply) => {
+    if (!local || local.profile !== getActiveProfileName()) {
+      return reply.code(404).send({ message: 'I have no local model setup in progress.' })
+    }
+    return local.job
   })
 
   app.get(route, async (): Promise<OnboardingStatus> => {
@@ -63,6 +76,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
     ])
     return {
       shareMetrics: !IS_CI && getTelemetrySetting().enabled,
+      ...(local?.profile === getActiveProfileName() && { localJob: local.job }),
       machine, localModels, ...(distribution ? { distribution } : {}), ...(state.connected ? { connected: state.connected } : {}),
       suggestions: discovery.connections.map(({ id, provider, authType, sources }) => ({
         id, provider, description: `Found through ${sources.join(', ')}`, signIn: authType === FellowAuthType.ChatGPT,
@@ -77,6 +91,13 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
     const profile = getActiveProfileName()
     const body = request.body
     if (body.action === 'cancel') {
+      if (local?.profile === profile) {
+        const current = local
+        await current.cancel()
+        if (current === local) {
+          local = undefined
+        }
+      }
       signedIn.delete(profile)
       signIns.get(profile)?.cancel()
       signIns.delete(profile)
@@ -95,6 +116,11 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
 
     try {
       const state = readSetup()
+      const installed = local?.profile === profile && local.job.progress.stage === 'installed'
+      const running = local?.profile === profile && !installed && local.job.progress.stage !== 'failed'
+      if (running && (body.action !== 'local' || body.model)) {
+        return reply.code(409).send({ message: 'Please cancel local setup before changing connections.' })
+      }
       if (body.action === 'meet') {
         return { introduction: await meet(state) }
       }
@@ -105,7 +131,27 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
         throw new Error('Setup already finished.')
       }
 
-      report('started')
+      if (body.action === 'local' && !body.model) {
+        if (body.download) {
+          if (local?.profile !== profile || local.job.id !== body.download || !local.download()) {
+            return reply.code(409).send({ message: 'I need to check this computer again.' })
+          }
+          return { localJob: local.job }
+        }
+        if (local && local.job.progress.stage !== 'failed' && local.job.progress.stage !== 'installed') {
+          if (local.profile === profile) {
+            return { localJob: local.job }
+          }
+          return reply.code(409).send({ message: 'I’m already setting up a local model for another profile.' })
+        }
+        report('started')
+        local = assessLocalModel(profile)
+        return { localJob: local.job }
+      }
+
+      if (!installed || body.action !== 'local') {
+        report('started')
+      }
       if (body.action === 'key') {
         const { provider, model } = body
         const entry = getLLMModelCatalogEntry(provider, model)
@@ -130,7 +176,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
         }, entry.label)
         state.connected = { provider, name: entry.label }
       } else if (body.action === 'local') {
-        if (!(await listInstalledLLMModels(LLM_DIR_PATH)).includes(body.model)) {
+        if (!body.model || !(await listInstalledLLMModels(LLM_DIR_PATH)).includes(body.model)) {
           report('failed', 'model_unavailable')
           return reply.code(409).send({ message: 'I couldn’t find this model.' })
         }
@@ -190,6 +236,9 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
         throw new Error('Unexpected action.')
       }
       await saveSetup(state)
+      if (local?.profile === profile) {
+        local = undefined
+      }
       report('completed')
       return { connected: state.connected }
     } catch (error) {

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { DESKTOP_PERSONALIZATION_PATH, DESKTOP_SIGN_IN_RETURN_PATH } from '../../../../../bridges/runtime/contracts/desktop-client'
+import type { LocalModelJob } from '../../../../../bridges/runtime/contracts/onboarding'
 import { isDesktopClient } from '@/data/turn-client'
 import { APIError, requestAPI } from '@/data/api'
 import { useOnboarding, type ConnectedModel, type Introduction } from '@/data/onboarding'
@@ -14,6 +15,7 @@ interface Attempt extends ConnectedModel {
   choice: ModelConnection
   screen: ConnectionScreen
   url?: string
+  localJob?: LocalModelJob
 }
 
 // Window focus and sizing are optional. Keep setup working if the host is unavailable.
@@ -29,7 +31,7 @@ function selected(choice: ModelConnection): Attempt {
   }
   const screen: ConnectionScreen = { stage: 'confirm', action: 'Connect', description: 'I’ll use this connection for our conversations.' }
   if (choice.method === 'local') {
-    return { choice, provider: 'llamacpp', name: choice.model!, screen }
+    return { choice, provider: 'llamacpp', name: choice.model ?? 'Local model', screen }
   }
   if (choice.method === 'fellow') {
     return { choice, provider: choice.fellow.provider, name: choice.fellow.label, screen }
@@ -38,6 +40,14 @@ function selected(choice: ModelConnection): Attempt {
   return { choice, provider: choice.provider.id, name, screen: {
     stage: 'confirm', action: `Continue with ${name}`, description: 'I’ll ask you to approve access in your browser.'
   } }
+}
+
+function localAttempt(localJob: LocalModelJob): Attempt {
+  const { progress } = localJob
+  return {
+    ...selected({ method: 'local' }), localJob,
+    screen: progress.stage === 'installed' ? { stage: 'checking', message: 'I’m connecting to the model...' } : progress
+  }
 }
 
 /** Keep credentials out of React state, query keys and mutation caches, even across failures. */
@@ -49,6 +59,7 @@ export function Setup() {
   const [selection, setConnected] = useState<ConnectedModel | null>()
   const connected = selection === null ? undefined : selection ?? status?.connected
   const request = useRef<AbortController | null>(null)
+  const cancellation = useRef<Promise<unknown> | undefined>(undefined)
   const meet = useMutation({
     networkMode: 'always',
     mutationFn: () => requestAPI<{ introduction: Introduction }>('onboarding', {
@@ -59,6 +70,17 @@ export function Setup() {
       notifyDesktop(DESKTOP_PERSONALIZATION_PATH)
       client.setQueryData(key, { ...status, introduction, playOpening: true })
     }
+  })
+  const job = attempt?.localJob
+  const local = useQuery({
+    enabled: Boolean(job),
+    queryKey: ['onboarding-local-model', profile, job?.id],
+    queryFn: ({ signal }) => requestAPI<LocalModelJob>('onboarding/local-model', { signal }),
+    refetchInterval: ({ state }) => {
+      const stage = state.data?.progress.stage
+      return stage === 'installed' || stage === 'failed' || state.error ? false : stage === 'recommended' ? 2_000 : 350
+    },
+    networkMode: 'always', retry: 1, gcTime: 0
   })
   const waiting = attempt?.screen.stage === 'authorizing'
   const login = useQuery({
@@ -85,19 +107,27 @@ export function Setup() {
 
   useEffect(() => () => request.current?.abort(), [])
 
+  // A reload can reattach to an assessment or a large transfer still running on the server.
+  useEffect(() => {
+    if (status?.localJob) {
+      setConnected(null)
+      setAttempt(localAttempt(status.localJob))
+    }
+  }, [status?.localJob])
+
   function back(): void {
     request.current?.abort()
-    if (waiting) {
-      void requestAPI('onboarding', { method: 'POST', body: JSON.stringify({ action: 'cancel' }) }).catch(() => undefined)
+    if (waiting || (attempt?.choice.method === 'local' && !attempt.choice.model)) {
+      // Return to the picker immediately, but let the installer release its files before retrying.
+      cancellation.current = requestAPI('onboarding', {
+        method: 'POST', body: JSON.stringify({ action: 'cancel' })
+      }).catch(() => undefined)
     }
     setAttempt(undefined)
   }
 
-  async function connect(fields?: Record<string, string>): Promise<void> {
-    if (!attempt) {
-      return
-    }
-    const { choice } = attempt
+  const connect = useCallback(async (current: Attempt, fields?: Record<string, string>): Promise<void> => {
+    const { choice } = current
     if (choice.method === 'key' && !fields) {
       setAttempt(selected(choice))
       return
@@ -105,43 +135,76 @@ export function Setup() {
 
     const controller = new AbortController()
     request.current = controller
-    setAttempt({ ...attempt, screen: { stage: 'checking', message: 'I’m checking the connection...' } })
+    const pending = { choice, provider: current.provider, name: current.name }
+    const assessing = choice.method === 'local' && !choice.model
+    setAttempt({ ...pending, screen: assessing ? { stage: 'fitting', steps: [] }
+      : { stage: 'checking', message: 'I’m checking the connection...' } })
     try {
-      const result = await requestAPI<{ url?: string, connected?: ConnectedModel }>('onboarding', {
+      await cancellation.current
+      controller.signal.throwIfAborted()
+      const result = await requestAPI<{ url?: string, connected?: ConnectedModel, localJob?: LocalModelJob }>('onboarding', {
         method: 'POST', signal: controller.signal,
         body: JSON.stringify(choice.method === 'key'
           ? { action: 'key', provider: choice.provider.id, model: choice.model, key: fields?.['api_key'] }
           : choice.method === 'fellow' ? { action: 'fellow', id: choice.fellow.id }
           : choice.method === 'subscription' ? { action: 'subscription', provider: choice.provider.id }
-          : { action: 'local', model: choice.model })
+          : { action: 'local', model: choice.model,
+            download: current.screen.stage === 'recommended' ? current.localJob?.id : undefined })
       })
       controller.signal.throwIfAborted()
-      if (result.url) {
-        setAttempt({ ...attempt, url: result.url, screen: { stage: 'authorizing' } })
+      if (result.localJob) {
+        setAttempt(localAttempt(result.localJob))
+      } else if (result.url) {
+        setAttempt({ ...current, url: result.url, screen: { stage: 'authorizing' } })
       } else if (result.connected) {
         setConnected(result.connected)
         setAttempt(undefined)
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        setAttempt({ ...attempt, screen: { stage: 'failed', message: error instanceof APIError
+        setAttempt({ ...pending, screen: { stage: 'failed', message: error instanceof APIError
           ? error.message : 'I couldn’t reach my server. Please try again.' } })
       }
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    if (!job) {
+      return
+    }
+    if (local.isError || (local.data && local.data.id !== job.id)) {
+      setAttempt({ ...selected({ method: 'local' }),
+        screen: { stage: 'failed', message: 'I lost track of the download. Please retry.' } })
+    } else if (local.data?.progress.stage === 'installed') {
+      void connect(selected({ method: 'local', model: local.data.progress.model }))
+    }
+  }, [job, local.data, local.isError, connect])
+
+  const panel = job && local.data?.id === job.id ? localAttempt(local.data) : attempt
 
   // Only the isolated dev:setup build previews the notice with reporting disabled.
   const showMetricsNotice = status?.shareMetrics === true || import.meta.env.MODE === 'setup-preview'
 
   return <ConfigurationView showMetricsNotice={showMetricsNotice}
     distribution={status?.distribution} machine={status?.machine ?? 'computer'} step={connected ? 'ready' : 'model'}
-    activity={attempt?.screen.stage ?? 'confirm'}
-    onBack={() => setConnected(null)} onFinish={() => meet.mutate()} busy={meet.isPending} failed={meet.isError}>
+    activity={panel?.screen.stage ?? 'confirm'}
+    onBack={() => {
+      if (connected?.provider === 'llamacpp' && status && !status.localModels.includes(connected.name)) {
+        client.setQueryData(key, { ...status, localModels: [...status.localModels, connected.name] })
+      }
+      setConnected(null)
+    }} onFinish={() => meet.mutate()} busy={meet.isPending} failed={meet.isError}>
     {status && <Intelligence suggestions={status.suggestions} localModels={status.localModels}
-      onChoose={(choice) => setAttempt(selected(choice))}>
-      {attempt && <ConnectionPanel {...attempt} onContinue={connect} onBack={back}
-        authorizationControls={attempt.url && <Button variant="primary" onClick={() => {
-          window.open(attempt.url, '_blank', 'noopener,noreferrer')
+      onChoose={(choice) => {
+        if (choice.method === 'local' && !choice.model) {
+          void connect(selected(choice))
+        } else {
+          setAttempt(selected(choice))
+        }
+      }}>
+      {panel && <ConnectionPanel {...panel} onContinue={(fields) => connect(panel, fields)} onBack={back}
+        authorizationControls={panel.url && <Button variant="primary" onClick={() => {
+          window.open(panel.url, '_blank', 'noopener,noreferrer')
         }}>Open sign-in</Button>} />}
     </Intelligence>}
   </ConfigurationView>

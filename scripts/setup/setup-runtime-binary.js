@@ -42,6 +42,7 @@ export async function setupRuntimeBinary({
   executable,
   downloadURL,
   versionsPath,
+  signal,
   archiveFileName = null
 }) {
   const status = createSetupStatus(`Downloading and setting up ${name}...`).start()
@@ -77,7 +78,7 @@ export async function setupRuntimeBinary({
     const candidate = await stageRuntimeBinary({
       staging, downloadURL, archiveFileName, executable, sha256,
       download: FileHelper.downloadFile.bind(FileHelper),
-      cliProgress: true,
+      signal, cliProgress: !signal,
       onDownloaded() {
         status.text = archiveFileName ? `Installing ${name}...` : `Finalizing ${name}...`
         status.start()

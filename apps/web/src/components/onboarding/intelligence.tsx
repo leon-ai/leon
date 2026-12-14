@@ -4,6 +4,9 @@ import {
   CONNECTION_SETUP_MESSAGES, ConnectionSetupActionId, ConnectionSetupStep,
   type ConnectionSetupView
 } from '../../../../../aurora/src/contracts/connection-setup'
+import { SetupPhase } from '../../../../../bridges/runtime/contracts/desktop-setup'
+import type { LocalModelProgress } from '../../../../../bridges/runtime/contracts/onboarding'
+import { formatBytes } from '../../../../../aurora/src/v2/utils/format-bytes'
 import { Progress } from '../../../../../aurora/src/v2/components/progress'
 import { ScrollContainer } from '../../../../../aurora/src/v2/components/scroll-container'
 import { animateScroll } from '../../../../../aurora/src/v2/utils/animate-scroll'
@@ -14,7 +17,9 @@ import { Button } from '@/components/button'
 import { CopyButton } from '@/components/copy-button'
 import { LLMProviderIcon } from '@/components/llm-provider-icon'
 import { modelProviders, type ModelProvider } from '@/data/model-catalog'
+import { SetupPlan } from './setup-plan'
 
+const FIND_MODEL = 'recommend'
 const SCROLL_HINT_BASE_MS = 740
 const SCROLL_HINT_PER_PAGE_MS = 110
 const SCROLL_HINT_MAX_MS = 1_600
@@ -43,9 +48,7 @@ export type ConnectionScreen =
   | { stage: 'credentials', view: ConnectionSetupView }
   | { stage: 'confirm', description: string, action: string }
   | { stage: 'authorizing' }
-  | { stage: 'checking', message: string }
-  | { stage: 'downloading', percent: number }
-  | { stage: 'failed', message: string }
+  | Exclude<LocalModelProgress, { stage: 'installed' }>
 
 /** The gallery and the installed app use the same masked connection form. */
 export function keyConnection(choice: Extract<ModelConnection, { method: 'key' }>) {
@@ -86,19 +89,33 @@ export function ConnectionPanel({
       renderCopyButton={(item) => <CopyButton text={item.value} label={item.copyLabel} size="sm" />} />
   }
 
-  const busy = screen.stage === 'authorizing' || screen.stage === 'downloading' || screen.stage === 'checking'
+  const busy = screen.stage === 'authorizing' || screen.stage === 'downloading' ||
+    screen.stage === 'checking' || screen.stage === 'fitting'
+  const title = screen.stage === 'recommended' ? `${screen.name} · ${screen.precision}`
+    : screen.stage === 'fitting' ? 'I’m finding a model that fits...' : name
   return <>
-    <h2 className="configuration-provider">{icon}{name}</h2>
+    <h2 className="configuration-provider">{icon}{title}</h2>
+    {screen.stage === 'fitting' && <SetupPlan tasks={screen.steps.map((label, index) => ({
+      id: label, label, phase: index === screen.steps.length - 1 ? SetupPhase.Running : SetupPhase.Complete
+    }))} />}
+    {screen.stage === 'recommended' && <p>
+      I recommend this model for your computer. It takes {formatBytes(screen.sizeBytes)}
+      {screen.vision ? ' including the vision file' : ''}.
+    </p>}
     {screen.stage === 'confirm' && <p>{screen.description}</p>}
     {screen.stage === 'authorizing' && <p role="status">I’m waiting for you to finish signing in through your browser...</p>}
     {screen.stage === 'checking' && <p role="status">{screen.message}</p>}
-    {screen.stage === 'downloading' && <Progress label="Downloading model" value={screen.percent} />}
+    {screen.stage === 'downloading' && <>
+      <p>{screen.fileName} · {formatBytes(screen.sizeBytes)}</p>
+      <Progress label={screen.kind === 'vision' ? 'Downloading vision file' : 'Downloading model'}
+        value={screen.downloadedBytes} max={screen.sizeBytes} />
+    </>}
     {screen.stage === 'failed' && <p role="alert">{screen.message}</p>}
     <div className="configuration-actions">
       <Button onClick={onBack}>{busy ? 'Cancel' : 'Back'}</Button>
       {screen.stage === 'authorizing' && authorizationControls}
       {!busy && <Button variant="primary" onClick={() => void onContinue()}>
-        {screen.stage === 'confirm' ? screen.action : 'Retry'}
+        {screen.stage === 'confirm' ? screen.action : screen.stage === 'recommended' ? 'Download model' : 'Retry'}
       </Button>}
     </div>
   </>
@@ -178,7 +195,8 @@ export function Intelligence({ suggestions, onChoose, children, localModels }: I
     const options = localModels.map((model) => ({ value: model, label: model, icon: providerIcon('llamacpp') }))
     return <>
       <h2>Which local model should I use?</h2>
-      {picker('Local models', options, (model) => onChoose({ method, model }), () => setMethod(undefined))}
+      {picker('Local models', [...options, { value: FIND_MODEL, label: 'Find a model for this computer' }],
+        (model) => onChoose(model === FIND_MODEL ? { method } : { method, model }), () => setMethod(undefined))}
     </>
   }
 
@@ -223,9 +241,9 @@ export function Intelligence({ suggestions, onChoose, children, localModels }: I
   return <>
     <h2>Let’s get my brain ready.</h2>
     <p>How would you like me to connect to a model?</p>
-    {picker('Connection method', METHODS.filter(({ value }) => value !== 'local' || localModels?.length !== 0), (value) => {
+    {picker('Connection method', METHODS, (value) => {
       if (value === 'local') {
-        if (localModels) {
+        if (localModels?.length) {
           setMethod(value)
         } else {
           onChoose({ method: value })

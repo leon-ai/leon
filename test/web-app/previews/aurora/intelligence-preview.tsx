@@ -8,7 +8,12 @@ import {
 import { getModelProviderLabel } from '@/data/model-catalog'
 import type { ConnectedModel } from '@/data/onboarding'
 
-declare const AURORA_LOCAL_MODEL: string
+declare const AURORA_LOCAL_MODEL: {
+  name: string
+  precisions: string[]
+  projectorFileName: string
+  weightFileName: string
+}
 
 export const FELLOWS = [
   { id: 'claude-code', provider: 'anthropic', label: 'Use my Claude Code subscription' },
@@ -17,7 +22,17 @@ export const FELLOWS = [
 ]
 const CHECK_MS = 900
 const DOWNLOAD_INTERVAL_MS = 160
-const DOWNLOAD_STEP = 5
+const DOWNLOAD_STEP = 10
+const MODEL = AURORA_LOCAL_MODEL
+const PRECISION = MODEL.precisions.at(-1)!
+const ASSESSMENTS = [
+  'Checking memory and graphics hardware...',
+  ...MODEL.precisions.map((name) => `Assessing ${MODEL.name} ${name}...`)
+]
+const WEIGHTS = {
+  kind: 'weights', fileName: MODEL.weightFileName, sizeBytes: 5_500_000_000
+} as const
+const VISION = { kind: 'vision', fileName: MODEL.projectorFileName, sizeBytes: 500_000_000 } as const
 
 interface Example extends ConnectedModel {
   signIn?: boolean
@@ -27,10 +42,7 @@ interface Example extends ConnectedModel {
 function exampleFor(choice: ModelConnection): Example {
   switch (choice.method) {
     case 'local':
-      return { provider: 'llamacpp', name: AURORA_LOCAL_MODEL, screen: {
-        stage: 'confirm', action: 'Download model',
-        description: 'I found a model that fits this computer. I’ll download about 6 GB and run it here.'
-      } }
+      return { provider: 'llamacpp', name: MODEL.name, screen: { stage: 'fitting', steps: ASSESSMENTS.slice(0, 1) } }
     case 'fellow': {
       const { provider, id } = choice.fellow
       if (id === 'codex') {
@@ -69,18 +81,15 @@ interface PreviewProps {
 export function IntelligencePreview({ count, failNext, onFailure, onReady, onActivity }: PreviewProps) {
   const [example, setExample] = useState<Example>()
   const [screen, setScreen] = useState<ConnectionScreen>()
-  const [fitting, setFitting] = useState(false)
 
   useEffect(() => {
-    onActivity(!example ? 'confirm' : fitting ? 'fitting' : screen?.stage ?? 'confirm')
-  }, [example, fitting, screen?.stage, onActivity])
+    onActivity(!example ? 'confirm' : screen?.stage ?? 'confirm')
+  }, [example, screen?.stage, onActivity])
 
   function choose(choice: ModelConnection): void {
     const next = exampleFor(choice)
     setExample(next)
-    setFitting(choice.method === 'local')
-    setScreen(choice.method === 'local'
-      ? { stage: 'checking', message: 'I’m checking memory and available disk space...' } : next.screen)
+    setScreen(next.screen)
   }
 
   function check(): void {
@@ -91,12 +100,23 @@ export function IntelligencePreview({ count, failNext, onFailure, onReady, onAct
     if (!example || !screen) {
       return
     }
+    if (screen.stage === 'fitting') {
+      const timer = window.setTimeout(() => {
+        setScreen(screen.steps.length < ASSESSMENTS.length
+          ? { stage: 'fitting', steps: ASSESSMENTS.slice(0, screen.steps.length + 1) }
+          : { stage: 'recommended', name: MODEL.name, precision: PRECISION,
+            sizeBytes: WEIGHTS.sizeBytes + VISION.sizeBytes, vision: true })
+      }, CHECK_MS / 2)
+      return () => window.clearTimeout(timer)
+    }
     if (screen.stage === 'downloading') {
       const timer = window.setTimeout(() => {
-        if (screen.percent === 100) {
-          check()
+        if (screen.downloadedBytes < screen.sizeBytes) {
+          setScreen({ ...screen, downloadedBytes: screen.downloadedBytes + screen.sizeBytes / DOWNLOAD_STEP })
+        } else if (screen.kind === 'weights') {
+          setScreen({ stage: 'downloading', ...VISION, downloadedBytes: 0 })
         } else {
-          setScreen({ stage: 'downloading', percent: screen.percent + DOWNLOAD_STEP })
+          check()
         }
       }, DOWNLOAD_INTERVAL_MS)
       return () => window.clearTimeout(timer)
@@ -105,10 +125,7 @@ export function IntelligencePreview({ count, failNext, onFailure, onReady, onAct
       return
     }
     const timer = window.setTimeout(() => {
-      if (fitting) {
-        setFitting(false)
-        setScreen(example.screen)
-      } else if (failNext) {
+      if (failNext) {
         onFailure()
         setScreen({ stage: 'failed', message: 'I couldn’t reach the model. Try again or choose another connection.' })
       } else {
@@ -116,7 +133,7 @@ export function IntelligencePreview({ count, failNext, onFailure, onReady, onAct
       }
     }, CHECK_MS)
     return () => window.clearTimeout(timer)
-  }, [example, failNext, fitting, onFailure, onReady, screen])
+  }, [example, failNext, onFailure, onReady, screen])
 
   return <Intelligence suggestions={FELLOWS.slice(0, count)} onChoose={choose}>
     {example && screen && <>
@@ -128,8 +145,8 @@ export function IntelligencePreview({ count, failNext, onFailure, onReady, onAct
             setScreen(example.screen)
           } else if (example.signIn) {
             setScreen({ stage: 'authorizing' })
-          } else if (example.provider === 'llamacpp' && screen.stage === 'confirm') {
-            setScreen({ stage: 'downloading', percent: 0 })
+          } else if (screen.stage === 'recommended') {
+            setScreen({ stage: 'downloading', ...WEIGHTS, downloadedBytes: 0 })
           } else {
             check()
           }

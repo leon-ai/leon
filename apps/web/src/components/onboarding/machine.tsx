@@ -10,7 +10,7 @@ import type { ConnectionScreen } from './intelligence'
 
 import './machine.sass'
 
-export type ConnectionActivity = ConnectionScreen['stage'] | 'discovery' | 'fitting'
+export type ConnectionActivity = ConnectionScreen['stage'] | 'discovery'
 
 // Stagger the lights along two curved paths. The trails themselves stay invisible.
 const SPARKS = [2, 1, 1.3, .8, 1.6, 1, .8, 1.4, 1, 1.2, .7, 1]

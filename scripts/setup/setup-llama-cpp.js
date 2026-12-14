@@ -132,11 +132,11 @@ async function findBinaryDirectory(directory) {
   return null
 }
 
-async function downloadArchive(asset, sha256, staging, target, status, options) {
+async function downloadArchive(asset, sha256, staging, target, status, signal, options) {
   const archive = path.join(staging, asset)
   status.pause()
   await FileHelper.downloadFile(`${RELEASE_BASE_URL}/${asset}`, archive, {
-    cliProgress: true,
+    signal, cliProgress: !signal,
     parallelStreams: 3,
     skipExisting: false,
     sha256
@@ -146,7 +146,7 @@ async function downloadArchive(asset, sha256, staging, target, status, options) 
   await FileHelper.extractArchive(archive, target, options)
 }
 
-async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
+async function installPrebuilt(candidate, status, hasGPU, previousDirectory, signal) {
   await fs.promises.mkdir(LLAMACPP_BUILD_PATH, { recursive: true })
   const staging = await fs.promises.mkdtemp(path.join(LLAMACPP_PATH, STAGING_PREFIX))
   const extracted = path.join(staging, 'runtime')
@@ -161,7 +161,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
     const variant = candidate.backend ?? (SystemHelper.isMacOS() ? 'metal' : 'cpu')
     const sha256 = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, platform, variant)
 
-    await downloadArchive(candidate.asset, sha256, staging, extracted, status)
+    await downloadArchive(candidate.asset, sha256, staging, extracted, status, signal)
     const directory = await findBinaryDirectory(extracted)
     if (!directory) {
       throw new Error(`Cannot find ${binaryName(BINARY_NAMES[0])} in the llama.cpp archive.`)
@@ -171,7 +171,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
       // The Linux runtime tarball wraps its libraries in a top-level directory.
       const options = SystemHelper.isLinux() ? { stripComponents: 1 } : undefined
       const cudaRuntimeChecksum = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, platform, 'cudaRuntime')
-      await downloadArchive(candidate.cudaRuntimeAsset, cudaRuntimeChecksum, staging, directory, status, options)
+      await downloadArchive(candidate.cudaRuntimeAsset, cudaRuntimeChecksum, staging, directory, status, signal, options)
     }
 
     if (!await isInstallationHealthy(directory, hasGPU, candidate.backend)) {
@@ -218,7 +218,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
 /**
  * Install a managed runtime and verify it can use the detected local hardware.
  */
-export default async function setupLlamaCPP(localAICapability = null) {
+export default async function setupLlamaCPP(localAICapability = null, signal) {
   const status = createSetupStatus('Setting up llama.cpp...').start()
   const { hasGPU, graphicsComputeAPI } = localAICapability ?? await inspectLocalAICapability()
   const existing = readLlamaCPPInstallation()
@@ -228,6 +228,7 @@ export default async function setupLlamaCPP(localAICapability = null) {
   let failure
 
   for (const candidate of candidates) {
+    signal?.throwIfAborted()
     if (existing?.version === LLAMACPP_RELEASE_VERSION &&
         await isInstallationHealthy(existing.runtimeDirectory, requireGPU, candidate.backend)) {
       status.succeed(`llama.cpp: ${LLAMACPP_RELEASE_VERSION}`)
@@ -236,10 +237,11 @@ export default async function setupLlamaCPP(localAICapability = null) {
     }
 
     try {
-      await installPrebuilt(candidate, status, requireGPU, existing?.runtimeDirectory)
+      await installPrebuilt(candidate, status, requireGPU, existing?.runtimeDirectory, signal)
 
       return true
     } catch (error) {
+      signal?.throwIfAborted()
       if (!isLinux) {
         throw error
       }

@@ -7,7 +7,7 @@ import { setupRuntimeBinary } from './setup-runtime-binary'
 /**
  * Install the hardware-aware model planner only for local AI setup.
  */
-export default async function setupLLMFit() {
+export default async function setupLLMFit(signal) {
   const { cpuArchitecture, type } = SystemHelper.getInformation()
   const architecture = cpuArchitecture === CPUArchitectures.ARM64
     ? 'aarch64'
@@ -26,7 +26,7 @@ export default async function setupLLMFit() {
   const archiveFileName = `llmfit-v${LLMFIT_VERSION}-${architecture}-${platform}.${extension}`
 
   await setupRuntimeBinary({
-    name: 'llmfit',
+    name: 'llmfit', signal,
     version: LLMFIT_VERSION,
     basePath: LLMFIT_INSTALL_PATH,
     manifestPath: LLMFIT_MANIFEST_PATH,

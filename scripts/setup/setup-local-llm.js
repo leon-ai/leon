@@ -25,15 +25,25 @@ import { createSetupStatus } from './setup-status'
 
 const LLM_TARGET_KEYS = ['default', 'workflow', 'agent']
 
-async function installProjector(modelPath, { downloadURL, fileName, sizeBytes, checksum, revision }) {
+// Report only catalog filenames and verified sizes. Never send local paths or download URLs.
+function transfer(file, kind, { signal, onProgress } = {}) {
+  const report = (downloadedBytes) => onProgress?.({
+    kind, fileName: file.fileName, sizeBytes: file.sizeBytes, downloadedBytes
+  })
+  report(0)
+  return {
+    signal, skipExisting: false, sha256: file.checksum,
+    ...(onProgress && { cliProgress: false, onProgress: (progress) => report(progress.downloadedBytes) })
+  }
+}
+
+async function installProjector(modelPath, file, options) {
+  const { downloadURL, fileName, sizeBytes, checksum, revision } = file
   const projector = { fileName, sizeBytes, checksum, revision }
   const projectorPath = getLocalLLMProjectorPath(path.dirname(modelPath), projector)
-  if (!await isLocalLLMFileVerified(projectorPath, projector)) {
+  if (!await isLocalLLMFileVerified(projectorPath, projector, options?.signal)) {
     await fs.promises.mkdir(path.dirname(projectorPath), { recursive: true })
-    await FileHelper.downloadFile(downloadURL, projectorPath, {
-      skipExisting: false,
-      sha256: projector.checksum
-    })
+    await FileHelper.downloadFile(downloadURL, projectorPath, transfer(file, 'vision', options))
   }
 
   return projector
@@ -87,25 +97,23 @@ async function restoreExistingModelVision(modelPath) {
  * Publish verified weights only after their replacement download completes.
  * Other profiles may still reference any previously installed model.
  */
-export async function downloadLocalLLM(selected) {
+export async function downloadLocalLLM(selected, options = {}) {
   await fs.promises.mkdir(LLM_DIR_PATH, { recursive: true })
-  const installation = await resolveLocalLLMInstallation(selected)
+  const installation = await resolveLocalLLMInstallation(selected, options.signal)
   const { targetPath } = installation
   const files = installation.files ?? [{ targetPath, file: selected, verified: installation.verified }]
   await fs.promises.mkdir(path.dirname(targetPath), { recursive: true })
 
   for (const { targetPath: weightPath, file, verified } of files) {
+    options.signal?.throwIfAborted()
     if (verified) {
       continue
     }
 
     const pendingPath = `${weightPath}.download`
     try {
-      await FileHelper.downloadFile(file.downloadURL, pendingPath, {
-        skipExisting: false,
-        sha256: file.checksum
-      })
-      if (!await isLocalLLMFileVerified(pendingPath, file)) {
+      await FileHelper.downloadFile(file.downloadURL, pendingPath, transfer(file, 'weights', options))
+      if (!await isLocalLLMFileVerified(pendingPath, file, options.signal)) {
         throw new Error(`The downloaded ${file.fileName} did not match its published checksum.`)
       }
       await fs.promises.rename(pendingPath, weightPath)
@@ -115,8 +123,9 @@ export async function downloadLocalLLM(selected) {
   }
 
   const projector = selected.projector
-    ? await installProjector(targetPath, selected.projector)
+    ? await installProjector(targetPath, selected.projector, options)
     : undefined
+  options.signal?.throwIfAborted()
   const metadata = {
     llamaCPPVersion: LLAMACPP_RELEASE_VERSION,
     defaultInstalledLLMPath: targetPath,

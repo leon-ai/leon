@@ -51,4 +51,19 @@ export interface OnboardingStatus {
   suggestions: { id: string, provider: string, label: string, description?: string, signIn?: boolean }[]
   connected?: { provider: string, name: string }
   localModels: string[]
+  localJob?: LocalModelJob
+}
+
+/** Only display data crosses into the web app. The installer retains the pinned download plan. */
+export type LocalModelProgress =
+  | { stage: 'fitting', steps: string[] }
+  | { stage: 'checking', message: string }
+  | { stage: 'recommended', name: string, precision: string, sizeBytes: number, vision: boolean }
+  | { stage: 'downloading', kind: 'weights' | 'vision', fileName: string, sizeBytes: number, downloadedBytes: number }
+  | { stage: 'installed', model: string }
+  | { stage: 'failed', message: string }
+
+export interface LocalModelJob {
+  id: string
+  progress: LocalModelProgress
 }

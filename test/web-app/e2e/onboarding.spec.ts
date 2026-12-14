@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import {
   DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_META_NAME, DESKTOP_SIGN_IN_RETURN_PATH
 } from '../../../bridges/runtime/contracts/desktop-client'
-import { INTRODUCTION_OPENING } from '../../../bridges/runtime/contracts/onboarding'
+import { INTRODUCTION_OPENING, type LocalModelJob } from '../../../bridges/runtime/contracts/onboarding'
 import { test, expect } from './fixtures'
 
 async function useDesktop(page: Page, bootstrap = false): Promise<void> {
@@ -269,4 +269,61 @@ test('setup retries an invalid key and opens the first conversation without repl
   await expect(feed).toContainText('Welcome home.')
   await expect(feed.getByRole('button', { name: 'Turn info' }).last()).toBeAttached()
   expect(await original.evaluate((element) => element.isConnected)).toBe(true)
+})
+
+test('local setup waits for approval and follows each file through a reload before activation', async ({ page, ui }) => {
+  await useDesktop(page)
+  await page.setViewportSize({ width: 800, height: 520 })
+  const localJob: LocalModelJob = {
+    id: 'assessment', progress: { stage: 'fitting', steps: ['Assessing Example Q8_0...', 'Assessing Example Q4_K_M...'] }
+  }
+  let started = false
+  let approved = false
+  let activated = ''
+  await page.route('**/api/v1/profile-auth', (route) => route.fulfill({
+    json: { authenticated: true, profile_name: ui.profile, onboarding: true }
+  }))
+  await page.route('**/api/v1/onboarding/local-model', (route) => route.fulfill({ json: localJob }))
+  await page.route('**/api/v1/onboarding', (route) => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { machine: 'computer', suggestions: [], localModels: [], localJob: started ? localJob : undefined } })
+    }
+    const { action, download, model } = route.request().postDataJSON()
+    expect(action).toBe('local')
+    if (model) {
+      activated = model
+      return route.fulfill({ json: { connected: { provider: 'llamacpp', name: model } } })
+    }
+    if (download) {
+      expect(download).toBe(localJob.id)
+      approved = true
+      localJob.progress = { stage: 'downloading', kind: 'weights', fileName: 'part-1.gguf', downloadedBytes: 25, sizeBytes: 100 }
+    }
+    started = true
+    return route.fulfill({ json: { localJob } })
+  })
+  await page.goto('./')
+  await page.getByRole('radio', { name: 'Run a local model' }).click()
+  await expect(page.getByRole('list', { name: 'Execution plan' }).getByRole('listitem'))
+    .toHaveText(['Assessing Example Q8_0...', 'Assessing Example Q4_K_M...'])
+  localJob.progress = { stage: 'recommended', name: 'Example', precision: 'Q4_K_M', sizeBytes: 6_000_000_000, vision: true }
+  await expect(page.getByText(/6 GB including the vision file/)).toBeVisible()
+  expect(approved).toBe(false)
+  await page.getByRole('button', { name: 'Download model' }).click()
+  await expect(page.getByText('25%')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText(/part-1.gguf/)).toBeVisible()
+  localJob.progress = { stage: 'downloading', kind: 'weights', fileName: 'part-2.gguf', downloadedBytes: 1, sizeBytes: 10 }
+  await expect(page.getByText(/part-2.gguf/)).toBeVisible()
+  await expect(page.getByText('10%')).toBeVisible()
+  localJob.progress = { stage: 'downloading', kind: 'vision', fileName: 'vision.gguf', downloadedBytes: 3, sizeBytes: 4 }
+  await expect(page.getByRole('progressbar', { name: 'Downloading vision file' })).toBeVisible()
+  await expect(page.getByText('75%')).toBeVisible()
+  expect(activated).toBe('')
+  localJob.progress = { stage: 'installed', model: 'example/part-1.gguf' }
+  await expect(page.getByRole('button', { name: 'Meet Leon' })).toBeVisible()
+  expect(activated).toBe('example/part-1.gguf')
+  await page.getByRole('button', { name: 'Back' }).click()
+  await page.getByRole('radio', { name: 'Run a local model' }).click()
+  await expect(page.getByRole('radio', { name: activated })).toBeVisible()
 })

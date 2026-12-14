@@ -1356,11 +1356,13 @@ test('onboarding lets the owner cancel a local model download and start again', 
   const local = view.getByRole('radio', { name: 'Run a local model' })
   const download = view.getByRole('button', { name: 'Download model' })
   await local.click()
+  await expect(view.getByRole('list', { name: 'Execution plan' })).toContainText('Assessing')
   await download.click()
   await expect(view.getByRole('progressbar', { name: 'Downloading model' })).toBeVisible()
   await view.getByRole('button', { name: 'Cancel' }).click()
   await local.click()
   await download.click()
+  await expect(view.getByRole('progressbar', { name: 'Downloading vision file' })).toBeVisible()
   await expect(view.getByRole('button', { name: 'Meet Leon' })).toBeVisible({ timeout: 8_000 })
 })
 

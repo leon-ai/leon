@@ -27,6 +27,7 @@
   "include": [
     "server/src/**/*",
     "scripts/setup/migrations/**/*.js",
+    "scripts/setup/onboarding-local-model.js",
     "bridges/nodejs/src/compiled-tool-runtime.ts",
     "tools/search_web/crawlberg/src/nodejs/tool-worker-entry.ts"
   ],

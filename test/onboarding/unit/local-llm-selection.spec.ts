@@ -21,6 +21,7 @@ const fixture = await vi.hoisted(async () => {
 })
 
 vi.mock('@/constants', () => ({
+  CODEBASE_PATH: process.cwd(),
   LLM_DIR_PATH: path.join(fixture.root, 'models'),
   LLMFIT_INSTALL_PATH: path.join(fixture.root, 'bin'),
   TMP_PATH: path.join(fixture.root, 'tmp'),
@@ -99,7 +100,9 @@ afterAll(async () => {
 
 describe('local model selection', () => {
   it('evaluates original precision through metadata and cleans up all planning files', async () => {
-    await selectLocalLLM()
+    const steps: string[] = []
+    const selected = await selectLocalLLM((label: string) => steps.push(label))
+    expect(steps).toContain(`Assessing ${selected.name} ${selected.precision}...`)
     expect(fixture.read.mock.calls.some(([url]) => url.includes('-BF16.gguf'))).toBe(true)
     expect(await fs.readdir(path.join(fixture.root, 'tmp'))).toEqual([])
   })

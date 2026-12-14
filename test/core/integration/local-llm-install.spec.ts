@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import setupLocalLLM, { downloadLocalLLM } from '@@/scripts/setup/setup-local-llm'
-import { getInstalledLocalLLMProjector, listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
+import { getInstalledLocalLLMProjector, getLocalLLMModelIdentifier, listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
 
 const fixture = await vi.hoisted(async () => {
   const fs = await import('node:fs/promises')
@@ -20,6 +20,7 @@ const fixture = await vi.hoisted(async () => {
   }
 })
 vi.mock('@/constants', () => ({
+  CODEBASE_PATH: process.cwd(),
   LLM_DIR_PATH: fixture.root,
   LLM_MANIFEST_PATH: path.join(fixture.root, 'manifest.json'),
   LLAMACPP_RELEASE_VERSION: 'fixture-runtime',
@@ -132,6 +133,7 @@ describe('managed model downloads', () => {
     const engram = `${stem}-00002-of-00002.gguf`
     corrupt = false
 
+    const transfers = new Map<string, string>()
     const installed = await downloadLocalLLM({
       ...selected(primary),
       name: 'Qwen4-35B-A3B',
@@ -139,7 +141,14 @@ describe('managed model downloads', () => {
       precision: 'UD-IQ4_XS',
       shards: [selected(engram)],
       projector: selected('mmproj-BF16.gguf')
+    }, {
+      onProgress({ kind, fileName, downloadedBytes }: { kind: string, fileName: string, downloadedBytes: number }) {
+        if (downloadedBytes === weights.length) {
+          transfers.set(fileName, kind)
+        }
+      }
     })
+    expect([...transfers]).toEqual([[primary, 'weights'], [engram, 'weights'], ['mmproj-BF16.gguf', 'vision']])
     const relative = path.relative(fixture.root, installed)
     const engramPath = path.join(path.dirname(installed), engram)
 
@@ -151,6 +160,30 @@ describe('managed model downloads', () => {
 
     await fs.unlink(engramPath)
     expect(await listInstalledLLMModels(fixture.root)).not.toContain(relative)
+  })
+
+  it('leaves a cancelled split download unselectable and reuses its verified shard on retry', async () => {
+    const primary = 'cancelled-00001-of-00002.gguf'
+    const second = 'cancelled-00002-of-00002.gguf'
+    const plan = { ...selected(primary), shards: [selected(second)] }
+    const controller = new AbortController()
+    corrupt = false
+    await expect(downloadLocalLLM(plan, {
+      signal: controller.signal,
+      onProgress({ fileName }: { fileName: string }) {
+        if (fileName === second) {
+          controller.abort()
+        }
+      }
+    })).rejects.toThrow()
+    expect((await listInstalledLLMModels(fixture.root)).some((name) => name.endsWith(primary))).toBe(false)
+
+    const transferred = new Set<string>()
+    const installed = await downloadLocalLLM(plan, {
+      onProgress: ({ fileName }: { fileName: string }) => transferred.add(fileName)
+    })
+    expect([...transferred]).toEqual([second])
+    expect(await listInstalledLLMModels(fixture.root)).toContain(getLocalLLMModelIdentifier(installed, fixture.root))
   })
 
   it('retains working weights when a replacement fails checksum verification', async () => {

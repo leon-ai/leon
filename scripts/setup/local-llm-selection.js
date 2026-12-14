@@ -1,12 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
 
 import axios from 'axios'
 
 import {
-  LLM_DIR_PATH, LLMFIT_INSTALL_PATH, TMP_PATH,
+  CODEBASE_PATH, LLM_DIR_PATH, LLMFIT_INSTALL_PATH, TMP_PATH,
   MINIMUM_LOCAL_CONTEXT_TOKENS, LLAMACPP_DEFAULT_KV_CACHE_TYPE
 } from '@/constants'
 import { CONFIG_MANAGER } from '@/config'
@@ -40,7 +39,7 @@ const MAXIMUM_GGUF_HEADER_PREFIX_BYTES = 16 * BYTES_PER_MIB
 const ENGRAM_HEADER_PREFIX_BYTES = 64 * 1_024
 const HEADER_PREFETCH_BATCH_SIZE = 3
 const MODEL_URL = 'https://huggingface.co'
-const LLMFIT_MODELS_PATH = fileURLToPath(new URL('./llmfit/local-llmfit-models.json', import.meta.url))
+const LLMFIT_MODELS_PATH = path.join(CODEBASE_PATH, 'scripts/setup/llmfit/local-llmfit-models.json')
 const MAXIMUM_REFERENCE_QUALITY = Math.max(...LOCAL_LLM_MODELS.map(({ referenceQuality }) => referenceQuality))
 const ROI_WEIGHTS = { quality: 0.7, speed: 0.1, context: 0.15, headroom: 0.05 }
 // Decode estimates are a usability filter, not a benchmark: once replies are
@@ -64,14 +63,14 @@ async function runLLMFit(args) {
 /**
  * Verify large cached weights incrementally before reusing or publishing them.
  */
-export async function isLocalLLMFileVerified(filePath, selected) {
+export async function isLocalLLMFileVerified(filePath, selected, signal) {
   const stat = await fs.promises.stat(filePath).catch(() => null)
   if (!stat?.isFile() || stat.size !== selected.sizeBytes) {
     return false
   }
 
   const hash = createHash('sha256')
-  for await (const chunk of fs.createReadStream(filePath)) {
+  for await (const chunk of fs.createReadStream(filePath, { signal })) {
     hash.update(chunk)
   }
 
@@ -81,7 +80,7 @@ export async function isLocalLLMFileVerified(filePath, selected) {
 /**
  * Keep an installed build stable when a publisher reuses its GGUF filename.
  */
-export async function resolveLocalLLMInstallation(selected) {
+export async function resolveLocalLLMInstallation(selected, signal) {
   if (selected.shards?.length) {
     const weights = [selected, ...selected.shards]
     // Split GGUFs must keep their original adjacent filenames. Version the
@@ -91,14 +90,14 @@ export async function resolveLocalLLMInstallation(selected) {
     const files = await Promise.all(weights.map(async (file) => {
       const targetPath = path.join(directory, file.fileName)
 
-      return { targetPath, file, verified: await isLocalLLMFileVerified(targetPath, file) }
+      return { targetPath, file, verified: await isLocalLLMFileVerified(targetPath, file, signal) }
     }))
 
     return { targetPath: files[0].targetPath, files, verified: files.every((file) => file.verified) }
   }
 
   const original = path.join(LLM_DIR_PATH, selected.fileName)
-  if (await isLocalLLMFileVerified(original, selected)) {
+  if (await isLocalLLMFileVerified(original, selected, signal)) {
     return { targetPath: original, verified: true }
   }
   if (!fs.existsSync(original)) {
@@ -108,7 +107,7 @@ export async function resolveLocalLLMInstallation(selected) {
   const extension = path.extname(selected.fileName)
   const filename = `${path.basename(selected.fileName, extension)}-${selected.checksum}${extension}`
   const targetPath = path.join(LLM_DIR_PATH, filename)
-  return { targetPath, verified: await isLocalLLMFileVerified(targetPath, selected) }
+  return { targetPath, verified: await isLocalLLMFileVerified(targetPath, selected, signal) }
 }
 
 /**
@@ -144,11 +143,11 @@ export function rankLocalLLMPlans(candidates) {
     first.sizeBytes - second.sizeBytes)
 }
 
-async function readRepository(repository, revision, endpoint) {
+async function readRepository(repository, revision, endpoint, signal) {
   const reference = revision ? `/revision/${encodeURIComponent(revision)}` : ''
   const origin = endpoint ?? await NetworkHelper.setHuggingFaceURL(MODEL_URL)
   const url = `${origin}/api/models/${repository}${reference}?blobs=true`
-  const { data } = await axios.get(url, { timeout: METADATA_TIMEOUT_MS })
+  const { data } = await axios.get(url, { timeout: METADATA_TIMEOUT_MS, signal })
 
   if (typeof data.sha !== 'string' || !Array.isArray(data.siblings)) {
     throw new Error(`Missing model file metadata for ${repository}.`)
@@ -361,11 +360,17 @@ async function inspectCandidate(candidate, { modelPath, info }, binary, settings
     settings?.context_size ?? maximumContextTokens), contextPlan, estimatedTPS }
 }
 
+/** Include every split weight and the optional vision file in the installation size. */
+export function localModelSizeBytes(candidate) {
+  return candidate.sizeBytes + (candidate.shards ?? []).reduce((sum, file) => sum + file.sizeBytes, 0) +
+    (candidate.projector?.sizeBytes ?? 0)
+}
+
 /**
  * Plan a supported local model against current resources before downloading its
  * weights. Native allocation checks take precedence over catalog memory guesses.
  */
-export async function planLocalLLMs(onProgress = () => {}, capability) {
+export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
   const settings = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp
   const { hostBudgetMiB, unifiedMemory } = getLlamaCPPHostMemoryBudget(settings?.memory_reserve_mib)
   const availableGiB = hostBudgetMiB / MIB_PER_GIB
@@ -397,7 +402,8 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
     if (model.id === QWEN4_LOCAL_MODEL_ID && !supportsQwen4) {
       continue
     }
-    const metadata = await readRepository(model.repository, undefined, endpoint)
+    signal?.throwIfAborted()
+    const metadata = await readRepository(model.repository, undefined, endpoint, signal)
     const projector = readProjector(metadata, model)
     // Apply quant penalties on the same scale as the speed and context scores.
     const rankingQuality = 100 * model.referenceQuality / MAXIMUM_REFERENCE_QUALITY
@@ -431,14 +437,16 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   const plans = []
   const failures = []
   const headerDownloads = new AbortController()
+  const headerSignal = signal ? AbortSignal.any([signal, headerDownloads.signal]) : headerDownloads.signal
   const prefetchHeaders = (offset) => Promise.allSettled(
     candidates.slice(offset, offset + HEADER_PREFETCH_BATCH_SIZE).map((candidate) =>
-      prepareCandidateHeaders(candidate, directory, endpoint, readGgufFileInfo, headerDownloads.signal))
+      prepareCandidateHeaders(candidate, directory, endpoint, readGgufFileInfo, headerSignal))
   )
   let pendingHeaders = prefetchHeaders(0)
 
   try {
     for (let offset = 0; offset < candidates.length; offset += HEADER_PREFETCH_BATCH_SIZE) {
+      signal?.throwIfAborted()
       onProgress('Fetching local model metadata...')
       const headers = await pendingHeaders
       // Overlap the next downloads with fitting. GPU memory probes stay serial
@@ -446,6 +454,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
       pendingHeaders = prefetchHeaders(offset + HEADER_PREFETCH_BATCH_SIZE)
 
       for (const [index, header] of headers.entries()) {
+        signal?.throwIfAborted()
         const candidate = candidates[offset + index]
         onProgress(`Assessing ${candidate.name} ${candidate.precision}...`)
         try {
@@ -486,19 +495,17 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   const available = []
   for (const candidate of rankLocalLLMPlans(plans)) {
     const { projector } = candidate
-    const weightBytes = candidate.sizeBytes +
-      (candidate.shards ?? []).reduce((sum, shard) => sum + shard.sizeBytes, 0)
-    let requiredBytes = weightBytes + (projector?.sizeBytes ?? 0)
+    let requiredBytes = localModelSizeBytes(candidate)
     if (requiredBytes > freeBytes) {
-      const installation = await resolveLocalLLMInstallation(candidate)
+      const installation = await resolveLocalLLMInstallation(candidate, signal)
       if (installation.files) {
         requiredBytes -= installation.files.reduce((sum, file) =>
           sum + (file.verified ? file.file.sizeBytes : 0), 0)
       } else if (installation.verified) {
-        requiredBytes -= weightBytes
+        requiredBytes -= candidate.sizeBytes
       }
       if (requiredBytes > freeBytes && projector && await isLocalLLMFileVerified(
-        getLocalLLMProjectorPath(path.dirname(installation.targetPath), projector), projector
+        getLocalLLMProjectorPath(path.dirname(installation.targetPath), projector), projector, signal
       )) {
         requiredBytes -= projector.sizeBytes
       }
@@ -509,7 +516,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   }
 
   if (available.length === 0) {
-    throw new Error('I do not have enough free disk space to install a supported local model while keeping existing models.')
+    throw Object.assign(new Error('I do not have enough free disk space to install a supported local model while keeping existing models.'), { code: 'ENOSPC' })
   }
   return available
 }
@@ -517,7 +524,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
 /**
  * Select the highest-ranked plan that fits current memory and disk budgets.
  */
-export async function selectLocalLLM(onProgress = () => {}, capability) {
-  const [selected] = await planLocalLLMs(onProgress, capability)
+export async function selectLocalLLM(onProgress = () => {}, capability, signal) {
+  const [selected] = await planLocalLLMs(onProgress, capability, signal)
   return selected
 }
