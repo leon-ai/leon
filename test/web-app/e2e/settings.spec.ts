@@ -856,7 +856,7 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await page.keyboard.press('Escape')
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.getByRole('link', { name: 'Privacy and security', exact: true }).click()
-  const settingCopy = page.getByRole('group', { name: 'Share usage metrics' }).locator('.dialog-section-row-copy')
+  const settingCopy = page.getByRole('group', { name: 'Share anonymous metrics' }).locator('.dialog-section-row-copy')
   const settingSpacing = await copySpacing(settingCopy)
   expect(metricSpacing).toEqual(metricSpacing.map(() => settingSpacing))
   await page.getByRole('button', { name: 'Share usage', exact: true }).click()

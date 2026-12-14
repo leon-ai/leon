@@ -10,7 +10,7 @@ export { DialogSection as SettingSection } from '@/components/dialog/dialog-sect
 export function SettingRow({ id, label, description, children }: {
   id?: string
   label: string
-  description: string
+  description: ReactNode
   children: ReactNode
 }) {
   const name = useId()

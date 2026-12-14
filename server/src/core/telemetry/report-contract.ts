@@ -6,6 +6,7 @@ import { Value } from '@sinclair/typebox/value'
 
 import { TurnClientOS, TurnClientType } from '../../../../bridges/runtime/contracts/turn-client'
 
+import { identifier, reportedAt, serverOS, TELEMETRY_DAY_MS, version } from './report-fields'
 import { getLLMModelCatalogEntries } from '../llm-manager/llm-model-catalog'
 import { LOCAL_LLM_MODELS, LOCAL_LLM_PRECISIONS } from '../llm-manager/local-model-catalog'
 import { LLMProviders } from '../llm-manager/types'
@@ -15,14 +16,15 @@ import {
 
 export const DAILY_REPORT_PATH = '/v1/daily'
 export const PRESENCE_REPORT_PATH = '/v1/presence'
-export const TELEMETRY_EVENT_PATH = '/v2/event'
+export { TELEMETRY_EVENT_PATH } from './endpoint'
+export { TELEMETRY_DAY_MS }
+export { isOnboardingReport, type OnboardingReport } from './onboarding-contract'
 export const TELEMETRY_EVENTS_HEADER = 'x-leon-telemetry-events'
 export const TELEMETRY_EVENTS_VERSION = 2
 export const TELEMETRY_SCHEMA_HEADER = 'x-leon-telemetry-version'
 export const TELEMETRY_FLEET_HEADER = 'x-leon-telemetry-fleet'
 export const TELEMETRY_ACTIVATION_HEADER = 'x-leon-telemetry-activation'
 export const TELEMETRY_SCHEMA_VERSION = 1
-export const TELEMETRY_DAY_MS = 86_400_000
 export const SESSION_ACTIVITY_DAYS = 28
 export const SESSION_CONTINUATION_DAYS = 7
 export const SESSION_TURN_BUCKETS = [1, 5, 10, 20] as const
@@ -38,16 +40,13 @@ export const PRESENCE_INTERVAL_MS = 5 * 60_000
 export const LATENCY_BUCKETS_MS = [250, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 45_000, 90_000, 180_000] as const
 export const INSTALLATION_MILESTONES = ['setup', 'first_query', 'ten_queries', 'first_answer', 'returning', 'day_7', 'day_30'] as const
 
-const identifier = Type.String({ pattern: '^[a-f0-9]{64}$' })
 const diagnosticId = Type.String({ pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' })
 const buildCommit = Type.String({ pattern: '^[a-f0-9]{40}$' })
 const count = Type.Integer({ minimum: 0, maximum: 1_000_000_000_000 })
 const total = Type.Number({ minimum: 0, maximum: 1_000_000_000_000 })
 const utcDay = Type.Integer({ minimum: 0, maximum: 100_000 })
 const histogram = Type.Array(count, { minItems: LATENCY_BUCKETS_MS.length + 1, maxItems: LATENCY_BUCKETS_MS.length + 1 })
-const version = Type.String({ pattern: '^(?:(?:unknown|mixed)|\\d{1,5}\\.\\d{1,5}\\.\\d{1,5}(?:-(?:alpha|beta|rc)(?:\\.\\d{1,5}){0,3})?)$' })
 const provider = Type.Enum(LLMProviders)
-const serverOS = Type.Union([Type.Literal('linux'), Type.Literal('darwin'), Type.Literal('win32'), Type.Literal('other')])
 const publicModelProperties = {
   provider: Type.Union([provider, Type.Literal(OTHER_PROVIDER)]),
   model: Type.String({ maxLength: 128 }),
@@ -153,7 +152,7 @@ export type TurnDiagnostic = Static<typeof turnDiagnosticSchema>
 const telemetryEventSchema = Type.Object({
   id: identifier,
   kind: Type.Union([Type.Literal('profile_started'), Type.Literal('turn_finished'), Type.Literal('skill_finished')]),
-  at: Type.Integer({ minimum: 0, maximum: 100_000 * TELEMETRY_DAY_MS }),
+  at: reportedAt,
   timeZone,
   client: Type.Optional(Type.Object({
     type: Type.Enum(TurnClientType),
@@ -185,7 +184,7 @@ const maintenanceRow = Type.Object({
 export type MaintenanceMetric = Static<typeof maintenanceRow>
 const maintenanceSchema = Type.Object({
   kind: Type.Literal('maintenance_metrics'), id: identifier, installation: identifier, profile: identifier, version,
-  at: Type.Integer({ minimum: 0, maximum: 100_000 * TELEMETRY_DAY_MS }), os: serverOS,
+  at: reportedAt, os: serverOS,
   tasks: Type.Array(maintenanceRow, { minItems: 1, maxItems: TELEMETRY_MAX_MAINTENANCE_BUCKETS })
 }, { additionalProperties: false })
 export type MaintenanceReport = Static<typeof maintenanceSchema>
@@ -200,7 +199,7 @@ export function isMaintenanceReport(value: unknown): value is MaintenanceReport 
 
 const sessionActivitySchema = Type.Object({
   kind: Type.Literal('session_activity'), id: identifier, installation: identifier, profile: identifier, version,
-  at: Type.Integer({ minimum: 0, maximum: 100_000 * TELEMETRY_DAY_MS }),
+  at: reportedAt,
   activity: Type.Object({
     savedWorkspaces: count, savedSessions: count, workspaceSessions: count,
     activeWorkspaces: count, activeSessions: count, returningSessions: count,
@@ -324,7 +323,7 @@ export type PulseFailure = Static<typeof pulseFailureSchema>
 
 const pulseReportSchema = Type.Object({
   kind: Type.Literal('pulse_metrics'), id: identifier, installation: identifier, profile: identifier, version,
-  at: Type.Integer({ minimum: 0, maximum: 100_000 * TELEMETRY_DAY_MS }),
+  at: reportedAt,
   os: Type.Optional(serverOS),
   buildCommit: Type.Optional(buildCommit),
   counters: Type.Object(

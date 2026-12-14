@@ -14,6 +14,8 @@ export const LEON_DISPLAY_VERSION = typeof LEON_BUILD_VERSION_LABEL === 'string'
  */
 export const LEON_SERVER_URL = ''
 
+export const TELEMETRY_GUIDE = 'https://github.com/leon-ai/leon/blob/develop/docs/reference/TELEMETRY.md'
+
 /**
  * Resolve a public asset against Vite's development or production base path.
  */

@@ -10,6 +10,7 @@ Leon generates anonymous installation and profile codes locally so we can count 
 
 | Data shared | What it includes |
 | --- | --- |
+| Onboarding | Setup stages and times, fixed failure codes (such as a timeout or insufficient disk space), cancellations, model connection method and personalization progress. |
 | Installation and app | Setup and activity times, Leon version and public build, app type, server and app operating systems, server architecture, and timezone. |
 | Workspaces and sessions | Counts of workspaces and sessions. |
 | Agent and Pulse | Counts, timing, outcomes, and fixed failure codes for turns and background work, plus token and context usage. |

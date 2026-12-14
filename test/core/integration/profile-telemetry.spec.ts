@@ -33,10 +33,10 @@ it.each([
       import fs from 'node:fs/promises'
       import path from 'node:path'
       import SQLite from 'better-sqlite3'
-      import { startProfileTelemetry } from './server/src/core/telemetry/profile-telemetry.ts'
+      import { recordOnboarding, startProfileTelemetry } from './server/src/core/telemetry/profile-telemetry.ts'
       import { measurePulse, withPulseStage } from './server/src/core/telemetry/pulse-measurements.ts'
       import {
-        DAILY_REPORT_PATH, getPublicModel, PRESENCE_INTERVAL_MS, PulseFailureCode, PulseFailureScope, PulseStage, TELEMETRY_DAY_MS
+        DAILY_REPORT_PATH, getPublicModel, isOnboardingReport, PRESENCE_INTERVAL_MS, PulseFailureCode, PulseFailureScope, PulseStage, TELEMETRY_DAY_MS
       } from './server/src/core/telemetry/report-contract.ts'
       import { TELEMETRY_COLLECTOR_ORIGIN } from './server/src/constants.ts'
       import { getProfilePaths } from './server/src/core/profile-runtime/profile-paths.ts'
@@ -133,7 +133,7 @@ it.each([
             events.set(event.kind, event)
           }
         }
-        if (failedTurn && reports.has('/v1/presence') && ['profile_started', 'pulse_metrics', 'turn_finished', 'session_activity', 'maintenance_metrics']
+        if (failedTurn && reports.has('/v1/presence') && ['onboarding', 'profile_started', 'pulse_metrics', 'turn_finished', 'session_activity', 'maintenance_metrics']
           .every((kind) => events.has(kind))) {
           delivery.resolve()
         }
@@ -143,6 +143,7 @@ it.each([
       const realSetTimeout = globalThis.setTimeout
       globalThis.setTimeout = (callback, delay, ...args) => realSetTimeout(callback, delay === PRESENCE_INTERVAL_MS ? 20 : delay, ...args)
       const stop = startProfileTelemetry()
+      recordOnboarding({ step: 'model', method: 'key', outcome: 'failed', reason: 'rate_limit', error: 'private key' })
       measurePulse({ counter: 'discovery_checked', count: 1 })
       measurePulse({ counter: 'discovery_checked', count: 2 })
       let inference
@@ -208,6 +209,16 @@ it.each([
             clearTimeout(deadline)
           }
           assert.deepEqual(reports, new Set(['/v1/presence', '/v2/event']))
+          const onboarding = events.get('onboarding')
+          assert.ok(isOnboardingReport(onboarding))
+          assert.equal(onboarding.installation, events.get('profile_started').report.installation)
+          assert.equal(onboarding.method, 'key')
+          assert.equal(onboarding.outcome, 'failed')
+          assert.equal(onboarding.reason, 'rate_limit')
+          assert.equal(isOnboardingReport({ ...onboarding, reason: 'private response' }), false)
+          assert.equal(isOnboardingReport({ ...onboarding, outcome: 'cancelled' }), false)
+          assert.equal(isOnboardingReport({ ...onboarding, method: 'private key' }), false)
+          assert.equal(isOnboardingReport({ ...onboarding, answer: 'private reply' }), false)
           assert.deepEqual(events.get('pulse_metrics').counters, {
             discovery_checked: 3, discovery_failed: 2, followup_failed: 1, tick_failed: 3,
             ...(${legacy} ? {} : { tick_finished: 3 })

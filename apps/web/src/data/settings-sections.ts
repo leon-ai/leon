@@ -41,7 +41,7 @@ export const SETTINGS_SECTIONS: readonly SettingsCategory[] = [
     aliases: ['satellite', 'computer', 'hardware'], targets: [] },
   { id: 'privacy', label: 'Privacy and security', icon: 'eye-2-line',
     aliases: ['security', 'authentication', 'trusted origins'], targets: [
-      { id: 'usage-sharing', label: 'Share usage metrics', aliases: ['telemetry', 'anonymous analytics', 'usage sharing', 'data collection'] }
+      { id: 'usage-sharing', label: 'Share anonymous metrics', aliases: ['telemetry', 'usage metrics', 'anonymous analytics', 'usage sharing', 'data collection'] }
     ] },
   { id: 'advanced', label: 'Advanced', icon: 'list-settings-line',
     aliases: ['server configuration', 'diagnostics', 'execution limits'], targets: [] }

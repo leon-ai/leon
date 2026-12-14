@@ -4,8 +4,8 @@ import path from 'node:path'
 
 import PACKAGE from '@@/package.json' with { type: 'json' }
 import { CONFIG_MANAGER } from '@/config'
-import { IS_CI, LEON_FILE_PATH, TELEMETRY_COLLECTOR_ORIGIN } from '@/constants'
-import { LEON_HOME_PATH, LEON_PROFILES_PATH, isValidProfileName } from '@/leon-roots'
+import { IS_CI, TELEMETRY_COLLECTOR_ORIGIN } from '@/constants'
+import { LEON_PROFILES_PATH, isValidProfileName } from '@/leon-roots'
 import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { summarizeCompletedOwnerTurn, summarizeUsage } from '@/core/insights/usage'
@@ -15,30 +15,28 @@ import type { TelemetrySetting } from '@/core/insights/insights-contract'
 import { DateHelper } from '@/helpers/date-helper'
 import { FileHelper } from '@/helpers/file-helper'
 import { LLMProviders } from '@/core/llm-manager/types'
+import { buildOnboardingReport } from './onboarding'
+import type { OnboardingMetric } from './onboarding-contract'
+import { EVENT_ENDPOINT, getReportingInstallation, readJSON, sendReport, SERVER_OS } from './reporting'
 import { measurePulse, startPulseMeasurements, takePulseMeasurements } from './pulse-measurements'
 import { summarizeSessionActivity } from './session-activity'
 import { summarizeTurnDiagnostics } from './turn-diagnostics'
 import {
   DAILY_REPORT_PATH, getIanaTimeZone, getPublicModel, getSessionActivityId,
-  isMaintenanceReport, isPulseReport, isSessionActivityReport, isTelemetryEventReport, OTHER_MODEL, OTHER_PROVIDER,
-  LATENCY_BUCKETS_MS, PRESENCE_INTERVAL_MS, PRESENCE_REPORT_PATH, TELEMETRY_DAY_MS, TELEMETRY_EVENT_PATH,
+  isOnboardingReport, type OnboardingReport, isMaintenanceReport, isPulseReport, isSessionActivityReport, isTelemetryEventReport, OTHER_MODEL, OTHER_PROVIDER,
+  LATENCY_BUCKETS_MS, PRESENCE_INTERVAL_MS, PRESENCE_REPORT_PATH, TELEMETRY_DAY_MS,
   MAINTENANCE_REASONS, MAINTENANCE_TASKS, TELEMETRY_MAX_MAINTENANCE_BUCKETS, TELEMETRY_MAX_MODEL_BUCKETS,
   TELEMETRY_MINUTE_MS, TELEMETRY_RETRY_DAYS, TELEMETRY_SCHEMA_VERSION,
-  PulseTimingMetric, type CapabilityUsage, type DailyReport, type FleetReport, type PresenceReport,
+  PulseTimingMetric, type CapabilityUsage, type DailyReport, type FleetReport,
   type MaintenanceMetric, type MaintenanceReport, type PulseReport, type SessionActivityReport, type TelemetryEventReport
 } from './report-contract'
 
 const REPORT_ENDPOINT = new URL(DAILY_REPORT_PATH, TELEMETRY_COLLECTOR_ORIGIN).href
-const EVENT_ENDPOINT = new URL(TELEMETRY_EVENT_PATH, TELEMETRY_COLLECTOR_ORIGIN).href
 const PRESENCE_ENDPOINT = new URL(PRESENCE_REPORT_PATH, TELEMETRY_COLLECTOR_ORIGIN).href
-const REQUEST_TIMEOUT_MS = 5_000
 const RETRY_INTERVAL_MS = 30_000
 const MAXIMUM_PENDING_EVENTS = 256
 const MAXIMUM_CONCURRENT_UPLOADS = 4
 const DELIVERY_STATE_FILE = 'telemetry-state.json'
-const INSTALLATION_KEY_FILE = path.join(LEON_HOME_PATH, '.telemetry-key.json')
-const SERVER_OS = process.platform === 'linux' || process.platform === 'darwin' || process.platform === 'win32'
-  ? process.platform : 'other'
 const active = new Map<AbortController, string>()
 const changingSettings = new Map<string, Promise<void>>()
 const preparing = new Map<string, Promise<DeliveryState | undefined>>()
@@ -47,11 +45,12 @@ let presenceAbort: AbortController | undefined
 
 type Activity = ReturnType<typeof summarizeCompletedOwnerTurn>
 type ReportingInstallation = NonNullable<Awaited<ReturnType<typeof getReportingInstallation>>>
-type QueuedReport = TelemetryEventReport | PulseReport | SessionActivityReport | MaintenanceReport
+type QueuedReport = OnboardingReport | TelemetryEventReport | PulseReport | SessionActivityReport | MaintenanceReport
 
 interface PendingEvent {
   profile: string
   at: number
+  onboarding?: OnboardingMetric
   activity?: Activity
   capabilities?: readonly CapabilityUsage[]
   contextReduction?: CompletedOwnerTurn['contextReduction']
@@ -72,17 +71,6 @@ interface DeliveryState {
   seed: string
 }
 
-async function readJSON(filename: string): Promise<unknown> {
-  try {
-    return JSON.parse(await fs.readFile(filename, 'utf8')) as unknown
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return undefined
-    }
-    throw error
-  }
-}
-
 function deliveryStatePath(profile: string): string {
   return path.join(getProfilePaths(profile).root, DELIVERY_STATE_FILE)
 }
@@ -96,31 +84,6 @@ async function readDeliveryState(profile: string): Promise<DeliveryState | undef
   }
 
   return state as DeliveryState
-}
-
-async function sendReport(
-  endpoint: string,
-  report: QueuedReport | PresenceReport,
-  signal: AbortSignal,
-  fallback?: () => QueuedReport | undefined
-): Promise<boolean> {
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'user-agent': 'Leon' },
-    body: JSON.stringify(report),
-    redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
-  })
-
-  await response.body?.cancel()
-  if (response.status === 400) {
-    const legacy = fallback?.()
-    if (legacy) {
-      return sendReport(endpoint, legacy, signal)
-    }
-  }
-
-  return response.ok
 }
 
 /**
@@ -237,39 +200,6 @@ export async function setTelemetrySetting(enabled: boolean, profile = getActiveP
     }
   }
   return getTelemetrySetting(profile)
-}
-
-async function getInstallationKey(): Promise<string> {
-  let key = await readJSON(INSTALLATION_KEY_FILE)
-  if (key === undefined) {
-    try {
-      await FileHelper.writeAtomicJSON(INSTALLATION_KEY_FILE, randomBytes(32).toString('hex'), { exclusive: true })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-        throw error
-      }
-    }
-    key = await readJSON(INSTALLATION_KEY_FILE)
-  }
-  if (typeof key !== 'string' || !key) {
-    throw new Error('Telemetry installation key is invalid.')
-  }
-  return key
-}
-
-async function getReportingInstallation(): Promise<{ key: string, installation: string, birthDate?: number } | undefined> {
-  const metadata = await readJSON(LEON_FILE_PATH) as { instanceID?: unknown, birthDate?: unknown } | undefined
-  if (typeof metadata?.instanceID !== 'string' || !metadata.instanceID) {
-    return undefined
-  }
-
-  // A known raw Leon ID cannot be matched without the key kept on this installation.
-  const key = await getInstallationKey()
-  const installation = createHmac('sha256', key).update('telemetry:installation:').update(metadata.instanceID).digest('hex')
-  return {
-    key, installation,
-    ...(typeof metadata.birthDate === 'number' && Number.isSafeInteger(metadata.birthDate) ? { birthDate: metadata.birthDate } : {})
-  }
 }
 
 /**
@@ -400,7 +330,10 @@ function getProfilePseudonym(state: DeliveryState, identity: ReportingInstallati
 
 function buildEvent(
   job: PendingEvent, state: DeliveryState, identity: ReportingInstallation
-): TelemetryEventReport | PulseReport | MaintenanceReport {
+): TelemetryEventReport | PulseReport | MaintenanceReport | OnboardingReport {
+  if (job.onboarding) {
+    return buildOnboardingReport(identity, PACKAGE.version, job.at, job.onboarding)
+  }
   const { key, installation } = identity
   const pseudonym = getProfilePseudonym(state, identity)
   if (job.pulse) {
@@ -439,6 +372,15 @@ function buildEvent(
     ...(job.client ? { client: job.client } : {}),
     report
   }
+}
+
+let queueOnboarding: ((job: PendingEvent) => void) | undefined
+
+/**
+ * Use the same preference, opt-out boundary and retry queue as other profile events.
+ */
+export function recordOnboarding(metric: OnboardingMetric, profile = getActiveProfileName()): void {
+  queueOnboarding?.({ profile, at: Date.now(), onboarding: metric, retryAt: 0 })
 }
 
 /**
@@ -501,9 +443,10 @@ export function startProfileTelemetry(): (() => void) | undefined {
       job.event = buildEvent(job, state, installation)
     }
 
-    const valid = job.event.kind === 'session_activity' ? isSessionActivityReport(job.event) :
-      job.event.kind === 'maintenance_metrics' ? isMaintenanceReport(job.event) :
-        job.event.kind === 'pulse_metrics' ? isPulseReport(job.event) : isTelemetryEventReport(job.event)
+    const valid = job.event.kind === 'onboarding' ? isOnboardingReport(job.event) :
+      job.event.kind === 'session_activity' ? isSessionActivityReport(job.event) :
+        job.event.kind === 'maintenance_metrics' ? isMaintenanceReport(job.event) :
+          job.event.kind === 'pulse_metrics' ? isPulseReport(job.event) : isTelemetryEventReport(job.event)
     if (!valid) {
       return true
     }
@@ -547,6 +490,8 @@ export function startProfileTelemetry(): (() => void) | undefined {
       drain()
     }
   }
+
+  queueOnboarding = enqueue
 
   const announceProfile = (profile: string, at: number): void => {
     if (!announced.has(profile) && pending.length < MAXIMUM_PENDING_EVENTS) {
@@ -681,6 +626,7 @@ export function startProfileTelemetry(): (() => void) | undefined {
 
   return () => {
     closed = true
+    queueOnboarding = undefined
     stopPulseMeasurements()
     unsubscribe()
     unsubscribeSkill()

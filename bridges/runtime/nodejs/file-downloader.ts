@@ -170,7 +170,7 @@ export class FileDownloader {
 
       timeoutId = setTimeout(() => {
         controller.abort(
-          new Error(`Download stalled for ${inactivityTimeoutMs}ms`)
+          Object.assign(new Error(`Download stalled for ${inactivityTimeoutMs}ms`), { code: 'ETIMEDOUT' })
         )
       }, inactivityTimeoutMs)
       timeoutId.unref?.()

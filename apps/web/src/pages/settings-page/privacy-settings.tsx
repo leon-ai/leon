@@ -1,5 +1,6 @@
 import { Button } from '@/components/button'
 import { Loader } from '@/components/loader'
+import { TELEMETRY_GUIDE } from '@/config'
 import { useTelemetrySetting } from '@/data/insights'
 import { SettingRow, SettingSection } from './setting-section'
 
@@ -17,7 +18,10 @@ export function PrivacySettings() {
   const { enabled } = setting.data
 
   return <SettingSection title="Usage sharing">
-    <SettingRow label="Share usage metrics" description="Help me improve my agent loop by sharing daily summaries. Your messages and detailed activity stay on your server.">
+    <SettingRow label="Share anonymous metrics" description={<>
+      Anonymous setup and usage metrics help me improve. I never include your messages, files or API keys in these reports.{' '}
+      <a className="inline-link" href={TELEMETRY_GUIDE} target="_blank" rel="noreferrer">See what I share</a>
+    </>}>
       <Button size="sm" disabled={change.isPending}
         onClick={() => change.mutate(!enabled)}>
         {enabled ? 'Stop sharing usage' : 'Share usage'}

@@ -559,7 +559,7 @@ export const AGENT_LLM_TARGET = resolveConfiguredLLMTarget(
  * Misc
  */
 export const MINIMUM_REQUIRED_RAM = 4
-export const TELEMETRY_COLLECTOR_ORIGIN = 'https://telemetry.getleon.ai'
+export { TELEMETRY_COLLECTOR_ORIGIN } from './core/telemetry/endpoint'
 export const INSTANCE_ID = fs.existsSync(LEON_FILE_PATH)
   ? JSON.parse(fs.readFileSync(LEON_FILE_PATH, 'utf8')).instanceID
   : null
