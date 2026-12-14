@@ -1,0 +1,144 @@
+.machine
+  position: relative
+  width: min(100%, 292px)
+  aspect-ratio: 300 / 374
+  justify-self: center
+  pointer-events: none
+  --machine-light: color-mix(in srgb, var(--color-palette-blue) 46%, white)
+  --drift: 3.6s
+  --path-in: path("M150 133 C92 185 197 206 150 281")
+  --path-out: path("M150 133 C201 192 109 207 150 281")
+
+  > svg,
+  > leon-logo,
+  > .machine-desk
+    position: absolute
+
+  > svg
+    inset: 0
+    width: 100%
+    overflow: visible
+
+  > leon-logo
+    width: 77%
+    left: 11.5%
+    top: -11%
+    pointer-events: auto
+
+  .machine-desk
+    width: 91.33%
+    left: 9%
+    top: 57.22%
+    mask-image: linear-gradient(transparent, black 34%, black 91%, transparent), linear-gradient(90deg, transparent, black 12%, black 78%, transparent 96%)
+    mask-composite: intersect
+
+  .machine-connection
+    color: var(--color-palette-blue)
+
+  .machine-halo
+    opacity: .38
+
+  .machine-pulse,
+  .machine-spark
+    opacity: 0
+    offset-path: var(--path-in)
+    offset-anchor: 0 0
+    offset-rotate: 0deg
+    fill: currentColor
+
+  .machine-spark:nth-child(even)
+    offset-path: var(--path-out)
+    color: color-mix(in srgb, var(--color-palette-blue) 72%, white)
+
+  .machine-spark:nth-child(3n)
+    fill: var(--machine-light)
+
+  &[data-activity="failed"]
+    .machine-display
+      opacity: .55
+
+  @media (prefers-reduced-motion: no-preference)
+    .machine-spark
+      animation: desk-drift var(--drift) ease-in-out infinite
+
+    .machine-halo
+      animation: desk-breathe 2.4s ease-in-out infinite alternate
+
+    &:is([data-activity="confirm"], [data-activity="credentials"], [data-activity="authorizing"])
+      --drift: 5.2s
+      .machine-spark
+        animation-name: desk-hover
+
+    &:is([data-activity="download"], [data-activity="downloading"], [data-activity="provisioning"], [data-activity="tools"], [data-activity="extracting"])
+      --drift: 1.65s
+
+    &:is([data-activity="start"], [data-activity="discovery"]) .machine-spark
+      animation-direction: reverse
+
+    &:is([data-activity="verifying"], [data-activity="fitting"], [data-activity="discovery"]) .machine-display
+      animation: desk-glow 1.15s ease-in-out infinite alternate
+
+    &[data-activity="vibes"] .machine-display
+      animation: desk-vibes 4s linear infinite
+
+    .machine-pulse
+      fill: var(--machine-light)
+      filter: drop-shadow(0 0 4px currentColor)
+
+    &[data-activity="checking"]
+      .machine-pulse
+        animation: desk-drift .58s ease-in-out reverse, desk-pending 1s .58s ease-in-out infinite alternate
+      .machine-spark
+        animation-direction: reverse
+
+    &:is([data-activity="ready"], [data-activity="failed"]) .machine-pulse
+      offset-path: var(--path-out)
+      animation: desk-drift .62s ease-in-out
+
+    &[data-activity="failed"] .machine-spark
+      animation: none
+
+    &[data-activity="ready"] .machine-display
+      animation: desk-glow .55s .4s ease-in-out 2 alternate
+
+@keyframes desk-drift
+  0%
+    opacity: 0
+    offset-distance: 0%
+  20%, 80%
+    opacity: 1
+  100%
+    opacity: 0
+    offset-distance: 100%
+
+@keyframes desk-hover
+  0%
+    offset-distance: 87%
+    opacity: 0
+  50%
+    opacity: .8
+  100%
+    offset-distance: 12%
+    opacity: 0
+
+@keyframes desk-pending
+  from
+    opacity: .4
+    offset-distance: 0%
+  to
+    opacity: 1
+    offset-distance: 8%
+
+@keyframes desk-breathe
+  from
+    opacity: .16
+  to
+    opacity: .65
+
+@keyframes desk-glow
+  to
+    filter: brightness(1.7)
+
+@keyframes desk-vibes
+  to
+    filter: hue-rotate(360deg)

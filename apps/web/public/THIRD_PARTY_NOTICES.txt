@@ -3,6 +3,21 @@ Third-party notices for Leon Web App and catalog assets
 
 These notices cover third-party assets and do not replace Leon's project license.
 
+Linux distribution logos
+------------------------
+
+Files: img/distributions/*.svg
+Source: https://github.com/simple-icons/simple-icons/tree/15.0.0/icons
+Simple Icons contributors, CC0 1.0. Brand names and marks belong to their owners.
+
+Leon in motion
+--------------
+
+File: artwork/leon-logo.js
+The Website 2.0 artwork by Louis Grenard and Leon contributors includes
+Three.js 0.180.0 (https://threejs.org/). The original standalone bundle
+includes both MIT license notices.
+
 Atom Material file icons
 ------------------------
 

@@ -37,7 +37,9 @@ const VIBE_PRELOAD_IDLE_TIMEOUT_MS = 2_000
 const VIBE_CLOCK_INTERVAL_MS = 60_000
 const VIBE_IMAGE_RETRY_DELAY_MS = 5_000
 const VIBE_IMAGE_MAXIMUM_ATTEMPTS = 3
-const fallbackSources: Record<Theme, string> = {
+
+/** The built-in desk also works before any Vibes packs have been downloaded. */
+export const fallbackSources: Record<Theme, string> = {
   dark: getPublicAssetPath('img/vibes/fallback.webp'),
   light: getPublicAssetPath('img/vibes/fallback.light.webp')
 }

@@ -1,0 +1,12 @@
+leon-logo
+  display: grid
+  place-items: center
+  width: min(100%, 320px)
+  aspect-ratio: 1
+  place-self: center
+
+  // Match the sculpture's footprint before the custom element takes over.
+  .leon-artwork-fallback
+    width: 54%
+    height: 54%
+    background: var(--app-icon-image) center / contain no-repeat
