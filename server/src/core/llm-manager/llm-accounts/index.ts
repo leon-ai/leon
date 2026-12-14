@@ -125,15 +125,20 @@ export async function connectFellow(connection: FellowConnection): Promise<Conne
     credentials['config_directory'] = directory
   }
 
-  const account = await MODEL_ACCOUNT_STORE.save({
-    provider: `${connection.provider}.${randomUUID()}`,
-    // Claude Code is a local authorization reference; its CLI owns token refresh.
-    auth_type: connection.authType === FellowAuthType.APIKey ? 'api_key' : 'oauth',
-    credentials,
-    account_label: `${connection.sources.join(', ')} (${connection.authType === FellowAuthType.APIKey ? 'API key' : 'Claude subscription'})`
-  })
+  return saveModelAccount(connection.provider, connection.model, credentials,
+    `${connection.sources.join(', ')} (${connection.authType === FellowAuthType.APIKey ? 'API key' : 'Claude subscription'})`)
+}
 
-  await useModelAccount(account.provider, connection.model)
+/** Persist a verified connection with the active profile's encryption key. */
+export async function saveModelAccount(
+  provider: LLMProviders, model: string, credentials: Record<string, unknown>, label: string
+): Promise<ConnectionSummary> {
+  const account = await MODEL_ACCOUNT_STORE.save({
+    provider: `${provider}.${randomUUID()}`,
+    auth_type: credentials['auth_kind'] === FellowAuthType.APIKey ? 'api_key' : 'oauth',
+    credentials, account_label: label
+  })
+  await useModelAccount(account.provider, model)
 
   return account
 }

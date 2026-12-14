@@ -67,7 +67,7 @@ export function serveChatGPTSignInPage(
 </head>
 <body data-state="${state}">
   <main>
-    <img src="data:image/svg+xml;base64,${logo}" alt="Leon logo">
+    ${logo ? `<img src="data:image/svg+xml;base64,${logo}" alt="Leon logo">` : ''}
     <p class="brand">Leon AI</p>
     <div id="status" aria-hidden="true">${completion ? '' : '!'}</div>
     <section aria-live="polite" aria-atomic="true">

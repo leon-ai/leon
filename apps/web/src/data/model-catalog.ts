@@ -25,6 +25,7 @@ export interface ModelOption {
 export interface ModelProvider {
   id: string
   label: string
+  accountLabel?: string
   models: readonly ModelOption[]
 }
 

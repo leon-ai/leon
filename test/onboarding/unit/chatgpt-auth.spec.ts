@@ -16,6 +16,7 @@ import {
   CHATGPT_ACCOUNT_CLAIM,
   CHATGPT_CODEX_CLIENT_ID
 } from '@/core/llm-manager/llm-accounts/chatgpt-account-config'
+import { classifySetupFailure } from '@/core/onboarding/failure'
 import { LogHelper } from '@/helpers/log-helper'
 
 const account = vi.hoisted(() => ({
@@ -30,7 +31,9 @@ vi.mock('@/helpers/log-helper', () => ({
   LogHelper: { info: vi.fn(), error: vi.fn() }
 }))
 vi.mock('@/leon-roots', () => ({
-  CODEBASE_PATH: process.cwd(),
+  get CODEBASE_PATH(): string {
+    return account.directory
+  },
   get LEON_HOME_PATH(): string {
     return account.directory
   }
@@ -51,6 +54,7 @@ const pending: (() => void)[] = []
 
 beforeEach(async () => {
   account.directory = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-chatgpt-test-'))
+  await fs.copyFile('package.json', path.join(account.directory, 'package.json'))
   account.profile = 'test-owner'
   account.get.mockResolvedValue(null)
   account.save.mockImplementation(async (input) => input)
@@ -76,6 +80,28 @@ afterEach(async () => {
 })
 
 describe('ChatGPT sign-in', () => {
+  it.each(['dist', 'public', undefined])('can authorize with artwork in %s or no artwork', async (directory) => {
+    const logo = '<svg/>'
+    if (directory) {
+      const folder = path.join(account.directory, 'apps', 'web', directory, 'img')
+      await fs.mkdir(folder, { recursive: true })
+      await fs.writeFile(path.join(folder, 'logo-for-dark-bg.svg'), logo)
+    }
+
+    const signIn = await startChatGPTSignIn()
+    pending.push(signIn.cancel)
+    const callback = new URL(signIn.url).searchParams.get('redirect_uri')!
+    const page = await browserFetch(callback)
+    const html = await page.text()
+
+    expect(page.status).toBe(400)
+    expect(html).toContain('Unable to connect ChatGPT')
+    expect(html.includes('<img')).toBe(Boolean(directory))
+    if (directory) {
+      expect(html).toContain(Buffer.from(logo).toString('base64'))
+    }
+  })
+
   it('serializes concurrent reconnects and rejects the retired browser state', async () => {
     const [first, second] = await Promise.all([
       startChatGPTSignIn(),
@@ -149,6 +175,7 @@ describe('ChatGPT sign-in', () => {
 
     await expect(signIn.complete).rejects.toThrow('during token exchange: The request timed out after 30 seconds.')
     await signIn.complete.catch((error: Error) => {
+      expect(classifySetupFailure(error)).toBe('timeout')
       expect(error.message).not.toContain('private-')
     })
     await page.text()

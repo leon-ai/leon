@@ -38,7 +38,8 @@ beforeEach(() => {
 })
 vi.mock('@/core', () => ({
   LLM_PROVIDER: { init: runtime.providerInit },
-  LLM_MANAGER: { init: runtime.managerInit }
+  LLM_MANAGER: { init: runtime.managerInit },
+  PULSE_MANAGER: { start: vi.fn() }
 }))
 
 async function executeAICommand(

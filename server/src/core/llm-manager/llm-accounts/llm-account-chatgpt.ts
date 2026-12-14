@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose'
 
 import { CODEBASE_PATH } from '@/leon-roots'
+import { classifyRequestFailure, RequestFailure } from '@/helpers/request-failure'
 import { LogHelper } from '@/helpers/log-helper'
 import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { PROFILE_RUNTIME_MANAGER } from '@/core/profile-runtime/profile-runtime-manager'
@@ -32,7 +33,7 @@ const CALLBACK_PORT = 1_455
 const CALLBACK_PATH = '/auth/callback'
 const AUTH_TIMEOUT_MS = 600_000
 const REQUEST_TIMEOUT_MS = 30_000
-const LOGO_PATH = path.join(CODEBASE_PATH, 'apps', 'web', 'public', 'img', 'logo-for-dark-bg.svg')
+const SIGN_IN_LOGO = 'logo-for-dark-bg.svg'
 const JWKS = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`))
 
 enum ChatGPTSignInStage {
@@ -59,6 +60,18 @@ interface ChatGPTSignInAttempt extends LLMAccountSignIn {
 
 interface ChatGPTSignInRuntime {
   attempt: Promise<ChatGPTSignInAttempt> | null
+}
+
+// The callback page is optional branding. Missing artwork must never block authorization.
+async function readSignInLogo(): Promise<string> {
+  for (const directory of ['dist', 'public']) {
+    const file = path.join(CODEBASE_PATH, 'apps', 'web', directory, 'img', SIGN_IN_LOGO)
+    const logo = await fs.readFile(file, 'base64').catch(() => undefined)
+    if (logo) {
+      return logo
+    }
+  }
+  return ''
 }
 
 async function exchange(
@@ -182,7 +195,7 @@ async function createChatGPTSignIn(
     throw new Error('I could not find that ChatGPT connection. Use /connection ai.')
   }
 
-  const logo = (await fs.readFile(LOGO_PATH)).toString('base64')
+  const logo = await readSignInLogo()
   const state = randomBytes(32).toString('base64url')
   const nonce = randomBytes(32).toString('base64url')
   const verifier = randomBytes(32).toString('base64url')
@@ -198,7 +211,7 @@ async function createChatGPTSignIn(
   let settled = false
   let stage = ChatGPTSignInStage.Listener
   const cancellation = new AbortController()
-  const fail = (detail: string): void => {
+  const fail = (detail: string, reason: RequestFailure['reason'] = 'authorization'): void => {
     if (settled) {
       return
     }
@@ -206,12 +219,12 @@ async function createChatGPTSignIn(
     settled = true
     const message = `I could not finish ChatGPT sign-in during ${stage}: ${detail} Use /connection ai connect ${accountID || 'openai'} to try again.`
     // Command and setup callers report this controlled diagnostic once.
-    reject(new Error(message))
+    reject(new RequestFailure(message, reason))
   }
   const timer = setTimeout(() => {
-    cancel('Browser authorization timed out before I received the callback.')
+    cancel('Browser authorization timed out before I received the callback.', 'timeout')
   }, AUTH_TIMEOUT_MS)
-  const cancel = (detail?: string): void => {
+  const cancel = (detail?: string, reason: RequestFailure['reason'] = 'unknown'): void => {
     if (settled) {
       return
     }
@@ -223,7 +236,7 @@ async function createChatGPTSignIn(
     server.close()
 
     if (detail) {
-      fail(detail)
+      fail(detail, reason)
       return
     }
 
@@ -247,7 +260,7 @@ async function createChatGPTSignIn(
     if (callback.searchParams.has('error') || !code) {
       serveChatGPTSignInPage(response, logo)
       // Provider-supplied error descriptions can contain private data.
-      cancel('OpenAI rejected browser authorization or returned no code.')
+      cancel('OpenAI rejected browser authorization or returned no code.', 'authorization')
       return
     }
 
@@ -348,7 +361,9 @@ async function createChatGPTSignIn(
             : 'The operation was rejected or could not be completed.'
 
       // Report only controlled stage/status details, never the raw OAuth error.
-      fail(detail)
+      const failure = classifyRequestFailure(error)
+      fail(detail, error instanceof errors.JOSEError ? 'authorization'
+        : failure === 'unknown' && error instanceof Error ? classifyRequestFailure(error.cause) : failure)
     })
   })
   const closed = new Promise<void>((resolveClose) => {
@@ -362,7 +377,7 @@ async function createChatGPTSignIn(
         : 'The local callback listener could not be started.'
 
       cancel(detail)
-      failure(new Error(detail))
+      failure(Object.assign(new Error(detail), { code: (error as NodeJS.ErrnoException).code }))
     })
     server.listen(CALLBACK_PORT, '127.0.0.1', ready)
   })

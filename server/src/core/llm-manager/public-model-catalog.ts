@@ -20,6 +20,7 @@ const LOCAL_MODEL_PROVIDER_LABELS: Partial<Record<LLMProviders, string>> = {
 interface PublicModelProvider {
   id: string
   label: string
+  accountLabel?: string | undefined
   models: {
     model: string
     label: string
@@ -50,6 +51,7 @@ export function getPublicModelCatalog(localModels: readonly string[] = []): Publ
   const providers: PublicModelProvider[] = getLLMModelCatalogProviders().map((provider) => ({
     id: provider,
     label: modelProviderLabel(provider),
+    accountLabel: getLLMProviderAccountConfig(provider)?.accountLabel,
     models: getLLMModelCatalogEntries(provider).map((entry) => {
       const defaults = getLLMModelDefaultReasoning(provider, entry.model)
       const { inputMediaTypes, hostedVideo } = getNativeCapabilities(provider, entry.model)

@@ -1,6 +1,4 @@
-import path from 'node:path'
-
-import { SERVER_CORE_PATH } from '@/constants'
+import { loadProvider } from './load-provider'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { runCompletionAttempt } from '@/core/llm-manager/llm-provider/llm-provider-attempt'
 import { runTurnPhase, TurnPhase } from '../turn-lifecycle/observability/timing'
@@ -30,7 +28,6 @@ import { getPublicModel } from '@/core/telemetry/report-contract'
 import { getModelAccountCredentials } from '@/core/llm-manager/llm-accounts'
 import { trackInferenceUsage } from '@/core/llm-manager/llm-usage'
 import { getActiveInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
-import { FileHelper } from '@/helpers/file-helper'
 import { LogHelper } from '@/helpers/log-helper'
 import { StringHelper } from '@/helpers/string-helper'
 
@@ -328,29 +325,7 @@ export default class LLMProvider {
       return new AnthropicClaudeCodeAdapter(target, accountCredentials)
     }
 
-    const providerName = target.provider
-
-    if (!providerName) {
-      throw new Error('Cannot create an LLM provider for a disabled target.')
-    }
-
-    if (!Object.values(LLMProviders).includes(providerName)) {
-      throw new Error(
-        `The LLM provider "${providerName}" is not supported.`
-      )
-    }
-
-    const { default: provider } = await FileHelper.dynamicImportFromFile(
-      path.join(
-        SERVER_CORE_PATH,
-        'llm-manager',
-        'llm-providers',
-        providerName,
-        `${providerName}-llm-provider.js`
-      )
-    )
-
-    return new provider({ ...target, accountCredentials: accountCredentials || undefined }) as Provider
+    return loadProvider({ ...target, accountCredentials: accountCredentials || undefined })
   }
 
   private disposeCurrentProviders(): void {
