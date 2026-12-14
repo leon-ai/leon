@@ -497,7 +497,7 @@ export interface AgentLoopParams {
   ) => Promise<AgentFunctionExecutionResult>
   loadAgentSkill: (skillId: string) => Promise<ExperienceLoadResult>
   searchExperiences?: (query: string) => ExperienceCard[]
-  loadToolkitContext?: (toolkitId: string) => string
+  loadToolkitContext?: (toolkitId: string, mode?: 'cached') => string
   onAgentSkillLoaded?: (context: AgentSkillContext) => void | Promise<void>
   onPlanUpdated?: (steps: TrackedPlanStep[]) => void
   onProgressMessage?: (message: string) => Promise<void> | void

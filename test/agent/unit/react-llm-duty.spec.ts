@@ -99,6 +99,7 @@ import { isAuroraSpec } from '../../../aurora/src/v2/contracts/answer'
 import { validateGeneratedSurfaces } from '@/core/aurora/generated-validation'
 
 const coreMocks = vi.hoisted(() => ({
+  getToolDeviceSelection: vi.fn(),
   getFlattenedTools: vi.fn(),
   getToolFunctions: vi.fn(),
   needsToolConnection: vi.fn().mockReturnValue(true),
@@ -155,6 +156,7 @@ vi.mock('@/core', () => ({
     executeTool: coreMocks.executeTool
   },
   TOOLKIT_REGISTRY: {
+    getToolDeviceSelection: coreMocks.getToolDeviceSelection,
     getConnectionTools: (): never[] => [],
     getConnectionTool: (): Record<string, unknown> => ({
       toolkit_id: 'example', tool_id: 'account',

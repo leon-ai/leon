@@ -931,6 +931,7 @@ it('retains per-profile state, refreshes session context, clears attachments and
   const workspace = path.join(await fs.realpath(home), 'workspace')
   await fs.mkdir(workspace)
   vi.spyOn(process, 'cwd').mockReturnValue(workspace)
+  manager.prewarm({ toolkitId: 'fixture', toolId: 'state', profileName: 'a' })
   const first = await next('a', 'one', true)
   expect(first.success).toBe(true)
   expect(first.output['result']).toMatchObject({ cwd: workspace })

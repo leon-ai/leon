@@ -17,7 +17,7 @@ import { AsyncResource } from 'node:async_hooks'
 import { ModelResponseState, type ModelResponseStatus } from '@/core/leon-interface/types'
 import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 import type { AgentSkillSnapshot } from '@/core/llm-manager/agent-progress-contract'
-import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID  } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
 
 import {
   DEFAULT_INIT_PARAMS,
@@ -32,6 +32,7 @@ import {
   LLM_PROVIDER,
   PERSONA,
   TOOLKIT_REGISTRY,
+  TOOL_WORKER_MANAGER,
   CONTEXT_MANAGER,
   SELF_MODEL_MANAGER,
   EXPERIENCE_MANAGER,
@@ -64,6 +65,7 @@ import {
   getLowestSupportedReasoningEffort
 } from '@/core/llm-manager/llm-model-catalog'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
+import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { getConnectionRequirements } from '@/core/connections/connection-catalog'
 import { CONNECTION_SETUP_TOOL_NAME } from '@/core/connections/connection-tool'
@@ -576,7 +578,9 @@ export class ReActLLMDuty extends LLMDuty {
         const candidateToolkitContext = [
           `<preloaded_toolkit toolkit_id="${matchedToolkitId}">`,
           'Use available function schemas directly. Call load_toolkit to discover and select additional functions before constructing calls.',
-          buildToolkitContextSection(caller, matchedToolkitId),
+          buildToolkitContextSection(
+            caller, matchedToolkitId, matchedToolkitId === COMPUTER_USE_TOOLKIT_ID ? 'cached' : undefined
+          ),
           '</preloaded_toolkit>'
         ].join('\n')
         const cost = evaluateAgentToolkitPreloadCost(
@@ -594,6 +598,7 @@ export class ReActLLMDuty extends LLMDuty {
           (conversationState ? addedFunctions === 1 : addedFunctions > 0) &&
           candidateCatalog.loadedToolkitIds.has(matchedToolkitId)
         ) {
+          this.prepareDesktop(matchedToolkitId)
           catalog = candidateCatalog
           preloadedToolkitContext = candidateToolkitContext
           if (catalog.functionsByToolName.size === 1) {
@@ -953,8 +958,10 @@ export class ReActLLMDuty extends LLMDuty {
         onToolCallSkipped: (toolCallId, reason) => {
           this.closeStreamedToolCall(toolCallId, reason)
         },
-        loadToolkitContext: (toolkitId) =>
-          buildToolkitContextSection(caller, toolkitId),
+        loadToolkitContext: (toolkitId, mode) => {
+          this.prepareDesktop(toolkitId)
+          return buildToolkitContextSection(caller, toolkitId, mode)
+        },
         searchExperiences: (query) => EXPERIENCE_MANAGER.search(query),
         loadAgentSkill: async (id) => id.startsWith(EXPERIENCE_PREFIX)
           ? EXPERIENCE_MANAGER.load(id, this.experienceTaskId)
@@ -1080,6 +1087,16 @@ export class ReActLLMDuty extends LLMDuty {
       // Drain snapshots before the caller persists the final answer, including aborts.
       await this.persistResponseTrace?.()
       this.persistResponseTrace = null
+    }
+  }
+
+  /** Start only the local IPC bridge once a desktop tool has been selected. */
+  private prepareDesktop(toolkitId: string): void {
+    if (toolkitId === COMPUTER_USE_TOOLKIT_ID && !this.backgroundTools &&
+        TOOLKIT_REGISTRY.getToolDeviceSelection(toolkitId, COMPUTER_USE_TOOL_ID) === CORE_DEVICE_SELECTION) {
+      TOOL_WORKER_MANAGER.prewarm({
+        toolkitId, toolId: COMPUTER_USE_TOOL_ID, profileName: getActiveProfileName()
+      })
     }
   }
 
@@ -2146,6 +2163,11 @@ export class ReActLLMDuty extends LLMDuty {
                   return
                 }
 
+                // The provider can announce the launcher before its arguments arrive.
+                // Authorization and native setup still wait for a validated call.
+                if (callable.toolkitId === COMPUTER_USE_TOOLKIT_ID && callable.toolId === COMPUTER_USE_TOOL_ID) {
+                  this.prepareDesktop(callable.toolkitId)
+                }
                 const groupId = `agent_${StringHelper.random(12)}`
                 this.streamedToolCalls.set(call.id, { callable, groupId, input })
                 this.firstOutputAt ??= Date.now()

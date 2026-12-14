@@ -281,16 +281,18 @@ function extractContextSummary(content: string, maxChars: number): string | null
     : normalized
 }
 
+/** Summarize toolkit context, optionally limited to current snapshots. */
 export function buildToolkitContextSection(
   caller: LLMCaller,
-  toolkitId: string
+  toolkitId: string,
+  mode?: 'cached'
 ): string {
   const injectedContextFiles = [
     ...new Set(TOOLKIT_REGISTRY.getToolkitContextFiles(toolkitId))
   ]
   const summaryLines = injectedContextFiles
     .map((filename) => {
-      const content = caller.getContextFileContent(filename)?.trim() || ''
+      const content = caller.getContextFileContent(filename, mode)?.trim() || ''
       if (!content) {
         return null
       }

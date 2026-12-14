@@ -34,6 +34,9 @@ const SHUTDOWN_TIMEOUT_MS = 10_000
 const WORKER_IDLE_TIMEOUT_MS = 60_000
 const DIAGNOSTIC_LIMIT = 16_000
 
+type WorkerIdentity = Pick<ToolExecutionContext, 'profileName' | 'toolkitId' | 'toolId'> &
+  Partial<Pick<ToolExecutionContext, 'conversationSessionId'>>
+
 interface Worker {
   process: ChildProcess
   closed: Promise<void>
@@ -108,7 +111,34 @@ export class ToolWorkerManager {
     this.workers.clear()
   }
 
-  private create(context: ToolExecutionContext, key: string): Worker {
+  /**
+   * Start only the IPC bridge for a shared tool. The worker imports and
+   * prepares the tool on the first authorized execution, never on standby.
+   */
+  public prewarm(context: WorkerIdentity): void {
+    if (this.closing) return
+    const key = this.workerKey(context)
+    if (this.workers.has(key)) return
+    try {
+      const worker = this.create(context, key)
+      worker.lifetime = ToolRuntimeLifetime.Idle
+      this.scheduleIdleRetirement(worker)
+    } catch {
+      // An optional warmup must not prevent the normal dispatch from trying.
+    }
+  }
+
+  private workerKey(context: WorkerIdentity, isolated = false): string {
+    return JSON.stringify([
+      context.profileName,
+      context.toolkitId,
+      context.toolId,
+      process.cwd(),
+      ...(isolated ? [randomUUID()] : [])
+    ])
+  }
+
+  private create(context: WorkerIdentity, key: string): Worker {
     const compiled = this.hasCompiledTool(context)
     // Source tools load through the same child process so even large IPC results
     // reach the host before the worker shuts down.
@@ -214,7 +244,7 @@ export class ToolWorkerManager {
     return worker
   }
 
-  private hasCompiledTool(context: ToolExecutionContext): boolean {
+  private hasCompiledTool(context: WorkerIdentity): boolean {
     // A server running from source should pick up local edits immediately. Profile-installed tools
     // keep precedence over shipped JavaScript with the same toolkit and tool IDs.
     if (!import.meta.url.endsWith('.js') || !existsSync(COMPILED_NODEJS_TOOL_RUNTIME_PATH)) {
@@ -235,13 +265,7 @@ export class ToolWorkerManager {
     log: (line: string) => void,
     isolated = false
   ): Promise<ToolRuntimeResult> {
-    const key = JSON.stringify([
-      context.profileName,
-      context.toolkitId,
-      context.toolId,
-      process.cwd(),
-      ...(isolated ? [randomUUID()] : [])
-    ])
+    const key = this.workerKey(context, isolated)
     let current = this.workers.get(key)
     if (current?.idleRetirement) {
       await current.idleRetirement
