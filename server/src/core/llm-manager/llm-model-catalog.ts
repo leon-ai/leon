@@ -1698,6 +1698,16 @@ export function getLowestSupportedReasoningEffort(
 }
 
 /**
+ * Keep reasoning enabled for lightweight decisions, including toggle-only models.
+ */
+export function getLowestEnabledReasoning(
+  supported: readonly string[] | undefined
+): LLMModelReasoning | undefined {
+  return getLowestSupportedReasoningEffort(supported?.filter((level) => level !== 'none')) ??
+    (supported?.includes('on') ? 'on' : undefined)
+}
+
+/**
  * Returns catalog providers in their curated setup order.
  */
 export function getLLMModelCatalogProviders(): LLMProviders[] {

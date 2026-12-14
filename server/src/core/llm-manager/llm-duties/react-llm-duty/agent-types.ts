@@ -85,6 +85,7 @@ export interface ExecutionRecord {
   toolCallId?: string
   // Attachment counts survive compaction without retaining media in execution history.
   modelFileCount?: number
+  desktopConvergence?: { targetKey: string, restoreReasoning: boolean }
   toolkitName?: string
   toolName?: string
   status: string
