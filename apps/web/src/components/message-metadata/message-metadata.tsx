@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useContext, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { clsx } from 'clsx'
 
 import { ActivityTimestamp } from '@/components/activity-timestamp'
@@ -8,7 +8,7 @@ import { Dropdown } from '@/components/dropdown'
 import { Icon } from '@/components/icon'
 import { ScrollContainer } from '@/components/scroll-container'
 import { Tooltip } from '@/components/tooltip'
-import { usePreviousTurnContext } from '@/data/conversation-details'
+import { GuidedConversation, usePreviousTurnContext } from '@/data/conversation-details'
 import { readTurnContextTokens, type TurnContextTokens } from '../../../../../server/src/core/llm-manager/llm-usage/context-usage'
 import type { ConversationMetrics } from '@/data/conversation'
 
@@ -180,7 +180,8 @@ export const MessageMetadata = memo(function MessageMetadata({
 }: MessageMetadataProps) {
   const [infoOpen, setInfoOpen] = useState(false)
   const context = readTurnContextTokens(metrics ?? {})
-  const rows = role === 'leon' ? getMetricRows(metrics ?? {}, context) : []
+  const showInfo = !useContext(GuidedConversation) && role === 'leon'
+  const rows = showInfo ? getMetricRows(metrics ?? {}, context) : []
   const date = <ActivityTimestamp timestamp={timestamp} />
 
   return (
@@ -193,7 +194,7 @@ export const MessageMetadata = memo(function MessageMetadata({
     >
       {role === 'owner' && date}
       <CopyButton text={text} label="Copy message" tooltipPosition="top" tone="muted" />
-      {role === 'leon' && (
+      {showInfo && (
         <Dropdown
           open={infoOpen}
           onOpenChange={setInfoOpen}

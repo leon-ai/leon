@@ -7,6 +7,7 @@ import { useProfile } from './profile'
 import type { TurnContextTokens } from '../../../../server/src/core/llm-manager/llm-usage/context-usage'
 import type { ToolCallContents } from '../../../../server/src/core/session-manager/tool-content-contract'
 
+export const GuidedConversation = createContext<'greeting' | 'guided' | null>(null)
 export const ConversationDetailsContext = createContext<{ sessionId: string, messageId: string, latestOwnerMessageId?: string | undefined } | null>(null)
 
 /**

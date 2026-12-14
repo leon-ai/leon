@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import {
   DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_META_NAME, DESKTOP_SIGN_IN_RETURN_PATH
 } from '../../../bridges/runtime/contracts/desktop-client'
+import { INTRODUCTION_OPENING } from '../../../bridges/runtime/contracts/onboarding'
 import { test, expect } from './fixtures'
 
 async function useDesktop(page: Page, bootstrap = false): Promise<void> {
@@ -146,4 +147,126 @@ test('Desktop returns only after the selected subscription connects in the brows
   result = 'connected'
   await expect(setup.getByRole('button', { name: 'Meet Leon' })).toBeAttached()
   expect(returns).toBe(1)
+})
+
+test('setup retries an invalid key and opens the first conversation without replacing its feed at home', async ({ page, ui }) => {
+  const session = ui.sessions[2]!
+  const history = ui.history.get(session.id)!
+  let pending = true
+  let step = 'name'
+
+  await page.route('**/api/v1/profile-auth', (route) => route.fulfill({
+    json: { authenticated: true, profile_name: ui.profile, onboarding: pending }
+  }))
+  await page.route('**/api/v1/onboarding', async (route) => {
+    const request = route.request()
+    const introduction = { sessionId: session.id, step, remembered: [] }
+    if (request.method() === 'GET') {
+      return route.fulfill({ json: { machine: 'macbook', shareMetrics: false, localModels: [], suggestions: [],
+        ...(history.length && { introduction }) } })
+    }
+
+    const body = request.postDataJSON()
+    if (body.action === 'key') {
+      expect(body.provider).toBe('deepseek')
+      expect(body.model).toBeTruthy()
+      if (body.key === 'invalid') {
+        return route.fulfill({ status: 422, json: { message: 'I couldn’t access this model.' } })
+      }
+      expect(body.key).toBe('valid')
+      return route.fulfill({ json: { connected: { provider: body.provider, name: 'DeepSeek' } } })
+    }
+    if (body.action === 'meet') {
+      expect(body).toEqual({ action: 'meet' })
+      for (const message of INTRODUCTION_OPENING) {
+        history.push({ who: 'leon', messageId: crypto.randomUUID(), message, sentAt: Date.now(), isAddedToHistory: true })
+      }
+    } else if (body.action === 'finish') {
+      expect(step).toBe('home')
+      pending = false
+    } else {
+      expect(body).toMatchObject(step === 'name' ? { action: 'reply', step, answer: 'Sam' } : { action: 'skip', step })
+      step = ({ name: 'music', music: 'city', city: 'interest', interest: 'home' } as Record<string, string>)[step]!
+    }
+    history.push({
+      who: 'leon', messageId: crypto.randomUUID(), message: pending ? 'Question about ' + step : 'Welcome home.',
+      sentAt: Date.now(), isAddedToHistory: true
+    })
+    return route.fulfill({ json: { introduction: pending ? { ...introduction, step } : null } })
+  })
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.addInitScript(() => {
+    document.addEventListener('animationstart', (event) => {
+      if (event.animationName === 'introduction-reply' && event.target instanceof HTMLElement) {
+        event.target.dataset['entered'] = 'true'
+      }
+    })
+  })
+  await page.goto('./')
+  const sidebar = page.locator('#app-sidebar')
+  const setup = page.getByRole('region', { name: 'Configuration', exact: true })
+  await setup.getByRole('radio', { name: 'Use an API key' }).click()
+  await expect(sidebar).toHaveCount(0)
+  await setup.getByRole('radio', { name: 'DeepSeek' }).click()
+  await setup.getByRole('group', { name: 'Model' }).getByRole('radio').first().click()
+  const key = setup.getByLabel('API key', { exact: true })
+  const connect = setup.getByRole('button', { name: 'Connect', exact: true })
+  await expect(setup.locator('.aurora-surface')).toHaveCount(0)
+  await key.fill('invalid')
+  await connect.click()
+  await expect(setup.getByRole('alert')).toContainText('couldn’t access')
+  await setup.getByRole('button', { name: 'Retry' }).click()
+  await expect(key).toHaveValue('')
+  await key.fill('valid')
+  await connect.click()
+  await expect(setup.getByRole('heading', { name: 'I’m ready to meet you.' })).toBeVisible()
+  await expect(setup.getByText(/I share anonymous usage metrics/)).toHaveCount(0)
+  await expect(setup.getByRole('checkbox')).toHaveCount(0)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await setup.getByRole('button', { name: 'Meet Leon' }).click()
+  const feed = page.getByRole('region', { name: 'Session messages' })
+  const arrivals = feed.locator('[data-entered="true"]')
+  const answers = feed.locator('.final-answer-body')
+  await expect(answers).toHaveCount(1)
+  await expect(answers.first()).toContainText('Hi, I’m Leon. I just came to life.')
+  const hand = answers.first().locator('span').first()
+  await expect(hand).toHaveCSS('animation-name', 'introduction-wave')
+  await expect(hand).toHaveCSS('animation-iteration-count', '1')
+  await expect(answers).toHaveCount(2)
+  await expect(answers.last()).toContainText('personal AI should belong to you')
+  await expect(page.getByLabel('Message Leon')).toHaveCount(0)
+  await expect(answers).toHaveCount(3, { timeout: 8_000 })
+  await expect(answers.last()).toContainText('Question about name')
+  await expect(arrivals).toHaveCount(3)
+  await page.reload()
+  await expect(answers).toHaveCount(3, { timeout: 5_000 })
+  await expect(feed.locator('.introduction-greeting')).toHaveCount(0)
+  await expect(arrivals).toHaveCount(0)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(feed.getByRole('button', { name: 'Turn info' })).toHaveCount(0)
+  const composer = page.getByRole('textbox', { name: 'Message Leon' })
+  await composer.fill('Sam')
+  await composer.press('Enter')
+  await expect(page.getByRole('radio', { name: 'Sounds good' })).toBeVisible()
+  await expect(arrivals).toHaveCount(0)
+  await page.reload()
+  await page.getByRole('radio', { name: 'Skip', exact: true }).click()
+  await expect(feed).toContainText('Question about city')
+  await expect(sidebar).toHaveCount(0)
+  const original = await feed.elementHandle()
+  const skip = feed.getByRole('radio', { name: 'Skip', exact: true })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await composer.fill('Unsent city')
+  await skip.click()
+  await expect(arrivals).toContainText('Question about interest')
+  await expect(composer).toHaveValue('')
+  await skip.click()
+  await page.getByRole('radio', { name: 'Let’s go home' }).click()
+  await expect(sidebar).toBeVisible()
+  await expect(sidebar).toHaveCSS('opacity', '1')
+  await expect(page.locator('.vibes')).toHaveCSS('opacity', '1')
+  await expect(feed).toContainText('Welcome home.')
+  await expect(feed.getByRole('button', { name: 'Turn info' }).last()).toBeAttached()
+  expect(await original.evaluate((element) => element.isConnected)).toBe(true)
 })

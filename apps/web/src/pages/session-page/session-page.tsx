@@ -3,7 +3,7 @@ import { useLocation, useParams } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
 import { clsx } from 'clsx'
 
-import { Feed } from '@/components/feed'
+import { useSessionIntroduction } from '@/components/onboarding/personalization'
 import type { FeedHandle } from '@/components/feed'
 import { Button } from '@/components/button'
 import { QueryInput } from '@/components/query-input'
@@ -15,7 +15,7 @@ import { RequestFeedback } from '@/components/request-feedback/request-feedback'
 import type { OwnerAttachmentDraft, AttachmentUploadListener } from '@/data/owner-attachments'
 import { createSendMessageInput } from '@/data/owner-attachments'
 
-import './session-page.sass'
+import { SessionView } from './session-view'
 
 const CONVERSATION_LOADING_DELAY_MS = 1_000
 
@@ -31,6 +31,7 @@ export function SessionPage() {
 
 function SessionContent({ sessionId, navigationKey }: { sessionId: string, navigationKey: string }) {
   const conversation = useConversation(sessionId)
+  const introduction = useSessionIntroduction(sessionId)
   const send = useSendMessage(sessionId)
   const model = useComposerModel(sessionId, conversation.latest?.selection)
   const profile = useProfile()
@@ -76,37 +77,24 @@ function SessionContent({ sessionId, navigationKey }: { sessionId: string, navig
   }, [conversation.hasNextPage, conversation.isFetching, conversation.isFetchNextPageError, conversation.fetchNextPage])
 
   return (
-    <div className="session-page">
-      {isInitialLoading && showLoading && (
-        <RequestFeedback role="status" message="Loading conversation…" />
-      )}
-      {!conversation.latest && (conversation.isError || conversation.fetchStatus === 'paused') && (
-        <RequestFeedback
-          error={conversation.error}
-          paused={conversation.fetchStatus === 'paused'}
-          retrying={conversation.isFetching}
-          onRetry={() => void conversation.refetch()}
-        />
-      )}
-      {conversation.latest?.command?.status === 'interrupted' && (
-        <p role="status">This turn was interrupted by a server restart. Your saved work is available below.</p>
-      )}
-      <Feed
-        key={navigationKey}
-        ref={feedRef}
-        entries={conversation.entries}
-        historicalIds={conversation.historicalIds}
-        sessionId={sessionId}
-        history={{
-          canLoad: Boolean(conversation.hasNextPage),
-          isLoading: conversation.isFetchingNextPage,
-          isError: conversation.isFetchNextPageError,
-          onLoad: loadEarlier,
-          onRetry: () => void conversation.fetchNextPage({ cancelRefetch: false })
-        }}
-        onScrollToBottomVisibilityChange={setIsScrollToBottomVisible}
-      />
-      <div className="session-page-composer">
+    <SessionView
+      navigationKey={navigationKey}
+      ref={feedRef}
+      followLatest={Boolean(introduction)}
+      responseChoices={introduction?.choices}
+      playOpening={introduction?.playOpening}
+      entries={conversation.entries}
+      historicalIds={conversation.historicalIds}
+      sessionId={sessionId}
+      history={{
+        canLoad: Boolean(conversation.hasNextPage),
+        isLoading: conversation.isFetchingNextPage,
+        isError: conversation.isFetchNextPageError,
+        onLoad: loadEarlier,
+        onRetry: () => void conversation.fetchNextPage({ cancelRefetch: false })
+      }}
+      onScrollToBottomVisibilityChange={setIsScrollToBottomVisible}
+      composer={<>
         <div
           className={clsx('session-page-scroll-to-bottom', {
             'session-page-scroll-to-bottom-visible': isScrollToBottomVisible
@@ -130,21 +118,37 @@ function SessionContent({ sessionId, navigationKey }: { sessionId: string, navig
             }}
           />
         </div>
-        <QueryInput
-          sessionId={sessionId}
-          autoFocus
-          autoFocusKey={`${navigationKey}:${composerFocusRequest}`}
-          model={model}
-          failed={send.isError}
-          canSubmit={Boolean(conversation.latest && !model.pending)}
-          onSubmit={handleSubmit}
-          {...(conversation.latest?.is_running ? {
-            onStop: () => {
-              stop.mutate()
-            }
-          } : {})}
+        {introduction
+          ? introduction.composer
+          : <QueryInput
+              sessionId={sessionId}
+              autoFocus
+              autoFocusKey={`${navigationKey}:${composerFocusRequest}`}
+              model={model}
+              failed={send.isError}
+              canSubmit={Boolean(conversation.latest && !model.pending)}
+              onSubmit={handleSubmit}
+              {...(conversation.latest?.is_running ? {
+                onStop: () => {
+                  stop.mutate()
+                }
+              } : {})}
+            />}
+      </>}>
+      {isInitialLoading && showLoading && (
+        <RequestFeedback role="status" message="Loading conversation…" />
+      )}
+      {!conversation.latest && (conversation.isError || conversation.fetchStatus === 'paused') && (
+        <RequestFeedback
+          error={conversation.error}
+          paused={conversation.fetchStatus === 'paused'}
+          retrying={conversation.isFetching}
+          onRetry={() => void conversation.refetch()}
         />
-      </div>
-    </div>
+      )}
+      {conversation.latest?.command?.status === 'interrupted' && (
+        <p role="status">This turn was interrupted by a server restart. Your saved work is available below.</p>
+      )}
+    </SessionView>
   )
 }

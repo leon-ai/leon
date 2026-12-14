@@ -112,6 +112,9 @@ $particles: ((8%, -12px, -64px, 12s, -3s), (12%, -16px, -80px, 13s, -6s), (16%, 
   .query-input-leading-action
     left: var(--query-input-padding-inline)
 
+  &:not(.query-input-expanded) .query-input-leading-action:empty + .query-input-field
+    margin-left: var(--query-input-action-gap)
+
   .query-input-actions
     right: var(--query-input-padding-inline)
     gap: var(--space-xs)

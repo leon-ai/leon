@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ReactNode,
   type Ref
 } from 'react'
 import { observeElementOffset, useVirtualizer } from '@tanstack/react-virtual'
@@ -45,9 +46,12 @@ export interface FeedHandle {
 
 interface FeedProps {
   entries: FeedEntry[]
+  enteringId?: string | undefined
   onScrollToBottomVisibilityChange?: (visible: boolean) => void
   ref?: Ref<FeedHandle>
   historicalIds?: readonly string[]
+  followLatest?: boolean
+  responseChoices?: ReactNode
   sessionId?: string
   history?: {
     canLoad: boolean
@@ -84,13 +88,14 @@ function groupEntriesByTurn(entries: FeedEntry[]): FeedTurn[] {
 }
 
 // Keep scroll-range updates outside unchanged message content and providers.
-const FeedEntryContent = memo(function FeedEntryContent({ entry, sessionId, latestOwnerMessageId }: {
+const FeedEntryContent = memo(function FeedEntryContent({ entry, entering, sessionId, latestOwnerMessageId }: {
+  entering: boolean
   entry: FeedEntry
   sessionId: string | undefined
   latestOwnerMessageId: string | undefined
 }) {
   return (
-    <div className="feed-entry">
+    <div className={clsx('feed-entry', { 'introduction-reply': entering })}>
       <Message role={entry.role}>
         {entry.role === 'owner' ? (
           <OwnerMessage animationId={`${entry.id}:owner`} timestamp={entry.sentAt}
@@ -111,9 +116,12 @@ const FeedEntryContent = memo(function FeedEntryContent({ entry, sessionId, late
 
 export function Feed({
   entries,
+  enteringId,
   onScrollToBottomVisibilityChange,
   ref,
   historicalIds,
+  followLatest,
+  responseChoices,
   sessionId,
   history
 }: FeedProps) {
@@ -348,7 +356,8 @@ export function Feed({
     previousTurnCountRef.current = turnCount
     resumeFollowing()
 
-    if (isInitialPosition) {
+    // Guided replies arrive with the next question already present. Keep it above the composer.
+    if (isInitialPosition || followLatest) {
       virtualizer.scrollToEnd({ behavior: 'auto' })
       return
     }
@@ -489,7 +498,7 @@ export function Feed({
       window.cancelAnimationFrame(animationFrame)
       revealOwnerMessage()
     }
-  }, [turnCount, fastScroll, virtualizer, resumeFollowing])
+  }, [turnCount, fastScroll, virtualizer, resumeFollowing, followLatest])
 
   return (
     <FeedAnimationProvider live={Boolean(sessionId)} {...(historicalIds ? { historicalIds } : {})}>
@@ -538,8 +547,10 @@ export function Feed({
                     style={{ transform: `translateY(${virtualItem.start}px)` }}
                   >
                     {turn.entries.map((entry) => (
-                      <FeedEntryContent key={entry.id} entry={entry} sessionId={sessionId} latestOwnerMessageId={latestOwnerMessageId} />
+                      <FeedEntryContent key={entry.id} entry={entry} entering={entry.id === enteringId}
+                        sessionId={sessionId} latestOwnerMessageId={latestOwnerMessageId} />
                     ))}
+                    {isLatestTurn && turn.entries.at(-1)?.role === 'leon' && responseChoices}
                   </div>
                 )
               })}

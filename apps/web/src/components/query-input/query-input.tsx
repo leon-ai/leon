@@ -43,6 +43,7 @@ interface QueryInputProps {
   canSubmit?: boolean
   loading?: boolean
   failed?: boolean
+  replyLimit?: number
   maximumLineCount?: number
   placeholder?: string
   onSubmit?: (query: string, attachments: ComposerAttachment[], onUploadProgress: AttachmentUploadListener, signal: AbortSignal) => void | Promise<unknown>
@@ -59,19 +60,22 @@ export function QueryInput({
   canSubmit = true,
   loading = false,
   failed = false,
+  replyLimit,
   maximumLineCount = DEFAULT_MAXIMUM_LINE_COUNT,
   placeholder = DEFAULT_PLACEHOLDER,
   onSubmit,
   model,
   onStop
 }: QueryInputProps) {
-  const [query, setQuery, draftRestoration] = useComposerDraft(sessionId)
+  // Guided replies belong to one prompt and must never restore or replace a conversation draft.
+  const guided = replyLimit !== undefined
+  const [query, setQuery, draftRestoration] = useComposerDraft(sessionId, !guided)
   const [submitting, setSubmitting] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const attachmentsRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const submissionRef = useRef<AbortController | undefined>(undefined)
-  const attachments = useComposerAttachments(containerRef, disabled || loading || submitting)
+  const attachments = useComposerAttachments(containerRef, guided || disabled || loading || submitting)
   const caretRestorationRef = useRef<number | undefined>(undefined)
   const [settledRestoration, setSettledRestoration] = useState<number | undefined>(undefined)
   const [isExpanded, setIsExpanded] = useState(false)
@@ -488,21 +492,21 @@ export function QueryInput({
           }}
           onSubmit={handleSubmit}
         >
-          <input ref={fileInputRef} type="file" multiple hidden
+          {!guided && <input ref={fileInputRef} type="file" multiple hidden
             aria-label="Choose attachments" disabled={disabled || busy}
-            onChange={handleAttachmentSelection} />
+            onChange={handleAttachmentSelection} />}
           {attachments.items.length > 0 && <div ref={attachmentsRef}>
             <AttachmentPreviews items={attachments.items} uploads={attachments.uploads} disabled={disabled || busy} onRemove={attachments.remove} />
           </div>}
           <div ref={leadingActionRef} className="query-input-leading-action">
-            <Button
+            {!guided && <Button
               className="button-composer query-input-add"
               iconName="add-large"
               tooltipMessage="Add files"
               tooltipPosition="top"
               disabled={disabled || busy}
               onClick={() => fileInputRef.current?.click()}
-            />
+            />}
           </div>
           <Input
             ariaLabel="Message Leon"
@@ -514,6 +518,7 @@ export function QueryInput({
             multiline
             rows={1}
             name="query"
+            {...(guided ? { maxLength: replyLimit } : {})}
             placeholder={placeholder}
             value={query}
             autoComplete="off"
@@ -526,7 +531,7 @@ export function QueryInput({
             }}
             onChange={(event) => {
               resetHistoryNavigation()
-              setQuery(event.target.value)
+              setQuery(guided ? event.target.value.replace(/[\r\n]+/g, ' ') : event.target.value)
             }}
             onKeyDown={handleKeyDown}
           />
@@ -540,7 +545,7 @@ export function QueryInput({
             readOnly
           />
           <div ref={actionsRef} className="query-input-actions">
-            <ModelSelector disabled={disabled || busy || Boolean(model?.pending)} {...(model ? { binding: model } : {})} />
+            {!guided && <ModelSelector disabled={disabled || busy || Boolean(model?.pending)} {...(model ? { binding: model } : {})} />}
             <Button
               className="button-composer query-input-submit"
               type={onStop ? 'button' : 'submit'}

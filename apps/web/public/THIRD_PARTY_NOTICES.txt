@@ -579,3 +579,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Onboarding music
+----------------
+
+File: sounds/with-these-hands.mp3
+'With These Hands' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au
+Source: https://www.scottbuckley.com.au/library/with-these-hands/
+License: https://creativecommons.org/licenses/by/4.0/
+The full mix was re-encoded at 112 kbps for local playback.

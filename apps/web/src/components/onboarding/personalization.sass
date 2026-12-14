@@ -1,0 +1,34 @@
+.introduction-choices
+  display: grid
+  gap: var(--space-md)
+
+  > button
+    justify-self: start
+
+.introduction-memories
+  display: flex
+  flex-wrap: wrap
+  gap: var(--space-sm)
+  align-items: center
+
+@media (prefers-reduced-motion: no-preference)
+  .introduction-reply
+    animation: introduction-reply .55s var(--transition-timing-sidebar) backwards
+
+  .introduction-greeting > span
+    display: inline-block
+    transform-origin: 70% 75%
+    animation: introduction-wave 1.15s .32s ease-in-out
+
+@keyframes introduction-reply
+  from
+    opacity: 0
+    transform: translateY(var(--space-sm))
+
+@keyframes introduction-wave
+  0%, 100%
+    transform: rotate(0)
+  20%, 60%
+    transform: rotate(20deg)
+  40%, 80%
+    transform: rotate(-9deg)

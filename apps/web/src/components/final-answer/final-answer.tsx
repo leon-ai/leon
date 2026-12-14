@@ -1,8 +1,10 @@
+import { INTRODUCTION_OPENING, INTRODUCTION_WAVE } from '../../../../../bridges/runtime/contracts/onboarding'
+import { GuidedConversation } from '@/data/conversation-details'
 import { MarkdownContent } from '@/components/markdown-content'
 import { MessageMetadata } from '@/components/message-metadata'
 import type { ConversationMetrics } from '@/data/conversation'
 import type { ReactNode } from 'react'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useContext } from 'react'
 import type { ConnectionSetupDescriptor } from '../../../../../aurora/src/contracts/connection-setup'
 import { Loader } from '@/components/loader'
 import { AnswerParts } from '@/components/aurora-answer/answer-parts'
@@ -38,10 +40,13 @@ export function FinalAnswer({
   connections,
   artifacts = []
 }: FinalAnswerProps) {
+  const guided = useContext(GuidedConversation)
   return (
     <div className="final-answer">
       <section className="final-answer-body" aria-label="Leon’s final answer">
-        {parts?.length ? <AnswerParts parts={parts} artifacts={artifacts} animationId={animationId} active={active} fallbackText={children} /> : <>
+        {guided && children === INTRODUCTION_OPENING[0] ? <p className={guided === 'greeting' ? 'introduction-greeting' : undefined}>
+          <span>{INTRODUCTION_WAVE}</span>{children.slice(INTRODUCTION_WAVE.length)}
+        </p> : parts?.length ? <AnswerParts parts={parts} artifacts={artifacts} animationId={animationId} active={active} fallbackText={children} /> : <>
         <MarkdownContent
           animationId={animationId}
           active={active}

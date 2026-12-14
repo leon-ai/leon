@@ -22,9 +22,9 @@ function readDraft(key: string | undefined): string {
  * Retains only the active draft in React. Tab-scoped storage keeps unsent text
  * across navigation and refresh without saving on the typing hot path.
  */
-export function useTabDraft(namespace: string, scope: readonly unknown[]): [string, (value: string) => void, number] {
+export function useTabDraft(namespace: string, scope: readonly unknown[], persist = true): [string, (value: string) => void, number] {
   const profile = useProfile()
-  const storageKey = profile
+  const storageKey = persist && profile
     ? `${DRAFT_STORAGE_PREFIX}${namespace}.${JSON.stringify([profile, ...scope])}`
     : undefined
   const [query, setQuery] = useState(() => readDraft(storageKey))
