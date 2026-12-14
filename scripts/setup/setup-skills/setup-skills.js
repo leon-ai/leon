@@ -8,9 +8,10 @@ import setupSkillsSettings from './setup-skills-settings'
 import syncSkillDependencies from './sync-skill-dependencies'
 
 /**
- * Browse skills and set them up
+ * Browse skills and set them up.
+ * @param {(label: string) => void} [onProgress]
  */
-export default async function ({ installDependencies = true } = {}) {
+export default async function setupSkills(onProgress) {
   const status = createSetupStatus('Setting up skills...').start()
 
   try {
@@ -39,10 +40,9 @@ export default async function ({ installDependencies = true } = {}) {
         bridge: currentSkill.bridge
       }
 
+      onProgress?.(`Setting up ${skillName}`)
       await setupSkillsSettings(skillName, skillContext)
-      if (installDependencies) {
-        await syncSkillDependencies(skillName, skillContext)
-      }
+      await syncSkillDependencies(skillName, skillContext)
     }
 
     status.succeed('Skills: ready')

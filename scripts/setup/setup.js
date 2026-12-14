@@ -23,7 +23,6 @@ import setupPython from './setup-python'
 import setupUV from './setup-uv'
 import setupJQ from './setup-jq'
 import setupNodejsBridgeEnv from './setup-nodejs-bridge-env'
-import setupToolsDependencies from './setup-tools-dependencies'
 import setupTCPServerEnv from './setup-tcp-server-env'
 import setupLlamaCPP from './setup-llama-cpp'
 import setupLLMFit from './setup-llmfit'
@@ -278,10 +277,6 @@ async function syncLLMSetupChoice(preferences) {
         } else {
           SetupUI.info('Skipping Python TCP server setup because CI supplies verification runtimes')
         }
-      },
-      async prepareTools() {
-        currentStep = 'setupToolsDependencies'
-        await setupToolsDependencies()
       }
     })
     // CI installation checks do not need optional local memory models.

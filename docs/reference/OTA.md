@@ -18,6 +18,8 @@ Leon Desktop installs the Leon server separately. **Web app updates ship with th
 - **Required update.** Leon explains why and enables **Restart now** once active work finishes. There’s no **Later** option.
 - **After an update.** The **I’ve grown a little** dialog shows release notes once per profile on this device. First installs and rollbacks skip it.
 
+On first install and server updates, Leon uses pnpm and uv to install tool and skill dependencies from the release’s lockfiles. This step needs internet access when packages are missing from the local cache.
+
 If the new server fails to start, Leon restores the previous version. Profiles and applied migrations stay in place. Leon removes older versions and unused binaries once they’re no longer needed.
 
 ## How Leon checks for updates

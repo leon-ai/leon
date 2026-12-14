@@ -19,9 +19,11 @@ import { SystemHelper } from '@/helpers/system-helper'
 
 import { createSetupStatus } from './setup-status'
 import { SetupUI } from './setup-ui'
+import { releaseSourceLock } from './source-locks'
 
 const PYPROJECT_FILE_NAME = 'pyproject.toml'
 const UV_CONFIG_FILE_NAME = 'uv.toml'
+const PYTHON_LOCK_FILE_NAME = 'leon-requirements.txt'
 const MIRROR_HTTP_TIMEOUT_SECONDS = 15
 const PYTHON_INDEX_CONFIGURATION_PATTERN = /^\s*(?:(?:default-index|index-url|extra-index-url|index-strategy|index)\s*=|\[\[?(?:tool\.uv\.)?index(?:\]|\.))/m
 
@@ -149,10 +151,12 @@ export function getProjectVenvPythonPath(projectPath) {
  */
 export async function getPythonProjectSyncFingerprint(projectPath) {
   const hash = createHash('sha256').update(path.resolve(projectPath))
+  const lock = releaseSourceLock(projectPath, PYTHON_LOCK_FILE_NAME)
 
   for (const configPath of [
     path.join(projectPath, PYPROJECT_FILE_NAME),
-    path.join(CODEBASE_PATH, UV_CONFIG_FILE_NAME)
+    path.join(CODEBASE_PATH, UV_CONFIG_FILE_NAME),
+    ...(lock ? [lock] : [])
   ]) {
     hash.update('\0').update(await fs.promises.readFile(configPath))
   }
@@ -195,6 +199,24 @@ export async function installPythonProjectDependencies(
     return
   }
 
+  const lock = releaseSourceLock(projectPath, PYTHON_LOCK_FILE_NAME)
+  await runPythonInstaller(projectPath, [
+    'install', '--python', getProjectVenvPythonPath(projectPath),
+    ...(lock ? ['--require-hashes', '-r', lock] : dependencies)
+  ], stdio)
+}
+
+/**
+ * Resolve the release worker's platform with the same Python and registry policy as setup.
+ */
+export async function lockPythonProjectDependencies(projectPath) {
+  await runPythonInstaller(projectPath, [
+    'compile', '--python', PYTHON_RUNTIME_BIN_PATH, '--generate-hashes', '--no-header',
+    '--output-file', PYTHON_LOCK_FILE_NAME, PYPROJECT_FILE_NAME
+  ], 'pipe')
+}
+
+async function runPythonInstaller(projectPath, args, stdio) {
   const environment = await getPythonInstallEnvironment(projectPath)
   const usesAutomaticMirror = (
     !process.env.UV_INDEX &&
@@ -203,12 +225,9 @@ export async function installPythonProjectDependencies(
   )
   const installArguments = [
     'pip',
-    'install',
     '--config-file',
     path.join(CODEBASE_PATH, UV_CONFIG_FILE_NAME),
-    '--python',
-    getProjectVenvPythonPath(projectPath),
-    ...dependencies
+    ...args
   ]
 
   try {

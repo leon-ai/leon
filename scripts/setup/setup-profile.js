@@ -6,55 +6,66 @@ import { ensureConnectionEncryptionKey } from '@/core/connections/connection-sto
 import ensureLeonHomeStructure from './setup-home'
 import setupDotenv from './setup-dotenv'
 import setupConfig from './setup-config'
+import { reportSetupProgress } from './setup-progress'
 import setupVibes from './setup-vibes'
 import setupPythonBridgeEnv from './setup-python-bridge-env'
 import setupMigrations from './setup-migrations'
+import setupToolsDependencies from './setup-tools-dependencies'
 import setupToolsSettings from './setup-tools-settings'
 import setupSkills from './setup-skills/setup-skills'
+import trainSkillRouterDuty from '../train/train-skill-router-duty.js'
 import generateProfileToken from '../generate/generate-profile-token'
 import createInstanceID from './create-instance-id'
 import { SetupUI } from './setup-ui'
 
 /**
  * Prepares one profile using the same ordered steps for source and prebuilt
- * installations. Source-only work runs at its dependency boundaries; prebuilt
- * releases bind their bundled packages without running package managers.
+ * installations. Releases bundle the bridges and install tool and skill
+ * dependencies with the same managed runtimes as source setup.
  *
  * @param {object} [options]
- * @param {boolean} [options.installDependencies]
+ * @param {boolean} [options.prebuiltBridge]
  * @param {(name: string) => void} [options.onStep]
  * @param {() => Promise<void>} [options.prepareRuntime]
- * @param {() => Promise<void>} [options.prepareTools]
  */
 export async function setupProfile({
-  installDependencies = true,
+  prebuiltBridge = false,
   onStep = () => undefined,
-  prepareRuntime = async () => undefined,
-  prepareTools = async () => undefined
+  prepareRuntime = async () => undefined
 } = {}) {
-  const run = async (name, action) => {
-    onStep(name)
-    await action()
+  // Send only owner-facing steps. Spinner text and installer output can include local paths.
+  const run = async (id, label, action) => {
+    onStep(id)
+    const update = (text) => reportSetupProgress({ phase: 'task', id, label: text })
+    update(label)
+    await action(update)
+    reportSetupProgress({ phase: 'task', id, label, complete: true })
   }
 
-  await run('ensureLeonHomeStructure', ensureLeonHomeStructure)
-  await run('setupDotenv', setupDotenv)
-  await run('setupConfig', setupConfig)
-  await run('setupVibes', setupVibes)
+  await run('ensureLeonHomeStructure', 'Create profile folders', () => ensureLeonHomeStructure())
+  await run('setupDotenv', 'Prepare the environment', () => setupDotenv())
+  await run('setupConfig', 'Configure my settings', () => setupConfig())
+  reportSetupProgress({ phase: 'configuration', id: 'vibes' })
+  await run('setupVibes', 'Prepare seasonal artwork', () => setupVibes())
+  reportSetupProgress({ phase: 'configuration', id: 'tools' })
   await prepareRuntime()
-  await run('setupPythonBridgeEnv', () => setupPythonBridgeEnv({
-    prebuiltPackagesPath: installDependencies
-      ? undefined
-      : path.join(CODEBASE_PATH, 'runtime/python-bridge/site-packages')
+  await run('setupPythonBridgeEnv', 'Set up the Python bridge', () => setupPythonBridgeEnv({
+    prebuiltPackagesPath: prebuiltBridge
+      ? path.join(CODEBASE_PATH, 'runtime/python-bridge/site-packages')
+      : undefined
   }))
-  await run('generateProfileToken', generateProfileToken)
-  await run('generateConnectionEncryptionKey', async () => {
+  await run('generateProfileToken', 'Create a profile token', () => generateProfileToken())
+  await run('generateConnectionEncryptionKey', 'Secure saved connections', async () => {
     await ensureConnectionEncryptionKey()
     SetupUI.success('Connection encryption key: ready')
   })
-  await run('createInstanceID', createInstanceID)
-  await run('setupMigrations', setupMigrations)
-  await prepareTools()
-  await run('setupToolsSettings', setupToolsSettings)
-  await run('setupSkills', () => setupSkills({ installDependencies }))
+  await run('createInstanceID', 'Create an installation ID', () => createInstanceID())
+  await run('setupMigrations', 'Apply profile migrations', () => setupMigrations())
+  await run('setupToolsDependencies', 'Install tool dependencies', setupToolsDependencies)
+  await run('setupToolsSettings', 'Prepare tool settings', () => setupToolsSettings())
+  await run('setupSkills', 'Set up skills', setupSkills)
+  if (prebuiltBridge) {
+    // Source builds train separately. A packaged profile needs its own list after skills are installed.
+    await run('train', 'Index installed skills', () => trainSkillRouterDuty())
+  }
 }

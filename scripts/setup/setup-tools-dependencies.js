@@ -58,8 +58,9 @@ const getToolPaths = async (toolsPath) => {
 
 /**
  * Sync tool dependencies next to each tool source folder.
+ * @param {(label: string) => void} [onProgress]
  */
-export default async function setupToolsDependencies() {
+export default async function setupToolsDependencies(onProgress) {
   const status = createSetupStatus('Setting up tool dependencies...').start()
 
   try {
@@ -78,11 +79,13 @@ export default async function setupToolsDependencies() {
         stdio: ['ignore', 'inherit', 'inherit'],
         onInstall() {
           // Installer output owns the terminal while downloads and builds run.
+          onProgress?.(`Installing ${language} dependencies for ${path.basename(toolPath)} (${index + 1}/${toolPaths.length})`)
           status.pause()
           SetupUI.aside(`${progress} — installing ${language} dependencies...`)
         }
       })
 
+      onProgress?.(`Checking ${path.basename(toolPath)} (${index + 1}/${toolPaths.length})`)
       status.text = `${progress} — checking...`
       status.start()
 

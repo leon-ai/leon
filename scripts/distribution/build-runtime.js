@@ -5,10 +5,9 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { create } from 'tar'
-import { SystemHelper } from '../../server/dist/helpers/system-helper.js'
 import { RUNTIME_BINARIES, runtimeBinary, runtimeChecksum } from '../runtime/binaries.js'
 import { copyRuntimeDependencies, runtimeDependencyLinks } from './dependencies.js'
 import { RUNTIME_MANIFEST, RUNTIME_SCHEMA_VERSION, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform } from './runtime.js'
@@ -44,7 +43,8 @@ export async function listRuntimeSources(source, assets = []) {
 /**
  * Use the same architecture and version policy as source setup.
  */
-async function runtimeBinaryPins(source) {
+async function runtimeBinaryPins(source, serverDist) {
+  const { SystemHelper } = await import(pathToFileURL(path.join(serverDist, 'helpers/system-helper.js')).href)
   const { cpuArchitecture } = SystemHelper.getInformation()
   const platform = SystemHelper.getBinariesFolderName(cpuArchitecture)
   const pins = {}
@@ -64,6 +64,8 @@ async function runtimeBinaryPins(source) {
  * build worker. It never reads owner profiles or bundles optional model caches.
  */
 export async function buildRuntime({ source = process.cwd(), output } = {}) {
+  const serverDist = path.join(source, 'server/dist')
+  const webDist = path.join(source, 'apps/web/dist')
   assert(output, 'Runtime output is required')
   const manifest = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8'))
   const versions = JSON.parse(await fs.readFile(path.join(source, 'bin/node/versions.json'), 'utf8'))
@@ -97,8 +99,10 @@ export async function buildRuntime({ source = process.cwd(), output } = {}) {
     for (const generated of ['core/data', 'schemas']) {
       await fs.cp(path.join(source, generated), path.join(payload, generated), { recursive: true })
     }
-    await fs.cp(path.join(source, 'server/dist'), path.join(payload, 'server/dist'), { recursive: true })
-    await fs.cp(path.join(source, 'apps/web/dist'), path.join(payload, 'apps/web/dist'), { recursive: true })
+    const { lockReleaseDependencies } = await import(pathToFileURL(path.join(serverDist, 'scripts/setup/sync-source-dependencies.js')).href)
+    await lockReleaseDependencies(payload, files)
+    await fs.cp(serverDist, path.join(payload, 'server/dist'), { recursive: true })
+    await fs.cp(webDist, path.join(payload, 'apps/web/dist'), { recursive: true })
     // Source skills and tools run against the shipped server JavaScript. Keep
     // their aliases available without the development-only tsconfig presets.
     const { compilerOptions } = JSON.parse(await fs.readFile(path.join(source, 'tsconfig.json'), 'utf8'))
@@ -119,7 +123,7 @@ export async function buildRuntime({ source = process.cwd(), output } = {}) {
     }, null, 2))
     // Source workers keep their bridge-owned dependencies, apart from the server's.
     await copyRuntimeDependencies(path.join(source, 'bridges/nodejs'), path.join(payload, 'bridges/nodejs/node_modules'))
-    const binaries = await runtimeBinaryPins(payload)
+    const binaries = await runtimeBinaryPins(payload, serverDist)
     const python = path.join(source, 'bridges/python/src/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
     const packages = (await execute(python, ['-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'])).stdout.trim()
     await fs.cp(packages, path.join(payload, 'runtime/python-bridge/site-packages'), { recursive: true })

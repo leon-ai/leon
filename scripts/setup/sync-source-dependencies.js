@@ -22,16 +22,21 @@ import {
   getPyprojectDependencies,
   getPythonProjectSyncFingerprint,
   installPythonProjectDependencies,
+  lockPythonProjectDependencies,
   isPythonProjectSyncCurrent
 } from './setup-python-project-env'
+import { isReleaseSource, releaseSourceLock } from './source-locks'
 
 const PACKAGE_JSON_FILE_NAME = 'package.json'
 const PNPM_WORKSPACE_FILE_NAME = 'pnpm-workspace.yaml'
 const PNPM_HOOK_FILE_NAME = '.pnpmfile.mjs'
+const PNPM_LOCK_FILE_NAME = 'pnpm-lock.yaml'
 const PYPROJECT_FILE_NAME = 'pyproject.toml'
 const SYNC_STAMP_FILE_NAME = '.last-source-deps-sync'
 const NODE_MODULES_DIR_NAME = 'node_modules'
 const VENV_DIR_NAME = '.venv'
+// A Node.js wrapper and its Python CLI can share a single source directory.
+const PYTHON_SYNC_STAMP = path.join(VENV_DIR_NAME, SYNC_STAMP_FILE_NAME)
 const PNPM_POLICY_ENV_KEYS = {
   allowBuilds: 'pnpm_config_allow_builds',
   dangerouslyAllowAllBuilds: 'pnpm_config_dangerously_allow_all_builds',
@@ -147,12 +152,30 @@ const getMissingNodejsDependencies = (manifest, nodeModulesPath) => {
 }
 
 /**
+ * Write only dependency locks into the staged archive. No profile or installed
+ * packages from the build worker should influence the set of shipped sources.
+ */
+export async function lockReleaseDependencies(payload, files) {
+  for (const file of files) {
+    if (!isReleaseSource(file)) {
+      continue
+    }
+    const directory = path.dirname(path.join(payload, file))
+    if (path.basename(file) === PACKAGE_JSON_FILE_NAME) {
+      await syncNodejsSourceDependencies(directory, { lockOnly: true })
+    } else if (path.basename(file) === PYPROJECT_FILE_NAME) {
+      await lockPythonProjectDependencies(directory)
+    }
+  }
+}
+
+/**
  * Sync Node.js dependencies next to the source that declares them.
  * Notify onInstall before an installation and optionally stream installer output via stdio.
  */
 export const syncNodejsSourceDependencies = async (
   sourcePath,
-  { onInstall, stdio = 'pipe' } = {}
+  { onInstall, stdio = 'pipe', lockOnly = false } = {}
 ) => {
   sourcePath = path.resolve(sourcePath)
 
@@ -161,9 +184,11 @@ export const syncNodejsSourceDependencies = async (
   const stampPath = getSyncStampPath(sourcePath)
   const workspacePath = path.join(CODEBASE_PATH, PNPM_WORKSPACE_FILE_NAME)
   const hookPath = path.join(sourcePath, PNPM_HOOK_FILE_NAME)
+  const lock = releaseSourceLock(sourcePath, PNPM_LOCK_FILE_NAME)
   const configPaths = [
     packageJSONPath,
     workspacePath,
+    ...(lock ? [lock] : []),
     ...(fs.existsSync(hookPath) ? [hookPath] : [])
   ]
 
@@ -190,21 +215,23 @@ export const syncNodejsSourceDependencies = async (
     fingerprint
   )
 
+  // An absolute staging path can leak into the importer key through symlinked
+  // directories such as /tmp on macOS. Always resolve from the project cwd.
+  const installArgs = ['install', '--ignore-workspace', '--lockfile-dir', '.']
+  if (lockOnly) {
+    await execa(pnpmPath, [...installArgs, '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts'], {
+      cwd: sourcePath, env: environment, stdio
+    })
+    return
+  }
+
   onInstall?.()
 
   // A failed repair must not leave an earlier success stamp behind.
   await fs.promises.rm(stampPath, { force: true })
   await fs.promises.rm(nodeModulesPath, { recursive: true, force: true })
 
-  const installArgs = [
-    'install',
-    '--ignore-workspace',
-    '--lockfile-dir',
-    sourcePath,
-    '--lockfile=false'
-  ]
-
-  await execa(pnpmPath, installArgs, {
+  await execa(pnpmPath, [...installArgs, lock ? '--frozen-lockfile' : '--lockfile=false'], {
     cwd: sourcePath,
     env: environment,
     stdio
@@ -228,15 +255,13 @@ export const syncPythonSourceDependencies = async (
 ) => {
   const manifestPath = path.join(sourcePath, PYPROJECT_FILE_NAME)
   const venvPath = path.join(sourcePath, VENV_DIR_NAME)
-  const stampPath = getSyncStampPath(sourcePath)
+  const stampPath = path.join(sourcePath, PYTHON_SYNC_STAMP)
 
   if (!fs.existsSync(manifestPath)) {
     return
   }
 
-  if (
-    await isPythonProjectSyncCurrent(sourcePath, SYNC_STAMP_FILE_NAME)
-  ) {
+  if (await isPythonProjectSyncCurrent(sourcePath, PYTHON_SYNC_STAMP)) {
     return
   }
 
@@ -245,7 +270,6 @@ export const syncPythonSourceDependencies = async (
 
   onInstall?.()
 
-  await fs.promises.rm(stampPath, { force: true })
   await fs.promises.rm(venvPath, { recursive: true, force: true })
   await execa(UV_RUNTIME_BIN_PATH, [
       'venv',

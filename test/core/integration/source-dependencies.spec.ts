@@ -10,8 +10,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import YAML from 'yaml'
 
 import { PYTHON_RUNTIME_BIN_PATH } from '@/constants'
+import { RUNTIME_MANIFEST } from '@@/bridges/runtime/contracts/distribution.js'
 
 import {
+  lockReleaseDependencies,
   syncNodejsSourceDependencies,
   syncPythonSourceDependencies
 } from '@@/scripts/setup/sync-source-dependencies'
@@ -79,6 +81,49 @@ afterEach(async () => {
   if (directory) {
     await fs.rm(directory, { recursive: true, force: true })
   }
+})
+
+it('installs relocated release sources from their locks and refuses missing or mismatched pins', async () => {
+  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-release-locks-'))
+  fixture.codebase = path.join(directory, 'staging')
+  const relative = 'tools/example/project/src/nodejs'
+  const staged = path.join(fixture.codebase, relative)
+  const manifest = 'package.json'
+  const python = 'pyproject.toml'
+
+  await fs.mkdir(staged, { recursive: true })
+  await fs.writeFile(path.join(fixture.codebase, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 2160')
+  await fs.writeFile(path.join(fixture.codebase, 'uv.toml'), 'exclude-newer = "36 hours"')
+  await fs.writeFile(path.join(staged, manifest), JSON.stringify({ dependencies: { 'is-number': '7.0.0' } }))
+  await fs.writeFile(path.join(staged, python), `[project]
+name = "release-fixture"
+version = "1.0.0"
+dependencies = ["idna==3.10"]
+`)
+  await lockReleaseDependencies(fixture.codebase, [`${relative}/${manifest}`, `${relative}/${python}`])
+  await expect(fs.stat(path.join(staged, 'node_modules'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(fs.stat(path.join(staged, '.venv'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+  const installed = path.join(directory, 'installed')
+  await fs.rename(fixture.codebase, installed)
+  fixture.codebase = installed
+  await fs.writeFile(path.join(installed, RUNTIME_MANIFEST), '{}')
+  const source = path.join(installed, relative)
+  await syncNodejsSourceDependencies(source)
+  await syncPythonSourceDependencies(source)
+  expect(createRequire(path.join(source, manifest))('is-number/package.json').version).toBe('7.0.0')
+  const { stdout } = await execa(getProjectVenvPythonPath(source), ['-c', 'import idna; print(idna.__version__)'])
+  expect(stdout).toBe('3.10')
+
+  const onInstall = vi.fn()
+  await syncNodejsSourceDependencies(source, { onInstall })
+  await syncPythonSourceDependencies(source, { onInstall })
+  expect(onInstall).not.toHaveBeenCalled()
+
+  await fs.writeFile(path.join(source, manifest), JSON.stringify({ dependencies: { 'is-number': '6.0.0' } }))
+  await expect(syncNodejsSourceDependencies(source)).rejects.toThrow('ERR_PNPM_OUTDATED_LOCKFILE')
+  await fs.rm(path.join(source, 'leon-requirements.txt'))
+  await expect(syncPythonSourceDependencies(source)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('applies source-local hooks and root release policy, and resyncs when they change', async () => {
@@ -196,7 +241,7 @@ it('enforces root Python release policy and scoped exceptions for project and st
   fixture.codebase = path.join(directory, 'codebase')
 
   const policy = path.join(fixture.codebase, 'uv.toml')
-  const stampName = '.last-source-deps-sync'
+  const stampName = path.join('.venv', '.last-source-deps-sync')
   const installers = [
     syncPythonSourceDependencies,
     async (projectPath: string): Promise<void> => {

@@ -52,8 +52,9 @@ export async function verifyRuntime(directory) {
     sample.runtime.pulse_enabled = false
     await fs.writeFile(path.join(profileRoot, 'config.yml'), stringify(sample))
     const env = runtimeEnvironment(runtime, installation, { ...process.env, LEON_HOME: home, LEON_PROFILE: profile,
-      LEON_SETUP_PROGRESS: 'json', UV_CACHE_DIR: path.join(home, 'cache/uv') })
-    // Profile setup must run using only the pinned Node build and archive dependencies.
+      LEON_SETUP_PROGRESS: 'json', UV_CACHE_DIR: path.join(home, 'cache/uv'),
+      pnpm_config_store_dir: path.join(home, 'cache/pnpm') })
+    // Exercise first-run dependency installation without the build worker's stores.
     await new Promise((resolve, reject) => {
       const preparation = spawn(runtime.node, [runtime.setup], { cwd: runtime.root, env, windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'] })
