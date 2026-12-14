@@ -14,6 +14,7 @@ const controller = new AbortController()
 const { signal } = controller
 const confirmation = Promise.withResolvers()
 const steps = []
+let operation = 'checking your hardware'
 
 // The host sends only commands. No file paths, repositories or checksums come from the client.
 process.on('disconnect', () => controller.abort())
@@ -46,12 +47,15 @@ async function install() {
   if (!capability.canInstallLocalAI) {
     throw new LlamaCPPCapacityError('Unsupported hardware')
   }
+  operation = 'setting up llama.cpp'
   step('Preparing llama.cpp...')
   if (!await setupLlamaCPP(capability, signal)) {
-    throw new LlamaCPPCapacityError('No supported runtime')
+    throw new Error('No supported runtime')
   }
+  operation = 'setting up llmfit'
   step('Preparing llmfit...')
   await setupLLMFit(signal)
+  operation = 'assessing local models'
   step('Checking available model files...')
   const selected = await selectLocalLLM(step, capability, signal)
   signal.throwIfAborted()
@@ -61,7 +65,10 @@ async function install() {
   })
 
   // Release native libraries if setup is abandoned at the confirmation screen.
-  const expiry = setTimeout(() => confirmation.reject(new Error('Confirmation expired')), CONFIRM_TIMEOUT_MS)
+  operation = 'waiting for download confirmation'
+  const expiry = setTimeout(() => {
+    confirmation.reject(new DOMException('Confirmation expired', 'TimeoutError'))
+  }, CONFIRM_TIMEOUT_MS)
   try {
     await confirmation.promise
   } finally {
@@ -69,12 +76,14 @@ async function install() {
   }
   signal.throwIfAborted()
   // A single transfer can emit thousands of chunks between two UI updates.
+  operation = 'checking existing model files'
   let lastPercent = -1
   const target = await downloadLocalLLM(selected, {
     signal,
     onProgress(file) {
       const percent = Math.floor(100 * file.downloadedBytes / file.sizeBytes)
       if (percent !== lastPercent) {
+        operation = file.kind === 'vision' ? 'installing the vision file' : 'installing the model weights'
         lastPercent = percent
         report({ stage: 'downloading', ...file })
       }
@@ -90,7 +99,8 @@ try {
   const message = reason === 'model_unavailable'
     ? 'I couldn’t fit a supported model on this computer. Close other apps or choose another connection.'
     : reason === 'disk_space' ? 'I need more free disk space to install a local model.'
-      : 'I couldn’t finish local model setup. Please retry or choose another connection.'
+      : reason === 'timeout' ? `I timed out while ${operation}. Please retry.`
+        : `I had trouble ${operation}. Please retry or choose another connection.`
   report({ stage: 'failed', message }, reason)
 } finally {
   if (process.connected) {

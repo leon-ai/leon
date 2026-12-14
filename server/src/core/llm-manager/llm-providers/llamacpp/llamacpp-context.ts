@@ -56,7 +56,8 @@ const QWEN4_ENGRAM_OVERRIDE = 'per_layer_token_embd=CPU'
 const MAXIMUM_PROMPT_CACHE_MIB = 8 * MIB_PER_GIB
 const CONTEXT_ALIGNMENT = 256
 const ESTIMATION_TIMEOUT_MS = 30_000
-const DEVICE_LIST_TIMEOUT_MS = 10_000
+// The first native launch can take much longer than a warm probe, especially on macOS.
+export const LLAMACPP_PROBE_TIMEOUT_MS = 60_000
 const DEVICE_LIST_HEADER = 'Available devices:'
 const DEVICE_LINE = /^(\S+): .+$/
 const DEVICE_FREE_MEMORY = /\((?:\d+(?:\.\d+)?) MiB, (\d+(?:\.\d+)?) MiB free\)$/
@@ -137,12 +138,12 @@ export function supportsManagedQwen4(): boolean {
 /**
  * Read actual devices from a native binary, excluding backend startup logs.
  */
-export async function listLlamaCPPDevices(binary: string): Promise<{
+export async function listLlamaCPPDevices(binary: string, signal?: AbortSignal): Promise<{
   id: string
   freeMiB: number | null
 }[]> {
   const output = await RuntimeHelper.runBinary(binary, ['--list-devices'], {
-    timeoutMs: DEVICE_LIST_TIMEOUT_MS
+    timeoutMs: LLAMACPP_PROBE_TIMEOUT_MS, ...(signal && { signal })
   })
   const lines = output.split('\n').map((line) => line.trim())
   const header = lines.indexOf(DEVICE_LIST_HEADER)

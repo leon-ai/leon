@@ -381,7 +381,8 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
   // hardware probe may use a different backend on the same GPU.
   let availableVRAM = 0
   if (hasGPU) {
-    const devices = await listLlamaCPPDevices(binary).catch(() => [])
+    const devices = await listLlamaCPPDevices(binary, signal).catch(() => [])
+    signal?.throwIfAborted()
     const memory = devices.map(({ freeMiB }) => freeMiB).filter((freeMiB) => freeMiB !== null)
     availableVRAM = memory.length > 0
       ? memory.reduce((total, freeMiB) => total + freeMiB, 0) / MIB_PER_GIB

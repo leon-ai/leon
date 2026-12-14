@@ -10,6 +10,7 @@ import {
   LLAMACPP_VERSIONS_PATH
 } from '@/constants'
 import {
+  LLAMACPP_PROBE_TIMEOUT_MS,
   listLlamaCPPDevices,
   readLlamaCPPInstallation
 } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
@@ -23,7 +24,6 @@ import { createSetupStatus } from './setup-status'
 import { SetupUI } from './setup-ui'
 
 const BINARY_NAMES = ['llama-server', 'llama-fit-params']
-const HEALTH_CHECK_TIMEOUT_MS = 10_000
 const STAGING_PREFIX = '.install-'
 const BUNDLE_PREFIX = 'bundle-'
 const RELEASE_BASE_URL = `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMACPP_RELEASE_VERSION}`
@@ -88,7 +88,7 @@ function getPrebuilts(hasGPU, graphicsComputeAPI) {
   )
 }
 
-async function isInstallationHealthy(directory, hasGPU, backend) {
+async function isInstallationHealthy(directory, hasGPU, backend, signal) {
   if (!directory) {
     return false
   }
@@ -99,17 +99,21 @@ async function isInstallationHealthy(directory, hasGPU, backend) {
     for (const name of BINARY_NAMES) {
       const binary = path.join(directory, binaryName(name))
       if (hasGPU) {
-        const devices = await listLlamaCPPDevices(binary)
+        const devices = await listLlamaCPPDevices(binary, signal)
         if (!devices.some(({ id }) => !backend || id.toLowerCase().startsWith(backend))) {
           return false
         }
       } else {
-        await RuntimeHelper.runBinary(binary, ['--version'], { timeoutMs: HEALTH_CHECK_TIMEOUT_MS })
+        await RuntimeHelper.runBinary(binary, ['--version'], { timeoutMs: LLAMACPP_PROBE_TIMEOUT_MS, signal })
       }
     }
 
     return true
-  } catch {
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (error.timedOut) {
+      throw new DOMException('The llama.cpp startup check timed out.', 'TimeoutError')
+    }
     return false
   }
 }
@@ -174,7 +178,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory, sig
       await downloadArchive(candidate.cudaRuntimeAsset, cudaRuntimeChecksum, staging, directory, status, signal, options)
     }
 
-    if (!await isInstallationHealthy(directory, hasGPU, candidate.backend)) {
+    if (!await isInstallationHealthy(directory, hasGPU, candidate.backend, signal)) {
       throw new Error(hasGPU
         ? `I cannot use the detected GPU with my ${candidate.backend ?? 'llama.cpp'} runtime. Check its runtime libraries and graphics driver.`
         : 'I cannot start my llama.cpp runtime. Check its runtime libraries.')
@@ -230,7 +234,7 @@ export default async function setupLlamaCPP(localAICapability = null, signal) {
   for (const candidate of candidates) {
     signal?.throwIfAborted()
     if (existing?.version === LLAMACPP_RELEASE_VERSION &&
-        await isInstallationHealthy(existing.runtimeDirectory, requireGPU, candidate.backend)) {
+        await isInstallationHealthy(existing.runtimeDirectory, requireGPU, candidate.backend, signal)) {
       status.succeed(`llama.cpp: ${LLAMACPP_RELEASE_VERSION}`)
 
       return true
@@ -254,7 +258,7 @@ export default async function setupLlamaCPP(localAICapability = null, signal) {
     }
   }
 
-  if (await isInstallationHealthy(existing?.runtimeDirectory, requireGPU)) {
+  if (await isInstallationHealthy(existing?.runtimeDirectory, requireGPU, undefined, signal)) {
     status.succeed('I will keep my working llama.cpp installation.')
 
     return true
