@@ -144,6 +144,27 @@ describe('Git-clone updates', () => {
     expect(JSON.parse(await fs.readFile(statePath, 'utf8')).phase).toBe(UpdatePhase.Restarting)
   })
 
+  async function prepareManagedNode(): Promise<void> {
+    const node = process.platform === 'win32' ? path.join(home, 'bin', 'node', 'node.exe')
+      : path.join(home, 'bin', 'node', 'bin', 'node')
+    await fs.mkdir(path.dirname(node), { recursive: true })
+    await fs.symlink(process.execPath, node).catch(async (): Promise<void> => {
+      await fs.copyFile(process.execPath, node)
+    })
+  }
+
+  it('leaves pending checkout updates untouched when using managed Node for a build', async () => {
+    await service.check()
+    await service.schedule(TAG)
+    await prepareManagedNode()
+    const scheduled = await fs.readFile(statePath, 'utf8')
+
+    await execute(process.execPath, [path.resolve('scripts/run-with-managed-node.js'), '--once', '--version'], {
+      cwd: checkout, env: { ...process.env, LEON_HOME: home, LEON_CODEBASE_PATH: checkout }
+    })
+    expect(await fs.readFile(statePath, 'utf8')).toBe(scheduled)
+  })
+
   it('hands updates through the managed launcher and boots the installed version afterward', async () => {
     await service.check()
     await service.schedule(TAG)
@@ -155,12 +176,7 @@ describe('Git-clone updates', () => {
       await fs.copyFile(path.resolve(filename), destination)
     }
     await fs.symlink(path.resolve('node_modules/tree-kill'), path.join(checkout, 'node_modules', 'tree-kill'), 'junction')
-    const node = process.platform === 'win32' ? path.join(home, 'bin', 'node', 'node.exe')
-      : path.join(home, 'bin', 'node', 'bin', 'node')
-    await fs.mkdir(path.dirname(node), { recursive: true })
-    await fs.symlink(process.execPath, node).catch(async (): Promise<void> => {
-      await fs.copyFile(process.execPath, node)
-    })
+    await prepareManagedNode()
     const bootLog = path.join(home, 'boots.txt')
     const server = path.join(checkout, 'scripts', 'server-fixture.js')
     await fs.writeFile(server, `import fs from 'node:fs';

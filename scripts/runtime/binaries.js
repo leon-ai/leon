@@ -1,14 +1,27 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
 export const RUNTIME_BINARIES = ['node', 'pnpm', 'python', 'uv', 'jq']
+const DEFAULT_LEON_HOME_DIRNAME = '.leon'
 const execute = promisify(execFile)
 const TARGETS = { darwin: 'apple-darwin', linux: 'unknown-linux-gnu', win32: 'pc-windows-msvc' }
 const VERSION = /^\d+\.\d+\.\d+(?:\+\d+)?$/
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i
+
+/**
+ * Resolve the home before TypeScript path aliases are available.
+ */
+export function resolveLeonHomePath() {
+  const configuredLeonHome = String(process.env['LEON_HOME'] || '').trim()
+
+  return configuredLeonHome
+    ? path.resolve(configuredLeonHome)
+    : path.join(os.homedir(), DEFAULT_LEON_HOME_DIRNAME)
+}
 
 /**
  * Only a complete digest can identify a download or name a cache directory.

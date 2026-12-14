@@ -1,36 +1,24 @@
-import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import { runtimeExecutable } from './runtime/binaries.js'
+import { resolveLeonHomePath, runtimeExecutable } from './runtime/binaries.js'
 import { getUpdateStatePath } from './update/paths.js'
 import { LEON_UPDATE_EXIT_CODE, UpdatePhase } from '../bridges/runtime/contracts/update-status.js'
 
-if (process.env.LEON_RUNTIME_HOME) {
+// One-off build commands need the pinned Node version without touching server update state.
+const once = process.argv[2] === '--once'
+if (!once && process.env.LEON_RUNTIME_HOME) {
   const { runRuntime } = await import('./run-runtime.js')
   await runRuntime(process.env.LEON_RUNTIME_HOME)
   process.exit(0)
 }
 
-const DEFAULT_LEON_HOME_DIRNAME = '.leon'
 // Must match server/src/core/server-lifecycle.ts.
 const LEON_RESTART_EXIT_CODE = 77
 
-/**
- * This launcher must stay plain-Node compatible because it is invoked before
- * TypeScript path aliases are available.
- */
-function resolveLeonHomePath() {
-  const configuredLeonHome = String(process.env['LEON_HOME'] || '').trim()
-
-  return configuredLeonHome
-    ? path.resolve(configuredLeonHome)
-    : path.join(os.homedir(), DEFAULT_LEON_HOME_DIRNAME)
-}
-
 const leonHomePath = resolveLeonHomePath()
 const managedNodePath = path.join(leonHomePath, 'bin', 'node', runtimeExecutable('node'))
-const args = process.argv.slice(2)
+const args = process.argv.slice(once ? 3 : 2)
 
 if (!fs.existsSync(managedNodePath)) {
   console.error(
@@ -45,22 +33,26 @@ if (args.length === 0) {
 }
 
 let child = null
-let shouldRestart = true
+let shouldRestart = !once
 
 function startManagedProcess(afterUpdate = false) {
   const codebase = path.resolve(process.env.LEON_CODEBASE_PATH || process.cwd())
-  const statePath = getUpdateStatePath(leonHomePath, codebase)
-  if (!afterUpdate && fs.existsSync(statePath)) {
+  const statePath = once ? null : getUpdateStatePath(leonHomePath, codebase)
+  if (statePath && !afterUpdate && fs.existsSync(statePath)) {
     const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
     if ([UpdatePhase.Scheduled, UpdatePhase.Installing].includes(state.phase)) {
       fs.writeFileSync(statePath, JSON.stringify({ ...state, phase: UpdatePhase.Failed,
         error: 'I was interrupted while updating. Check for updates again to retry.' }), { mode: 0o600 })
     }
   }
-  const version = JSON.parse(fs.readFileSync(path.join(codebase, 'package.json'), 'utf8')).version
+  const env = once ? process.env : {
+    ...process.env,
+    LEON_MANAGED_LAUNCHER: 'true',
+    npm_package_version: JSON.parse(fs.readFileSync(path.join(codebase, 'package.json'), 'utf8')).version
+  }
   child = spawn(managedNodePath, args, {
     cwd: process.cwd(),
-    env: { ...process.env, LEON_MANAGED_LAUNCHER: 'true', npm_package_version: version },
+    env,
     stdio: 'inherit',
     windowsHide: true
   })

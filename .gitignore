@@ -3,6 +3,7 @@ __pycache__/
 .fleet/
 .vscode/
 **/dist/*
+/server/.dev-setup-*/
 **/build/
 **/node_modules/
 **/.venv/

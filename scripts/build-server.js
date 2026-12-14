@@ -13,18 +13,10 @@ import train from './train/train'
 
 const MOVE_FALLBACK_ERROR_CODES = new Set(['EXDEV', 'EPERM', 'EBUSY', 'EACCES'])
 const SERVER_DIST_PATH = path.join(process.cwd(), 'server', 'dist')
-const SERVER_DIST_SRC_PATH = path.join(SERVER_DIST_PATH, 'server', 'src')
-const SERVER_DIST_SERVER_PATH = path.join(SERVER_DIST_PATH, 'server')
 const SERVER_MEMORY_SQL_SOURCE_PATH = path.join(
   process.cwd(),
   'server',
   'src',
-  'core',
-  'memory-manager',
-  'sql'
-)
-const SERVER_MEMORY_SQL_DESTINATION_PATH = path.join(
-  SERVER_DIST_PATH,
   'core',
   'memory-manager',
   'sql'
@@ -58,19 +50,19 @@ async function movePath(sourcePath, destinationPath) {
  * Preserve module links when server/src moves beside compiled tools and bridges.
  * Parse imports so ordinary strings and comments are never rewritten as paths.
  */
-async function relocateDistImports() {
+async function relocateDistImports(output, serverSource) {
   const relocatedPath = (filePath) => {
-    if (filePath.startsWith(`${SERVER_DIST_SRC_PATH}${path.sep}`)) {
-      return path.join(SERVER_DIST_PATH, path.relative(SERVER_DIST_SRC_PATH, filePath))
+    if (filePath.startsWith(`${serverSource}${path.sep}`)) {
+      return path.join(output, path.relative(serverSource, filePath))
     }
     // Reshaping discards these copies; they remain codebase-owned runtime assets.
-    if (filePath.startsWith(`${path.join(SERVER_DIST_PATH, 'core')}${path.sep}`) ||
-        filePath === path.join(SERVER_DIST_PATH, 'package.json')) {
-      return path.join(process.cwd(), path.relative(SERVER_DIST_PATH, filePath))
+    if (filePath.startsWith(`${path.join(output, 'core')}${path.sep}`) ||
+        filePath === path.join(output, 'package.json')) {
+      return path.join(process.cwd(), path.relative(output, filePath))
     }
     return filePath
   }
-  const entries = await fs.promises.readdir(SERVER_DIST_PATH, {
+  const entries = await fs.promises.readdir(output, {
     recursive: true,
     withFileTypes: true
   })
@@ -99,55 +91,57 @@ async function relocateDistImports() {
     }
     visit(tree)
     if (!edits.length) return
-    let output = source
+    let rewritten = source
     for (const edit of edits.sort((a, b) => b.start - a.start)) {
-      output = output.slice(0, edit.start) + edit.text + output.slice(edit.end)
+      rewritten = rewritten.slice(0, edit.start) + edit.text + rewritten.slice(edit.end)
     }
-    await fs.promises.writeFile(filePath, output)
+    await fs.promises.writeFile(filePath, rewritten)
   }))
 }
 
-async function reshapeServerDist() {
-  await relocateDistImports()
+async function reshapeServerDist(output) {
+  const serverSource = path.join(output, 'server', 'src')
+  await relocateDistImports(output, serverSource)
   await Promise.all([
-    fs.promises.rm(path.join(SERVER_DIST_PATH, 'core'), {
+    fs.promises.rm(path.join(output, 'core'), {
       recursive: true,
       force: true
     }),
-    fs.promises.rm(path.join(SERVER_DIST_PATH, 'package.json'), {
+    fs.promises.rm(path.join(output, 'package.json'), {
       force: true
     })
   ])
 
-  const entries = await fs.promises.readdir(SERVER_DIST_SRC_PATH, {
+  const entries = await fs.promises.readdir(serverSource, {
     withFileTypes: true
   })
 
   await Promise.all(
     entries.map((entry) =>
       movePath(
-        path.join(SERVER_DIST_SRC_PATH, entry.name),
-        path.join(SERVER_DIST_PATH, entry.name)
+        path.join(serverSource, entry.name),
+        path.join(output, entry.name)
       )
     )
   )
 
-  await fs.promises.rm(SERVER_DIST_SERVER_PATH, {
+  await fs.promises.rm(path.join(output, 'server'), {
     recursive: true,
     force: true
   })
 }
 
-async function copyRuntimeAssets() {
-  await fs.promises.mkdir(path.join(SERVER_DIST_PATH, 'tmp'), {
+async function copyRuntimeAssets(output) {
+  const memorySQL = path.join(output, 'core', 'memory-manager', 'sql')
+  await fs.promises.mkdir(path.join(output, 'tmp'), {
     recursive: true
   })
-  await fs.promises.mkdir(SERVER_MEMORY_SQL_DESTINATION_PATH, {
+  await fs.promises.mkdir(memorySQL, {
     recursive: true
   })
   await fs.promises.cp(
     SERVER_MEMORY_SQL_SOURCE_PATH,
-    SERVER_MEMORY_SQL_DESTINATION_PATH,
+    memorySQL,
     {
       recursive: true,
       force: true
@@ -167,23 +161,27 @@ async function runBuildStep(stepName, step, quiet) {
  * Build the Leon server and include its runtime assets in the distribution.
  */
 export default async function buildServer(options = {}) {
-  const { quiet = false } = options
+  const { quiet = false, isolatedOutput } = options
+  const output = isolatedOutput ?? SERVER_DIST_PATH
 
-  await runBuildStep('Stopping the server for this checkout...', () => stopCheckoutServer(process.cwd()), quiet)
-  await runBuildStep(
-    'Deleting server/dist...',
-    () =>
-      fs.promises.rm(SERVER_DIST_PATH, {
-        recursive: true,
-        force: true
-      }),
-    quiet
-  )
-  await runBuildStep(
-    'Training skill router duty...',
-    () => train({ quiet }),
-    quiet
-  )
+  // Packaged setup trains its own profile. Never stop a live checkout to build a disposable archive.
+  if (!isolatedOutput) {
+    await runBuildStep('Stopping the server for this checkout...', () => stopCheckoutServer(process.cwd()), quiet)
+    await runBuildStep(
+      'Deleting server/dist...',
+      () =>
+        fs.promises.rm(SERVER_DIST_PATH, {
+          recursive: true,
+          force: true
+        }),
+      quiet
+    )
+    await runBuildStep(
+      'Training skill router duty...',
+      () => train({ quiet }),
+      quiet
+    )
+  }
   await runBuildStep(
     'Building Aurora declarations...',
     () => buildAurora({ quiet }),
@@ -192,18 +190,18 @@ export default async function buildServer(options = {}) {
   await runBuildStep(
     'Compiling TypeScript...',
     // Capture output in quiet mode so execa includes compiler diagnostics on failure.
-    () => execa('tsrs', ['--fast', '--project', 'tsconfig.json'], {
+    () => execa('tsrs', ['--fast', '--project', 'tsconfig.json', '--outDir', output], {
       stdio: quiet ? 'pipe' : 'inherit'
     }),
     quiet
   )
   await runBuildStep(
     'Resolving TS paths...',
-    () => execa('resolve-tspaths', [], { stdio: quiet ? 'pipe' : 'inherit' }),
+    () => execa('resolve-tspaths', ['--out', output], { stdio: quiet ? 'pipe' : 'inherit' }),
     quiet
   )
-  await runBuildStep('Reshaping server/dist...', () => reshapeServerDist(), quiet)
-  await runBuildStep('Copying runtime assets...', () => copyRuntimeAssets(), quiet)
+  await runBuildStep('Reshaping server/dist...', () => reshapeServerDist(output), quiet)
+  await runBuildStep('Copying runtime assets...', () => copyRuntimeAssets(output), quiet)
 }
 
 const isMainModule =

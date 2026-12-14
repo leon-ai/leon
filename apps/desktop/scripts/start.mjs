@@ -1,3 +1,4 @@
+import { desktopBinary } from './desktop-binary.mjs'
 import { spawn } from 'node:child_process'
 import { parseArgs } from 'node:util'
 import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
@@ -134,10 +135,7 @@ async function offerSandboxSetup(binary) {
 }
 
 try {
-  const build = JSON.parse(await readFile(path.join(ROOT, '.artifacts/build.json'), 'utf8'))
-  const binary = process.platform === 'darwin'
-    ? path.join(build.output, `${build.bundleName}.app`, 'Contents/MacOS', build.executableName)
-    : path.join(build.output, `${build.executableName}${process.platform === 'win32' ? '.exe' : ''}`)
+  const { binary, build } = await desktopBinary(ROOT)
   await access(binary)
 
   const options = {

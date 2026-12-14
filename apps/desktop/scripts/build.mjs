@@ -19,9 +19,10 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const REPOSITORY = fileURLToPath(new URL('../../../', import.meta.url))
 const MINIMUM_ICON_COMPILER_VERSION = '26.0.0'
 const require = createRequire(import.meta.url)
-const { values: { diagnostics, release } } = parseArgs({
+const { values: { diagnostics, release, webDist } } = parseArgs({
   options: {
     diagnostics: { type: 'boolean', default: false },
+    webDist: { type: 'string' },
     release: { type: 'boolean', default: false }
   }
 })
@@ -146,7 +147,7 @@ try {
     await mkdir(path.dirname(windowIcon))
     await cp(config.icon, windowIcon)
   }
-  await cp(path.join(REPOSITORY, 'apps/web/dist'), path.join(staging, 'web'), { recursive: true })
+  await cp(diagnostics && webDist ? webDist : path.join(REPOSITORY, 'apps/web/dist'), path.join(staging, 'web'), { recursive: true })
   await writeFile(path.join(staging, 'package.json'), JSON.stringify({
     name: desktop.name,
     productName: desktop.productName,

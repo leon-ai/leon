@@ -14,6 +14,10 @@ pnpm start:desktop
 
 For daily development, use `pnpm dev:server` and `pnpm dev:web-app`. Rebuild Desktop when you change the Electron host or its bundled files.
 
+Run `pnpm dev:setup` to try a first install from your checkout. Each run builds Desktop and a local Leon server archive, then downloads runtimes and dependencies into a temporary `LEON_HOME` with its own profile, ports and Electron data. Model checks use real providers. The ready screen previews the anonymous metrics notice. This test installation sends no telemetry by default.
+
+Quit Desktop to stop the test server and remove the temporary home. Use `pnpm dev:setup --keep` to keep the installation at the printed path. It may contain credentials. The next run still starts fresh.
+
 Use `pnpm test:desktop` for host tests. For native checks, run `pnpm --filter leon-desktop build:diagnostics` followed by `pnpm check:desktop`.
 
 ## Server compatibility

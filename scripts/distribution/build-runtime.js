@@ -63,9 +63,9 @@ async function runtimeBinaryPins(source, serverDist) {
  * Packages the exact built release and production dependencies on its native
  * build worker. It never reads owner profiles or bundles optional model caches.
  */
-export async function buildRuntime({ source = process.cwd(), output } = {}) {
-  const serverDist = path.join(source, 'server/dist')
-  const webDist = path.join(source, 'apps/web/dist')
+export async function buildRuntime({ source = process.cwd(), output, development } = {}) {
+  const serverDist = development?.serverDist ?? path.join(source, 'server/dist')
+  const webDist = development?.webDist ?? path.join(source, 'apps/web/dist')
   assert(output, 'Runtime output is required')
   const manifest = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8'))
   const versions = JSON.parse(await fs.readFile(path.join(source, 'bin/node/versions.json'), 'utf8'))
@@ -75,6 +75,12 @@ export async function buildRuntime({ source = process.cwd(), output } = {}) {
   const payload = path.join(staging, 'payload')
   try {
     const { revision, files } = await listRuntimeSources(source, [...SOURCE_DIRECTORIES, ...ROOT_FILES])
+    if (development) {
+      // Uncommitted runtime modules must work in local installs without staging changes in Git.
+      const { stdout } = await execute('git', ['ls-files', '-z', '--others', '--exclude-standard', '--',
+        'scripts/**/*.js', 'server/src/**/*.ts', 'bridges/runtime/**/*.ts', 'bridges/runtime/**/*.js'], { cwd: source })
+      files.push(...stdout.split('\0').filter(Boolean))
+    }
     await fs.mkdir(payload)
     await copyRuntimeDependencies(source, path.join(payload, 'node_modules'))
     await fs.writeFile(path.join(payload, 'package.json'), JSON.stringify({ ...manifest,
