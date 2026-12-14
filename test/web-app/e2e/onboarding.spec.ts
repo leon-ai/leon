@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import {
-  DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_META_NAME, DESKTOP_SIGN_IN_RETURN_PATH
+  CONFIGURATION_WINDOW, DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_META_NAME, DESKTOP_SIGN_IN_RETURN_PATH
 } from '../../../bridges/runtime/contracts/desktop-client'
 import { INTRODUCTION_OPENING, type LocalModelJob } from '../../../bridges/runtime/contracts/onboarding'
 import { test, expect } from './fixtures'
@@ -88,6 +88,34 @@ test('waiting for the server keeps the first install on Startup until model setu
   await page.goto('./')
   await expect(page.getByRole('status').filter({ hasText: 'I’m starting my server...' })).toBeVisible()
   await expect(page.getByText(/I share anonymous usage metrics/)).toHaveCount(0)
+})
+
+test('discovered AI fellows reveal hidden choices and return to the first suggestion', async ({ page, ui }) => {
+  await useDesktop(page)
+  await page.setViewportSize(CONFIGURATION_WINDOW)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const suggestions = Array.from({ length: 8 }, (_, index) => ({
+    id: String(index), provider: 'openai', label: `Use account ${index + 1}`, description: 'Found through Codex'
+  }))
+  await page.route('**/api/v1/profile-auth', (route) => route.fulfill({
+    json: { authenticated: true, profile_name: ui.profile, onboarding: true }
+  }))
+  await page.route('**/api/v1/onboarding', (route) => route.fulfill({
+    json: { machine: 'computer', suggestions, localModels: [] }
+  }))
+  // Register before navigation so the initial scroll is observable on fast machines.
+  await page.addInitScript(() => {
+    document.addEventListener('scroll', ({ target }) => {
+      if (target instanceof HTMLElement && target.scrollTop > 0) {
+        target.dataset['revealed'] = 'true'
+      }
+    }, true)
+  })
+  await page.goto('./')
+  const list = page.getByRole('region', { name: 'Configuration' }).locator('.scroll-container-viewport')
+  await expect(list).toHaveAttribute('data-revealed', 'true')
+  await expect(list).toHaveJSProperty('scrollTop', 0)
+  await expect(page.getByRole('radio', { name: 'Use account 1' })).toBeInViewport()
 })
 
 test('Desktop returns only after the selected subscription connects in the browser', async ({ page, ui }) => {

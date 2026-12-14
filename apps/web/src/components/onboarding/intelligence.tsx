@@ -133,12 +133,12 @@ function providerIcon(provider: string) {
 }
 
 /** Reveal the extent of a long list once, yielding immediately to deliberate input. */
-function ChoiceList({ hint, children }: { hint: boolean, children: ReactNode }) {
+function ChoiceList({ children }: { children: ReactNode }) {
   const viewport = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
     const list = viewport.current
-    if (!hint || !getAnimationVisibility() || !list || list.scrollHeight <= list.clientHeight) {
+    if (!getAnimationVisibility() || !list || list.scrollHeight <= list.clientHeight) {
       return
     }
 
@@ -152,7 +152,7 @@ function ChoiceList({ hint, children }: { hint: boolean, children: ReactNode }) 
       unsubscribe()
       stop()
     }
-  }, [hint])
+  }, [])
 
   return <ScrollContainer scrollRef={viewport} className="configuration-choices">{children}</ScrollContainer>
 }
@@ -169,7 +169,7 @@ export function Intelligence({ suggestions, onChoose, children, localModels }: I
 
   function picker(title: string, options: readonly ChoiceOption[], select: (value: string) => void, back?: () => void) {
     return <>
-      <ChoiceList key={title} hint={Boolean(method)}>
+      <ChoiceList key={title}>
         <ChoiceWidget unframed title={title} options={options} onSubmit={([value]) => {
           if (value) {
             select(value)
