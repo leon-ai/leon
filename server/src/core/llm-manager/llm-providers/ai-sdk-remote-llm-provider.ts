@@ -13,6 +13,7 @@ import type {
   LanguageModelV4CallOptions,
   LanguageModelV4FunctionTool,
   LanguageModelV4Prompt,
+  LanguageModelV4StreamPart,
   LanguageModelV4ToolChoice,
   SharedV4ProviderOptions
 } from '@ai-sdk/provider'
@@ -50,6 +51,7 @@ import type {
   PromptOrChatHistory,
   ProviderCompactionContext
 } from '@/core/llm-manager/types'
+import { AgentPromptPhase } from '../inference-contract'
 import { LLMDuties, LLMProviders, ProviderConnectionErrorCode } from '@/core/llm-manager/types'
 import {
   DeferredToolLoading,
@@ -142,9 +144,12 @@ interface CallState {
   usedInputTokens: number | undefined
   usedOutputTokens: number | undefined
   finishReason?: string
+  draining?: boolean
   compactionOutput?: Record<string, unknown>[]
   messageParts: ProviderMessageMetadata['parts']
 }
+
+const MESSAGE_DRAIN_TIMEOUT_MS = 2_000
 
 const SDK_CLIENTS = {
   zai: createZai,
@@ -498,7 +503,7 @@ export default class AISDKRemoteLLMProvider {
     let flavor = this.config.flavor
     const toolLoading = this.getToolLoadingMode(completionParams)
 
-    if (toolLoading === DeferredToolLoading.ToolReferences && this.config.messagesBaseURL) {
+    if (this.routesThroughMessages(toolLoading)) {
       flavor = 'anthropic'
     } else if (this.config.useResponses?.(completionParams)) {
       flavor = 'open-responses'
@@ -1045,6 +1050,11 @@ export default class AISDKRemoteLLMProvider {
     }))
   }
 
+  /** Keep SDK selection, provider options and stream completion on the same gateway route. */
+  private routesThroughMessages(toolLoading: DeferredToolLoading | undefined): boolean {
+    return Boolean(this.config.messagesBaseURL) && toolLoading === DeferredToolLoading.ToolReferences
+  }
+
   /**
    * Selects the documented loading protocol for automatic tool calls.
    */
@@ -1204,7 +1214,7 @@ export default class AISDKRemoteLLMProvider {
       this.config.shouldOmitTemperature?.(completionParams) === true
     const normalizedSchema = this.normalizeSchema(completionParams.data)
     const toolLoading = this.getToolLoadingMode(completionParams)
-    const usesAnthropicMessages = toolLoading === DeferredToolLoading.ToolReferences && this.config.messagesBaseURL
+    const usesAnthropicMessages = this.routesThroughMessages(toolLoading)
     const deferredTools = toolLoading && toolLoading !== DeferredToolLoading.ToolReferences
       ? this.getDeferredToolDefinitions(prompt, completionParams.tools)
       : undefined
@@ -1891,6 +1901,47 @@ export default class AISDKRemoteLLMProvider {
     return this.buildOpenAICompatiblePayload(state, prompt)
   }
 
+  /**
+   * The Messages SDK emits finish at message_stop, before transport EOF.
+   * Consume the HTTP trailer separately so the next action can start while
+   * the socket becomes available for reuse.
+   */
+  private async *readCompletedMessage(
+    stream: ReadableStream<LanguageModelV4StreamPart>,
+    state: CallState
+  ): AsyncGenerator<LanguageModelV4StreamPart> {
+    try {
+      for await (const part of stream.values({ preventCancel: true })) {
+        // Let normal validation, accounting and error handling run first.
+        yield part
+        // The SDK also maps pause_turn to stop. A continuation, refusal or
+        // partial response must keep the normal stream and error handling.
+        if (part.type !== 'finish' || state.usedInputTokens === undefined || state.usedOutputTokens === undefined) continue
+        const { unified, raw } = part.finishReason
+        if ((unified === 'tool-calls' && raw === 'tool_use') ||
+            (unified === 'stop' && (raw === 'end_turn' || raw === 'stop_sequence'))) {
+          state.draining = true
+          break
+        }
+      }
+    } finally {
+      if (!state.draining) {
+        // The consumer can throw on a provider error or cancellation.
+        void stream.cancel().catch(() => undefined)
+      }
+    }
+
+    if (state.draining) {
+      void stream.pipeTo(new WritableStream({
+        write(part): void {
+          if (part.type === 'error') LogHelper.warning('Provider reported an error after message completion.')
+        }
+      }), { signal: AbortSignal.timeout(MESSAGE_DRAIN_TIMEOUT_MS) }).catch(() => {
+        LogHelper.debug('The completed Messages response did not drain cleanly.')
+      })
+    }
+  }
+
   private async runStreamingCompletion(
     prompt: PromptOrChatHistory,
     completionParams: CompletionParams,
@@ -1898,13 +1949,23 @@ export default class AISDKRemoteLLMProvider {
   ): Promise<Record<string, unknown>> {
     const state = this.createCallState()
     const callOptions = await this.prepareCallOptions(prompt, completionParams)
+    // Select by protocol. Both native Messages adapters and routed Messages
+    // use the Anthropic parser. Chat Completions emits finish only at EOF.
+    const phase = completionParams.promptCachePhase
+    const drainAfterFinish = (phase === AgentPromptPhase.Desktop || phase === AgentPromptPhase.Browser ||
+      phase === AgentPromptPhase.Acting) && (
+      this.config.flavor === 'anthropic' || this.config.flavor === 'minimax' ||
+      this.routesThroughMessages(this.getToolLoadingMode(completionParams))
+    )
     // Concurrent conversations can use different transports after fallback.
     let transport = this.transport
     const languageModel = this.getLanguageModel(
       completionParams,
       prompt,
-      this.config.flavor === 'openai-responses' && completionParams.onStreamEvent
+      (drainAfterFinish || this.config.flavor === 'openai-responses') && completionParams.onStreamEvent
         ? (event): void => {
+            // Trailer bytes must not rearm a completed turn’s idle timer.
+            if (state.draining) return
             if ('transport' in event && event.transport) {
               transport = event.transport
             }
@@ -1929,7 +1990,8 @@ export default class AISDKRemoteLLMProvider {
         : {})
     })
 
-    for await (const streamPart of result.stream) {
+    const parts = drainAfterFinish ? this.readCompletedMessage(result.stream, state) : result.stream
+    for await (const streamPart of parts) {
       const part = streamPart as unknown as Record<string, unknown>
       const type = typeof part['type'] === 'string' ? (part['type'] as string) : ''
 
