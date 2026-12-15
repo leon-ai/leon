@@ -109,7 +109,7 @@ export const LLM_PROVIDER_ACCOUNT_CONFIGS: ReadonlyArray<LLMProviderAccountConfi
       aliases: ['atlas-cloud', 'atlas'],
       baseURL: 'https://api.atlascloud.ai/v1',
       apiKeyEnv: 'LEON_ATLASCLOUD_API_KEY',
-      apiKeyURL: 'https://console.atlascloud.ai/api-keys'
+      apiKeyURL: 'https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=leon'
     },
     {
       label: 'Hugging Face',
