@@ -1,69 +1,143 @@
-import type {
-  AgentToolTranscriptMessage,
-  OpenAIToolCall
-} from '@/core/llm-manager/types'
+import { win32 } from 'node:path'
 
-import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
-import { findCompletedToolExchanges } from './agent-context-budget'
-import { asRecord } from './agent-utils'
-import type { AgentLoopParams } from './agent-loop'
+import type { AgentToolTranscriptMessage } from '@/core/llm-manager/types'
+import { CATALOG_SEARCH_TOOL_NAME } from '@/core/tool-manager/catalog/agent-catalog'
+import { OLDER_UI_OBSERVATION_MAX_CHARS } from '@/constants'
 
-const DESKTOP_TOOLKIT_ID = 'computer_use'
-const CUA_TOOL_PREFIX = `${DESKTOP_TOOLKIT_ID}__cua__`
-const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use the current desktop evidence. For work that needs another tool or earlier evidence, select the relevant tool or look it up to return to the full conversation.</desktop_context>'
-const FULL_CONTEXT_RECONSIDERATION = 'Reconsidering this proposal with the full conversation.'
+import { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME, AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
+import {
+  boundOlderUIObservations,
+  buildRetainedToolObservation,
+  createAgentTextPreview,
+  findCompletedToolExchanges,
+  getLoadedToolkitId,
+  getToolkitIdFromFunctionName
+} from './agent-context-budget'
+import { asRecord, parseToolCallArguments } from './agent-utils'
+import {
+  desktopState,
+  hasUsableAccessibilityTree,
+  isCompleteWindow,
+  nativeWindow,
+  readWindowEvidence,
+  type WindowEvidence
+} from './desktop-evidence'
+import { CUA_TOOL_PREFIX, isDesktopAgentToolCall } from './desktop-tools'
 
-type ModelCall = AgentLoopParams['callModel']
-type ModelOptions = Parameters<ModelCall>[2]
-type FocusedModelCall = (
-  transcript: AgentToolTranscriptMessage[],
-  options: ModelOptions & { isDesktopDecision?: boolean }
-) => ReturnType<ModelCall>
+const RECENT_DESKTOP_RESULTS = 2
 
-/**
- * Identifies proposals that can use the current desktop evidence directly.
- */
-export function isDesktopAgentToolCall(call: OpenAIToolCall): boolean {
-  if (call.function.name.startsWith(CUA_TOOL_PREFIX)) {
-    return true
-  }
-  if (call.function.name === AGENT_TOOLKIT_LOADER_NAME) {
-    try {
-      return JSON.parse(call.function.arguments)?.['toolkit_id'] === DESKTOP_TOOLKIT_ID
-    } catch {
-      return false
+// Planning and discovery cannot move a window. Their results and any
+// unfinished obligations stay in the transcript alongside device evidence.
+function isBookkeeping(name: string): boolean {
+  return name === AGENT_PLAN_TOOL_NAME || name === AGENT_SKILL_TOOL_NAME || name === CATALOG_SEARCH_TOOL_NAME
+}
+
+// The driver may compress the model copy to JPEG while retaining PNG
+// evidence. Match the capture name against the actual device artifact.
+function hasCapture(result: Record<string, unknown>, filename?: string): boolean {
+  if (!filename) return false
+  const output = asRecord(asRecord(result['data'])?.['output'])
+  const artifacts = asRecord(output?.['result'])?.['artifacts'] ?? output?.['artifacts']
+  const name = win32.parse(filename).name
+  return Boolean(name && Array.isArray(artifacts) && artifacts.some((file) => {
+    const artifact = asRecord(file)
+    const path = artifact?.['path']
+    return typeof path === 'string' && win32.parse(path).name === name &&
+      typeof artifact?.['mime_type'] === 'string' && artifact['mime_type'].startsWith('image/')
+  }))
+}
+
+/** Remove superseded, recoverable frames only from the model's working view. */
+function projectWindowHistory(
+  messages: AgentToolTranscriptMessage[],
+  current?: WindowEvidence,
+  keepPartialTrees = false
+): AgentToolTranscriptMessage[] {
+  // A sheet can take focus after several observations of its parent. Keep
+  // each window's latest full view, including when it is no longer in front.
+  const replaced = new Set<string>()
+  const partialViews = new Set<string>()
+  const recentImages = new Set<string>()
+  if (current) replaced.add(`${current.pid}:${current.windowId}`)
+  // Reuse short text prefixes in pairs. A superseded tree or screenshot
+  // can cost another network round trip even on a cache hit.
+  const keepPreviousText = messages.filter((message) => message.role === 'tool').length %
+    RECENT_DESKTOP_RESULTS !== 0
+  return messages.toReversed().map((message, index) => {
+    if (message.role !== 'tool' ||
+        message.files?.some((file) => file.inspectionPending || !file.mediaType.startsWith('image/'))) return message
+
+    const previous = readWindowEvidence(message)
+    if (!previous || (current && previous.pid !== current.pid)) return message
+    const key = `${previous.pid}:${previous.windowId}`
+    const { result, state } = previous
+    const log = result['output_log_path'] ?? asRecord(result['data'])?.['output_log_path']
+    // A delta can refer to a particular older partial tree. Keep its source intact.
+    if (state['tree_diff']) keepPartialTrees = true
+    const logged = typeof log === 'string' && log.length > 0
+    // A warning is still evidence. Keep its text, result and recovery
+    // instructions even if a newer image of this window is available.
+    let projected = message
+    if (message.files?.length && !keepPartialTrees && state['truncated'] === false &&
+        hasUsableAccessibilityTree(result) && message.files.every((file) =>
+          file.dataBase64.length > 0 && hasCapture(result, file.filename))) {
+      if (recentImages.has(key) && logged) {
+        projected = { ...message }
+        delete projected.files
+      }
+      recentImages.add(key)
     }
-  }
+    // Partial snapshots never retire a baseline. Trim only a logged
+    // tree with a newer independent view, leaving warnings and effects intact.
+    if (!current && !keepPartialTrees && state['elements_complete'] === false &&
+        state['truncated'] === false && hasUsableAccessibilityTree(result)) {
+      const tree = state['tree_markdown']
+      if (partialViews.has(key) && logged &&
+          typeof tree === 'string' && tree.length > OLDER_UI_OBSERVATION_MAX_CHARS) {
+        state['tree_markdown'] = createAgentTextPreview(tree, OLDER_UI_OBSERVATION_MAX_CHARS)
+        projected = { ...projected, content: JSON.stringify(result) }
+      }
+      // A query may return only the matching controls. It cannot replace
+      // the wider observation needed to resume the rest of the task.
+      const total = state['total_element_count'] ?? state['element_count']
+      if (!state['omitted_element_count'] && (state['returned_element_count'] ?? state['element_count']) === total) {
+        partialViews.add(key)
+      }
+    }
+    if (result['computer_use_convergence']) return projected
+    if (!replaced.has(key)) {
+      if (isCompleteWindow(previous) && state['elements_complete'] === true && hasUsableAccessibilityTree(result)) {
+        replaced.add(key)
+      }
+      return projected
+    }
+    if (keepPreviousText && index === 0 && !message.files?.length &&
+        previous.windowId === current?.windowId && message.content.length <= OLDER_UI_OBSERVATION_MAX_CHARS) return message
 
-  return false
+    if (typeof log !== 'string' || !log) return message
+
+    const content = buildRetainedToolObservation({ ...result, output_log_path: log })
+    projected = { ...message, content }
+    delete projected.files
+    return projected
+  }).reverse()
 }
 
 /**
- * Checks the current observation for controls or text the model can use.
+ * Keep the full tool catalog after a receipt or failure, but avoid replaying
+ * older frames already replaced by complete, independent observations.
  */
-function hasUsableAccessibilityTree(result: Record<string, unknown>): boolean {
-  const data = asRecord(result['data'])
-  const output = asRecord(data?.['output'])
-  const runtimeOutput = asRecord(output?.['result'])
-  // SDK results wrap the runtime output. Use post-action state ahead of any
-  // intermediate evidence, including for results already stored in a session.
-  const state = asRecord(
-    runtimeOutput?.['post_action_state'] ?? output?.['post_action_state'] ??
-    runtimeOutput?.['result'] ?? runtimeOutput
-  )
-  if (!state || state['success'] === false) {
-    return false
-  }
+export function projectDesktopHistory(transcript: AgentToolTranscriptMessage[]): AgentToolTranscriptMessage[] {
+  const owner = transcript.findLastIndex((message) => message.role === 'user' && !message.runtimeContext)
+  const latest = findCompletedToolExchanges(transcript).at(-1)
+  if (owner < 0 || !latest || latest.startIndex <= owner) return [...transcript]
 
-  const elements = state['elements']
-  const tree = state['tree_markdown']
-  const elementCount = state['returned_element_count'] ?? state['element_count']
-
-  return (Array.isArray(elements) && elements.some((element) =>
-    typeof asRecord(element)?.['role'] === 'string'
-  )) ||
-    (typeof tree === 'string' && tree.trim().length > 0 &&
-      typeof elementCount === 'number' && elementCount > 0)
+  const hasDiff = latest.toolMessages.some((message) => nativeWindow(message)?.state['tree_diff'])
+  return [
+    ...transcript.slice(0, owner),
+    ...projectWindowHistory(transcript.slice(owner, latest.startIndex), undefined, hasDiff),
+    ...transcript.slice(latest.startIndex)
+  ]
 }
 
 /**
@@ -83,24 +157,45 @@ export function projectDesktopAgentContext(
     return null
   }
 
-  const latest = findCompletedToolExchanges(transcript).findLast((exchange) =>
-    !exchange.assistantMessage.toolCalls.every((call) =>
-      call.function.name === AGENT_TOOLKIT_LOADER_NAME && isDesktopAgentToolCall(call)
-    )
+  // A native screenshot cannot discharge obligations from a file, browser or
+  // other tool. Recovery handles these turns separately and retains the evidence.
+  const turn = transcript.slice(ownerIndex)
+  const exchanges = findCompletedToolExchanges(turn)
+  const latest = exchanges.findLast((exchange) =>
+    exchange.assistantMessage.toolCalls.some((call) => call.function.name.startsWith(CUA_TOOL_PREFIX))
   )
-  if (!latest || latest.startIndex <= ownerIndex ||
-      !latest.toolMessages.every((message) => message.toolName.startsWith(CUA_TOOL_PREFIX))) {
+  if (!latest || exchanges.some((exchange) =>
+    !exchange.assistantMessage.toolCalls.every((call) => isBookkeeping(call.function.name) || isDesktopAgentToolCall(call)))) {
     return null
   }
 
-  const observation = latest.toolMessages.at(-1)
-  for (const message of latest.toolMessages) {
+  const observation = latest.toolMessages.findLast((message) => message.toolName.startsWith(CUA_TOOL_PREFIX))
+  if (!observation) {
+    return null
+  }
+  const current = nativeWindow(observation)
+  for (const message of exchanges.flatMap((exchange) => exchange.toolMessages)) {
+    if (message.toolName === AGENT_TOOLKIT_LOADER_NAME || isBookkeeping(message.toolName)) {
+      continue
+    }
     try {
       const result = asRecord(JSON.parse(message.content))
-      if (result?.['status'] !== 'success') {
+      const runtime = asRecord(asRecord(asRecord(result?.['data'])?.['output'])?.['result'])
+      if (result?.['status'] !== 'success' || result['observed_tool_failure'] || runtime?.['success'] === false) {
         return null
       }
 
+      // A stalled interaction needs the complete set of alternatives.
+      if (!message.toolName.startsWith(CUA_TOOL_PREFIX) ||
+          (message === observation && result['computer_use_convergence'])) return null
+      // A degraded or unidentified snapshot needs the full context. Keep
+      // this decision independent of whether the answer will be reviewed.
+      if (message === observation && !current) {
+        const state = desktopState(result)
+        if (state?.['snapshot_id'] || state?.['visual_state_id']) {
+          return null
+        }
+      }
       if (
         message === observation &&
         !message.files?.some((file) => file.mediaType.startsWith('image/') && !file.inspectionPending) &&
@@ -119,38 +214,121 @@ export function projectDesktopAgentContext(
   )
   const retained = prior.filter((message) => message.role === 'user' || message === priorAnswer)
 
-  return [...retained, ...transcript.slice(ownerIndex)]
+  // A diff depends on its baseline. Keep the complete latest batch together,
+  // including sibling observations from parallel calls.
+  if (!current || !isCompleteWindow(current)) {
+    // Incomplete snapshots still need their baseline, even beyond the recent pair.
+    return [...retained, ...projectDesktopHistory(turn)]
+  }
+  if (current.state['tree_markdown'] || observation?.files?.length) {
+    const projected = projectWindowHistory(turn.slice(0, latest.startIndex), current)
+    // Keep the normal budget for older observations from other windows.
+    return [
+      ...retained,
+      ...boundOlderUIObservations(projected, Math.max(0, RECENT_DESKTOP_RESULTS - latest.toolMessages.length)),
+      ...turn.slice(latest.startIndex)
+    ]
+  }
+  return boundOlderUIObservations([...retained, ...turn], RECENT_DESKTOP_RESULTS)
 }
 
 /**
- * Uses Desktop Focus for grounded decisions and restores the full request
- * before executing any proposal that needs broader context.
+ * Recognize native-only execution even when the last result has no usable frame.
  */
-export async function callWithDesktopFocus(
+export function isNativeDesktopTurn(
   transcript: AgentToolTranscriptMessage[],
-  options: ModelOptions,
-  callModel: FocusedModelCall,
-  closeProposal: (toolCallId: string, message: string) => void
-): ReturnType<ModelCall> {
-  const focusedTranscript = !options.isRecoveryAttempt && !options.isContextRecoveryAttempt &&
-    !options.isOutputRecoveryAttempt &&
-    !options.isFinalizationAttempt && !options.hasPendingImages && !options.requiresPlanReconciliation
-    ? projectDesktopAgentContext(transcript)
-    : null
+  finishingInstruction?: AgentToolTranscriptMessage
+): boolean {
+  // The loop sends its finishing instructions in a user message. Only a real
+  // owner update should reset the scope of the work being judged.
+  const owner = transcript.findLastIndex((message) =>
+    message.role === 'user' && !message.runtimeContext && message !== finishingInstruction
+  )
+  if (owner < 0 || transcript.some((message) => message.role === 'assistant' && message.compactionContext)) {
+    return false
+  }
 
-  if (focusedTranscript) {
-    focusedTranscript.push({ role: 'user', content: DESKTOP_FOCUS_INSTRUCTIONS })
-    const proposal = await callModel(focusedTranscript, { ...options, isDesktopDecision: true })
+  const calls = transcript.slice(owner + 1).flatMap((message) =>
+    message.role === 'assistant' ? message.toolCalls ?? [] : []
+  )
+  return calls.some((call) => call.function.name.startsWith(CUA_TOOL_PREFIX)) &&
+    calls.every((call) => isBookkeeping(call.function.name) || isDesktopAgentToolCall(call))
+}
 
-    if (proposal && !proposal.compactionContext && (proposal.toolCalls ?? []).every(isDesktopAgentToolCall)) {
-      return proposal
+/**
+ * Recover the next native decision without discarding earlier failures or
+ * obligations from other tools. Only an independent current window qualifies.
+ */
+export function resumeDesktopContext(
+  transcript: AgentToolTranscriptMessage[]
+): AgentToolTranscriptMessage[] | null {
+  const last = transcript.findLast((message) => message.role !== 'user' || !message.runtimeContext)
+  const window = nativeWindow(last)
+  if (!window || typeof window.state['snapshot_id'] !== 'string' || !window.state['snapshot_id'].trim() ||
+      !hasUsableAccessibilityTree(window.result)) {
+    return null
+  }
+
+  // The driver can mark the tree incomplete even when it returned every
+  // reported control. Allow navigation while keeping the baseline for verification.
+  const { state } = window
+  const complete = isCompleteWindow(window)
+  const returned = state['returned_element_count']
+  if (!complete && (state['truncated'] !== false || state['tree_diff'] ||
+      typeof returned !== 'number' || !Number.isSafeInteger(returned) || returned < 1 ||
+      returned !== state['element_count'] ||
+      returned !== state['total_element_count'] || state['omitted_element_count'])) {
+    return null
+  }
+
+  const owner = transcript.findLastIndex((message) => message.role === 'user' && !message.runtimeContext)
+  if (owner < 0 || transcript.some((message) => message.role === 'assistant' && message.compactionContext)) {
+    return null
+  }
+
+  const turn = transcript.slice(owner)
+  const exchanges = findCompletedToolExchanges(turn)
+  const latest = exchanges.at(-1)
+  const call = latest?.assistantMessage.toolCalls[0]
+  if (!latest || !call || latest.assistantMessage.toolCalls.length !== 1 ||
+      latest.toolMessages.length !== 1 || latest.toolMessages[0] !== last ||
+      last?.role !== 'tool' || last.toolName !== call.function.name) {
+    return null
+  }
+
+  const args = parseToolCallArguments(call.function.arguments)
+  const target = asRecord(args?.['target'])
+  if (!args || [args, target].some((value) =>
+    (value?.['pid'] != null && value['pid'] !== window.pid) ||
+    (value?.['window_id'] != null && value['window_id'] !== window.windowId)
+  )) {
+    return null
+  }
+
+  // Clarification and other non-toolkit operations still require the normal agent.
+  for (const exchange of exchanges.slice(0, -1)) {
+    if (exchange.assistantMessage.toolCalls.some(({ function: fn }) =>
+      !isBookkeeping(fn.name) && !getToolkitIdFromFunctionName(fn.name) &&
+      !(fn.name === AGENT_TOOLKIT_LOADER_NAME && getLoadedToolkitId(fn.arguments)))) {
+      return null
     }
 
-    // A mixed batch was only proposed. Reconsider it before any input is sent.
-    for (const call of proposal?.toolCalls ?? []) {
-      closeProposal(call.id, FULL_CONTEXT_RECONSIDERATION)
+    for (const message of exchange.toolMessages) {
+      const prior = nativeWindow(message)
+      if (prior?.pid === window.pid && prior.windowId === window.windowId &&
+          prior.state['snapshot_id'] === window.state['snapshot_id']) {
+        return null
+      }
     }
   }
 
-  return callModel(transcript, options)
+  if (!complete) {
+    return isNativeDesktopTurn(transcript) ? projectDesktopHistory(transcript) : [...transcript]
+  }
+
+  return [
+    ...transcript.slice(0, owner),
+    ...projectWindowHistory(turn.slice(0, latest.startIndex), window),
+    ...turn.slice(latest.startIndex)
+  ]
 }

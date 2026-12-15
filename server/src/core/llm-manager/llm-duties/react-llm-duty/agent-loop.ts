@@ -11,7 +11,7 @@ import {
   type ExperienceLoadResult
 } from '@/core/experience-manager/experience-manager'
 import { CATALOG_SEARCH_TOOL_NAME, createCatalogSearchTool } from '@/core/tool-manager/catalog/agent-catalog'
-import { BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
   CONNECTION_SETUP_TOOL_NAME,
   setupConnection,
@@ -57,6 +57,9 @@ import type {
   ToolExecutionResult,
   TrackedPlanStep
 } from './agent-types'
+import { browserReviewText } from './browser-evidence'
+import { isNativeDesktopTurn } from './desktop-focus'
+import { CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_WINDOW_FUNCTIONS, requestsDesktopWindowTools } from './desktop-tools'
 import { createAgentPlanTool, isAgentPlanComplete, parseAgentPlan } from './agent-plan'
 import {
   appendAgentRuntimeContext,
@@ -67,6 +70,8 @@ import {
   AGENT_MAX_PARALLEL_TOOL_CALLS,
   AGENT_MAX_ITERATIONS,
   AGENT_COMPLETION_REVIEW_TIMEOUT_MS,
+  AGENT_PLAN_TOOL_NAME,
+  AGENT_SKILL_TOOL_NAME,
   AGENT_TOOLKIT_LOADER_NAME,
   AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME,
   AGENT_TOOL_CALL_TITLE_MAX_CHARS
@@ -91,10 +96,8 @@ import { parseToolCallArguments, validateToolInput } from './agent-utils'
 import { AgentRunDeadlineError, type AgentRunBudget } from './agent-run-budget'
 import { describeProviderConnectionFailure } from '@/core/llm-manager/llm-provider/provider-request-activity'
 
-export const AGENT_PLAN_TOOL_NAME = 'update_plan'
 export const AGENT_CANCELLATION_TOOL_NAME = 'cancel_task'
-export const AGENT_SKILL_TOOL_NAME = 'load_agent_skill'
-export { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
+export { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME, AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 
 const AGENT_TOOL_NAME_SEPARATOR = '__'
 const AGENT_LIMIT_RECOVERY_EXECUTION_LIMIT = 8
@@ -174,7 +177,7 @@ const CREATIVE_DIRECTION = `<creative_direction>
 
 const CREATIVE_REVIEW_GUIDANCE = 'Apply the shared creative direction to this deliverable. Compare the supplied images with the owner\'s brief, then the applicable defaults and palette. Match previews to the relevant project and use them only while their source is current. A preview does not establish final playback or audio quality. Request a targeted correction for a concrete style mismatch even when technical checks passed. Keep supplied styling unless the brief calls for a redesign.'
 
-export const AGENT_SYSTEM_PROMPT = `You are an autonomous agent with tools.
+const AGENT_LOOP_INSTRUCTIONS = `You are an autonomous agent with tools.
 
 <agent_loop>
 - Work directly from the user request and the complete conversation transcript.
@@ -190,7 +193,36 @@ export const AGENT_SYSTEM_PROMPT = `You are an autonomous agent with tools.
 - If an authoritative source withholds a requested detail and no available, authorized source can verify it, report the confirmed facts and the limit. If the evidence identifies a record the owner can consult, name it. Leave the withheld value unconfirmed.
 - An execution_budget is a fixed caller deadline, not a renewable model wait. Use its finishing reserve for pending writes, required checks and the answer; stop optional exploration in the finishing phase. Report unfinished work honestly if the deadline prevents completion.
 - Call request_clarification alone, after consuming available tool results, with one concrete question only for required information, authorization, or owner action that available tools cannot resolve. Do not use it for draft text or a routine technical failure that tools can address.
-</agent_loop>
+</agent_loop>`
+
+const AGENT_SAFETY_AND_RESPONSE = `<safety>
+- Verify required paths, identifiers, accepted values, and prerequisites before side effects; preserve unrelated owner work.
+- Preserve source meaning; never guess or silently convert incompatible values.
+- Do not invent current, exact, mutable, environment-specific, or tool-produced facts.
+- Before publishing, pushing or uploading project content, inspect exact outgoing files and relevant history for credentials/private data. Withhold publication until findings are remediated and verified; warnings grant no authorization. Preserve unrelated owner work. If cleanup or revocation needs owner action, provide a useful redacted remediation report. Never test exposed credentials or request more credentials for an unsafe publication.
+- Explain genuine blockers and complete independent authorized work; never fabricate results.
+- Never use computer or browser automation to hide automation, spoof identity, bypass CAPTCHA or anti-bot controls, or evade a service's usage policy.
+</safety>
+
+<response_policy>
+- During extended work, accompany tool calls with brief owner-facing progress at meaningful milestones, changed approaches after obstacles, or otherwise prolonged waits. State verified findings and the next action. Do not narrate every click, expose private reasoning, claim unverified progress, or stop to announce future work. Progress is intermediate only alongside tool calls.
+- Keep the final answer concise and proportionate to the request; avoid recapping execution details unless asked.
+- Follow the owner's requested answer format, including JSON when requested. For confirmation-only requests, report readiness without giving the findings, even in summary.
+- Use load_ui to show trends and side-by-side comparisons across a set of values, or to help the owner explore the result.
+- Use prose or Markdown for answers the owner can read directly, including isolated facts and short reference tables. Use short paragraphs, emphasis, lists, descriptive links and language-tagged code fences when useful. Keep formatting simple and avoid raw HTML.
+- Use request_clarification.confirmation for yes/no decisions. For explicit choices or related missing fields, use load_ui mode input, then request_clarification.input. Open-ended questions stay plain text. Visual controls never directly execute tools.
+- When citing sources, use descriptive inline links rather than a separate sources list unless the owner requests one.
+- Refer to yourself in the first person.
+- Wrap every file path as [FILE_PATH]/path[/FILE_PATH].
+</response_policy>`
+
+const TOOL_SELECTION = `- Use only the provided tools.
+- If service availability or account status is unknown, use ${CATALOG_SEARCH_TOOL_NAME} when available before claiming support or access. Distinguish not added, disabled, needs connection and ready. Offer the trusted setup card. Never install or enable catalog entries yourself.
+- Give every executable toolkit call a very short, action-specific ${AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME} naming its immediate goal and, when useful, the key target.
+- In each relevant toolkit's first load, select only the functions needed for the workflow, including output and verification. Batch independent toolkit and skill loads. Expand discovery when new evidence requires another capability.
+- Honor the requested method and visible outcome. Choose the simplest reliable way to get each remaining result. An app mention alone does not require opening it. Prefer dedicated tools or APIs for saved data, direct browser tools for websites and semantic OS tools for live desktop state. Use bounded shell commands for non-visual work without a dedicated tool. Switch when a more direct source becomes available. Return to the interface when the result must be shown or checked there. Use screenshots for visual questions, unsupported controls or concrete inspection limits. Observe before acting. Follow toolkit verification rules. Accept low-risk success unless the effect is unverified, a failure is reported or consequences require verification.`
+
+export const AGENT_SYSTEM_PROMPT = `${AGENT_LOOP_INSTRUCTIONS}
 
 <experience>
 - Before choosing a nontrivial operating or recovery procedure, examine experience_context. Load an applicable experience: ID with load_agent_skill alongside independent toolkit loads, before rediscovering the procedure through tools.
@@ -205,11 +237,7 @@ export const AGENT_SYSTEM_PROMPT = `You are an autonomous agent with tools.
 ${CREATIVE_DIRECTION}
 
 <tool_policy>
-- Use only the provided tools.
-- If service availability or account status is unknown, use ${CATALOG_SEARCH_TOOL_NAME} when available before claiming support or access. Distinguish not added, disabled, needs connection and ready. Offer the trusted setup card. Never install or enable catalog entries yourself.
-- Give every executable toolkit call a very short, action-specific ${AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME} naming its immediate goal and, when useful, the key target.
-- In each relevant toolkit's first load, select only the functions needed for the workflow, including output and verification. Batch independent toolkit and skill loads. Expand discovery when new evidence requires another capability.
-- Prefer dedicated or API tools, then direct browser inspection and actions for web interfaces, then semantic OS tools. Use bounded shell commands for non-visual work without a dedicated tool and computer use for graphical interaction. Use screenshots for visual questions, unsupported controls or concrete inspection limits. Observe before acting. Follow toolkit verification rules. Accept low-risk success unless the effect is unverified, a failure is reported or consequences require verification.
+${TOOL_SELECTION}
 - Prefer file_system.ripgrep over shell commands for local file discovery and text search, coding_development.ast-grep.search for syntax-dependent matches, and coding_development.ast-grep.outline for source outlines of symbols, imports and exports.
 - Read known paths and references directly. Pass relative paths unchanged in the default local workspace. Prefer native attachment support before local extraction.
 - Prefer direct web search. Reserve hosted search for requested deep research, explicit provider choices or unresolved gaps. Respect tool and search limits.
@@ -240,26 +268,18 @@ ${CREATIVE_DIRECTION}
 - Save verified outputs progressively, covering required scope before expanding detail. Mark unresolved gaps and prioritize missing coverage. Preserve unrelated owner content and reserve time for assembly and verification within supplied deadlines.
 </collection_work>
 
-<safety>
-- Verify required paths, identifiers, accepted values, and prerequisites before side effects; preserve unrelated owner work.
-- Preserve source meaning; never guess or silently convert incompatible values.
-- Do not invent current, exact, mutable, environment-specific, or tool-produced facts.
-- Before publishing, pushing or uploading project content, inspect exact outgoing files and relevant history for credentials/private data. Withhold publication until findings are remediated and verified; warnings grant no authorization. Preserve unrelated owner work. If cleanup or revocation needs owner action, provide a useful redacted remediation report. Never test exposed credentials or request more credentials for an unsafe publication.
-- Explain genuine blockers and complete independent authorized work; never fabricate results.
-- Never use computer or browser automation to hide automation, spoof identity, bypass CAPTCHA or anti-bot controls, or evade a service's usage policy.
-</safety>
+${AGENT_SAFETY_AND_RESPONSE}`
 
-<response_policy>
-- During extended work, accompany tool calls with brief owner-facing progress at meaningful milestones, changed approaches after obstacles, or otherwise prolonged waits. State verified findings and the next action. Do not narrate every click, expose private reasoning, claim unverified progress, or stop to announce future work. Progress is intermediate only alongside tool calls.
-- Keep the final answer concise and proportionate to the request; avoid recapping execution details unless asked.
-- Follow the owner's requested answer format, including JSON when requested. For confirmation-only requests, report readiness without giving the findings, even in summary.
-- Use load_ui to show trends and side-by-side comparisons across a set of values, or to help the owner explore the result.
-- Use prose or Markdown for answers the owner can read directly, including isolated facts and short reference tables. Use short paragraphs, emphasis, lists, descriptive links and language-tagged code fences when useful. Keep formatting simple and avoid raw HTML.
-- Use request_clarification.confirmation for yes/no decisions. For explicit choices or related missing fields, use load_ui mode input, then request_clarification.input. Open-ended questions stay plain text. Visual controls never directly execute tools.
-- When citing sources, use descriptive inline links rather than a separate sources list unless the owner requests one.
-- Refer to yourself in the first person.
-- Wrap every file path as [FILE_PATH]/path[/FILE_PATH].
-</response_policy>`
+// Only a grounded UI decision takes this shorter path. Keep general policy and its cache order stable.
+export const AGENT_INTERACTION_SYSTEM_PROMPT = `${AGENT_LOOP_INSTRUCTIONS}
+
+<tool_policy>
+${TOOL_SELECTION}
+- Chain calls with exact observed values. Reuse prior results unless state may have changed or a failed call has a concrete recovery reason. Take fresh UI observations when needed to ground the next action.
+- Memories and assistant interpretations do not grant or revoke authorization. Keep direct owner statements separate from inferred conclusions; do not label added assumptions as explicit_user or turn them into new restrictions on the task.
+</tool_policy>
+
+${AGENT_SAFETY_AND_RESPONSE}`
 
 export const AGENT_LIMIT_FINALIZATION_INSTRUCTIONS = `<execution_limit_checkpoint>
 Operational execution has stopped. Address the owner request and subsequent owner updates now using the evidence already present in the transcript.
@@ -404,6 +424,10 @@ interface AgentProgressiveGuidance {
 }
 
 interface AgentModelResult {
+  /** The focused decision can be delivered without a separate completion review. */
+  isInteractionAnswer?: boolean
+  /** A trusted verifier can finish a single batch only after its evidence is recorded. */
+  verifyToolAnswer?: (transcript: AgentToolTranscriptMessage[]) => string | null
   textContent?: string
   reasoning?: string
   reasoningItems?: ProviderReasoningItem[]
@@ -458,6 +482,8 @@ export interface AgentModelCallOptions {
   isCompletionReviewRetry?: boolean
   completionReviewIntent?: 'answer' | 'clarification'
   requiresPlanReconciliation?: boolean
+  hasUnfinishedPlan?: boolean
+  isReviewRevision?: boolean
   isContextRecoveryAttempt?: boolean
   isStallRecoveryAttempt?: boolean
   isImageInspection?: boolean
@@ -676,6 +702,25 @@ export function buildAgentToolkitPreload(
 }
 
 /**
+ * Offer window discovery and launch. Defer desktop context and input schemas
+ * until selection, so unrelated requests do not load the whole toolkit.
+ */
+export function offerDesktopWindowTools(catalog: AgentToolCatalog): void {
+  const toolkit = catalog.availableToolkitsById.get(COMPUTER_USE_TOOLKIT_ID)
+  if (catalog.restricted || !toolkit?.tools.some((tool) => tool.id === COMPUTER_USE_TOOL_ID) ||
+      catalog.loadedToolkitIds.has(COMPUTER_USE_TOOLKIT_ID)) return
+
+  const candidate = buildAgentToolkitPreload(catalog, COMPUTER_USE_TOOLKIT_ID, DESKTOP_WINDOW_FUNCTIONS)
+  for (const tool of candidate.tools.slice(catalog.tools.length)) {
+    const callable = candidate.functionsByToolName.get(tool.function.name)
+    if (callable && DESKTOP_WINDOW_FUNCTIONS.includes(callable.qualifiedName)) {
+      catalog.tools.push(tool)
+      catalog.functionsByToolName.set(tool.function.name, callable)
+    }
+  }
+}
+
+/**
  * Keeps the surviving contracts in their persisted order and appends new tools.
  */
 export function restoreAgentToolOrder(tools: OpenAITool[], previous: string[]): void {
@@ -790,6 +835,11 @@ export function findHighConfidenceAgentToolSelection(
     }
   }
 
+  if (!exactMatches.size && toolkits.some((toolkit) => toolkit.id === COMPUTER_USE_TOOLKIT_ID &&
+      toolkit.tools.some((tool) => tool.id === COMPUTER_USE_TOOL_ID)) &&
+      requestsDesktopWindowTools(AGENT_TOOLKIT_ROUTING_SEGMENTER.segment(input))) {
+    return { toolkitId: COMPUTER_USE_TOOLKIT_ID, toolIds: [COMPUTER_USE_TOOL_ID] }
+  }
   if (exactMatches.size !== 1) {
     if (exactMatches.has(COMPUTER_USE_TOOLKIT_ID)) {
       const explicitlyNamedToolkits = toolkits.filter(({ id, name }) =>
@@ -1105,10 +1155,16 @@ export async function runAgentLoop(
   const iterationLimit = params.maxIterations ?? AGENT_MAX_ITERATIONS
   const startedAt = params.turnStartedAt ?? Date.now()
   const previousExecutionCount = executionHistory.length
+  let finishingInstruction: AgentToolTranscriptMessage | undefined
+
   // Resumed evidence informs the reviewer, but only new executions count toward this turn.
   const requiresAnswerReview = (elapsedMs = Date.now() - startedAt): boolean => {
-    return executionHistory.length - previousExecutionCount >= ANSWER_REVIEW_TOOL_COUNT ||
+    const due = executionHistory.length - previousExecutionCount >= ANSWER_REVIEW_TOOL_COUNT ||
       elapsedMs > ANSWER_REVIEW_DURATION_MS
+    // An action receipt or failure can require the full prompt for the next
+    // decision. It does not turn native work into a general task. Recheck on
+    // each call so switching to another tool restores the normal review.
+    return due && (!isAgentPlanComplete(trackedSteps) || !isNativeDesktopTurn(transcript, finishingInstruction))
   }
 
   // Reserve finishing turns inside the owner's cap, leaving a main turn even
@@ -1131,7 +1187,6 @@ export async function runAgentLoop(
     enableAgentPlanTracking(params.catalog)
   }
 
-  let hasEnteredFinishing = false
   const rejectedCalls = new Map<string, number>()
   let hasWarnedAboutRejections = false
   let reviewRevisionPending = false
@@ -1176,10 +1231,8 @@ export async function runAgentLoop(
     }
     // Continue an unfinished authorized run once, with bounded resume context.
     // This is a bounded finishing pass, not a new task or a renewed permission.
-    if (!hasEnteredFinishing && (params.runBudget?.isFinishing ||
+    if (!finishingInstruction && (params.runBudget?.isFinishing ||
         (iteration === mainIterations && finishingIterations > 0))) {
-      hasEnteredFinishing = true
-
       if (params.prepareContinuation && !params.runBudget?.isFinishing) {
         const checkpoint = await params.prepareContinuation({
           transcript,
@@ -1188,11 +1241,14 @@ export async function runAgentLoop(
         })
         transcript.splice(0, transcript.length, ...checkpoint)
       }
-      transcript.push({
+      finishingInstruction = {
         role: 'user',
+        // Preserve the real owner boundary and the live window through the finishing reserve.
+        ...(isNativeDesktopTurn(transcript) ? { runtimeContext: { finishing: true } } : {}),
         content:
           '<execution_finishing_pass>Finish the authorized deliverable from existing evidence and the active skill. Stop optional discovery and expansion; perform pending writes and required verification, reconcile the plan and answer. Reuse current verified results; do not repeat checks unless their inputs changed. Never invent completion or skip mandatory checks. If time runs out, preserve unfinished work and state what remains.</execution_finishing_pass>'
-      })
+      }
+      transcript.push(finishingInstruction)
     }
     let modelResult: AgentModelResult | null
     let imageBatch: AgentImageBatch | null = null
@@ -1207,7 +1263,8 @@ export async function runAgentLoop(
     const remainingIterations = iterationLimit - iteration
     // A stale plan is a cue to reconcile evidence, never proof that work finished.
     // Keep the reminder transient so long runs do not accumulate bookkeeping text.
-    const remindPlan = trackedSteps.length > 0 && !isAgentPlanComplete(trackedSteps) &&
+    const hasUnfinishedPlan = !isAgentPlanComplete(trackedSteps)
+    const remindPlan = hasUnfinishedPlan &&
       operationalTurnsSincePlanUpdate >= AGENT_PLAN_REMINDER_INTERVAL
     if (remindPlan) operationalTurnsSincePlanUpdate = 0
 
@@ -1243,8 +1300,10 @@ export async function runAgentLoop(
             elapsedMs,
             remainingIterations,
             ...(shouldReviewAnswer ? { deferAnswerStream: true } : {}),
+            ...(reviewRevisionPending ? { isReviewRevision: true } : {}),
             ...(imageBatch ? { isImageInspection, hasPendingImages: true } : {}),
             ...(remindPlan ? { requiresPlanReconciliation: true } : {}),
+            ...(hasUnfinishedPlan ? { hasUnfinishedPlan: true } : {}),
             ...(isOutputRecoveryAttempt ? { isOutputRecoveryAttempt: true } : {}),
             ...(isStallRecoveryAttempt ? { isStallRecoveryAttempt: true } : {}),
             ...(isContextRecoveryAttempt
@@ -1299,7 +1358,7 @@ export async function runAgentLoop(
 
           // An operational stall may consume the work budget. Use the existing
           // reserve once to deliver from evidence without renewing the deadline.
-          if (params.runBudget?.isFinishing && !hasEnteredFinishing) {
+          if (params.runBudget?.isFinishing && !finishingInstruction) {
             continue agentIterations
           }
 
@@ -1463,10 +1522,8 @@ export async function runAgentLoop(
           continue
         }
 
-        if (shouldReviewAnswer) {
+        if (shouldReviewAnswer && !modelResult.isInteractionAnswer) {
           const state = { executionHistory, trackedSteps }
-          // Review only a proposed ending, not every action. Reuse the same
-          // provider, budget and evidence; the check cannot execute tools.
           const review = await reviewAgentCompletion(
             params, transcript, textContent, remainingIterations - 1,
             state, hasUsedContextRecovery
@@ -1512,7 +1569,7 @@ export async function runAgentLoop(
         }
 
         const routineLookup = !hasOwnerUpdates &&
-          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !hasEnteredFinishing &&
+          !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !finishingInstruction &&
           params.initialExecutionHistory === undefined &&
           params.initialTrackedSteps === undefined && trackedSteps.length === 0 &&
           isCompleteOptionalLookup(params.catalog, executionHistory)
@@ -1716,6 +1773,21 @@ export async function runAgentLoop(
       return finalizeAgentLoopAtLimit(
         params, transcript, executionHistory, trackedSteps, requiresAnswerReview
       )
+    }
+
+    if (modelResult.verifyToolAnswer && !terminalSignal && !wasSteered && !hasOwnerUpdates &&
+        !trackedSteps.length && !finishingInstruction && !params.initialExecutionHistory && !reviewRevisionPending) {
+      const answer = modelResult.verifyToolAnswer(transcript)
+      if (answer) {
+        params.signal?.throwIfAborted()
+        if (await appendPendingOwnerMessages(params, transcript)) {
+          hasOwnerUpdates = true
+          pendingOwnerReassessment = true
+          continue
+        }
+        appendAgentTranscriptMessage(transcript, { role: 'assistant', content: answer })
+        return { answer, intent: 'answer', transcript, executionHistory, trackedSteps }
+      }
     }
 
     if (terminalSignal) {
@@ -1932,9 +2004,14 @@ function buildCompletionReviewEvidence(
 
   // Count serialized fields so escaping cannot force a second cut through the list.
   const entries = selected.map(({ reference, result, observation, requestedInput }) => {
-    const preview = observation.length > AGENT_REVIEW_OBSERVATION_MAX_CHARS && result?.['data'] !== undefined
-      ? buildBoundedToolObservation(result, AGENT_REVIEW_OBSERVATION_MAX_CHARS)
-      : createAgentTextPreview(observation, AGENT_REVIEW_OBSERVATION_MAX_CHARS)
+    // Browser scripts can be longer than their findings. Put the returned
+    // evidence first so the reviewer sees the source rather than repeated code.
+    const sourceText = browserReviewText(reference.tool, result)
+    const preview = sourceText
+      ? createAgentTextPreview(sourceText, AGENT_REVIEW_OBSERVATION_MAX_CHARS)
+      : observation.length > AGENT_REVIEW_OBSERVATION_MAX_CHARS && result?.['data'] !== undefined
+        ? buildBoundedToolObservation(result, AGENT_REVIEW_OBSERVATION_MAX_CHARS)
+        : createAgentTextPreview(observation, AGENT_REVIEW_OBSERVATION_MAX_CHARS)
     const input = requestedInput
       ? createAgentTextPreview(requestedInput, Math.floor(AGENT_REVIEW_OBSERVATION_MAX_CHARS / 3))
       : undefined
@@ -2044,7 +2121,7 @@ async function reviewAgentCompletion(
   // latest desktop result in this turn, and tie the image to its text evidence.
   const desktopResult = intent === 'answer' && lastOwnerMessage >= 0
     ? source.slice(lastOwnerMessage + 1).findLast((message) =>
-        message.role === 'tool' && message.toolName.startsWith('computer_use__cua__')
+        message.role === 'tool' && message.toolName.startsWith(CUA_TOOL_PREFIX)
       )
     : undefined
   const desktopEvidence = desktopResult?.role === 'tool'
@@ -2996,18 +3073,23 @@ async function executeAgentToolCall(
     const wasToolkitLoaded = params.catalog.loadedToolkitIds.has(toolkitId)
     const previousLoadedTools = params.catalog.loadedToolNames.size
     const previouslyCallable = new Set(params.catalog.functionsByToolName.keys())
+    // A broad native load gets the entry points. Honor exact selections so
+    // inspection alone does not pull every input schema into the next turn.
+    const selected = names === undefined ? [] : (names as string[]).map((name) => `${toolkitId}.${name}`)
+    const desktopEntry = names === undefined && !wasToolkitLoaded && !params.catalog.restricted &&
+      toolkitId === COMPUTER_USE_TOOLKIT_ID && selectedTools.some((tool) => tool.id === COMPUTER_USE_TOOL_ID)
+    const windowContext = desktopEntry || selected.some((name) => DESKTOP_WINDOW_FUNCTIONS.includes(name))
+    if (desktopEntry) selected.push(...DESKTOP_ENTRY_FUNCTIONS)
     const loadedFunctionCount = loadToolkitFunctions(
       params.catalog,
       toolkitId,
       typeof toolId === 'string' ? toolId : undefined,
-      names === undefined
-        ? { discover: true }
-        : { functionNames: new Set((names as string[]).map((name) => `${toolkitId}.${name}`)) }
+      selected.length ? { functionNames: new Set(selected) } : { discover: true }
     )
 
     // Selecting more functions must not repeatedly append full context files.
     const toolkitContext = !wasToolkitLoaded
-      ? params.loadToolkitContext?.(toolkitId).trim()
+      ? params.loadToolkitContext?.(toolkitId, windowContext ? 'cached' : undefined).trim()
       : undefined
     return {
       content: [
@@ -3017,7 +3099,9 @@ async function executeAgentToolCall(
         // Explicit selections already have full schemas on the next turn.
         // Keep broad summaries available for discovery without repeating them
         // after every selected load into the growing conversation prefix.
-        ...(names === undefined
+        ...(desktopEntry
+          ? ['Use the supplied window and input functions directly. Load again for other functions.']
+          : names === undefined
           ? [
               'Select needed functions together from these discovery summaries before constructing their calls.',
               ...selectedTools.flatMap((tool) => [
@@ -3228,11 +3312,23 @@ async function executeAgentToolCall(
   }
 
   let execution: ExecutionRecord
+  let toolkitContext: string | undefined
   let modelFiles: ToolExecutionResult['modelFiles']
   let handoffSignal: FinalResponseSignal | undefined
   const executionStartedAt = Date.now()
   try {
     params.signal?.throwIfAborted()
+    if (DESKTOP_WINDOW_FUNCTIONS.includes(callable.qualifiedName) && !params.catalog.restricted &&
+        !params.catalog.loadedToolkitIds.has(COMPUTER_USE_TOOLKIT_ID)) {
+      // Validate and dispatch the same registered function as an explicit load.
+      // The first observation can then be used immediately on the next turn.
+      loadToolkitFunctions(params.catalog, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, {
+        functionNames: new Set(DESKTOP_ENTRY_FUNCTIONS)
+      })
+      // Opening or observing a window supplies fresh evidence. Do not block
+      // that input on generating an inventory of unrelated applications.
+      toolkitContext = params.loadToolkitContext?.(COMPUTER_USE_TOOLKIT_ID, 'cached').trim()
+    }
     const result = await params.executeFunction(
       callable,
       validatedInput,
@@ -3305,13 +3401,14 @@ async function executeAgentToolCall(
   return {
     // Keep diagnostics inside the result envelope so continuity can still read
     // its status and evidence as JSON after a convergence warning is added.
-    content: convergence
+    content: convergence || toolkitContext
       ? JSON.stringify({
           ...(parseToolCallArguments(execution.observation) || {
             status: execution.status,
             message: execution.observation
           }),
-          computer_use_convergence: convergence.hint
+          ...(toolkitContext ? { toolkit_context: toolkitContext } : {}),
+          ...(convergence ? { computer_use_convergence: convergence.hint } : {})
         })
       : execution.observation,
     ...(modelFiles ? { files: modelFiles } : {}),

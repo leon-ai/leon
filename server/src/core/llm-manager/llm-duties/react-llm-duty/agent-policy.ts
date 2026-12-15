@@ -10,7 +10,7 @@ import type {
 export interface AgentInferencePolicy {
   reasoningMode: LLMReasoningMode
   reasoningEffort?: LLMReasoningEffort
-  reasoningEffortSource?: LLMDefaultReasoningSource | 'owner' | 'recovery' | 'review' | 'inspection' | 'desktop'
+  reasoningEffortSource?: LLMDefaultReasoningSource | 'owner' | 'recovery' | 'review' | 'inspection' | 'desktop' | 'browser'
   serviceTier?: LLMServiceTier
   streamToProvider: boolean
   emitReasoning: boolean

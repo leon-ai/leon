@@ -431,6 +431,7 @@ export default class ExperienceManager {
         'Do not save routine lookups, task narratives, example totals, unresolved attempts, secrets, or duplicate built-in/installed instructions. A successful tool exit alone does not establish task success.',
         'Preserve preconditions, diagnostic branches, complete observed commands, supported default choices and verification. Do not replace learned steps with directions merely to rediscover them in a source file.',
         'Distinguish necessary execution prerequisites from documents originally used to discover the method. Within unchanged scope, retain verified source-defined defaults when that discovery document is unavailable. Current owner instructions and newer authoritative guidance still override them.',
+        'For desktop or browser procedures, keep the visible landmarks, disambiguation checks and expected outcomes. Resolve controls again from the current layout. Omit coordinates, element tokens, tab IDs and window IDs. Never carry forward permission for a sensitive action.',
         'Use only observed commands and supported conclusions. Prefer updating the matching existing experience by its exact id; strengthen it without losing still-valid steps.',
         `Keep instructions under ${MAXIMUM_PROCEDURE_BYTES} UTF-8 bytes. Describe applicability precisely. Set workspaceOnly only for workspace-dependent procedures.`,
         'Return {"experience":{"id":null,"name":"lowercase-kebab-case","description":"when this applies","instructions":"Markdown procedure","workspaceOnly":false}}.'

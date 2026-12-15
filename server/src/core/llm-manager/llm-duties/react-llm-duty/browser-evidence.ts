@@ -1,0 +1,201 @@
+import { isDeepStrictEqual } from 'node:util'
+
+import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
+import { BROWSER_USE_DEVICE_TOOL, BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
+
+import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
+import { findCompletedToolExchanges, getLoadedToolkitId } from './agent-context-budget'
+import { asRecord, parseToolCallArguments } from './agent-utils'
+
+const PREFIX = `${BROWSER_USE_TOOLKIT_ID}__${BROWSER_USE_TOOL_ID}__`
+const INSPECT = PREFIX + 'inspect'
+const NAVIGATE = PREFIX + 'navigate'
+const ACT = PREFIX + 'act'
+const RUN = PREFIX + 'run'
+const SCREENSHOT = PREFIX + 'screenshot'
+
+/** Restrict focused proposals to the browser session and its discovery call. */
+export function isBrowserCall(call: OpenAIToolCall): boolean {
+  return call.function.name.startsWith(PREFIX) ||
+    (call.function.name === AGENT_TOOLKIT_LOADER_NAME &&
+      getLoadedToolkitId(call.function.arguments) === BROWSER_USE_TOOLKIT_ID)
+}
+
+/** Keep the extracted source ahead of script and recording metadata in review. */
+export function browserReviewText(tool: string, result: Record<string, unknown> | null): string | undefined {
+  if ((tool !== RUN && tool !== BROWSER_USE_DEVICE_TOOL + '.run') || result?.['status'] !== 'success' ||
+      result['observed_tool_failure'] || result['execution']) return
+  const runtime = browserResult(result)
+  const text = runtime?.['stdout']
+  if (runtime?.['success'] !== true || typeof text !== 'string' || !text.trim()) return
+  return JSON.stringify({
+    output_truncated: runtime['output_truncated'], full_output_path: runtime['full_output_path'],
+    stdout: text, stderr: runtime['stderr'], browser_actions: runtime['browser_actions']
+  })
+}
+
+function browserResult(result: Record<string, unknown>): Record<string, unknown> | null {
+  return asRecord(asRecord(asRecord(result['data'])?.['output'])?.['result'])
+}
+
+interface BrowserPage {
+  args: Record<string, unknown>
+  runtime: Record<string, unknown>
+  url: string
+  page: Record<string, unknown>
+  result: Record<string, unknown>
+}
+
+function readPage(message: AgentToolTranscriptMessage, call: OpenAIToolCall): BrowserPage | undefined {
+  if (message.role !== 'tool' || message.toolCallId !== call.id || message.toolName !== call.function.name) return
+  if (message.toolName === SCREENSHOT) {
+    const image = message.files?.[0]
+    if (message.files?.length !== 1 || image?.mediaType !== 'image/png' || !image.dataBase64 || image.inspectionPending) return
+  } else if (message.files?.length) return
+  const result = parseToolCallArguments(message.content)
+  if (!result || result['computer_use_convergence'] || result['execution'] || result['observation_compacted']) return
+  const runtime = browserResult(result)
+  if (!runtime || runtime['timed_out'] || runtime['output_truncated']) return
+  const args = parseToolCallArguments(call.function.arguments)
+  if (!args || (message.toolName === ACT && (args['action'] === 'download' || args['expect']))) return
+  const payload = asRecord(runtime['result'])
+  // Only a device rejection before input can continue from a failed call.
+  // Never recover from a script's printed JSON or an earlier successful step.
+  const actions = runtime['browser_actions']
+  const failed = Array.isArray(actions) && actions.length === 1 ? asRecord(actions[0]) : null
+  const rejected = result['status'] === 'error' && runtime['success'] === false && runtime['effect'] === 'not_sent' &&
+    ((message.toolName === ACT && args['tab_id'] && payload?.['completed'] === 0 && payload['error_code']) ||
+      (message.toolName === RUN && failed?.['effect'] === 'not_sent' && failed['success'] === false &&
+        failed['error_code'] && runtime['observation']))
+  if (!rejected && (result['status'] !== 'success' || result['observed_tool_failure'] || runtime['success'] !== true)) return
+  let page = asRecord(runtime['observation'] ?? payload?.['observation'])
+  // A batch can print a single structured page for the next decision. Do
+  // not infer browser state from arbitrary text or JSON embedded in a report.
+  if (!page && !rejected && message.toolName === RUN && typeof runtime['stdout'] === 'string') {
+    try {
+      page = asRecord(JSON.parse(runtime['stdout']))
+    } catch {
+      return
+    }
+  }
+  const tab = page?.['tab_id']
+  const state = page?.['state_id']
+  const url = page?.['url']
+  if (rejected && failed && (failed['tab_id'] !== tab || failed['state_id'] !== state)) return
+  if (!page || page['dialog'] || page['ready'] === false || typeof tab !== 'string' || !tab.trim() ||
+      typeof state !== 'string' || !state.trim() || typeof url !== 'string' || !url ||
+      (args['tab_id'] && args['tab_id'] !== tab) || !Array.isArray(page['items']) ||
+      !page['items'].some((item) => {
+        const selector = asRecord(item)?.['selector']
+        return typeof selector === 'string' && selector.trim()
+      })) return
+  return { url, page, result, args, runtime }
+}
+
+/** Require one device-confirmed control edit per requested step, ending on the returned page. */
+function verifiedControls({ args, page, runtime }: BrowserPage): boolean {
+  const actions = runtime['browser_actions']
+  const result = asRecord(runtime['result'])
+  if (args['tab_id'] !== page['tab_id'] || !Array.isArray(actions) || !actions.length ||
+      !result || result['error_code'] || result['new_tabs'] || result['page_changed'] || result['control_focused']) return false
+  const batch = args['steps'] !== undefined
+  const steps = batch ? args['steps'] : [args]
+  if (!Array.isArray(steps) || steps.length !== actions.length || (batch && result['completed'] !== steps.length)) return false
+
+  return actions.every((value, index) => {
+    const receipt = asRecord(value)
+    const step = asRecord(steps[index])
+    if (!receipt || !step || receipt['success'] !== true || receipt['effect'] !== 'observed' ||
+        receipt['tab_id'] !== page['tab_id'] || receipt['action'] !== step['action'] ||
+        !receipt['state_id'] || (index === actions.length - 1 && receipt['state_id'] !== page['state_id'])) return false
+    if (batch) {
+      if (!step['ref'] || step['ref'] !== receipt['ref']) return false
+    } else if (!step['target'] || !isDeepStrictEqual(step['target'], receipt['target'])) return false
+
+    // Successful batches require readback of every fill and selection.
+    // A click can also merely focus a field, so require its own state change.
+    switch (step['action']) {
+      case 'append': return batch
+      case 'fill': return batch || result['value_verified'] === true
+      case 'select': return batch || result['selection_verified'] === true
+      case 'click': return receipt['state_changed'] === true && (batch || result['state_changed'] === true)
+      default: return false
+    }
+  })
+}
+
+/**
+ * Browser focus requires fresh controls. Recovery also requires evidence
+ * from the same page and cannot confirm completion. Only equivalent
+ * inspections of the same page can replace each other.
+ */
+export function projectBrowserContext(transcript: AgentToolTranscriptMessage[]): {
+  messages: AgentToolTranscriptMessage[]
+  canConfirm: (answer?: string) => boolean
+} | null {
+  const last = transcript.findLast((message) => message.role !== 'user' || !message.runtimeContext)
+  if (last?.role !== 'tool' || !last.toolName.startsWith(PREFIX)) return null
+  const owner = transcript.findLastIndex((message) => message.role === 'user' && !message.runtimeContext)
+  if (owner < 0 || transcript.some((message) => message.role === 'assistant' && message.compactionContext)) return null
+  const turn = transcript.slice(owner)
+  const exchanges = findCompletedToolExchanges(turn)
+  const latest = exchanges.at(-1)
+  const call = latest?.assistantMessage.toolCalls[0]
+  if (!call || latest?.assistantMessage.toolCalls.length !== 1 || latest.toolMessages.length !== 1 ||
+      latest.toolMessages[0] !== last || ![INSPECT, NAVIGATE, ACT, RUN, SCREENSHOT].includes(last.toolName)) return null
+  const current = readPage(last, call)
+  if (!current) return null
+
+  const messages = [...transcript]
+  if (last.toolName === SCREENSHOT || current.runtime['success'] !== true) {
+    // Keep the full transcript and image. A fresh view can guide recovery
+    // on the same page, but cannot prove that the prior task succeeded.
+    for (const exchange of exchanges.slice(0, -1).reverse()) {
+      const request = exchange.assistantMessage.toolCalls[0]
+      const response = exchange.toolMessages[0]
+      if (!request || !response || exchange.assistantMessage.toolCalls.length !== 1 ||
+          exchange.toolMessages.length !== 1 || !isBrowserCall(request)) return null
+      const previous = readPage(response, request)
+      if (!previous) continue
+      if (previous.page['tab_id'] !== current.page['tab_id'] || previous.url !== current.url) return null
+      return { messages, canConfirm: () => false }
+    }
+    return null
+  }
+  // Only a final verified act can relax the literal lookup rule. Never
+  // infer that a save or submission succeeded from text on the page.
+  const canConfirm = (answer?: string): boolean => {
+    const text = answer?.trim()
+    const acting = last.toolName === ACT
+    if (!text || (!acting && text !== current.url && text !== current.page['title'])) return false
+    // Incomplete exchanges are omitted by the history helper.
+    if (turn.filter((message) => message.role === 'assistant' && message.toolCalls?.length).length !== exchanges.length) return false
+    return exchanges.every(({ assistantMessage, toolMessages }) => {
+      const request = assistantMessage.toolCalls[0]
+      const response = toolMessages[0]
+      if (assistantMessage.toolCalls.length !== 1 || toolMessages.length !== 1 ||
+          !request || !response || response.toolCallId !== request.id || response.toolName !== request.function.name) return false
+      if (request.function.name === AGENT_TOOLKIT_LOADER_NAME) return isBrowserCall(request)
+      if (![INSPECT, NAVIGATE, ACT].includes(request.function.name)) return false
+      const observed = response === last ? current : readPage(response, request)
+      if (!observed || observed.runtime['success'] !== true || observed.url !== current.url || observed.page['tab_id'] !== current.page['tab_id']) return false
+      return request.function.name !== ACT || (acting && verifiedControls(observed))
+    })
+  }
+  if (last.toolName !== INSPECT) return { messages, canConfirm }
+  for (const exchange of exchanges.slice(0, -1)) {
+    const previous = exchange.toolMessages[0]
+    const request = exchange.assistantMessage.toolCalls[0]
+    if (exchange.toolMessages.length !== 1 || previous?.toolName !== INSPECT || !request) continue
+    const snapshot = readPage(previous, request)
+    // The state ID covers page text, but distinct control sets and pagination
+    // can share that ID. Preserve those views even on the same tab.
+    if (!snapshot || !isDeepStrictEqual(snapshot.page, current.page)) continue
+    // Only replace the duplicate object. Keep every other result field so
+    // switching tools or answering never requires a second inference.
+    const content = JSON.stringify(snapshot.result, (_, value) =>
+      value === snapshot.page ? { identical_to_tool_call: call.id } : value)
+    messages[owner + exchange.endIndex] = { ...previous, content }
+  }
+  return { messages, canConfirm }
+}

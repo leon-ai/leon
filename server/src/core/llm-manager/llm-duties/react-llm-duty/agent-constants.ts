@@ -1,6 +1,8 @@
 export const CHARS_PER_TOKEN = 4
 export const DUTY_NAME = 'Agent LLM Duty'
 export const AGENT_PROMPT_CACHE_KEY = 'leon-ai-assistant'
+export const AGENT_PLAN_TOOL_NAME = 'update_plan'
+export const AGENT_SKILL_TOOL_NAME = 'load_agent_skill'
 export const AGENT_TOOLKIT_LOADER_NAME = 'load_toolkit'
 
 // The default total includes the finishing pass, rather than adding it on top.
