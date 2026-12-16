@@ -4,9 +4,10 @@ import { COMPUTER_USE_DEVICE_TOOL, COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID
 import {
   COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES
 } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
+import { hasText, parseJsonRecord } from '@@/tools/computer_use/cua/src/nodejs/lib/utils'
 import { COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_CAPTURE_AFTER_PARAMETER } from '@@/tools/computer_use/cua/src/nodejs/lib/constants'
 
-import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
+import { AGENT_TOOLKIT_LOADER_NAME, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME } from './agent-constants'
 import { getLoadedToolkitId, getToolkitIdFromFunctionName, UI_TOOLKIT_IDS } from './agent-context-budget'
 import type { AgentCallableFunction, AgentToolCatalog } from './agent-loop'
 import { asRecord, parseToolCallArguments } from './agent-utils'
@@ -14,6 +15,10 @@ import { BROWSER_INSPECT } from './browser-evidence'
 
 export const CUA_TOOL_PREFIX = `${COMPUTER_USE_TOOLKIT_ID}__${COMPUTER_USE_TOOL_ID}__`
 const FOCUSED_ACT = CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME
+const BRING_TO_FRONT = CUA_TOOL_PREFIX + 'bring_to_front'
+const SINGLE_ACTION_FIELDS = new Set([
+  'target', 'steps', COMPUTER_USE_CAPTURE_AFTER_PARAMETER, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME
+])
 const DESKTOP_INPUTS = new Set([
   ...COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME
 ].map((name) => CUA_TOOL_PREFIX + name))
@@ -117,6 +122,62 @@ function projectDesktopAction(tool: OpenAITool, dedicated: boolean): OpenAITool 
     delete compact['file_panel']
   }
   return { ...tool, function: { ...tool.function, parameters: { ...parameters, properties: compact } } }
+}
+
+function hasWindowIds(target: Record<string, unknown>): boolean {
+  return Number.isSafeInteger(target['pid']) && Number(target['pid']) > 0 &&
+    Number.isSafeInteger(target['window_id']) && Number(target['window_id']) > 0
+}
+
+/**
+ * Canonicalize only standalone inputs with an explicit target. Recovery can
+ * propose the same action outside focus, so do this before validation and
+ * retry matching in the shared loop. Leave mixed forms for Cua to reject.
+ */
+export function normalizeDesktopAction(call: OpenAIToolCall): OpenAIToolCall {
+  if (call.function.name === BRING_TO_FRONT) {
+    const args = parseJsonRecord(call.function.arguments)
+    // With an exact window, activation already captures a fresh frame.
+    // Never discard an opt-out or infer approval to activate a window.
+    if (!args || args['include_screenshot'] !== true || !hasWindowIds(args)) return call
+    const { pid, window_id, include_screenshot, [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: title, ...extra } = args
+    if (Object.keys(extra).length) return call
+    const input = { pid, window_id, [COMPUTER_USE_CAPTURE_AFTER_PARAMETER]: include_screenshot,
+      [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: title }
+    return { ...call, function: { ...call.function, arguments: JSON.stringify(input) } }
+  }
+  if (call.function.name !== FOCUSED_ACT) return call
+  const args = parseJsonRecord(call.function.arguments)
+  const steps = args?.['steps']
+  if (!args || !Array.isArray(steps) || steps.length !== 1 ||
+      Object.keys(args).some((key) => !SINGLE_ACTION_FIELDS.has(key))) return call
+
+  const target = asRecord(args['target'])
+  const step = asRecord(steps[0])
+  if (!step || !target) return call
+
+  const window = target['kind'] === 'window' && Object.keys(target).length === 3 && hasWindowIds(target)
+  if (step['action'] === 'hotkey' && window) {
+    const { action, keys, ...extra } = step
+    if (Object.keys(extra).length || !Array.isArray(keys) || keys.length < 2 || !keys.every(hasText)) return call
+    args['steps'] = [{ action, parameters: { keys } }]
+  } else if (step['action'] === 'press_key' && window) {
+    const { action, key, modifiers, ...extra } = step
+    if (Object.keys(extra).length || !hasText(key) ||
+        (modifiers !== undefined && (!Array.isArray(modifiers) || !modifiers.every(hasText)))) return call
+    args['steps'] = [{ action, parameters: { key, modifiers } }]
+  } else if (step['action'] === 'click' && target['kind'] === 'desktop' &&
+      Object.keys(target).length === 2 && hasText(target['display_id'])) {
+    const point = asRecord(step['parameters'])
+    if (!point || Object.keys(step).length !== 2 || Object.keys(point).length !== 2 ||
+        !Number.isFinite(point['x']) || !Number.isFinite(point['y'])) return call
+    args['focus'] = point
+    delete args['steps']
+  } else {
+    return call
+  }
+
+  return { ...call, function: { ...call.function, arguments: JSON.stringify(args) } }
 }
 
 /** Ignore a stale capture opt-out copied from an earlier, unrestricted action. */

@@ -165,6 +165,52 @@ describe('experience retention and adoption', () => {
     expect(manager.load(record.id, 'task', workspace)).not.toBeNull()
   })
 
+  it.each(['computer_use.cua', 'browser_use.browser-use'])('simplifies a %s note in place', async (tool) => {
+    vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
+    const method = {
+      name: 'workspace-density', description: 'Change workspace density.',
+      instructions: 'Open preferences. Set density. Inspect again. Close preferences.', workspaceOnly: true
+    }
+    const functions = [tool + '.inspect', tool + '.act']
+    const record = manager.save(method, 'session:first', functions, '/workspace/a')!
+    const instructions = 'Density is per workspace. The selected density in Preferences confirms the change.'
+    vi.mocked(runInference).mockResolvedValueOnce({
+      output: JSON.stringify({ experience: { ...method, instructions, id: 'existing', workspaceOnly: false } }),
+      usedInputTokens: 1, usedOutputTokens: 1
+    })
+    const outcome = await manager.observeTurn({
+      query: 'Change workspace density.', output: 'Compact is selected.', sourceRef: 'session:second',
+      workspace: '/workspace/a', executions: functions.map((name) => ({
+        function: name, status: 'success', observation: 'Preferences shows Compact selected.'
+      }))
+    })
+    expect(outcome.outcome).toBe('completed')
+    const request = vi.mocked(runInference).mock.calls[0]![0]
+    expect(request.systemPrompt).toContain('Replace superseded steps')
+    expect(request.systemPrompt).not.toContain('complete observed commands')
+    expect(JSON.parse(request.prompt).experiences[0]).toMatchObject({ id: 'existing', workspaceOnly: true })
+    expect(manager.list()).toMatchObject([{ id: record.id, workspace: '/workspace/a', revision: 2, instructions }])
+  })
+
+  it('keeps non-UI procedures out of UI simplification even on a name collision', async () => {
+    const record = save('recover-service')
+    vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
+    vi.mocked(runInference).mockResolvedValueOnce({
+      output: JSON.stringify({ experience: {
+        id: null, name: record.name, description: record.description, instructions: 'Refresh the pane.'
+      } }), usedInputTokens: 1, usedOutputTokens: 1
+    })
+    const outcome = await manager.observeTurn({
+      query: record.description, output: 'Ready.', sourceRef: 'session:ui', workspace: '/workspace/a',
+      executions: ['observe', 'act'].map((name) => ({
+        function: 'computer_use.cua.' + name, status: 'success', observation: 'Ready.'
+      }))
+    })
+    expect(outcome.outcome).toBe('rejected')
+    expect(JSON.parse(vi.mocked(runInference).mock.calls[0]![0].prompt).experiences).toEqual([])
+    expect(manager.list()).toEqual([record])
+  })
+
   it('captures a supported procedure from structured inference output and actual tool result evidence', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_000)
     vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
@@ -198,6 +244,7 @@ describe('experience retention and adoption', () => {
       memory: { action: 'experience_learned' }
     })
     expect(manager.list()[0]).toMatchObject({ workspace: '/workspace/a', loadCount: 0, useCount: 0 })
+    expect(vi.mocked(runInference).mock.calls[0]![0].systemPrompt).toContain('complete observed commands')
     expect(JSON.parse(vi.mocked(runInference).mock.calls[0]![0].prompt).evidence[1].observation)
       .toContain('"serving":true')
 

@@ -22,6 +22,7 @@ import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { ConversationSessionManager } from '@/core/session-manager'
 import { ReActLLMDuty } from '@/core/llm-manager/llm-duties/react-llm-duty'
 import Persona from '@/core/llm-manager/persona'
+import { normalizeDesktopAction } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-tools'
 import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AgentHistoryManager } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-history-manager'
 import { AgentRunBudget, AgentRunDeadlineError } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-run-budget'
@@ -763,6 +764,108 @@ describe('continuous agent loop', () => {
         return { textContent: 'The writer is ready.' }
       }
     })
+    expect(executeFunction).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'hotkey', keys: ['cmd', ','] },
+      expected: { steps: [{ action: 'hotkey', parameters: { keys: ['cmd', ','] } }] } },
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'press_key', key: 'f', modifiers: ['cmd'] },
+      expected: { steps: [{ action: 'press_key', parameters: { key: 'f', modifiers: ['cmd'] } }] } },
+    { target: { kind: 'desktop', display_id: 'primary' },
+      step: { action: 'click', parameters: { x: 120, y: 48 } },
+      expected: { focus: { x: 120, y: 48 } } }
+  ])('normalizes a single Cua $step.action before dispatch and transcript storage', async ({ target, step, expected }) => {
+    const name = 'computer_use__cua__act'
+    const catalog = createCatalog()
+    catalog.functionsByToolName.set(name, {
+      toolkitId: 'computer_use', toolId: 'cua', functionName: 'act', qualifiedName: 'computer_use.cua.act',
+      functionConfig: { description: 'Act', parameters: { type: 'object', properties: { target: {}, steps: {}, focus: {} } } }
+    })
+    const call = toolCall('input', name, { target, steps: [step], [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Use control' })
+    const executeFunction = vi.fn().mockResolvedValue({
+      execution: { function: 'computer_use.cua.act', status: 'success', observation: 'Done.' }
+    })
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Use the selected control.' }],
+      catalog, executeFunction, loadAgentSkill: async () => null,
+      callModel: vi.fn().mockResolvedValueOnce({ toolCalls: [call] }).mockResolvedValue({ textContent: 'Done.' })
+    })
+    expect(executeFunction).toHaveBeenCalledOnce()
+    expect(JSON.parse(executeFunction.mock.calls[0]![1])).toEqual({ target, ...expected })
+    expect(executeFunction.mock.calls[0]![2]).toBe('Use control')
+    const entry = result.transcript.find((message) => message.role === 'assistant' && message.toolCalls?.length)
+    expect(entry?.role === 'assistant' && JSON.parse(entry.toolCalls![0]!.function.arguments)).toEqual({
+      target, ...expected, [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Use control'
+    })
+  })
+
+  it('maps only explicit screenshot requests for exact window activation', () => {
+    const name = 'computer_use__cua__bring_to_front'
+    const window = { pid: 42, window_id: 7, [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Activate' }
+    const input = { ...window, include_screenshot: true }
+    const normalized = normalizeDesktopAction(toolCall('activate', name, input))
+    expect(JSON.parse(normalized.function.arguments)).toEqual({ ...window, capture_after: true })
+    for (const args of [
+      { ...input, window_id: undefined }, { ...input, pid: 0 }, { ...input, capture_after: false },
+      { ...input, include_screenshot: false }, { ...input, extra: true }
+    ]) {
+      const call = toolCall('activate', name, args)
+      expect(normalizeDesktopAction(call)).toBe(call)
+    }
+  })
+
+  it('leaves conflicting, conditional and batched Cua inputs for normal rejection', () => {
+    const target = { kind: 'desktop', display_id: 'primary' }
+    const point = { x: 10, y: 20 }
+    const click = { action: 'click', parameters: point }
+    const key = { action: 'press_key', key: 'f' }
+    const window = { kind: 'window', pid: 42, window_id: 7 }
+    for (const input of [
+      { steps: [click] },
+      { target: window, steps: [click] },
+      { target, steps: [click, key] },
+      { target, steps: [click], focus: point },
+      { target, steps: [{ ...click, expect: 'Done' }] },
+      { target, steps: [{ ...click, parameters: { ...point, count: 2 } }] },
+      { target, steps: [{ ...click, parameters: { x: 10, y: '20' } }] },
+      { target: window, steps: [{ ...key, parameters: { key: 'g' } }] },
+      { target: window, steps: [{ ...key, modifiers: 'cmd' }] },
+      { target: window, steps: [{ action: 'hotkey', keys: ['cmd'] }] },
+      { target: window, steps: [{ action: 'hotkey', keys: ['cmd', 'w'], key: 'x' }] },
+      { target: window, steps: [{ ...key, text: 'different' }] }
+    ]) {
+      const call = toolCall('mixed', 'computer_use__cua__act', input)
+      expect(normalizeDesktopAction(call)).toBe(call)
+    }
+  })
+
+  it.each([
+    ['computer_use.cua.list_windows', true],
+    ['computer_use.cua.act', false],
+    ['cua.list_windows', false]
+  ] as const)('loads only a matching qualified UI selector (%s)', async (selection, accepted) => {
+    coreMocks.getFlattenedTools.mockReturnValue([{
+      toolkitId: 'computer_use', toolkitName: 'Computer', toolkitDescription: 'UI tools.',
+      toolId: 'cua', toolName: 'Cua', toolDescription: 'Desktop.'
+    }])
+    coreMocks.getToolFunctions.mockReturnValue({
+      list_windows: { description: 'List windows.', parameters: { type: 'object', properties: {} } },
+      act: { description: 'Act.', parameters: { type: 'object', properties: {} } }
+    })
+    const catalog = buildAgentToolCatalog()
+    const executeFunction = vi.fn()
+    await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Prepare window discovery.' }],
+      catalog, executeFunction, loadAgentSkill: async () => null,
+      callModel: vi.fn().mockResolvedValueOnce({ toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
+        toolkit_id: 'computer_use', tool_id: 'computer_use.cua.list_windows', functions: [selection]
+      })] }).mockResolvedValue({ textContent: 'Checked.' })
+    })
+    expect(catalog.functionsByToolName.has('computer_use__cua__list_windows')).toBe(accepted)
+    expect(catalog.functionsByToolName.has('computer_use__cua__act')).toBe(false)
     expect(executeFunction).not.toHaveBeenCalled()
   })
 
@@ -3132,6 +3235,9 @@ describe('continuous agent loop', () => {
   it('keeps shared safety rules and omits the general loop in the focused prompt', () => {
     expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('<safety>')
     expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('<response_policy>')
+    expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('Ask if ambiguous.')
+    expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('Once all requested changes are verified, stop')
+    expect(AGENT_SYSTEM_PROMPT).not.toContain('Once all requested changes are verified, stop')
     const safety = (prompt: string): string => prompt.slice(prompt.indexOf('<safety>'), prompt.indexOf('</safety>'))
     expect(safety(AGENT_INTERACTION_SYSTEM_PROMPT)).toBe(safety(AGENT_SYSTEM_PROMPT))
     expect(AGENT_INTERACTION_SYSTEM_PROMPT).not.toContain('<agent_loop>')
