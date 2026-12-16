@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
+import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall } from '@/core/llm-manager/types'
 import { BROWSER_USE_DEVICE_TOOL, BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 
 import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { findCompletedToolExchanges, getLoadedToolkitId } from './agent-context-budget'
+import type { ExecutionRecord } from './agent-types'
+import { hasRepeatedBrowserFailure } from './computer-use-convergence'
 import { asRecord, parseToolCallArguments } from './agent-utils'
 
 const PREFIX = `${BROWSER_USE_TOOLKIT_ID}__${BROWSER_USE_TOOL_ID}__`
@@ -13,6 +15,19 @@ const NAVIGATE = PREFIX + 'navigate'
 const ACT = PREFIX + 'act'
 const RUN = PREFIX + 'run'
 const SCREENSHOT = PREFIX + 'screenshot'
+
+/** Offer the controls for one decision after failed scripts and their first inspection. */
+export function projectBrowserRecoveryTools(tools: OpenAITool[], history: ExecutionRecord[]): OpenAITool[] {
+  const last = history.at(-1)
+  const inspected = last?.function === BROWSER_USE_DEVICE_TOOL + '.inspect' && last.status === 'success'
+  if (!hasRepeatedBrowserFailure(inspected ? history.slice(-3, -1) : history) ||
+      !tools.some((tool) => tool.function.name === INSPECT) ||
+      !tools.some((tool) => tool.function.name === ACT)) return tools
+
+  // Change only the proposed tool list. A different action restores the
+  // script, and direct reads and toolkit switching always remain available.
+  return tools.filter((tool) => tool.function.name !== RUN)
+}
 
 /** Restrict focused proposals to the browser session and its discovery call. */
 export function isBrowserCall(call: OpenAIToolCall): boolean {

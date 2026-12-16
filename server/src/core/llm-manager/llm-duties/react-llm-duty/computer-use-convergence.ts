@@ -1,13 +1,19 @@
 import {
   COMPUTER_USE_CAPTURE_ACTIONS,
   COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
+  COMPUTER_USE_WINDOW_BATCHES,
+  getComputerUseWindowBatch,
   expandComputerUseSequenceSteps,
+  expandKeyboardStep,
   isComputerUseEffectUncertain,
   resolveComputerUseSequenceParameters
 } from '../../../../../../tools/computer_use/cua/src/nodejs/lib/action-contract'
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
-import { asRecord, parseJsonRecord } from '../../../../../../tools/computer_use/cua/src/nodejs/lib/utils'
+import { BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL } from '@@/bridges/runtime/contracts/device-execution'
+
+import { asRecord, hasText, parseJsonRecord } from '../../../../../../tools/computer_use/cua/src/nodejs/lib/utils'
 
 import {
   AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT,
@@ -29,6 +35,7 @@ interface ParsedComputerUseExecution {
   focusRecovered: boolean
   inputKey: string
   targetKey: string
+  capture?: symbol
   visualStateId?: string
   x?: number
   y?: number
@@ -41,7 +48,18 @@ const COMPUTER_USE_ACTION_SEQUENCE_NAME = 'perform_actions'
 
 
 const BROWSER_USE_FUNCTION_PREFIX = 'browser_use.playwright.'
-const BROWSER_CLI_FUNCTION_PREFIX = 'browser_use.browser-use.'
+const BROWSER_CLI_FUNCTION_PREFIX = `${BROWSER_USE_DEVICE_TOOL}.`
+const BROWSER_RUN = `${BROWSER_CLI_FUNCTION_PREFIX}run`
+const BROWSER_INSPECT = `${BROWSER_CLI_FUNCTION_PREFIX}inspect`
+const WINDOW_LIST = `${COMPUTER_USE_DEVICE_TOOL}.list_windows`
+const WINDOW_READS = new Set([
+  WINDOW_LIST, `${COMPUTER_USE_DEVICE_TOOL}.observe`, `${COMPUTER_USE_DEVICE_TOOL}.get_window_state`
+])
+const UI_OBSERVATIONS = new Set([
+  ...WINDOW_READS, BROWSER_INSPECT, BROWSER_RUN
+])
+const UNCHANGED_OBSERVATION_LIMIT = 3
+const OBSERVATION_BURST_MS = 20_000
 const TARGET_AND_CAPTURE_FIELDS = new Set([
   'target', 'pid', 'window_id', 'display_id', 'scope', 'x', 'y', 'capture_after', 'settle_ms', 'tab_id'
 ])
@@ -64,8 +82,8 @@ function cliActionInput(input: Record<string, unknown>): Record<string, unknown>
   const target = asRecord(input['target']) ?? { selector: input['target'] }
   return {
     tab_id: input['tab_id'], action: input['action'],
-    ref: JSON.stringify(['selector', 'text', 'tag', 'label', 'context'].map((key) => target[key] ?? '')),
-    ...(input['action'] === 'fill' ? {
+    ref: input['ref'] ?? JSON.stringify(['selector', 'text', 'tag', 'label', 'context'].map((key) => target[key] ?? '')),
+    ...(input['action'] === 'fill' || input['action'] === 'append' ? {
       value_hash: input['value_hash'] ?? createHash('sha256').update(String(input['value'] ?? '')).digest('hex')
     } : {})
   }
@@ -81,8 +99,11 @@ function parseComputerUseExecutions(
   if (execution.function.startsWith(BROWSER_CLI_FUNCTION_PREFIX)) {
     const input = parseJsonRecord(execution.requestedToolInput)
     if (proposed && execution.function.endsWith('.act') && input) {
-      return parseComputerUseExecutions({ ...execution, function: `${BROWSER_USE_FUNCTION_PREFIX}act`,
-        requestedToolInput: JSON.stringify(cliActionInput(input)) })
+      const steps = Array.isArray(input['steps']) ? input['steps'] : [input]
+      return steps.flatMap((step) => parseComputerUseExecutions({
+        ...execution, function: `${BROWSER_USE_FUNCTION_PREFIX}act`,
+        requestedToolInput: JSON.stringify(cliActionInput({ tab_id: input['tab_id'], ...asRecord(step) }))
+      }))
     }
     const output = parseJsonRecord(execution.observation)
     const actions = findNestedRecord(output, (record) => Array.isArray(record['browser_actions']))?.['browser_actions']
@@ -107,13 +128,17 @@ function parseComputerUseExecutions(
   }
   const parsed = parseComputerUseExecution(execution)
   if (!parsed) return []
-  const focusedSequence = parsed.action === COMPUTER_USE_FOCUSED_SEQUENCE_NAME
+  const focusedSequence = parsed.action === COMPUTER_USE_FOCUSED_SEQUENCE_NAME ||
+    COMPUTER_USE_WINDOW_BATCHES.includes(parsed.action)
   if (parsed.action !== COMPUTER_USE_ACTION_SEQUENCE_NAME && !focusedSequence) return [parsed]
 
-  const input = parseJsonRecord(execution.requestedToolInput)
+  const raw = parseJsonRecord(execution.requestedToolInput)
+  const input = raw && (getComputerUseWindowBatch(parsed.action, raw) ?? raw)
   const steps = expandComputerUseSequenceSteps(
     input?.['steps'] ?? (focusedSequence ? [] : undefined),
-    focusedSequence ? asRecord(input?.['focus']) : undefined
+    focusedSequence ? asRecord(input?.['focus']) : undefined,
+    focusedSequence ? input?.['buttons'] : undefined,
+    focusedSequence ? input?.['file_panel'] : undefined
   )
   if (!Array.isArray(steps)) return []
   const results = findNestedRecord(
@@ -121,7 +146,7 @@ function parseComputerUseExecutions(
     (record) => Array.isArray(record['steps'])
   )?.['steps']
   const actions = steps.flatMap((value, index) => {
-    const step = asRecord(value)
+    const step = focusedSequence ? expandKeyboardStep(value) : asRecord(value)
     const parameters = asRecord(step?.['parameters'])
     if (typeof step?.['action'] !== 'string' || !parameters) return []
     const result = Array.isArray(results) ? asRecord(results[index]) : null
@@ -145,11 +170,18 @@ function parseComputerUseExecutions(
   // A batch capture describes only its final target, not every intermediate
   // state. Repeated clicks can use that outcome only on the same target.
   const finalTarget = actions.at(-1)?.targetKey
+  const capture = Symbol()
   return actions.map((action) =>
     action.targetKey === finalTarget && parsed.visualStateId
-      ? { ...action, visualStateId: parsed.visualStateId }
+      ? { ...action, capture, visualStateId: parsed.visualStateId }
       : action
   )
+}
+
+// A batch can contain several identical keystrokes but only one final
+// observation. Count independent captures without losing per-step matches.
+function countObservations(actions: ParsedComputerUseExecution[]): number {
+  return new Set(actions.map((action) => action.capture ?? action)).size
 }
 
 function findNestedRecord(
@@ -190,6 +222,30 @@ function findNestedString(value: unknown, key: string): string | undefined {
   return Object.values(record)
     .map((item) => findNestedString(item, key))
     .find(Boolean)
+}
+
+/**
+ * Compare the resulting window's contents without per-capture IDs or pixels
+ * from blinking carets. A partial tree cannot establish unchanged state.
+ */
+function windowStateId(
+  state: Record<string, unknown> | null,
+  pid: unknown,
+  windowId: unknown,
+  visual: string | undefined,
+  pixelInput: boolean
+): string | undefined {
+  const tree = state?.['tree_markdown']
+  const count = state?.['returned_element_count'] ?? state?.['element_count']
+  if (!state || !pid || !windowId || state['pid'] !== pid || state['window_id'] !== windowId ||
+      state['truncated'] || state['degraded'] || state['success'] === false ||
+      typeof count !== 'number' || count <= 1 || typeof tree !== 'string' || !tree.trim()) {
+    return visual
+  }
+
+  // A canvas can advance independently of the window's accessible controls.
+  const semantic = createHash('sha256').update(tree).digest('hex')
+  return pixelInput ? visual && `${semantic}:${visual}` : semantic
 }
 
 function parseComputerUseExecution(
@@ -236,10 +292,13 @@ function parseComputerUseExecution(
         ? desktop && (captureTarget['display_id'] ?? 'primary') === displayId
         : captureTarget['pid'] === pid && captureTarget['window_id'] === windowId
     )
-    const visualStateId = captureMatchesTarget &&
+    const visual = captureMatchesTarget &&
       (execution.status === 'success' || postActionState)
       ? findNestedString(postActionState ?? observation, browserUse ? 'state_id' : 'visual_state_id')
       : undefined
+    const pixelInput = input['x'] !== undefined || input['y'] !== undefined || input['focus'] !== undefined
+    const visualStateId = browserUse || desktop || !captureMatchesTarget ? visual
+      : windowStateId(asRecord(postActionState), pid, windowId, visual, pixelInput)
     const failureCode = execution.status !== 'success'
       ? findNestedString(observation, 'error_code') || findNestedString(observation, 'code')
       : undefined
@@ -346,6 +405,40 @@ function findRepeatedDesktopSequence(
   return null
 }
 
+/** A script can fail before the browser journals any actions. */
+export function hasRepeatedBrowserFailure(history: ExecutionRecord[]): boolean {
+  return history.length >= 2 && history.at(-1)?.function === BROWSER_RUN &&
+    history.at(-1)?.status === 'error' && history.at(-2)?.function === BROWSER_RUN &&
+    history.at(-2)?.status === 'error'
+}
+
+// A successful cleanup can hide the same failure on every pass. Only block
+// the failed input, and only after two matching, uninterrupted cycles.
+function repeatsFailedInput(history: ExecutionRecord[], candidate: ParsedComputerUseExecution): boolean {
+  const limit = Math.min(history.length, AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT)
+  for (let width = 2; width * 2 <= limit; width++) {
+    const first = history.at(-2 * width)!
+    const next = history.at(-width)!
+    if (first.status !== 'error' || next.status !== 'error' || first.function !== next.function ||
+        !first.function.startsWith(COMPUTER_USE_DEVICE_TOOL + '.')) continue
+    const failed = parseComputerUseExecution(first)
+    if (!failed || !isEquivalentAction(failed, candidate)) continue
+
+    const previous = history.slice(-2 * width, -width)
+    if (previous.every((record, index) => {
+      const repeat = history.at(index - width)!
+      if (record.function !== repeat.function || record.status !== repeat.status ||
+          !record.function.startsWith(COMPUTER_USE_DEVICE_TOOL + '.')) return false
+      const a = parseComputerUseExecution(record)
+      const b = parseComputerUseExecution(repeat)
+      return a && b && COMPUTER_USE_RETRY_ACTIONS.has(a.action) &&
+        a.targetKey === candidate.targetKey && isEquivalentAction(a, b) &&
+        a.failureCode === b.failureCode && a.visualStateId === b.visualStateId
+    })) return true
+  }
+  return false
+}
+
 /**
  * Keep cycle warnings advisory because a repeated input sequence can be intentional.
  */
@@ -355,6 +448,14 @@ export function getComputerUseConvergence(
   const latest = executionHistory.at(-1)
   if (!latest?.function || !isInterfaceExecution(latest.function)) {
     return null
+  }
+
+  // A rejected script can fail before any browser action is journaled.
+  // Leave recovery available through the observed controls and other tools.
+  if (hasRepeatedBrowserFailure(executionHistory)) {
+    return {
+      hint: '<computer_use_convergence>Two browser scripts failed. Check what already changed with inspect, then use act on an observed control or switch tools. Do not replay a partially executed batch.</computer_use_convergence>'
+    }
   }
 
   // An empty or rejected batch cannot repeat the previous action's warning.
@@ -401,11 +502,11 @@ export function getComputerUseConvergence(
   ).length
   const repeatedVisualStateCount = current.visualStateId &&
     current.effectUnverifiable
-    ? getUnchangedStateExecutions(executions, current.targetKey).filter(
+    ? countObservations(getUnchangedStateExecutions(executions, current.targetKey).filter(
         (execution) =>
           execution.effectUnverifiable &&
           execution.visualStateId === current.visualStateId
-      ).length
+      ))
     : 0
   const reasons = [
     ...(cycle
@@ -414,7 +515,7 @@ export function getComputerUseConvergence(
     ...(scrollReversals >= AGENT_COMPUTER_USE_SCROLL_REVERSAL_THRESHOLD
       ? ['the same target has been scrolled back and forth repeatedly']
       : []),
-    ...(unverifiedActions.length >= AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD
+    ...(countObservations(unverifiedActions) >= AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD
       ? ['several recent inputs lack driver verification; their intended effects need checking in the observed state']
       : []),
     ...(repeatedVisualStateCount >=
@@ -432,8 +533,10 @@ export function getComputerUseConvergence(
     return null
   }
 
+  // Include measured costs only when progress stalls. Keep the normal path
+  // and the browser policy unchanged, and exclude work before a tool switch.
   const hint = `<computer_use_convergence>
-Visual interaction may be looping because ${reasons.join(' and ')}. Inspect existing evidence and the tool's recovery diagnostics before another action. An unchanged refresh does not reset an ineffective-action streak. Prefer an available dedicated tool or documented application API/CLI when it can perform and verify the requested operation. For read-only inspection, answer once the needed facts are available. For edits, verify the intended effect before continuing. Ask the owner only for genuinely missing information or authorization, not routine internal recovery.
+Visual interaction may be looping because ${reasons.join(' and ')}.${desktop ? recentDesktopCost(executionHistory) : ''} Inspect existing evidence and the tool's recovery diagnostics before another action. An unchanged refresh does not reset an ineffective-action streak. Prefer an available dedicated tool or documented application API/CLI when it can perform and verify the requested operation. For read-only inspection, answer once the needed facts are available. For edits, verify the intended effect before continuing. Ask the owner only for genuinely missing information or authorization, not routine internal recovery.
 </computer_use_convergence>`
   if (!desktop) {
     return { hint }
@@ -449,6 +552,111 @@ Visual interaction may be looping because ${reasons.join(' and ')}. Inspect exis
   }
 }
 
+function recentDesktopCost(history: ExecutionRecord[]): string {
+  const recent = history.slice(-AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT)
+  const calls = recent.slice(recent.findLastIndex((entry) => !entry.function.startsWith(`${COMPUTER_USE_DEVICE_TOOL}.`)) + 1)
+  if (!calls.length) return ''
+  const failures = calls.filter((entry) => entry.status !== 'success').length
+  const attachments = calls.reduce((count, entry) => count + (entry.modelFileCount ?? 0), 0)
+  const time = calls.every((entry) => entry.durationMs !== undefined)
+    ? `, ${calls.reduce((sum, entry) => sum + entry.durationMs!, 0)} ms of tool time` : ''
+  return ` Recent desktop costs: ${calls.length} calls${time}, ${failures} failures, ${attachments} attachments.`
+}
+
+// Ignore capture IDs, timings and artifact paths. A successful command alone
+// says nothing about whether the user interface advanced.
+function observationEvidence(record: ExecutionRecord, query: unknown): unknown {
+  const envelope = parseJsonRecord(record.observation)
+  if (!envelope || envelope['observation_compacted'] || envelope['execution']) return
+  const output = asRecord(asRecord(envelope['data'])?.['output'])
+  const result = asRecord(output?.['result']) ?? output
+  if (!result || result['success'] === false) return
+
+  if (record.function === WINDOW_LIST) {
+    const inventory = asRecord(result['result']) ?? result
+    if (Array.isArray(inventory['windows']) && !inventory['truncated'] && !inventory['degraded']) {
+      return inventory['windows']
+    }
+    return
+  }
+
+  if (record.function === BROWSER_RUN) {
+    // A batch may perform real work even when its printed output is constant.
+    if (result['browser_actions'] || result['input_activity_path'] || result['pointer_events'] ||
+        result['output_truncated'] || record.modelFileCount) return
+    const stdout = result['stdout']
+    if (typeof stdout === 'string' && stdout.trim()) return [stdout, result['stderr'], result['observation']]
+    return
+  }
+  if (record.function === BROWSER_INSPECT) {
+    const page = asRecord(result['observation'])
+    if (page?.['tab_id'] && page['state_id']) return page
+    return
+  }
+
+  const state = asRecord(result['result']) ?? result
+  if (!state['pid'] || !state['window_id'] || state['degraded'] || state['truncated'] ||
+      state['tree_diff'] || state['success'] === false) return
+  const tree = state['tree_markdown']
+  const visual = state['visual_state_id']
+  if (!visual && record.modelFileCount) return
+  if (!visual && !hasText(tree)) {
+    // A filtered AX search can return no matches even though the window has
+    // controls. Compare that search result, never infer that the task succeeded.
+    if (!hasText(query) || state['truncated'] !== false || !Array.isArray(state['elements']) ||
+        state['elements'].length || state['returned_element_count'] !== 0 || state['omitted_element_count'] !== 0 ||
+        typeof state['total_element_count'] !== 'number' || state['total_element_count'] <= 0) return
+
+    const evidence = { ...state }
+    delete evidence['snapshot_id']
+    delete evidence['invalidated_snapshot_ids']
+    return evidence
+  }
+  return [state['pid'], state['window_id'], tree, visual]
+}
+
+// A window inventory and an inspection can alternate indefinitely. Only
+// suppress the next read when every leg of the recent cycle stayed identical.
+function repeatsObservation(history: ExecutionRecord[], name: string, input: string): boolean {
+  if (!UI_OBSERVATIONS.has(name) || history.length < UNCHANGED_OBSERVATION_LIMIT) {
+    return false
+  }
+  const args = parseJsonRecord(input)
+  const width = history.at(-1)?.function === name ? 1 : 2
+  const count = width * UNCHANGED_OBSERVATION_LIMIT
+  if (!args || history.length < count || (width > 1 && !WINDOW_READS.has(name))) {
+    return false
+  }
+
+  const recent = history.slice(-count)
+  const start = recent[0]?.startedAt
+  if ((start !== undefined && Date.now() - start > OBSERVATION_BURST_MS) ||
+      recent[0]?.function !== name || !isDeepStrictEqual(parseJsonRecord(recent[0].requestedToolInput), args)) {
+    return false
+  }
+
+  for (let offset = 0; offset < width; offset++) {
+    const first = recent[offset]!
+    const parameters = parseJsonRecord(first.requestedToolInput)
+    if (!parameters || (width > 1 && !WINDOW_READS.has(first.function))) {
+      return false
+    }
+    const evidence = observationEvidence(first, parameters['query'])
+    if (evidence === undefined) {
+      return false
+    }
+    for (let index = offset; index < count; index += width) {
+      const record = recent[index]!
+      if (record.status !== 'success' || record.function !== first.function ||
+          !isDeepStrictEqual(parseJsonRecord(record.requestedToolInput), parameters) ||
+          (index !== offset && !isDeepStrictEqual(observationEvidence(record, parameters['query']), evidence))) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
 /**
  * Blocks equivalent input after repeated refusals or unchanged uncertain results.
  */
@@ -457,6 +665,9 @@ export function getComputerUseRetryBlocker(
   qualifiedName: string,
   requestedToolInput: string
 ): string | null {
+  if (repeatsObservation(executionHistory, qualifiedName, requestedToolInput)) {
+    return 'Computer-use retry blocked: repeated calls returned unchanged evidence. Use the result already available. If work remains, try a different grounded action, a bounded wait for a specific change, or another suitable tool. Do not claim an unverified outcome.'
+  }
   const candidates = parseComputerUseExecutions({
     function: qualifiedName,
     requestedToolInput,
@@ -468,6 +679,9 @@ export function getComputerUseRetryBlocker(
   const history = executionHistory
     .flatMap((execution) => parseComputerUseExecutions(execution))
   for (const candidate of candidates) {
+    if (qualifiedName.startsWith(COMPUTER_USE_DEVICE_TOOL + '.') && repeatsFailedInput(executionHistory, candidate)) {
+      return 'Computer-use retry blocked: the same input failed on two passes through this sequence. Stop repeating it. Use a different authorized route or report the completed work and any remaining uncertainty.'
+    }
     let failedAttempts = 0
     let failureCode: string | undefined
     let latestVisualStateId: string | undefined
@@ -490,9 +704,9 @@ export function getComputerUseRetryBlocker(
     if (failedAttempts >= AGENT_COMPUTER_USE_REPEATED_VISUAL_STATE_THRESHOLD) {
       return `Computer-use retry blocked: equivalent input repeatedly failed with ${failureCode}. Inspect the failure diagnostics and current target, then resolve the cause or use a different grounded control or input route. Do not replay the same failed input. This is not a request for renewed user permission.`
     }
-    const repeats = getUnchangedStateExecutions(history, candidate.targetKey)
+    const repeats = countObservations(getUnchangedStateExecutions(history, candidate.targetKey)
       .filter((previous) => previous.effectUnverifiable &&
-        isEquivalentAction(previous, candidate)).length
+        isEquivalentAction(previous, candidate)))
     if (repeats >= AGENT_COMPUTER_USE_REPEATED_VISUAL_STATE_THRESHOLD) {
       return 'Computer-use retry blocked: equivalent input repeatedly produced the same unverified visual state. Inspect the existing capture and recovery diagnostics, then use a different grounded control or input route. Another unchanged screenshot does not justify replaying this action. This is not a request for renewed user permission.'
     }

@@ -4938,6 +4938,40 @@ describe('continuous agent loop', () => {
     }
   )
 
+  it('bounds successful UI polling even if the model ignores the retry warning', async () => {
+    const catalog = createCatalog()
+    const observe = {
+      ...callable,
+      qualifiedName: 'computer_use.cua.observe',
+      functionConfig: { ...callable.functionConfig, deduplicate_calls: false }
+    }
+    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, observe)
+    const input = { query: 'status' }
+    let turns = 0
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Check whether the page is ready.' }],
+      catalog, maxIterations: 12, loadAgentSkill: async () => null,
+      executeFunction: async () => ({
+        execution: {
+          function: observe.qualifiedName, status: 'success', requestedToolInput: JSON.stringify(input),
+          observation: JSON.stringify({ data: { output: { result: {
+            pid: 7, window_id: 2, tree_markdown: 'Waiting', snapshot_id: turns
+          } } } })
+        }
+      }),
+      callModel: async (messages, _tools, options) => {
+        if (options.isFinalizationAttempt) {
+          expect(messages.some((message) => message.content.includes('unchanged evidence'))).toBe(true)
+          return { textContent: 'The page is still waiting.' }
+        }
+        return { toolCalls: [toolCall(String(++turns), CALLABLE_TOOL_NAME, input)] }
+      }
+    })
+
+    expect(result.executionHistory).toHaveLength(3)
+    expect(result.answer).toBe('The page is still waiting.')
+  })
+
   it('allows repeated successful calls when deduplication is disabled', async () => {
     const repeatableCallable: AgentCallableFunction = {
       ...callable,

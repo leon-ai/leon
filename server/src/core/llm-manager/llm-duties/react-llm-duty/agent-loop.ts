@@ -57,7 +57,7 @@ import type {
   ToolExecutionResult,
   TrackedPlanStep
 } from './agent-types'
-import { browserReviewText } from './browser-evidence'
+import { browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
 import { isNativeDesktopTurn } from './desktop-focus'
 import { CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_WINDOW_FUNCTIONS, requestsDesktopWindowTools } from './desktop-tools'
 import { createAgentPlanTool, isAgentPlanComplete, parseAgentPlan } from './agent-plan'
@@ -1294,7 +1294,8 @@ export async function runAgentLoop(
           imageBatch
             ? projectAgentImageBatch(transcript, imageBatch, pendingOwnerReassessment)
             : transcript,
-          isImageInspection && imageBatch?.videoTool ? [] : params.catalog.tools,
+          isImageInspection && imageBatch?.videoTool ? [] :
+            projectBrowserRecoveryTools(params.catalog.tools, executionHistory),
           {
             isRecoveryAttempt,
             elapsedMs,
