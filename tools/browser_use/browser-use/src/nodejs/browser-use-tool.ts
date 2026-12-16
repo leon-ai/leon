@@ -306,8 +306,11 @@ export class BrowserUseTool extends Tool {
 
   private async perform(functionName: string, parameters: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!existsSync(CLI_PATH)) throw new Error('Browser Use dependencies are missing. Run Leon setup to install the tool dependencies.')
+    // Download overrides must be isolated even for the one-step form.
+    const download = parameters['action'] === 'download' ||
+      (Array.isArray(parameters['steps']) && parameters['steps'].some((step) => step?.action === 'download'))
     const structured = functionName === 'inspect' || functionName === 'navigate' ||
-      (functionName === 'act' && parameters['action'] !== 'download')
+      (functionName === 'act' && !download)
     const recording = functionName === 'record'
     if ((recording || functionName === 'run') &&
       (typeof parameters['code'] !== 'string' || !parameters['code'].trim())) {
@@ -437,10 +440,13 @@ export class BrowserUseTool extends Tool {
     if (outputTruncated) {
       await fs.writeFile(outputPath, JSON.stringify({ stdout: result.stdout, stderr: result.stderr }))
     }
+    const actionError = !success && typeof actionResult?.['error_code'] === 'string' &&
+      typeof actionResult['message'] === 'string' ? actionResult : undefined
     if (success && functionName === 'screenshot') await this.attachModelFile(screenshot, 'image/png')
     return {
       success,
       ...(tabError ? { error: tabError, error_code: BROWSER_TAB_UNAVAILABLE }
+        : actionError ? { error: actionError['message'], error_code: actionError['error_code'] }
         : !success ? { error: 'Browser Use CLI script failed; inspect before retrying because earlier actions may have completed.' } : {}),
       ...((returnsObservation && observation) || actionResult
         ? (actionResult ? { result: actionResult } : {})
@@ -454,7 +460,8 @@ export class BrowserUseTool extends Tool {
       ...(actions.length ? { browser_actions: actions } : {}),
       ...(pointerEvents.length ? { pointer_events: pointerEvents, pointer_events_path: pointerPath } : {}),
       ...(existsSync(inputActivityPath) ? { input_activity_path: inputActivityPath } : {}),
-      ...(!success ? { effect: tabError || actionResult?.['effect'] === 'not_sent' ? 'not_sent' : actions.findLast((action) => action['success'] !== true)?.['effect'] ?? 'unverifiable' } : {})
+      ...(!success ? { effect: tabError || actionResult?.['effect'] === 'not_sent' ||
+        (actions.length === 1 && actions[0]?.['effect'] === 'not_sent') ? 'not_sent' : 'unverifiable' } : {})
     }
   }
 

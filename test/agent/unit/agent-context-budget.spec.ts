@@ -1076,6 +1076,32 @@ describe('agent context budget', () => {
       ]) await check([...view(), ...invalid.slice(1)], false)
     })
 
+    it.each(['verified', 'changed page', 'wrong ref', 'unknown delivery', 'missing count'])(
+      'uses partial browser actions only for same-page recovery (%s)', async (scenario) => {
+        const steps = [{ action: 'click', ref: 'alerts' }, { action: 'click', ref: 'email' }]
+        const observation = scenario === 'changed page' ? { ...page, url: 'https://example.org/other' } : page
+        const partial = view('act', {
+          success: false, effect: 'unverifiable', observation,
+          result: { completed: 1, remaining: scenario === 'missing count' ? undefined : 1, error_code: 'stale_target' },
+          browser_actions: [{ action: 'click', ref: scenario === 'wrong ref' ? 'other' : 'alerts',
+            success: true, effect: scenario === 'unknown delivery' ? 'unverifiable' : 'observed',
+            state_changed: true, tab_id: page.tab_id, state_id: page.state_id }]
+        }, { status: 'error' })
+        const assistant = partial[1]
+        if (assistant?.role !== 'assistant') throw new Error('Missing browser action')
+        assistant.toolCalls![0]!.function.arguments = JSON.stringify({ tab_id: page.tab_id, steps })
+        const history = [...view(), ...partial.slice(1)]
+        await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
+          expect(options.interactionFocus).toBe(scenario === 'verified' ? 'browser' : undefined)
+          expect(messages).toContain(partial[2])
+          if (scenario === 'verified') {
+            expect(messages.some((message) => message.role === 'user' && message.runtimeContext?.['browser_outcome'])).toBe(true)
+          }
+          return { textContent: 'The second control disappeared.' }
+        }, () => {})
+      }
+    )
+
     it('lets the acting browser model answer directly until control returns to the general agent', async () => {
       const decide = (history: AgentToolTranscriptMessage[], answer: string, revision = false): ReturnType<DesktopInteractionLoop['next']> =>
         new DesktopInteractionLoop().next(history, [], {

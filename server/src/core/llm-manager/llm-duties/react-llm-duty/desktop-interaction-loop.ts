@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
 import { COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 
@@ -46,6 +48,7 @@ interface PendingInteraction {
   owner: AgentToolTranscriptMessage
   call: OpenAIToolCall
   browserPage: { tabId: string, url: string } | undefined
+  picker?: { device: string, pid?: number } | undefined
 }
 
 /**
@@ -98,6 +101,8 @@ function canRefreshWindow(last: AgentToolTranscriptMessage | undefined): boolean
 export class DesktopInteractionLoop {
   private pending: PendingInteraction | undefined
 
+  public constructor(private readonly sharedDevice?: () => string | undefined) {}
+
   /** Consume the last exchange and return the next action, answer or handoff. */
   async next(
     transcript: AgentToolTranscriptMessage[],
@@ -148,6 +153,29 @@ export class DesktopInteractionLoop {
           message.role === 'user' && Object.keys(asRecord(message.runtimeContext?.['reported_plan']) ?? {}).length > 0))) {
       trace?.('plan reconciliation')
       return callModel(transcript, options, tools)
+    }
+
+    // Keep the handoff only while each native result belongs to the same
+    // process and device. The first observation establishes the process.
+    const picker = active?.picker && fresh && !reconcile && live.result['status'] === 'success' &&
+      (active.picker.pid === undefined || active.picker.pid === live.pid) && this.sharedDevice?.() === active.picker.device
+      ? { device: active.picker.device, pid: live.pid } : undefined
+    // Reuse the normal executor for one tab-scoped read. The resulting
+    // page must still match before the next browser decision.
+    if (active && page && picker && live?.state['open_panel_closed'] === true && (options.remainingIterations ?? Infinity) > 1) {
+      const inspect = tools.find(({ function: fn }) => {
+        const entry = functions?.get(fn.name)
+        return entry?.qualifiedName === BROWSER_INSPECT && !entry.functionConfig.background
+      })
+      if (inspect) {
+        const call: OpenAIToolCall = {
+          id: randomUUID(), type: 'function',
+          function: { name: inspect.function.name, arguments: JSON.stringify({ tab_id: page.tabId }) }
+        }
+        this.pending = { owner: active.owner, browserPage: page, call }
+        trace?.('inspect browser after native picker')
+        return { toolCalls: [call] }
+      }
     }
 
     // Reconciliation needs all earlier evidence, including superseded frames.
@@ -294,10 +322,13 @@ export class DesktopInteractionLoop {
                 } }
               }
             }
+            const device = browser?.page && functions?.get(call.function.name)?.qualifiedName === DESKTOP_OBSERVE
+              ? this.sharedDevice?.() : undefined
             this.pending = {
               owner,
               call: toolCalls[0]!,
-              browserPage: isDesktopAgentToolCall(call) ? browser?.page ?? page : resume
+              browserPage: isDesktopAgentToolCall(call) ? browser?.page ?? page : resume,
+              picker: device ? { device } : isDesktopAgentToolCall(call) ? picker : undefined
             }
           }
           if (canFinishPlan && call && call.function.name === AGENT_PLAN_TOOL_NAME && !proposal.isTruncated) {

@@ -759,7 +759,11 @@ export class ReActLLMDuty extends LLMDuty {
       const native = target.isLocal ? undefined : await LLM_PROVIDER.getAgentNativeModelCapabilities()
       this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
-      const interactionLoop = new DesktopInteractionLoop()
+      const interactionLoop = new DesktopInteractionLoop(() => {
+        const device = TOOLKIT_REGISTRY.getToolDeviceSelection(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID)
+        return device && device === TOOLKIT_REGISTRY.getToolDeviceSelection(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID)
+          ? device : undefined
+      })
       const result = await runAgentLoop({
         ...(native?.videoInspectionTool ? { videoInspectionTool: native.videoInspectionTool } : {}),
         turnStartedAt: this.executionStartedAt,

@@ -2942,6 +2942,65 @@ describe('continuous agent loop', () => {
     }, () => {}, functions)
   })
 
+  it.each(['closed', 'still open', 'changed device', 'changed process', 'unavailable', 'redirect', 'interrupted'])(
+    'refreshes only the originating browser tab after a verified picker return (%s)', async (scenario) => {
+      const web = 'browser_use__browser-use__inspect'
+      const observe = 'computer_use__cua__observe'
+      const confirm = 'computer_use__cua__press_buttons'
+      const functions = new Map<string, AgentCallableFunction>()
+      const tools: OpenAITool[] = [web, observe, confirm].map((name) => {
+        const [toolkitId, toolId, functionName] = name.split('__')
+        functions.set(name, { ...callable, toolkitId: toolkitId!, toolId: toolId!, functionName: functionName!,
+          qualifiedName: name.replaceAll('__', '.') })
+        return { type: 'function', function: { name, description: name, parameters: { type: 'object' } } }
+      })
+      let device = 'original'
+      const loop = new DesktopInteractionLoop(() => device)
+      const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Attach the selected document.' }]
+      const add = (call: OpenAIToolCall, result: object): void => {
+        history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+          role: 'tool', toolName: call.function.name, toolCallId: call.id,
+          content: JSON.stringify({ status: 'success', data: { output: { result: { success: true, ...result } } } })
+        })
+      }
+      const page = { tab_id: 'source', url: 'https://example.org/', state_id: 'initial', items: [{ selector: '#upload' }] }
+      add(toolCall('start', web, {}), { observation: page })
+      const options = { isRecoveryAttempt: false }
+      const frame = { pid: 3, window_id: 4, snapshot_id: 'sheet', tree_markdown: 'Open', element_count: 1 }
+      const read = toolCall('read', observe, {})
+      await loop.next(history, tools, options, async () => ({ toolCalls: [read] }), () => {}, functions)
+      add(read, { result: frame })
+      const click = toolCall('confirm', confirm, { pid: 3, window_id: 4, buttons: ['Open'] })
+      await loop.next(history, tools, options, async () => ({ toolCalls: [click] }), () => {}, functions)
+      add(click, { post_action_state: { ...frame, pid: scenario === 'changed process' ? 7 : 3,
+        window_id: 5, snapshot_id: 'parent',
+        open_panel_closed: scenario !== 'still open' } })
+      if (scenario === 'changed device') {
+        device = 'other'
+      }
+      if (scenario === 'interrupted') {
+        history.push({ role: 'user', content: 'Stop.' })
+      }
+      const decide = vi.fn(async () => ({ textContent: 'Check the current state.' }))
+      const next = await loop.next(history, scenario === 'unavailable' ? [] : tools, options, decide, () => {}, functions)
+      if (scenario !== 'closed' && scenario !== 'redirect') {
+        expect(next?.toolCalls).toBeUndefined()
+        expect(decide).toHaveBeenCalledOnce()
+        return
+      }
+      expect(decide).not.toHaveBeenCalled()
+      expect(next?.toolCalls).toHaveLength(1)
+      const inspection = next!.toolCalls![0]!
+      expect(inspection.function.name).toBe(web)
+      expect(JSON.parse(inspection.function.arguments)).toEqual({ tab_id: page.tab_id })
+      add(inspection, { observation: { ...page, state_id: 'fresh', url: scenario === 'redirect' ? 'https://other.example/' : page.url } })
+      await loop.next(history, tools, options, async (_, request) => {
+        expect(request.interactionFocus).toBe(scenario === 'redirect' ? undefined : 'browser')
+        return { textContent: 'Checked.' }
+      }, () => {}, functions)
+    }
+  )
+
   it.each(['native', 'browser', 'file then native'])('uses the final interaction mode for %s after earlier failure or mixed work', async (mode) => {
     const mixed = mode === 'file then native'
     const failed = toolCall('attempt', mixed ? 'file_system__file__read' : 'computer_use__cua__act', { target: { pid: 23, window_id: 42 } })
@@ -5916,6 +5975,29 @@ describe('continuous agent loop', () => {
     ])
 
     expect(findHighConfidenceAgentToolSelection('深圳今天天气如何？')).toBeNull()
+  })
+
+  it.each([false, true])('keeps downloads available when a browser device supports step downloads (%s)', (supported) => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'browser_use', toolkitName: 'Browser Use', toolId: 'browser-use', toolName: 'Browser' }
+    ])
+    const actions = supported ? ['click', 'download'] : ['click']
+    const properties = {
+      tab_id: { type: 'string' }, action: { type: 'string' }, target: { type: 'object' },
+      steps: { type: 'array', items: { type: 'object', properties: { action: { type: 'string', enum: actions } } } },
+      timeout: { type: 'number' }
+    }
+    const parameters = { type: 'object', properties, required: ['tab_id'] }
+    coreMocks.getToolFunctions.mockReturnValue({ act: { description: 'Use the browser.', parameters } })
+    const catalog = buildAgentToolkitPreload(buildAgentToolCatalog(), 'browser_use', ['browser_use.browser-use.act'])
+    const name = 'browser_use__browser-use__act'
+    const offered = catalog.tools.find((tool) => tool.function.name === name)?.function.parameters
+    expect(offered?.['required']).toContain('tab_id')
+    expect(offered?.['required']).toContain(AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME)
+    expect(offered?.['properties']).toHaveProperty('steps')
+    expect(Reflect.has(offered?.['properties'] as object, 'target')).toBe(!supported)
+    expect((offered?.['required'] as string[]).includes('steps')).toBe(supported)
+    expect(catalog.functionsByToolName.get(name)?.functionConfig.parameters).toEqual(parameters)
   })
 
   it('offers local reads without loading either toolkit until the model selects one', async () => {

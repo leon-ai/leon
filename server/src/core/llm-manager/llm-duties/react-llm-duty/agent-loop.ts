@@ -60,7 +60,7 @@ import type {
   ToolExecutionResult,
   TrackedPlanStep
 } from './agent-types'
-import { BROWSER_INSPECT, browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
+import { BROWSER_INSPECT, browserActionParameters, browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
 import { isInteractionTurn, isNativeDesktopTurn } from './desktop-focus'
 import {
   CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_OBSERVE, DESKTOP_WINDOW_FUNCTIONS,
@@ -1047,7 +1047,9 @@ function loadToolkitFunctions(
             `${qualifiedName}: ${functionConfig.description}`,
             functionConfig.progressive_guidance
           ].filter(Boolean).join('\n\n'),
-          parameters: addToolCallTitleParameter(functionConfig.parameters)
+          parameters: addToolCallTitleParameter(qualifiedName === `${BROWSER_USE_DEVICE_TOOL}.act`
+            ? browserActionParameters(functionConfig.parameters)
+            : functionConfig.parameters)
         }
       })
       loadedFunctionCount += 1

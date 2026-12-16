@@ -103,6 +103,7 @@ interface ActionObservationOptions {
   treePreference?: 'window' | 'editor'
   returnPanel?: Record<string, unknown>
   closingPanel?: boolean
+  closingOpenPanel?: boolean
   requireSheet?: 'observed' | 'new'
   namedTextTarget?: Record<string, unknown>
 }
@@ -219,7 +220,7 @@ export class CuaRuntime {
   private readonly revisions = new Map<string, { snapshot: string, revision: number }>()
   private readonly snapshotViews = new Map<string, string>()
   private openOnly?: OpenOnlyControls
-  private sheet?: { window: string, savePanel: boolean, outputPath?: string, fields: Map<string, Record<string, unknown> | null> }
+  private sheet?: { window: string, savePanel: boolean, openPanel: boolean, outputPath?: string, fields: Map<string, Record<string, unknown> | null> }
   private readonly artifactStore = new ComputerUseArtifactStore()
   private readonly applicationLauncher = new ComputerUseApplicationLauncher()
   private readonly resultCompactor: ComputerUseResultCompactor
@@ -754,7 +755,7 @@ export class CuaRuntime {
       // accessibility snapshot. Confirm that it disappeared before following it.
       const verifySave = input.functionName === COMPUTER_USE_BUTTONS_NAME && input.parameters['finish_if_saved'] === true
       if (capturedState && (capturedState.result['success'] === false ||
-          ((verifySave || observationOptions.closingPanel) && capturedState.result['degraded'] === true)) && typeof capturedWindowId === 'number' &&
+          ((verifySave || observationOptions.closingPanel || observationOptions.closingOpenPanel) && capturedState.result['degraded'] === true)) && typeof capturedWindowId === 'number' &&
         action !== 'invoke_menu' && !captureActivatedWindow) {
         // Saving or closing a dialog can remove the source window. Return its
         // destination in the same call instead of encouraging a repeated click.
@@ -771,6 +772,11 @@ export class CuaRuntime {
             }, true)
             if (observationOptions.closingPanel && destination?.result && destination.result['success'] !== false) {
               destination.result['file_panel_closed'] = true
+            }
+            // Only a fresh window in the same process and a vanished Open
+            // sheet justify refreshing the browser. Upload success is unknown.
+            if (observationOptions.closingOpenPanel && destination?.result && destination.result['success'] !== false) {
+              destination.result['open_panel_closed'] = true
             }
             // The sheet is gone. Attach independent location evidence when the
             // parent document has no pending edits. Never infer it from input.
@@ -1557,8 +1563,11 @@ export class CuaRuntime {
     }
     // A disappearing export sheet can reveal the original document. Its
     // AXDocument path only identifies the editor, never the exported copy.
-    const closingPanel = buttons && steps.length === 1 && batchTarget !== null &&
-      this.sheet?.savePanel === true && this.sheet.window === getVisualTransformKey(input, batchTarget)
+    const panel = steps.length === 1 && batchTarget && this.sheet?.window === getVisualTransformKey(input, batchTarget)
+      ? this.sheet : undefined
+    const closingPanel = buttons && panel?.savePanel === true
+    const closingOpenPanel = panel?.openPanel === true &&
+      (finalStep.action === 'click' || finalStep.action === 'press_key')
     // Bind evidence to this exact sheet and one submission. A new snapshot
     // or an intervening edit invalidates the prepared destination.
     const outputPath = closingPanel && this.sheet?.outputPath
@@ -1694,6 +1703,7 @@ export class CuaRuntime {
         boundedParameters,
         {
           closingPanel,
+          closingOpenPanel,
           ...(folderIndex >= 0 && isLastStep && batchTarget ? { returnPanel: batchTarget } : {}),
           requireSheet: index === folderIndex ? 'new'
             : index === 0 && focused && parameters['file_panel'] != null ? 'observed' : undefined,
@@ -2699,6 +2709,7 @@ export class CuaRuntime {
     this.sheet = {
       window: getVisualTransformKey(input, parameters),
       savePanel: asRecord(elements[0])?.['automation_id'] === SAVE_PANEL_ID,
+      openPanel: asRecord(elements[0])?.['automation_id'] === OPEN_PANEL_ID,
       fields
     }
   }

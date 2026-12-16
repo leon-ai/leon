@@ -3,7 +3,7 @@
   "tool_id": "browser-use",
   "toolkit_id": "browser_use",
   "name": "browser-use",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "execution_target": "device",
   "description": "Operate the configured signed-in browser through the upstream Browser Use CLI and its persistent Browser Harness session.",
   "progressive_guidance": "Use navigate to open a known URL, inspect to discover the current page and its controls, and act on observed targets. For known controls prefer act with tab_id and steps. Use run for custom extraction, conditional logic or explicit readiness checks. Use record for a browser demonstration within one observed tab. Reuse observed targets and the configured browser; avoid returning to the model between predictable steps. Helpers activate the working tab and record outcomes for shared recovery. A changed page is not task completion; inspect failure evidence before retrying or switching tools. After failure, not_sent means no input was delivered; unverifiable means it may have taken effect. Reinspect rather than replaying blindly. Leave dependency installation and daemon management to Leon.\nReactive results: leon_fill verifies only the entered field value. Before inspecting or choosing results, wait for the page's observed completion signal for that value, such as an advertised aria-busy becoming false, and verify the result identity. Existing text may also belong to the previous query; text presence alone does not establish refresh. leon_observe items include busy (boolean) and controls (controlled element IDs) only when the page advertises those ARIA attributes; absence is unknown. Use the observed field selector and controls relationship to scope readiness checks. If no completion signal exists, wait for a task-relevant change grounded in the page rather than an arbitrary delay or a guessed title.\nNavigation: derive the expected destination from an observed link and verify that URL/route plus any required visible content. Do not invent page sentences or require unrelated text as a completion condition. A successful navigation followed by a failed content check needs inspection, not another click.\nFor research and comparisons, prefer structured data already exposed by the relevant page or an observed read-only endpoint over repeated card scraping. Ground endpoints and request parameters in page evidence; do not guess routes or bypass access controls. Verify active search parameters before comparing results. Use run to extract, filter, sort and summarize records in one bounded call; do not manipulate UI sorting when the available data can be sorted locally. Retain source URLs, record identities, units and coverage evidence with the requested fields. Distinguish advertised result counts from records actually retrieved; follow observed pagination only within the task scope. Missing fields remain unknown, not false or excluded. Return a useful shortlist with unresolved terms rather than exhaustively collecting unrelated offers.",
@@ -166,8 +166,8 @@
       }
     },
     "act": {
-      "description": "Batch predictable inputs with act(tab_id, steps). Use append to preserve textarea contents and click with move and repeat to shift an active selection. Use action and target for a single operation or download.",
-      "progressive_guidance": "Use up to 8 inputs including repetitions. Each step uses an observed ref. Supply value for fill, append (exact suffix including spacing), or select (exact enabled option value). A click may precede another step only for an observed toggle or verified selection movement. For a separate button moving one active pressed or selected item, use click with move and optional repeat. Each movement must advance exactly one position in that group. Stop before decisions, navigation or approval. Check the returned state and partial effects before retrying. Preserve target context when controls share labels. Focus or a changed page alone cannot confirm a submission. For custom combobox/listbox widgets, click, inspect visible options, then select and verify. Keep HTML dropdowns in Browser Use. For download, supply document identifiers actually observed on its page in expected_text; verify the resulting file identity and completion. A temporary file is unfinished work, not a file to rename. Do not repeat uncertain input blindly. A verified fill value does not establish that reactive results have refreshed.",
+      "description": "Use steps for one or more actions on the observed tab. Each step uses its exact ref. Use upload or download as a standalone step.",
+      "progressive_guidance": "Use up to 8 inputs including repetitions. Each step uses an observed ref. Supply value for fill, append (exact suffix including spacing), or select (exact enabled option value). A click may precede another step only for an observed toggle or verified selection movement. For a separate button moving one active pressed or selected item, use click with move and optional repeat. Each movement must advance exactly one position in that group. Stop before decisions, navigation or approval. Check the returned state and partial effects before retrying. Preserve target context when controls share labels. Focus or a changed page alone cannot confirm a submission. For custom combobox/listbox widgets, click, inspect visible options, then select and verify. Keep HTML dropdowns in Browser Use. Upload only to an observed file input. Check the page for acceptance before continuing. Use click and native controls when the owner requests the picker. For a download step, supply document identifiers actually observed on its page in expected_text; verify the resulting file identity and completion. A temporary file is unfinished work, not a file to rename. Do not repeat uncertain input blindly. A verified fill value does not establish that reactive results have refreshed.",
       "deduplicate_calls": false,
       "output_schema": {
         "type": "object",
@@ -232,7 +232,8 @@
           "timeout": {
             "type": "number",
             "minimum": 0.1,
-            "maximum": 30
+            "maximum": 30,
+            "description": "Seconds to verify each click or download. Omit for the default."
           },
           "steps": {
             "type": "array",
@@ -248,7 +249,9 @@
                     "click",
                     "fill",
                     "append",
-                    "select"
+                    "select",
+                    "download",
+                    "upload"
                   ]
                 },
                 "ref": {
@@ -271,6 +274,21 @@
                   "minimum": 1,
                   "maximum": 8,
                   "description": "Total clicks for move only. Rechecks after each click. Counts toward the 8-input limit."
+                },
+                "expected_text": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Only for download. Document identity such as an invoice number observed on its page; do not substitute ledger dates or amounts."
+                },
+                "paths": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Upload only. Authorized absolute file paths on the browser device."
                 }
               },
               "required": [

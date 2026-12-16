@@ -17,6 +17,23 @@ const ACT = PREFIX + 'act'
 const RUN = PREFIX + 'run'
 const SCREENSHOT = PREFIX + 'screenshot'
 
+/**
+ * Keep legacy selector calls executable, but teach only one action shape.
+ * Older paired devices still need the single-action form for downloads.
+ */
+export function browserActionParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  const fields = asRecord(parameters['properties'])
+  const steps = asRecord(fields?.['steps'])
+  const item = asRecord(steps?.['items'])
+  const actions = asRecord(asRecord(item?.['properties'])?.['action'])?.['enum']
+  if (!fields || !Array.isArray(actions) || !actions.includes('download')) return parameters
+  return {
+    ...parameters,
+    properties: { tab_id: fields['tab_id'], steps, timeout: fields['timeout'] },
+    required: ['tab_id', 'steps']
+  }
+}
+
 /** Offer the controls for one decision after failed scripts and their first inspection. */
 export function projectBrowserRecoveryTools(tools: OpenAITool[], history: ExecutionRecord[]): OpenAITool[] {
   const last = history.at(-1)
@@ -81,15 +98,19 @@ function readPage(message: AgentToolTranscriptMessage, call: OpenAIToolCall): Br
   const args = parseToolCallArguments(call.function.arguments)
   if (!args || (message.toolName === ACT && (args['action'] === 'download' || args['expect']))) return
   const payload = asRecord(runtime['result'])
-  // Only a device rejection before input can continue from a failed call.
-  // Never recover from a script's printed JSON or an earlier successful step.
+  // A failed call can guide recovery only when the device proves which
+  // inputs were never sent. Never infer that from arbitrary script output.
   const actions = runtime['browser_actions']
   const failed = Array.isArray(actions) && actions.length === 1 ? asRecord(actions[0]) : null
   const rejected = result['status'] === 'error' && runtime['success'] === false && runtime['effect'] === 'not_sent' &&
     ((message.toolName === ACT && args['tab_id'] && payload?.['completed'] === 0 && payload['error_code']) ||
       (message.toolName === RUN && failed?.['effect'] === 'not_sent' && failed['success'] === false &&
         failed['error_code'] && runtime['observation']))
-  if (!rejected && (result['status'] !== 'success' || result['observed_tool_failure'] || runtime['success'] !== true)) return
+  const partial = message.toolName === ACT && result['status'] === 'error' && runtime['success'] === false &&
+    payload?.['error_code'] === 'stale_target' && Array.isArray(args['steps']) && Array.isArray(actions) &&
+    actions.length > 0 && actions.length < args['steps'].length && payload['completed'] === actions.length &&
+    payload['remaining'] === args['steps'].length - actions.length
+  if (!partial && !rejected && (result['status'] !== 'success' || result['observed_tool_failure'] || runtime['success'] !== true)) return
   let page = asRecord(runtime['observation'] ?? payload?.['observation'])
   // A batch can print a single structured page for the next decision. Do
   // not infer browser state from arbitrary text or JSON embedded in a report.
@@ -111,18 +132,21 @@ function readPage(message: AgentToolTranscriptMessage, call: OpenAIToolCall): Br
         const selector = asRecord(item)?.['selector']
         return typeof selector === 'string' && selector.trim()
       })) return
-  return { url, page, result, args, runtime }
+  const current = { url, page, result, args, runtime }
+  if (partial && !verifiedControls(current, true)) return
+  return current
 }
 
-/** Require one device-confirmed control edit per requested step, ending on the returned page. */
-function verifiedControls({ args, page, runtime }: BrowserPage): boolean {
+/** Require a matching device receipt for every executed input, including a stopped batch's prefix. */
+function verifiedControls({ args, page, runtime }: BrowserPage, partial = false): boolean {
   const actions = runtime['browser_actions']
   const result = asRecord(runtime['result'])
   if (args['tab_id'] !== page['tab_id'] || !Array.isArray(actions) || !actions.length ||
-      !result || result['error_code'] || result['new_tabs'] || result['page_changed'] || result['control_focused']) return false
+      !result || (!partial && result['error_code']) || result['new_tabs'] || result['page_changed'] || result['control_focused']) return false
   const batch = args['steps'] !== undefined
   const steps = batch ? args['steps'] : [args]
-  if (!Array.isArray(steps) || steps.length !== actions.length || (batch && result['completed'] !== steps.length)) return false
+  if (!Array.isArray(steps) || (!partial && steps.length !== actions.length) ||
+      (batch && result['completed'] !== actions.length)) return false
 
   return actions.every((value, index) => {
     const receipt = asRecord(value)
