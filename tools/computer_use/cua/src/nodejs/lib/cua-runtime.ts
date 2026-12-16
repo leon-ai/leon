@@ -176,6 +176,12 @@ function sameFrame(frame: Record<string, unknown> | SheetFocus | null, focus: Sh
     frame['w'] === focus.w && frame['h'] === focus.h
 }
 
+// Type-select can change a popup before the driver declines to open its menu.
+function isPopupRefusal(result: Record<string, unknown>, code?: string): boolean {
+  return code === 'background_unavailable' && result['effect'] === 'refused' &&
+    result['reason'] === 'popup_menu_would_raise_window'
+}
+
 function opensDialog(labels: unknown): boolean {
   const leaf = Array.isArray(labels) ? labels.at(-1) : undefined
   return hasText(leaf) && (leaf.endsWith('…') || leaf.endsWith('...'))
@@ -683,7 +689,12 @@ export class CuaRuntime {
       const captureStartedAt = performance.now()
       // A modal may take focus between input and observation. On delivery
       // failure, observe the desktop instead of reusing the blocked window.
-      let captureParameters: Record<string, unknown> = actionFailed
+      // A refused popup has a known parent. Read that exact control's
+      // window once, without raising it or treating the refusal as success.
+      const popup = actionFailed && action === 'set_value' &&
+        isPopupRefusal(primaryResult, structuredFailure?.code || result.errorCode) &&
+        isWindowId(actionParameters['pid']) && isWindowId(actionParameters['window_id'])
+      let captureParameters: Record<string, unknown> = actionFailed && !popup
         ? { scope: 'desktop', session: actionParameters['session'] }
         : actionParameters
       // AXOpen can report failure after navigation. Read the destination once
@@ -709,7 +720,7 @@ export class CuaRuntime {
       const capture = (targetParameters: Record<string, unknown>, verifyWindow = false): Promise<CapturedComputerUseState | null> =>
         this.captureStateAfterAction(runtime, input,
           menuAction && !verifyWindow ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action,
-          verifyWindow || (observeMenuWindow && !actionFailed),
+          verifyWindow || popup || (observeMenuWindow && !actionFailed),
           recording || actionFailed || menuAction || process.platform !== 'darwin'
             ? undefined : observeMenuWindow ? 'window' : observationOptions.treePreference,
           observeMenuWindow ? menuTitle : undefined)
@@ -1465,10 +1476,7 @@ export class CuaRuntime {
     if (failureCode === COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE) {
       return 'Post-action capture failed. Input may already have landed; obtain a valid observation and verify the intended effect before retrying.'
     }
-    // Cua can try type-select before refusing to open the menu. The app
-    // may apply that selection after the refusal.
-    if (failureCode === 'background_unavailable' && result['effect'] === 'refused' &&
-        result['reason'] === 'popup_menu_would_raise_window') {
+    if (isPopupRefusal(result, failureCode)) {
       return 'The popup menu was blocked, but the selection may have changed. Check the latest window state first. Only if needed and authorized, use bring_to_front on this window. Verify the value before retrying set_value with a fresh token.'
     }
     const escalation = asRecord(result['escalation'])
