@@ -5,9 +5,11 @@ import {
   COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES,
   expandKeyboardStep
 } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
+import type { SequenceStep } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-action-sequence'
 import { hasText, parseJsonRecord } from '@@/tools/computer_use/cua/src/nodejs/lib/utils'
 import {
-  COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_CAPTURE_AFTER_PARAMETER, COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+  COMPUTER_USE_ACTION_SEQUENCE_LIMIT, COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_CAPTURE_AFTER_PARAMETER,
+  COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
 } from '@@/tools/computer_use/cua/src/nodejs/lib/constants'
 
 import { AGENT_TOOLKIT_LOADER_NAME, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME } from './agent-constants'
@@ -19,7 +21,7 @@ import { BROWSER_INSPECT } from './browser-evidence'
 export const CUA_TOOL_PREFIX = `${COMPUTER_USE_TOOLKIT_ID}__${COMPUTER_USE_TOOL_ID}__`
 const FOCUSED_ACT = CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME
 const BRING_TO_FRONT = CUA_TOOL_PREFIX + 'bring_to_front'
-const SINGLE_ACTION_FIELDS = new Set([
+const ACT_ARGUMENT_FIELDS = new Set([
   'target', 'steps', COMPUTER_USE_CAPTURE_AFTER_PARAMETER, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME
 ])
 const DESKTOP_INPUTS = new Set([
@@ -133,7 +135,7 @@ function hasWindowIds(target: Record<string, unknown>): boolean {
 }
 
 /**
- * Canonicalize only standalone inputs with an explicit target. Recovery can
+ * Canonicalize equivalent inputs on one explicit target. Recovery can
  * propose the same action outside focus, so do this before validation and
  * retry matching in the shared loop. Leave mixed forms for Cua to reject.
  */
@@ -152,49 +154,75 @@ export function normalizeDesktopAction(call: OpenAIToolCall): OpenAIToolCall {
   if (call.function.name !== FOCUSED_ACT) return call
   const args = parseJsonRecord(call.function.arguments)
   const steps = args?.['steps']
-  if (!args || !Array.isArray(steps) || steps.length !== 1 ||
-      Object.keys(args).some((key) => !SINGLE_ACTION_FIELDS.has(key))) return call
+  if (!args || !Array.isArray(steps) || !steps.length || steps.length > COMPUTER_USE_ACTION_SEQUENCE_LIMIT ||
+      Object.keys(args).some((key) => !ACT_ARGUMENT_FIELDS.has(key))) return call
 
   const target = asRecord(args['target'])
-  const step = asRecord(steps[0])
-  if (!step || !target) return call
+  if (!target) return call
 
   const window = target['kind'] === 'window' && Object.keys(target).length === 3 && hasWindowIds(target)
   const desktop = target['kind'] === 'desktop' && Object.keys(target).length === 2 && hasText(target['display_id'])
   if (!window && !desktop) return call
 
+  if (steps.length > 1) {
+    if (!window) return call
+    // Keep the batch intact for Cua's all-step validation. Only explicit
+    // inline keyboard inputs need repair. Never move a click into focus.
+    const normalized = steps.map((value: unknown) => {
+      const step = asRecord(value)
+      if (!step || !('action' in step) || 'parameters' in step || step['action'] === 'click') return value
+      return normalizeInputStep(step) ?? value
+    })
+    if (normalized.every((step, index) => step === steps[index])) return call
+    args['steps'] = normalized
+  } else {
+    const step = asRecord(steps[0])
+    if (!step) return call
+    const normalized = normalizeInputStep(step)
+    if (!normalized) return call
+    if (normalized.action === 'click') {
+      // Cua checks the screenshot and maps pixels within the original target.
+      args['focus'] = normalized.parameters
+      delete args['steps']
+    } else {
+      if (!window) return call
+      args['steps'] = [normalized]
+    }
+  }
+
+  return { ...call, function: { ...call.function, arguments: JSON.stringify(args) } }
+}
+
+/** Resolve one unambiguous input without changing its target or conditions. */
+function normalizeInputStep(step: Record<string, unknown>): SequenceStep | null {
   // Accept one argument location only. Moving an explicit observation delay
   // must never drop a condition, override another delay or change the target.
   const { action, parameters, settle_ms: outerDelay, ...inline } = step
   const nested = asRecord(parameters)
-  if (parameters !== undefined && (!nested || Object.keys(inline).length)) return call
-  if (outerDelay !== undefined && nested && 'settle_ms' in nested) return call
+  if (parameters !== undefined && (!nested || Object.keys(inline).length)) return null
+  if (outerDelay !== undefined && nested && 'settle_ms' in nested) return null
   const { settle_ms: delay = outerDelay, ...fields } = nested ?? inline
   if (delay !== undefined && (typeof delay !== 'number' || !Number.isInteger(delay) ||
-      delay < 0 || delay > COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS)) return call
+      delay < 0 || delay > COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS)) return null
   const input = delay === undefined ? fields : { ...fields, settle_ms: delay }
 
   if (action === 'click' && Object.keys(fields).length === 2 &&
       Number.isFinite(fields['x']) && Number(fields['x']) >= 0 &&
       Number.isFinite(fields['y']) && Number(fields['y']) >= 0) {
-    // focus uses the same screenshot coordinates. Cua still checks the
-    // matching capture and maps pixels within the original target.
-    args['focus'] = input
-    delete args['steps']
-  } else {
-    // Already valid compact steps and guarded steps keep their original form.
-    if (!window || (nested && outerDelay === undefined)) return call
-    if (action === undefined && (nested || delay === undefined)) return call
-    const { modifiers, ...keyFields } = fields
-    if (Object.keys(keyFields).length !== 1) return call
-    const keyboard = expandKeyboardStep(keyFields)
-    if (!keyboard || keyboard === keyFields || (action !== undefined && action !== keyboard['action'])) return call
-    if (modifiers !== undefined && (keyboard['action'] !== 'press_key' ||
-        !Array.isArray(modifiers) || !modifiers.every(hasText))) return call
-    args['steps'] = [{ action: keyboard['action'], parameters: input }]
+    return { action, parameters: input }
   }
 
-  return { ...call, function: { ...call.function, arguments: JSON.stringify(args) } }
+  // Already valid compact steps and guarded steps keep their original form.
+  if (nested && outerDelay === undefined) return null
+  if (action === undefined && (nested || delay === undefined)) return null
+  const { modifiers, ...keyFields } = fields
+  if (Object.keys(keyFields).length !== 1) return null
+  const keyboard = expandKeyboardStep(keyFields)
+  if (!keyboard || keyboard === keyFields || !hasText(keyboard['action']) ||
+      (action !== undefined && action !== keyboard['action'])) return null
+  if (modifiers !== undefined && (keyboard['action'] !== 'press_key' ||
+      !Array.isArray(modifiers) || !modifiers.every(hasText))) return null
+  return { action: keyboard['action'], parameters: input }
 }
 
 /** Ignore a stale capture opt-out copied from an earlier, unrestricted action. */

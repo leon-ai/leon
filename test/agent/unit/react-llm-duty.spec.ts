@@ -790,15 +790,38 @@ describe('continuous agent loop', () => {
       expected: { steps: [{ action: 'press_key', parameters: { key: 'f', modifiers: ['cmd'] } }] } },
     { target: { kind: 'desktop', display_id: 'primary' },
       step: { action: 'click', parameters: { x: 120, y: 48 } },
-      expected: { focus: { x: 120, y: 48 } } }
-  ])('normalizes a single Cua $step.action before dispatch and transcript storage', async ({ target, step, expected }) => {
+      expected: { focus: { x: 120, y: 48 } } },
+    {
+      target: { kind: 'window', pid: 42, window_id: 7 },
+      step: [{ action: 'type_text', text: 'Draft' }, { action: 'hotkey', keys: ['cmd', 's'] }],
+      expected: { steps: [
+        { action: 'type_text', parameters: { text: 'Draft' } },
+        { action: 'hotkey', parameters: { keys: ['cmd', 's'] } }
+      ] }
+    },
+    {
+      target: { kind: 'window', pid: 42, window_id: 7 },
+      step: [
+        { key: 'tab' },
+        { action: 'press_key', key: 'f', modifiers: ['cmd'], settle_ms: 100 },
+        { action: 'type_text', parameters: { text: 'Query' }, wait_for: 'Search' }
+      ],
+      expected: { steps: [
+        { key: 'tab' },
+        { action: 'press_key', parameters: { key: 'f', modifiers: ['cmd'], settle_ms: 100 } },
+        { action: 'type_text', parameters: { text: 'Query' }, wait_for: 'Search' }
+      ] }
+    }
+  ])('normalizes Cua input $step before dispatch and transcript storage', async ({ target, step, expected }) => {
     const name = 'computer_use__cua__act'
     const catalog = createCatalog()
     catalog.functionsByToolName.set(name, {
       toolkitId: 'computer_use', toolId: 'cua', functionName: 'act', qualifiedName: 'computer_use.cua.act',
       functionConfig: { description: 'Act', parameters: { type: 'object', properties: { target: {}, steps: {}, focus: {} } } }
     })
-    const call = toolCall('input', name, { target, steps: [step], [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Use control' })
+    const call = toolCall('input', name, {
+      target, steps: Array.isArray(step) ? step : [step], [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Use control'
+    })
     const executeFunction = vi.fn().mockResolvedValue({
       execution: { function: 'computer_use.cua.act', status: 'success', observation: 'Done.' }
     })
@@ -831,7 +854,7 @@ describe('continuous agent loop', () => {
     }
   })
 
-  it('leaves conflicting, conditional and batched Cua inputs for normal rejection', () => {
+  it('leaves ambiguous or guarded Cua inputs unchanged for validation', () => {
     const target = { kind: 'desktop', display_id: 'primary' }
     const point = { x: 10, y: 20 }
     const click = { action: 'click', parameters: point }
@@ -850,6 +873,12 @@ describe('continuous agent loop', () => {
       { target: window, steps: [{ ...key, settle_ms: 2_001 }] },
       { target: window, steps: [{ action: 'press_key', parameters: { key: 'f', settle_ms: 50 }, settle_ms: 100 }] },
       { target, steps: [click, key] },
+      { target: window, steps: [click, { key: 'tab' }] },
+      { target: window, steps: [{ text: 'Draft' }, { ...key, keys: ['cmd', 'f'] }] },
+      { target: window, steps: [{ ...key, expect: 'Saved' }, { key: 'tab' }] },
+      { target: window, steps: [{ ...key, parameters: { key: 'g' } }, { key: 'tab' }] },
+      { target: window, steps: [{ ...key, target }, { key: 'tab' }] },
+      { target: window, steps: [key, key], focus: point },
       { target, steps: [click], focus: point },
       { target, steps: [{ ...click, expect: 'Done' }] },
       { target, steps: [{ ...click, parameters: { ...point, count: 2 } }] },
