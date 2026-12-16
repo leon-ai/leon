@@ -107,9 +107,8 @@ function readPage(message: AgentToolTranscriptMessage, call: OpenAIToolCall): Br
       (message.toolName === RUN && failed?.['effect'] === 'not_sent' && failed['success'] === false &&
         failed['error_code'] && runtime['observation']))
   const partial = message.toolName === ACT && result['status'] === 'error' && runtime['success'] === false &&
-    payload?.['error_code'] === 'stale_target' && Array.isArray(args['steps']) && Array.isArray(actions) &&
-    actions.length > 0 && actions.length < args['steps'].length && payload['completed'] === actions.length &&
-    payload['remaining'] === args['steps'].length - actions.length
+    Array.isArray(args['steps']) && typeof payload?.['completed'] === 'number' && payload['completed'] > 0 &&
+    payload['completed'] < args['steps'].length && payload['remaining'] === args['steps'].length - payload['completed']
   if (!partial && !rejected && (result['status'] !== 'success' || result['observed_tool_failure'] || runtime['success'] !== true)) return
   let page = asRecord(runtime['observation'] ?? payload?.['observation'])
   // A batch can print a single structured page for the next decision. Do
@@ -129,8 +128,13 @@ function readPage(message: AgentToolTranscriptMessage, call: OpenAIToolCall): Br
       typeof state !== 'string' || !state.trim() || typeof url !== 'string' || !url ||
       (args['tab_id'] && args['tab_id'] !== tab) || !Array.isArray(page['items']) ||
       !page['items'].some((item) => {
-        const selector = asRecord(item)?.['selector']
-        return typeof selector === 'string' && selector.trim()
+        const control = asRecord(item)
+        const selector = control?.['selector']
+        const ref = control?.['ref']
+        const scope = control?.['scope']
+        return (typeof selector === 'string' && selector.trim()) ||
+          ((scope === 'frame' || scope === 'shadow' || scope === 'accessibility') &&
+            typeof ref === 'string' && ref.trim())
       })) return
   const current = { url, page, result, args, runtime }
   if (partial && !verifiedControls(current, true)) return
@@ -145,19 +149,31 @@ function verifiedControls({ args, page, runtime }: BrowserPage, partial = false)
       !result || (!partial && result['error_code']) || result['new_tabs'] || result['page_changed'] || result['control_focused']) return false
   const batch = args['steps'] !== undefined
   const steps = batch ? args['steps'] : [args]
-  if (!Array.isArray(steps) || (!partial && steps.length !== actions.length) ||
-      (batch && result['completed'] !== actions.length)) return false
+  if (!Array.isArray(steps)) return false
+  // Resolution can stop before an action record exists. A later refusal
+  // must itself match the rejected step and the latest page exactly.
+  const completed = partial ? result['completed'] : steps.length
+  if (typeof completed !== 'number' || (batch && result['completed'] !== completed)) return false
+  if (partial && actions.length === completed) {
+    if (result['error_code'] !== 'stale_target') return false
+  } else if (partial && actions.length === completed + 1) {
+    const failure = asRecord(actions[completed])
+    if (!result['error_code'] || failure?.['error_code'] !== result['error_code'] ||
+        failure?.['effect'] !== 'not_sent' || failure['success'] !== false || result['failed_effect'] !== 'not_sent') return false
+  } else if (actions.length !== completed) return false
 
   return actions.every((value, index) => {
     const receipt = asRecord(value)
     const step = asRecord(steps[index])
-    if (!receipt || !step || receipt['success'] !== true || receipt['effect'] !== 'observed' ||
+    if (!receipt || !step ||
         receipt['tab_id'] !== page['tab_id'] || receipt['action'] !== step['action'] ||
         !receipt['state_id'] || (index === actions.length - 1 && receipt['state_id'] !== page['state_id'])) return false
     if (batch) {
       if (!step['ref'] || step['ref'] !== receipt['ref']) return false
     } else if (!step['target'] || !isDeepStrictEqual(step['target'], receipt['target'])) return false
 
+    if (partial && index === completed) return true
+    if (receipt['success'] !== true || receipt['effect'] !== 'observed') return false
     // Successful batches require readback of every fill and selection.
     // A click can also merely focus a field, so require its own state change.
     switch (step['action']) {

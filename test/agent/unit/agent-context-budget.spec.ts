@@ -981,6 +981,8 @@ describe('agent context budget', () => {
 
     it.each([
       view(), view('navigate'), view('act', { result: { observation: page } }),
+      ...['frame', 'shadow', 'accessibility'].map((scope) =>
+        view('inspect', { observation: { ...page, items: [{ scope, ref: 'a2fbb43d2601' }] } })),
       view('run', { stdout: JSON.stringify(page) }),
       view('run', { stdout: 'Batch complete', observation: page })
     ].map((history) => ({ history })))('uses the same compact policy for live browser controls', async ({ history }) => {
@@ -1027,6 +1029,8 @@ describe('agent context budget', () => {
         view('inspect', { observation: { ...page, tab_id: 'other' } }),
         view('inspect', { observation: { ...page, dialog: {} } }),
         view('inspect', { observation: { ...page, ready: false } }),
+        view('inspect', { observation: { ...page, items: [{ scope: 'frame', ref: '' }] } }),
+        view('inspect', { observation: { ...page, items: [{ ref: 'a2fbb43d2601' }] } }),
         view('inspect', { observation: page }, { computer_use_convergence: 'Repeated input' }),
         [...view(), { role: 'user' as const, content: 'Stop.' }]
       ]) {
@@ -1099,6 +1103,32 @@ describe('agent context budget', () => {
           }
           return { textContent: 'The second control disappeared.' }
         }, () => {})
+      }
+    )
+
+    it.each(['not sent', 'unknown effect', 'wrong control', 'stale view', 'different error'])(
+      'resumes after a verified prefix only for a matching refusal (%s)', async (scenario) => {
+        const steps = [{ action: 'fill', ref: 'title' }, { action: 'click', ref: 'save' }]
+        const partial = view('act', {
+          success: false, effect: 'unverifiable', observation: page,
+          result: { completed: 1, remaining: 1, error_code: 'target_covered', failed_effect: 'not_sent' },
+          browser_actions: [
+            { ...steps[0], success: true, effect: 'observed', tab_id: page.tab_id, state_id: 'before' },
+            { action: 'click', ref: scenario === 'wrong control' ? 'cancel' : 'save', tab_id: page.tab_id,
+              state_id: scenario === 'stale view' ? 'before' : page.state_id, success: false,
+              effect: scenario === 'unknown effect' ? 'unverifiable' : 'not_sent',
+              error_code: scenario === 'different error' ? 'operation_failed' : 'target_covered' }
+          ]
+        }, { status: 'error' })
+        const assistant = partial[1]
+        if (assistant?.role !== 'assistant') throw new Error('Missing browser action')
+        assistant.toolCalls![0]!.function.arguments = JSON.stringify({ tab_id: page.tab_id, steps })
+        await new DesktopInteractionLoop().next([...view(), ...partial.slice(1)], [], { isRecoveryAttempt: false },
+          async (messages, options) => {
+            expect(options.interactionFocus).toBe(scenario === 'not sent' ? 'browser' : undefined)
+            expect(messages).toContain(partial[2])
+            return { textContent: 'The save button is covered.' }
+          }, () => {})
       }
     )
 

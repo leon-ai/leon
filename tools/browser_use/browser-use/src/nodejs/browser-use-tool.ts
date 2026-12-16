@@ -339,7 +339,10 @@ export class BrowserUseTool extends Tool {
       LEON_BROWSER_INPUT_ACTIVITY: inputActivityPath
     }
     const timeout = this.executionContext?.timeout ? 0 : COMMAND_TIMEOUT_MS
-    const environment = { ...env, LEON_BROWSER_ARTIFACTS: directory }
+    const environment = {
+      ...env, LEON_BROWSER_ARTIFACTS: directory,
+      LEON_BROWSER_ACCESSIBILITY: path.join(library, 'browser-accessibility.py')
+    }
     if (this.canceled) throw new Error('Browser execution canceled.')
     let result: BrowserCommandResult
     if (structured) {
