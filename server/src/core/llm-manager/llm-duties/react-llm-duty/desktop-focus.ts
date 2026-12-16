@@ -1,4 +1,6 @@
 import { win32 } from 'node:path'
+import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
+import { parseJsonRecord } from '@@/tools/computer_use/cua/src/nodejs/lib/utils'
 
 import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
 import { AGENT_CLARIFICATION_TOOL_NAME } from '@/core/aurora/agent-ui-contract'
@@ -140,6 +142,15 @@ function projectWindowHistory(
   }).reverse()
 }
 
+// Use the same prefix on entry and continuation. The main loop still owns
+// the complete transcript for a tool switch or reconsideration.
+function desktopPrefix(prior: AgentToolTranscriptMessage[]): AgentToolTranscriptMessage[] {
+  const priorAnswer = prior.findLast(
+    (message) => message.role === 'assistant' && !message.toolCalls?.length && Boolean(message.content)
+  )
+  return prior.filter((message) => message.role === 'user' || message === priorAnswer)
+}
+
 /**
  * Project the live window history without changing the shared transcript.
  * Only an independent current frame can replace prior evidence.
@@ -155,8 +166,9 @@ export function projectDesktopHistory(
   const independent = current && isCompleteWindow(current) ? current : undefined
   const frame = latest.toolMessages.length === 1 ? nativeWindow(latest.toolMessages[0]) : undefined
   const hasDiff = latest.toolMessages.some((message) => nativeWindow(message)?.state['tree_diff'])
+  const prior = transcript.slice(0, owner)
   return [
-    ...transcript.slice(0, owner),
+    ...(current && isNativeDesktopTurn(transcript) ? desktopPrefix(prior) : prior),
     ...projectWindowHistory(transcript.slice(owner, latest.startIndex), independent, hasDiff, frame),
     ...transcript.slice(latest.startIndex)
   ]
@@ -230,11 +242,7 @@ export function projectDesktopAgentContext(
     }
   }
 
-  const prior = transcript.slice(0, ownerIndex)
-  const priorAnswer = prior.findLast(
-    (message) => message.role === 'assistant' && !message.toolCalls?.length && Boolean(message.content)
-  )
-  const retained = prior.filter((message) => message.role === 'user' || message === priorAnswer)
+  const retained = desktopPrefix(transcript.slice(0, ownerIndex))
 
   // A diff depends on its baseline. Keep the complete latest batch together,
   // including sibling observations from parallel calls.
@@ -292,6 +300,23 @@ export function isNativeDesktopTurn(transcript: AgentToolTranscriptMessage[]): b
     calls.every((call) => isBookkeeping(call.function.name) || isDesktopAgentToolCall(call))
 }
 
+function stoppedOnWindow(
+  previous: ReturnType<typeof findCompletedToolExchanges>[number] | undefined,
+  window: WindowEvidence
+): boolean {
+  const action = previous?.assistantMessage.toolCalls[0]
+  const failed = previous?.toolMessages[0]
+  if (!action || !failed || previous.assistantMessage.toolCalls.length !== 1 || previous.toolMessages.length !== 1 ||
+      action.function.name !== CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME ||
+      failed.toolName !== action.function.name || failed.toolCallId !== action.id) return false
+
+  const target = asRecord(parseToolCallArguments(action.function.arguments)?.['target'])
+  const error = parseJsonRecord(failed.content)
+  const result = asRecord(asRecord(asRecord(error?.['data'])?.['output'])?.['result'])
+  return target?.['kind'] === 'window' && target['pid'] === window.pid && target['window_id'] === window.windowId &&
+    error?.['status'] === 'error' && result?.['success'] === false && result['completed_action_count'] === 0
+}
+
 /**
  * Recover the next native decision without discarding earlier failures or
  * obligations from other tools. Only an independent current window qualifies.
@@ -308,16 +333,6 @@ export function resumeDesktopContext(
   const complete = isCompleteWindow(window)
   const tree = (complete || hasFullElementCount(state)) && typeof snapshot === 'string' && snapshot.trim() &&
     hasUsableAccessibilityTree(window.result)
-
-  // A dialog may expose only pixels. Require a fresh device capture of
-  // this window and keep earlier evidence, including the failed action.
-  const visualId = state['visual_state_id']
-  const frame = last.files?.[0]
-  if (!tree && (typeof visualId !== 'string' || !visualId.trim() || state['screenshot_frame_valid'] !== true ||
-      state['tree_diff'] || last.files?.length !== 1 || !frame?.mediaType.startsWith('image/') ||
-      frame.inspectionPending || !frame.dataBase64 || !hasCapture(window.result, frame.filename))) {
-    return null
-  }
 
   const owner = transcript.findLastIndex((message) => message.role === 'user' && !message.runtimeContext)
   if (owner < 0 || transcript.some((message) => message.role === 'assistant' && message.compactionContext)) {
@@ -343,6 +358,24 @@ export function resumeDesktopContext(
     return null
   }
 
+  // A filtered read can guide the next decision after a stopped sequence.
+  // It cannot retire the baseline, prove delivery or authorize a replay.
+  const navigation = !tree && last.toolName === CUA_TOOL_PREFIX + 'observe' &&
+    args['pid'] === window.pid && args['window_id'] === window.windowId &&
+    typeof snapshot === 'string' && snapshot.trim() && state['truncated'] === false && !state['tree_diff'] &&
+    hasUsableAccessibilityTree(window.result) && isNativeDesktopTurn(transcript) &&
+    stoppedOnWindow(exchanges.at(-2), window)
+
+  // A dialog may expose only pixels. Require a fresh device capture of
+  // this window and keep earlier evidence, including the failed action.
+  const visualId = state['visual_state_id']
+  const frame = last.files?.[0]
+  if (!tree && !navigation && (typeof visualId !== 'string' || !visualId.trim() || state['screenshot_frame_valid'] !== true ||
+      state['tree_diff'] || last.files?.length !== 1 || !frame?.mediaType.startsWith('image/') ||
+      frame.inspectionPending || !frame.dataBase64 || !hasCapture(window.result, frame.filename))) {
+    return null
+  }
+
   for (const exchange of exchanges.slice(0, -1)) {
     // Only an internal decision to continue retires an unasked question.
     // Keep the review feedback in view and never infer an owner's answer.
@@ -364,7 +397,7 @@ export function resumeDesktopContext(
       const prior = nativeWindow(message)
       if (prior?.pid === window.pid && prior.windowId === window.windowId &&
           ((snapshot && prior.state['snapshot_id'] === snapshot) ||
-            (!tree && prior.state['visual_state_id'] === visualId))) {
+            (!tree && visualId && prior.state['visual_state_id'] === visualId))) {
         return null
       }
     }

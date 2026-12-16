@@ -140,6 +140,37 @@ describe('agent context budget', () => {
     expect(transcript).toHaveLength(5)
   })
 
+  it('keeps earlier tools out of continued native decisions and restores them on handoff', async () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Keep the original.' }]
+    appendToolExchange(history, 'earlier', 'Prior tool result')
+    history.push({ role: 'assistant', content: 'Found the file.' }, { role: 'user', content: 'Inspect it.' })
+    const loop = new DesktopInteractionLoop()
+    const next = createComputerUseToolCall('second', 'observe')
+    const decisions: (string | undefined)[] = []
+    for (const call of [createComputerUseToolCall('first', 'observe'), next]) {
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: call.id, toolName: call.function.name,
+          content: JSON.stringify({ status: 'success', data: { output: { result: {
+            pid: 42, window_id: 7, snapshot_id: call.id, tree_markdown: 'Ready', element_count: 1
+          } } } }) }
+      )
+      await loop.next(history, [], { isRecoveryAttempt: false }, async (view, options) => {
+        decisions.push(options.interactionFocus)
+        if (!options.interactionFocus) {
+          expect(view).toEqual(history)
+          return { textContent: 'Done.' }
+        }
+        expect(view.slice(0, 3)).toEqual([history[0], history[3], history[4]])
+        expect(view).not.toContain(history[2])
+        expect(view).toContain(history.at(-1))
+        return { toolCalls: [call === next ? createToolCall('other') : next] }
+      }, () => {})
+    }
+    expect(decisions).toEqual(['desktop', 'desktop', undefined])
+    expect(history).toHaveLength(9)
+  })
+
   it('reuses the preceding text view within a pair and archives both on the next window update', () => {
     const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Check the status.' }]
     const views = ['initial', 'working', 'done'].map((id) => {
@@ -791,6 +822,35 @@ describe('agent context budget', () => {
       { window_id: 9 }, { pid: 9 }, { elements_complete: false }, { tree_diff: 'partial' }, { element_count: 0 }]) {
       await inspect(invalid, false)
     }
+  })
+
+  it('keeps a stopped sequence visible when a fresh filtered read identifies the same window', () => {
+    const failed = createComputerUseToolCall('failed', 'act')
+    const read = createComputerUseToolCall('read', 'observe')
+    const history = (windowId = 7, completed = 0, snapshot = 'fresh'): AgentToolTranscriptMessage[] => {
+      failed.function.arguments = JSON.stringify({ target: { kind: 'window', pid: 42, window_id: windowId } })
+      return [
+        { role: 'user', content: 'Check the selected rows.' },
+        { role: 'assistant', content: '', toolCalls: [failed] },
+        { role: 'tool', toolCallId: failed.id, toolName: failed.function.name,
+          content: JSON.stringify({ status: 'error', data: { output: { result: {
+            success: false, completed_action_count: completed
+          } } } }) },
+        { role: 'assistant', content: '', toolCalls: [read] },
+        { role: 'tool', toolCallId: read.id, toolName: read.function.name,
+          content: JSON.stringify({ status: 'success', data: { output: { result: {
+            pid: 42, window_id: 7, snapshot_id: snapshot, truncated: false, tree_markdown: 'Selected',
+            elements_complete: false, returned_element_count: 1, element_count: 3
+          } } } }) }
+      ]
+    }
+    const fresh = history()
+    expect(resumeDesktopContext(fresh)).toEqual(fresh)
+    expect(verifiedActionAnswer(fresh)).toBeNull()
+    expect(resumeDesktopContext([...fresh, ...history().slice(1)])).toBeNull()
+    expect(resumeDesktopContext(history(8))).toBeNull()
+    expect(resumeDesktopContext(history(7, 1))).toBeNull()
+    expect(resumeDesktopContext(history(7, 0, ''))).toBeNull()
   })
 
   it('resumes from fresh evidence only after review dismissed a proposed clarification', () => {

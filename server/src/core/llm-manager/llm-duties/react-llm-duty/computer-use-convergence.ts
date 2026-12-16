@@ -709,6 +709,19 @@ export function getComputerUseRetryBlocker(
   qualifiedName: string,
   requestedToolInput: string
 ): string | null {
+  // Changing a page filter cannot resolve a missing tab selection. Allow
+  // another implicit read after intervening work or a change outside Leon.
+  const last = executionHistory.at(-1)
+  if (qualifiedName === BROWSER_INSPECT && last?.function === BROWSER_INSPECT && last.status === 'error' &&
+      (last.startedAt === undefined || Date.now() - last.startedAt <= OBSERVATION_BURST_MS)) {
+    const tab = parseJsonRecord(requestedToolInput)?.['tab_id']
+    const envelope = parseJsonRecord(last.observation)
+    const output = asRecord(asRecord(envelope?.['data'])?.['output'])
+    const page = asRecord(asRecord(output?.['result'])?.['observation'])
+    if ((!hasText(tab) || tab === 'current') && page?.['requires_tab_selection'] === true) {
+      return 'Inspect with the matching tab_id from the previous result. If the target is unclear, ask which tab to use.'
+    }
+  }
   if (repeatsObservation(executionHistory, qualifiedName, requestedToolInput)) {
     return 'Computer-use retry blocked: repeated calls returned unchanged evidence. Use the result already available. If work remains, try a different grounded action, a bounded wait for a specific change, or another suitable tool. Do not claim an unverified outcome.'
   }

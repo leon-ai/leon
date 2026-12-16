@@ -68,14 +68,19 @@ _LEON_SESSION_ID = None
 _LEON_RECORDING_TAB_ID = None
 
 
-def _leon_tab_unavailable(tabs):
+def _leon_tab_unavailable(tabs, *, ambiguous=False):
     """Report live candidates without directing task input to a different tab."""
-    message = ('The selected tab is no longer available. Inspect a listed tab before continuing.'
-               if tabs else 'No web tab is available. Open a web tab in the configured browser and retry.')
+    if not tabs:
+        message = 'No web tab is available. Open a web tab in the configured browser and retry.'
+    elif ambiguous:
+        message = ('Multiple tabs are available and none is selected. Inspect with the matching tab_id. '
+                   'If the intended tab is unclear, ask which tab to use.')
+    else:
+        message = 'The selected tab is no longer available. Inspect a listed tab by tab_id before continuing.'
     observation = {'ready': False, 'error_code': _LEON_TAB_UNAVAILABLE, 'effect': 'not_sent',
                    'tabs': [{'tab_id': tab['targetId'], 'title': tab['title'][:_LEON_LABEL_LIMIT]}
                             for tab in tabs[:_LEON_TAB_RECOVERY_LIMIT]],
-                   'total_tabs': len(tabs)}
+                   'total_tabs': len(tabs), 'requires_tab_selection': ambiguous}
     return BrowserWorkflowError(_LEON_TAB_UNAVAILABLE, message, observation)
 
 
@@ -124,7 +129,7 @@ def _leon_select_tab(tab_id=None, recover=False):
         return
     tabs = _leon_available_tabs()
     if len(tabs) != 1:
-        raise _leon_tab_unavailable(tabs)
+        raise _leon_tab_unavailable(tabs, ambiguous=len(tabs) > 1)
     switch_tab(tabs[0])
 
 

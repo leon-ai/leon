@@ -158,6 +158,22 @@ describe('repeated successful UI observations', () => {
     expect(block([{ ...read(), startedAt: Date.now() - 60_000 }, read(), read()])).toBeNull()
   })
 
+  it('requires a tab choice after ambiguity even if the next inspection changes its filter', () => {
+    const failed: ExecutionRecord = {
+      ...observation('browser_use.browser-use.inspect', {}, {
+        success: false, observation: { requires_tab_selection: true, effect: 'not_sent' }
+      }),
+      status: 'error'
+    }
+    const retry = (args: object): ExecutionRecord => ({ ...failed, requestedToolInput: JSON.stringify(args) })
+    expect(block([failed], retry({ limit: 5 }))).toContain('tab_id')
+    expect(block([failed], retry({ tab_id: 'current' }))).toContain('tab_id')
+    expect(block([failed], retry({ tab_id: 'chosen' }))).toBeNull()
+    expect(block([failed, click()], retry({}))).toBeNull()
+    expect(block([{ ...failed, startedAt: Date.now() - 60_000 }], retry({}))).toBeNull()
+    expect(block([{ ...failed, observation: '{}' }], retry({}))).toBeNull()
+  })
+
   it('requires the same tab and page for browser inspections', () => {
     expect(block([inspect('a'), inspect('a'), inspect('a')])).toContain('unchanged evidence')
     expect(block([inspect('a'), inspect('a'), inspect('b')])).toBeNull()
