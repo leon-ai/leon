@@ -2812,7 +2812,7 @@
     },
     "act": {
       "description": "Batch up to eight inputs on one target. For macOS Open panels use open_path alone. Use prepare_save for Save sheets.",
-      "progressive_guidance": "For macOS navigation use invoke_menu with wait_for_title. Use press_buttons for labeled buttons and prepare_save for a filename and destination. Batch typing and the next known shortcut together when no decision intervenes. Reuse the returned capture_target and frame. A name or check refreshes tokens. Use wait_for or expect for same-window text. For a new dialog use a semantic left-click or key, then set_value with wait_for_window, field name, role and value. This verifies the uniquely frontmost field and stops.",
+      "progressive_guidance": "For macOS navigation use invoke_menu with wait_for_title. Use press_buttons for labeled buttons and prepare_save for a filename and destination. Batch typing and the next known shortcut together when no decision intervenes. Reuse the returned capture_target and frame. A name or check refreshes tokens. Use wait_for or expect for text. Guard a step after navigation with wait_for_title. For a known new dialog, use a semantic left-click or key, then set_value for each field with the same wait_for_window, field name, role and value. Stop before submission.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -3000,11 +3000,17 @@
                   "type": "boolean",
                   "description": "On macOS after Cmd+Shift+G, bind this type_text and the final Return to the newly focused folder sheet. Requires an absolute or ~/ directory. No Save."
                 },
+                "wait_for_title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "Before this step, require the exact title on the same front window after navigation. Use keys or live names, never old tokens or pixels."
+                },
                 "wait_for_window": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 256,
-                  "description": "Exact title of a newly opened dialog in the same process. Use only on the final set_value step of a two-step sequence, with exact field name and role. No existing dialog, pixels, or target override."
+                  "description": "Exact title of one new same-process dialog after an opening click or key. Repeat it on every set_value step with exact name and role. No submit, existing dialog, pixels or target override."
                 },
                 "wait_for": {
                   "type": "string",

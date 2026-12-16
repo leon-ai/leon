@@ -2,16 +2,21 @@ import { ToolConcurrency } from '@/types'
 import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall } from '@/core/llm-manager/types'
 import { COMPUTER_USE_DEVICE_TOOL, COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
-  COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES
+  COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES
 } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
+import { COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_CAPTURE_AFTER_PARAMETER } from '@@/tools/computer_use/cua/src/nodejs/lib/constants'
 
 import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { getLoadedToolkitId, getToolkitIdFromFunctionName, UI_TOOLKIT_IDS } from './agent-context-budget'
 import type { AgentCallableFunction, AgentToolCatalog } from './agent-loop'
-import { asRecord } from './agent-utils'
+import { asRecord, parseToolCallArguments } from './agent-utils'
 import { BROWSER_INSPECT } from './browser-evidence'
 
 export const CUA_TOOL_PREFIX = `${COMPUTER_USE_TOOLKIT_ID}__${COMPUTER_USE_TOOL_ID}__`
+const FOCUSED_ACT = CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME
+const DESKTOP_INPUTS = new Set([
+  ...COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME
+].map((name) => CUA_TOOL_PREFIX + name))
 const FOCUSED_DISCOVERY = 'Call alone to switch toolkits or discover more functions with the full conversation. Use supplied functions directly.'
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' })
 const DESKTOP_MENU = `${COMPUTER_USE_DEVICE_TOOL}.invoke_menu`
@@ -98,25 +103,48 @@ export function isDesktopAgentToolCall(call: OpenAIToolCall): boolean {
       getLoadedToolkitId(call.function.arguments) === COMPUTER_USE_TOOLKIT_ID)
 }
 
+// Cua captures the final step by default. An input receipt alone would
+// force another model decision just to request the missing window state.
+function projectDesktopAction(tool: OpenAITool, dedicated: boolean): OpenAITool {
+  if (!DESKTOP_INPUTS.has(tool.function.name)) return tool
+  const parameters = tool.function.parameters
+  const properties = asRecord(parameters?.['properties'])
+  if (!properties) return tool
+  const compact = { ...properties }
+  delete compact[COMPUTER_USE_CAPTURE_AFTER_PARAMETER]
+  if (dedicated && tool.function.name === FOCUSED_ACT) {
+    delete compact['buttons']
+    delete compact['file_panel']
+  }
+  return { ...tool, function: { ...tool.function, parameters: { ...parameters, properties: compact } } }
+}
+
+/** Ignore a stale capture opt-out copied from an earlier, unrestricted action. */
+export function withDesktopObservation(call: OpenAIToolCall): OpenAIToolCall {
+  if (!DESKTOP_INPUTS.has(call.function.name)) return call
+  const args = parseToolCallArguments(call.function.arguments)
+  if (args?.[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] !== false) return call
+  delete args[COMPUTER_USE_CAPTURE_AFTER_PARAMETER]
+  return { ...call, function: { ...call.function, arguments: JSON.stringify(args) } }
+}
+
 /** Keep discovery and other built-in controls alongside the active UI toolkit. */
 export function projectDesktopTools(
   tools: OpenAITool[],
   transcript: AgentToolTranscriptMessage[],
   canRead?: (name: string) => boolean
 ): OpenAITool[] {
-  // Eager and forced catalogs cannot rediscover hidden tools. Keep exactly
-  // the choices the caller supplied when discovery is unavailable.
-  const loader = tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
-  if (!loader) {
-    return tools
-  }
-
   const latest = transcript.findLast((message) =>
     message.role === 'tool' && Boolean(getToolkitIdFromFunctionName(message.toolName))
   )
   if (latest?.role !== 'tool') return tools
   const active = getToolkitIdFromFunctionName(latest.toolName)
   if (!UI_TOOLKIT_IDS.some((id) => id === active)) return tools
+  // Eager and forced catalogs cannot rediscover hidden tools.
+  const loader = tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
+  if (!loader) {
+    return active === COMPUTER_USE_TOOLKIT_ID ? tools.map((tool) => projectDesktopAction(tool, false)) : tools
+  }
   // Keep a direct switch to the other interface. Budget unrelated reads
   // against the space freed by shortening discovery.
   let remaining = (loader.function.description?.length ?? 0) - FOCUSED_DISCOVERY.length
@@ -144,15 +172,6 @@ export function projectDesktopTools(
         (tool.function.description?.length ?? 0) > FOCUSED_DISCOVERY.length) {
       return { ...tool, function: { ...tool.function, description: FOCUSED_DISCOVERY } }
     }
-    if (!dedicated || tool.function.name !== CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME) {
-      return tool
-    }
-    const parameters = tool.function.parameters
-    const properties = asRecord(parameters?.['properties'])
-    if (!properties) return tool
-    const compact = { ...properties }
-    delete compact['buttons']
-    delete compact['file_panel']
-    return { ...tool, function: { ...tool.function, parameters: { ...parameters, properties: compact } } }
+    return active === COMPUTER_USE_TOOLKIT_ID ? projectDesktopAction(tool, dedicated) : tool
   })
 }

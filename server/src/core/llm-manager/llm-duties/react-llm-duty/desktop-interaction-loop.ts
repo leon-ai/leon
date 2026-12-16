@@ -9,10 +9,10 @@ import { BROWSER_INSPECT, isBrowserCall, projectBrowserContext } from './browser
 import { asRecord } from './agent-utils'
 import { hasUsableAccessibilityTree, nativeWindow, verifiedButtonAnswer } from './desktop-evidence'
 import { isNativeDesktopTurn, projectDesktopAgentContext, projectDesktopHistory, resumeDesktopContext } from './desktop-focus'
-import { CUA_TOOL_PREFIX, DESKTOP_OBSERVE, isDesktopAgentToolCall, isIndependentInspectionBatch, projectDesktopTools } from './desktop-tools'
+import { CUA_TOOL_PREFIX, DESKTOP_OBSERVE, isDesktopAgentToolCall, isIndependentInspectionBatch, projectDesktopTools, withDesktopObservation } from './desktop-tools'
 
 const DESKTOP_REPLY = 'For a verified routine action, confirm the outcome in one short sentence. Skip the steps. Include any requested details, unfinished work and material uncertainty.'
-const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use act for known selections and inputs on the same window. Stop at uncertain targets. Reuse the returned frame.</desktop_context>'
+const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use one act for the longest predictable sequence. Chain known selections, typing and shortcuts. Use exact control names and wait_for or expect for predictable changes. Stop before a choice needs new evidence or permission. Reuse the returned frame.</desktop_context>'
 const BROWSER_FOCUS_INSTRUCTIONS = '<browser_context>Use act(tab_id, steps) with observed refs. Use run for missing capabilities. For research, return source excerpts to the main agent.</browser_context>'
 const FULL_CONTEXT_RECONSIDERATION = 'Reconsidering this proposal with the full conversation.'
 
@@ -127,7 +127,7 @@ export class DesktopInteractionLoop {
     const evidence = active ? transcript : beforeInteractionDiscovery(transcript)
     const browser = projectBrowserContext(evidence)
     const last = evidence.findLast((message) => message.role !== 'user' || !message.runtimeContext)
-    const live = active && nativeWindow(last)
+    const live = active && nativeWindow(last, active.call)
     const fresh = live && (hasUsableAccessibilityTree(live.result) ||
       (last?.role === 'tool' && last.files?.some((file) => file.mediaType.startsWith('image/') && !file.inspectionPending)))
 
@@ -224,7 +224,8 @@ export class DesktopInteractionLoop {
         // Keep the review decision local to this answer. A rejected proposal
         // falls through with the original streaming and review settings.
         if (proposal.toolCalls?.length) {
-          const call = proposal.toolCalls.length === 1 && proposal.toolCalls[0]
+          const toolCalls = browser ? proposal.toolCalls : proposal.toolCalls.map(withDesktopObservation)
+          const call = toolCalls.length === 1 && toolCalls[0]
           const owner = transcript.findLast((message) => message.role === 'user' && !message.runtimeContext)
           if (call && owner && call.function.name !== AGENT_TOOLKIT_LOADER_NAME &&
               (isDesktopAgentToolCall(call) || isBrowserCall(call))) {
@@ -238,7 +239,7 @@ export class DesktopInteractionLoop {
                 !message.toolCalls || message.toolCalls.every(isDesktopAgentToolCall))) {
             return { ...proposal, verifyToolAnswer: verifiedButtonAnswer }
           }
-          return proposal
+          return { ...proposal, toolCalls }
         }
         // Ownership follows the accepted answer across UI switches. Tool
         // proposals, unfinished plans and general handoffs retain normal review.

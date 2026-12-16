@@ -11,8 +11,10 @@ import {
 import type { CuaExecutionContext as ToolExecutionContext } from './types'
 import { asRecord, hasText } from './utils'
 
+export const DIALOG_OPENING_ACTIONS = new Set(['click', 'hotkey', 'press_key'])
+const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value', 'automation_id'])
 const ACT_STEP_FIELDS = new Set([
-  'action', 'parameters', 'wait_for_folder_sheet', 'wait_for_window', 'wait_for', 'expect'
+  'action', 'parameters', 'wait_for_folder_sheet', 'wait_for_window', 'wait_for_title', 'wait_for', 'expect'
 ])
 const ACT_FOCUS_PARAMETERS = new Set(['x', 'y', 'expect', 'settle_ms'])
 
@@ -29,6 +31,48 @@ export interface OpenOnlyControls {
 export type SequenceStep = Record<string, unknown> & {
   action: string
   parameters: Record<string, unknown>
+}
+
+export interface DialogContinuation {
+  parent: Record<string, unknown>
+  open: SequenceStep
+  edits: SequenceStep[]
+  title: string
+}
+
+/** Validate the entire handoff before any navigation or editing can run. */
+export function prepareDialogContinuation(
+  parent: Record<string, unknown> | null,
+  steps: SequenceStep[],
+  focused: boolean
+): DialogContinuation | undefined {
+  const index = steps.findIndex((step) => step['wait_for_window'] !== undefined)
+  if (index < 0) return
+  const open = steps[index - 1]
+  const edits = steps.slice(index)
+  const title = edits[0]?.['wait_for_window']
+  // Only the focused contract binds earlier navigation to one window.
+  // After navigation the opener must confirm the expected destination.
+  if (!parent || parent['kind'] !== 'window' || !open || !hasText(title) ||
+      (!focused && steps.length !== 2) || !DIALOG_OPENING_ACTIONS.has(open.action) ||
+      (index > 1 && !hasText(open['wait_for_title'])) ||
+      open['wait_for'] !== undefined || open['expect'] !== undefined ||
+      edits.some((step) => {
+        const field = step.parameters
+        return step.action !== 'set_value' || step['wait_for_window'] !== title ||
+          step['wait_for_title'] !== undefined || step['wait_for'] !== undefined || step['expect'] !== undefined ||
+          field['target'] !== parent || !hasText(field['role']) || !hasText(field['name']) ||
+          typeof field['value'] !== 'string' || Object.keys(field).some((key) => !DIALOG_FIELD_PARAMETERS.has(key))
+      })) {
+    throw new Error('Use a single dialog opener (wait_for_title after navigation), then set_value steps with the same wait_for_window, field name and role. No input was sent.')
+  }
+  const opener = open.parameters
+  if (opener['target'] !== parent || opener['x'] != null || opener['y'] != null ||
+      (open.action === 'click' && ((!hasSequenceSelector(opener) && !hasText(opener['element_token'])) ||
+        (opener['count'] ?? 1) !== 1 || (opener['button'] ?? 'left') !== 'left'))) {
+    throw new Error('Open the dialog with one semantic left-click or key action on the observed window. No input was sent.')
+  }
+  return { parent, open, edits, title }
 }
 
 /** Validate and bound the delay for both individual actions and batches. */
@@ -147,7 +191,11 @@ export function prepareActionSequence(
         throw new Error('Use one key per press_key, modifiers and a key for hotkey, or text for type_text.')
       }
       const named = hasSequenceSelector(stepParameters)
-      const readsState = named || hasText(step['wait_for'])
+      const title = step['wait_for_title']
+      if (title !== undefined && (!focused || !hasText(title) || batchTarget?.['kind'] !== 'window')) {
+        throw new Error('wait_for_title requires act with an exact window and a nonempty title.')
+      }
+      const readsState = named || hasText(step['wait_for']) || title !== undefined
       const target = asRecord(stepParameters['target'])
       const pid = target?.['pid'] ?? stepParameters['pid']
       const windowId = target?.['window_id'] ?? stepParameters['window_id']

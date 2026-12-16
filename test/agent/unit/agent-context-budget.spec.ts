@@ -15,7 +15,7 @@ import {
 import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { isNativeDesktopTurn, projectDesktopAgentContext, resumeDesktopContext } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-focus'
-import { verifiedButtonAnswer } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-evidence'
+import { nativeWindow, verifiedButtonAnswer } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-evidence'
 import { projectDesktopTools } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-tools'
 import { LOCAL_LLM_CONTEXT_WINDOW_TOKENS, resolveContextCompactionTriggerTokens } from '@/core/llm-manager/model-context-windows'
 import type {
@@ -756,6 +756,46 @@ describe('agent context budget', () => {
     expect(projectDesktopTools(tools, history)[1]?.function.parameters?.['properties']).toEqual({ steps: {} })
     expect(projectDesktopTools(tools.slice(0, 3), history)[1]?.function.parameters?.['properties']).toEqual(properties)
     expect(tools[1]?.function.parameters?.['properties']).toHaveProperty('file_panel')
+  })
+
+  it.each([
+    { name: 'act', discovery: true, args: { steps: [{ action: 'click' }] } },
+    { name: 'click', discovery: true, args: { x: 14, y: 27 } },
+    { name: 'perform_actions', discovery: false, args: { steps: [{ action: 'click' }] } }
+  ])('keeps the final observation on focused $name calls', async ({ name, discovery, args }) => {
+    const view = createComputerUseToolCall('view', 'observe')
+    const action = createComputerUseToolCall('input', name)
+    const input = { target: { kind: 'window', pid: 42, window_id: 7 }, ...args }
+    action.function.arguments = JSON.stringify({ ...input, capture_after: false })
+    const fields = Object.fromEntries(Object.keys(input).map((key) => [key, {}]))
+    const properties = { ...fields, capture_after: { type: 'boolean' } }
+    const tools: OpenAITool[] = [{
+      type: 'function', function: { name: action.function.name, description: 'Act', parameters: { type: 'object', properties } }
+    }]
+    if (discovery) tools.push({
+      type: 'function', function: { name: 'load_toolkit', description: 'Load', parameters: { type: 'object' } }
+    })
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Advance one page.' },
+      { role: 'assistant', content: '', toolCalls: [view] },
+      { role: 'tool', toolName: view.function.name, toolCallId: view.id,
+        content: JSON.stringify({ status: 'success', data: { output: { result: {
+          tree_markdown: 'Next', element_count: 1
+        } } } }) }
+    ]
+    const loop = new DesktopInteractionLoop()
+    const result = await loop.next(history, tools, { isRecoveryAttempt: false }, async (_, request, available) => {
+      expect(request.interactionFocus).toBe('desktop')
+      expect(available[0]?.function.parameters?.['properties']).toEqual(fields)
+      return { toolCalls: [action] }
+    }, () => {})
+    expect(JSON.parse(result!.toolCalls![0]!.function.arguments)).toEqual(input)
+    const recovery = await loop.next(history, tools, { isRecoveryAttempt: true }, async (_, request, available) => {
+      expect(request.interactionFocus).toBeUndefined()
+      expect(available[0]?.function.parameters?.['properties']).toHaveProperty('capture_after')
+      return { toolCalls: [action] }
+    }, () => {})
+    expect(JSON.parse(recovery!.toolCalls![0]!.function.arguments)).toEqual({ ...input, capture_after: false })
   })
 
   it('reconsiders a toolkit switch batched with desktop input before sending either call', async () => {
@@ -1689,4 +1729,22 @@ describe('agent context budget', () => {
     expect(context.estimatedInputTokens).toBeGreaterThan(100)
     expect(context.transcript).toEqual(transcript)
   })
+})
+
+it('recovers a failed batch only with its own fresh window and preserves the error', () => {
+  const call = createComputerUseToolCall('steps', 'act')
+  const target = { kind: 'window', pid: 42, window_id: 7 }
+  call.function.arguments = JSON.stringify({ target })
+  const frame = { ...target, snapshot_id: 'fresh', truncated: false, tree_markdown: 'Name', element_count: 1 }
+  const receipt = (state: Record<string, unknown>): AgentToolTranscriptMessage => ({
+    role: 'tool', toolCallId: call.id, toolName: call.function.name,
+    content: JSON.stringify({ status: 'error', data: { output: { result: {
+      success: false, error_code: 'sequence_precondition_failed', steps: [{ success: false }], post_action_state: state
+    } } } })
+  })
+  expect(nativeWindow(receipt(frame), call)?.result['status']).toBe('error')
+  expect(nativeWindow(receipt(frame))).toBeUndefined()
+  for (const invalid of [{ window_id: 8 }, { pid: 41 }, { truncated: true }, { degraded: true }, { screenshot_frame_valid: false }]) {
+    expect(nativeWindow(receipt({ ...frame, ...invalid }), call)).toBeUndefined()
+  }
 })

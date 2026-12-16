@@ -153,7 +153,7 @@ function parseComputerUseExecutions(
     if (typeof step?.['action'] !== 'string' || !parameters) return []
     const result = Array.isArray(results) ? asRecord(results[index]) : null
     // A stopped batch did not execute the remaining requested steps.
-    if (!proposed && typeof result?.['success'] !== 'boolean') return []
+    if (!proposed && (typeof result?.['success'] !== 'boolean' || result['skipped'] === true)) return []
     const guarded = typeof step['wait_for_window'] === 'string'
     const dialog = guarded ? asRecord(result?.['resolved_target']) : null
     // A newly opened dialog has no input identity until the tool resolves it.

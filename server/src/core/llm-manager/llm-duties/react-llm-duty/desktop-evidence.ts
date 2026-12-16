@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 
-import type { AgentToolTranscriptMessage } from '@/core/llm-manager/types'
+import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
 import {
   COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_SAVE_PANEL_NAME, expandKeyboardStep
 } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
@@ -31,22 +31,31 @@ export interface WindowEvidence {
 }
 
 /** A warning must keep prior evidence visible to the next decision. */
-export function nativeWindow(message?: AgentToolTranscriptMessage): WindowEvidence | undefined {
-  const window = readWindowEvidence(message)
+export function nativeWindow(message?: AgentToolTranscriptMessage, pending?: OpenAIToolCall): WindowEvidence | undefined {
+  const window = readWindowEvidence(message, pending)
   return window?.result['computer_use_convergence'] ? undefined : window
 }
 
-/** Read only successful snapshots with an identified window. */
-export function readWindowEvidence(message?: AgentToolTranscriptMessage): WindowEvidence | undefined {
+/** A failed batch can supply a new observation, never proof that the action succeeded. */
+export function readWindowEvidence(message?: AgentToolTranscriptMessage, pending?: OpenAIToolCall): WindowEvidence | undefined {
   if (message?.role !== 'tool' || !message.toolName.startsWith(CUA_TOOL_PREFIX)) return
 
   try {
     const result = asRecord(JSON.parse(message.content))
-    if (!result || result['status'] !== 'success' || result['execution'] || result['observation_compacted'] ||
-        result['observed_tool_failure']) return
-    const runtime = asRecord(asRecord(result['data'])?.['output'])
-    if (asRecord(runtime?.['result'])?.['success'] === false) return
+    if (!result || result['execution'] || result['observation_compacted']) return
+    const output = asRecord(asRecord(result['data'])?.['output'])
+    const runtime = asRecord(output?.['result'])
     const state = desktopState(result)
+    if (result['status'] !== 'success' || result['observed_tool_failure'] || runtime?.['success'] === false) {
+      // Only the live owner can recover on the original exact window. Leave
+      // error status, completed steps and warnings intact in the transcript.
+      if (!pending || pending.function.name !== CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME ||
+          message.toolName !== pending.function.name || message.toolCallId !== pending.id || !runtime || !Array.isArray(runtime['steps']) ||
+          !['sequence_precondition_failed', 'native_batch_failed'].includes(String(runtime['error_code'])) ||
+          !runtime['post_action_state'] || !state || state['truncated'] !== false || !state['snapshot_id']) return
+      const target = asRecord(parseToolCallArguments(pending.function.arguments)?.['target'])
+      if (target?.['kind'] !== 'window' || target['pid'] !== state['pid'] || target['window_id'] !== state['window_id']) return
+    }
     const pid = state?.['pid']
     const windowId = state?.['window_id']
     if (state && state['success'] !== false && !state['degraded'] && !state['refusal'] && !state['recovery'] &&

@@ -85,7 +85,7 @@ export function expandKeyboardStep(value: unknown): Record<string, unknown> | nu
     return step
   }
 
-  const { wait_for, expect, ...input } = step
+  const { wait_for, wait_for_title, expect, ...input } = step
   if (Object.keys(input).length !== 1 || (wait_for !== undefined && !hasText(wait_for)) ||
       (expect !== undefined && !hasText(expect))) {
     return step
@@ -95,7 +95,7 @@ export function expandKeyboardStep(value: unknown): Record<string, unknown> | nu
   const action = hasText(key) ? 'press_key'
     : Array.isArray(keys) && keys.length >= 2 && keys.every(hasText) ? 'hotkey'
       : typeof text === 'string' && text.length ? 'type_text' : null
-  return action ? { action, parameters: input, wait_for, expect } : step
+  return action ? { action, parameters: input, wait_for, wait_for_title, expect } : step
 }
 
 /**

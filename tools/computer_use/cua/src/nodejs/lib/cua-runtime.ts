@@ -27,7 +27,10 @@ import {
   isComputerUseEffectUncertain,
   isFilePanelPath
 } from './action-contract'
-import { hasSequenceSelector, prepareActionSequence, resolveSettleMs, type OpenOnlyControls, type SequenceStep } from './computer-use-action-sequence'
+import {
+  DIALOG_OPENING_ACTIONS, hasSequenceSelector, prepareActionSequence, prepareDialogContinuation,
+  resolveSettleMs, type DialogContinuation, type OpenOnlyControls
+} from './computer-use-action-sequence'
 import { ComputerUseApplicationLauncher } from './computer-use-application-launcher'
 import {
   COMPUTER_USE_ACTIONS,
@@ -107,9 +110,7 @@ const DISPLAY_GROUP = DISPLAY_PARTS.find((part) => part.type === 'group')?.value
 const DISPLAY_DECIMAL = DISPLAY_PARTS.find((part) => part.type === 'decimal')?.value
 
 const TABLE_POLL_INTERVAL_MS = 500
-const DIALOG_OPENING_ACTIONS = new Set(['click', 'hotkey', 'press_key'])
 const SAVE_PANEL_STAGES = ['filename', 'open_folder', 'directory', 'return_to_panel']
-const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value', 'automation_id'])
 const SURFACE_IDENTITY_UNPROVEN = 'surface_identity_unproven'
 const LATEST_SNAPSHOT = 'latest'
 
@@ -1374,16 +1375,16 @@ export class CuaRuntime {
     const openPanel = focused && parameters['open_path'] != null
     let batchTarget = requestedTarget
     const captureAfter = (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] ?? true) === true
-    const dialogEdit = steps.some((step) => step['wait_for_window'] !== undefined)
+    const dialog = prepareDialogContinuation(batchTarget, steps, focused)
     const finalStep = steps.at(-1)!
     // A single button or shortcut can open a new window before the old
     // one disappears. Follow only the observation, never redirect input.
     const buttons = Array.isArray(parameters['buttons'])
     const autoFollow = process.platform === 'darwin' &&
       (finalStep.action === 'hotkey' || (buttons && steps.length === 1)) &&
-      captureAfter && batchTarget?.['kind'] === 'window' && !dialogEdit && !hasText(finalStep['expect'])
+      captureAfter && batchTarget?.['kind'] === 'window' && !dialog && !hasText(finalStep['expect'])
     const followNewWindow = focused && (parameters[COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER] ?? autoFollow) === true
-    if (followNewWindow && (!captureAfter || batchTarget?.['kind'] !== 'window' || dialogEdit ||
+    if (followNewWindow && (!captureAfter || batchTarget?.['kind'] !== 'window' || dialog ||
         hasText(finalStep['expect']) || !DIALOG_OPENING_ACTIONS.has(finalStep.action))) {
       return this.failure('follow_new_window requires capture_after and a final click or key action on an exact window without an expect or wait_for_window check. No input was sent.')
     }
@@ -1402,7 +1403,7 @@ export class CuaRuntime {
       const path = edit.parameters['text']
       // Only an explicit folder change may cross a sheet boundary. File
       // confirmation is a separate decision after inspecting the new panel.
-      if (process.platform !== 'darwin' || !focused || !captureAfter || followNewWindow || dialogEdit ||
+      if (process.platform !== 'darwin' || !focused || !captureAfter || followNewWindow || dialog ||
           batchTarget?.['kind'] !== 'window' ||
           folderIndex !== steps.length - 2 || finalStep['wait_for_folder_sheet'] === true ||
           shortcut?.action !== 'hotkey' ||
@@ -1419,17 +1420,17 @@ export class CuaRuntime {
         return this.failure('Folder navigation requires a visible macOS window and final steps Cmd+Shift+G, type_text with an absolute or ~/ folder path and wait_for_folder_sheet, then Return. No input was sent.')
       }
     }
+    if (folderIndex >= 0 && steps.some((step) => step['wait_for_title'] !== undefined)) {
+      return this.failure('wait_for_title follows navigation in the original window only. No input was sent.')
+    }
     if (openPanel && batchTarget) {
       batchTarget = await this.resolveOpenPanel(input, batchTarget)
       steps[0]!.parameters['target'] = batchTarget
     }
-    if (dialogEdit) {
-      return this.executeDialogContinuation(input, batchTarget, steps, captureAfter)
-    }
     // A disappearing export sheet can reveal the original document. Its
     // AXDocument path only identifies the editor, never the exported copy.
-    const closingPanel = buttons && steps.length === 1 && batchTarget &&
-      this.sheet?.savePanel && this.sheet.window === getVisualTransformKey(input, batchTarget)
+    const closingPanel = buttons && steps.length === 1 && batchTarget !== null &&
+      this.sheet?.savePanel === true && this.sheet.window === getVisualTransformKey(input, batchTarget)
     const stepResults: Array<Record<string, unknown>> = []
     const artifacts: Array<Record<string, unknown>> = []
     let modelFiles: ToolRuntimeResult['modelFiles'] = []
@@ -1451,7 +1452,9 @@ export class CuaRuntime {
       let stepParameters = step.parameters
       let namedTextTarget: Record<string, unknown> | undefined
       const named = hasSequenceSelector(stepParameters)
-      const previousElements = verifiedElements
+      const title = step['wait_for_title']
+      // Navigation invalidates snapshots even if the old window ID survives.
+      const previousElements = title === undefined ? verifiedElements : undefined
       verifiedElements = undefined
       const settleMs = resolveSettleMs(stepParameters['settle_ms'])
       const expected = step['expect']
@@ -1482,6 +1485,19 @@ export class CuaRuntime {
           stepParameters = { target, text: stepParameters['text'], mode: ComputerUseTextInputMode.Replace }
           finalStep.parameters['target'] = target
         }
+        if (hasText(title) && batchTarget) {
+          await this.checkSequenceWindow(input, batchTarget, title)
+        }
+        if (step === dialog?.open) {
+          const continuation = await this.executeDialogContinuation(input, dialog, captureAfter)
+          if (!stepResults.length) return continuation
+          // Keep results aligned with the proposed steps, including partial
+          // success when a dialog never appeared or a field changed.
+          const output = continuation.output
+          output['steps'] = stepResults.concat(Array.isArray(output['steps']) ? output['steps'] : [])
+          output['completed_action_count'] = stepResults.length + Number(output['completed_action_count'] ?? 0)
+          return continuation
+        }
         const ready = !previousElements && hasText(step['wait_for'])
           ? await this.checkSequenceText(input, stepParameters, step['wait_for'])
           : undefined
@@ -1494,18 +1510,13 @@ export class CuaRuntime {
           stepParameters = resolved.parameters
         }
         const checkTarget = asRecord(stepParameters['target'])
-        if (verifyFrontWindow && checkTarget) {
-          // A new sheet or focus change must stop the chain even when the
-          // previous window still exposes its original accessibility tree.
-          const runtime = await this.runtimeManager.get(input)
-          const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true })
-          const front = getFrontWindow(windows.filter(isVisibleWindow))
-          if (!front || front['pid'] !== checkTarget['pid'] || front['window_id'] !== checkTarget['window_id']) {
-            throw new Error('The target window lost foreground or became ambiguous. Inspect it before continuing.')
-          }
+        // Resolving a control or waiting for text can outlive the active window.
+        if (checkTarget && (hasText(title) ? named || ready : verifyFrontWindow)) {
+          await this.checkSequenceWindow(input, checkTarget, hasText(title) ? title : undefined, false)
         }
       } catch (error) {
         failure = this.executionFailure(error)
+        failure.output['error_code'] = 'sequence_precondition_failed'
         stepResults.push({ action: stepAction, success: false,
           result: failure.output, error_code: 'sequence_precondition_failed' })
         const target = asRecord(stepParameters['target'])
@@ -1693,6 +1704,30 @@ export class CuaRuntime {
     }
   }
 
+  /** Wait for navigation on the original front window. Never follow a new sheet or another app. */
+  private async checkSequenceWindow(
+    input: ToolExecutionContext,
+    target: Record<string, unknown>,
+    title?: string,
+    wait = true
+  ): Promise<void> {
+    const runtime = await this.runtimeManager.get(input)
+    const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+    do {
+      input.signal?.throwIfAborted()
+      const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true })
+      const front = getFrontWindow(windows.filter(isVisibleWindow))
+      if (!front || front['pid'] !== target['pid'] || front['window_id'] !== target['window_id'] ||
+          (title !== undefined && front['focused'] === false)) {
+        throw new Error('The target window lost foreground or became ambiguous. Inspect it before continuing.')
+      }
+      if (title === undefined || front['title'] === title) return
+      if (!wait) break
+      await delay(COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+    } while (performance.now() < deadline)
+    throw new Error('The expected title was not verified on the original window. Inspect before continuing.')
+  }
+
   /**
    * A parent window can include the Open sheet in its tree. Match that
    * sheet to exactly one visible foreground window before sending a shortcut.
@@ -1747,56 +1782,41 @@ export class CuaRuntime {
   }
 
   /**
-   * Opens one expected dialog and edits its exact live field. The new window
+   * Opens one expected dialog and edits exact live fields without submitting. The new window
    * must belong to the original process and remain frontmost through dispatch.
    */
   private async executeDialogContinuation(
     input: ToolExecutionContext,
-    parent: Record<string, unknown> | null,
-    steps: SequenceStep[],
+    dialog: DialogContinuation,
     captureAfter: boolean
   ): Promise<ToolRuntimeResult> {
-    const [open, edit] = steps
-    const title = edit?.['wait_for_window']
-    const field = edit?.parameters
-    const opener = open?.parameters
-    const singleSemanticClick = opener &&
-      (hasSequenceSelector(opener) || hasText(opener['element_token'])) &&
-      (opener['count'] ?? 1) === 1 && (opener['button'] ?? 'left') === 'left'
-    if (steps.length !== 2 || !open || !edit || !parent || parent['kind'] !== 'window' ||
-      !hasText(title) || !DIALOG_OPENING_ACTIONS.has(open.action) || edit.action !== 'set_value' ||
-      !field || !hasText(field['role']) || !hasText(field['name']) || typeof field['value'] !== 'string' ||
-      Object.keys(field).some((key) => !DIALOG_FIELD_PARAMETERS.has(key)) ||
-      !opener || opener['target'] !== parent || field['target'] !== parent ||
-      opener['x'] != null || opener['y'] != null || (open.action === 'click' && !singleSemanticClick) ||
-      steps.some((step) => ['wait_for', 'expect'].some((key) => step[key] !== undefined)) ||
-      open['wait_for_window'] !== undefined) {
-      return this.failure('A dialog continuation requires two steps on one observed window: a single semantic left-click or key action, then set_value with the exact new window title, field name and role. No input was sent.')
-    }
-
+    const { parent, open, edits, title } = dialog
+    const opener = open.parameters
     const runtime = await this.runtimeManager.get(input)
     const list = (): Promise<Record<string, unknown>[]> => this.readWindowInventory(runtime, input)
     const front = (windows: Record<string, unknown>[]): Record<string, unknown> | undefined => {
       const visible = windows.filter(isVisibleWindow)
-      if (visible.some((window) => !Number.isSafeInteger(window['z_index']))) {
-        return undefined
-      }
-      visible.sort((left, right) => Number(right['z_index']) - Number(left['z_index']))
-      const top = visible[0]
+      const top = getFrontWindow(visible)
+      if (!top || !Number.isSafeInteger(top['z_index']) || top['focused'] === false) return undefined
       const focused = visible.filter((window) => window['focused'] === true)
       if (focused.length && (focused.length !== 1 || focused[0] !== top)) {
         return undefined
       }
 
-      return top?.['z_index'] !== visible[1]?.['z_index'] ? top : undefined
+      return top
     }
     const same = (window: Record<string, unknown> | undefined, target: Record<string, unknown>): boolean =>
       window?.['pid'] === target['pid'] && window?.['window_id'] === target['window_id']
     const matchesDialog = (window: Record<string, unknown>): boolean =>
       window['pid'] === parent['pid'] && window['title'] === title
+    const parentReady = (windows: Record<string, unknown>[]): boolean => {
+      const active = front(windows)
+      return same(active, parent) && !windows.some(matchesDialog) &&
+        (open['wait_for_title'] === undefined || active?.['title'] === open['wait_for_title'])
+    }
     const baseline = await list()
-    if (!same(front(baseline), parent) || baseline.some(matchesDialog)) {
-      return this.failure('The parent is not uniquely frontmost or the expected dialog already exists. No input was sent.')
+    if (!parentReady(baseline)) {
+      return this.failure('The parent is not uniquely frontmost or the expected dialog already exists. The opener was not sent.')
     }
 
     const openParams = hasSequenceSelector(opener)
@@ -1804,8 +1824,8 @@ export class CuaRuntime {
       : opener
     if (openParams !== opener) {
       const current = await list()
-      if (!same(front(current), parent) || current.some(matchesDialog)) {
-        return this.failure('The parent lost foreground or the dialog already exists. No input was sent.')
+      if (!parentReady(current)) {
+        return this.failure('The parent changed or the dialog already exists. The opener was not sent.')
       }
     }
     const opened = await this.executeAction(input, open.action, {
@@ -1851,29 +1871,39 @@ export class CuaRuntime {
         throw new Error('The expected new dialog did not become ready.')
       }
 
-      const selector = { ...field, target }
-      const element = await this.readSequenceElement(input, edit.action, selector, true)
-      const latest = await list()
-      const matches = latest.filter(matchesDialog)
-      if (!same(front(latest), target) || matches.length !== 1 || !same(matches[0], target)) {
-        throw new Error('The dialog lost foreground or became ambiguous before input.')
-      }
-      if (element['value'] !== field['value']) {
+      // One fresh tree verifies the previous edit and grounds the next one.
+      // For multiple fields, read the full dialog so later edits cannot
+      // silently invalidate a value we already verified.
+      let elements = await this.readSequenceElements(input, target, title)
+      for (const [index, edit] of edits.entries()) {
+        const field = edit.parameters
+        const selector = { ...field, target }
+        const element = this.selectSequenceElement(elements, edit.action, selector, true)
+        const latest = await list()
+        const matches = latest.filter(matchesDialog)
+        if (!same(front(latest), target) || matches.length !== 1 || !same(matches[0], target)) {
+          throw new Error('The dialog lost foreground or became ambiguous before input.')
+        }
+        if (element['value'] === field['value']) {
+          results.push({ action: edit.action, success: true, skipped: true, resolved_target: target })
+          continue
+        }
+        edited = true
         const delivery = await this.executeAction(input, edit.action, {
           target,
           element_token: element['element_token'],
           value: field['value'],
           capture_after: false
-        }, { namedTextTarget: element['role'] === 'AXTextField' ? selector : undefined })
-        edited = true
+        }, element['role'] === 'AXTextField' ? { namedTextTarget: selector } : {})
         const receipt = { action: edit.action, success: false, resolved_target: target, result: delivery.output['result'] }
         results.push(receipt)
-        if (!delivery.success) {
-          throw new Error(delivery.message)
-        }
-        const verified = await this.readSequenceElement(input, edit.action, selector, true)
-        if (verified['value'] !== field['value']) {
-          throw new Error('The dialog field value was not verified.')
+        if (!delivery.success) throw new Error(delivery.message)
+        elements = await this.readSequenceElements(input, target, title)
+        for (const previous of edits.slice(0, index + 1)) {
+          const verified = this.selectSequenceElement(elements, previous.action, previous.parameters, true)
+          if (verified['value'] !== previous.parameters['value']) {
+            throw new Error('A dialog field value was not verified.')
+          }
         }
         receipt.success = true
       }
@@ -1882,7 +1912,8 @@ export class CuaRuntime {
         success: false,
         message: `Dialog continuation stopped. ${this.executionFailure(error).message}`,
         output: this.boundWindowObservation({
-          success: false, completed_action_count: 1, steps: results,
+          success: false, steps: results,
+          completed_action_count: results.filter((step) => step['success'] && !step['skipped']).length,
           recovery: edited
             ? 'The edit may have landed. Inspect the dialog before retrying. Do not repeat the opening action.'
             : 'The opening action was sent once. Inspect the interface before continuing. Do not repeat it automatically.',
@@ -1897,9 +1928,10 @@ export class CuaRuntime {
 
     return {
       success: true,
-      message: 'Opened the expected dialog and verified the field value.',
+      message: 'Opened the expected dialog and verified the requested values.',
       output: this.boundWindowObservation({
-        completed_action_count: results.length, steps: results, verified: true, capture_target: target,
+        completed_action_count: results.filter((step) => !step['skipped']).length,
+        steps: results, verified: true, capture_target: target,
         ...(observation ? { post_action_state: observation.output['result'], artifacts: observation.output['artifacts'] } : {})
       }),
       ...(observation?.modelFiles ? { modelFiles: observation.modelFiles } : {})
@@ -1917,9 +1949,8 @@ export class CuaRuntime {
   ): Promise<{ parameters: Record<string, unknown>, role: unknown }> {
     // Only an immediately preceding same-window check can supply a snapshot.
     // Any intervening input invalidates its element tokens.
-    const element = elements
-      ? this.selectSequenceElement(elements, action, parameters, false)
-      : await this.readSequenceElement(input, action, parameters)
+    const current = elements ?? await this.readSequenceElements(input, parameters)
+    const element = this.selectSequenceElement(current, action, parameters, false)
     const resolved: Record<string, unknown> = { ...parameters, element_token: element['element_token'] }
     delete resolved['automation_id']
     delete resolved['name']
@@ -1927,24 +1958,11 @@ export class CuaRuntime {
     return { parameters: resolved, role: element['role'] }
   }
 
-  /**
-   * Reads an exact control from the current native window snapshot.
-   */
-  private async readSequenceElement(
-    input: ToolExecutionContext,
-    action: string,
-    parameters: Record<string, unknown>,
-    matchLabelOnly = false
-  ): Promise<Record<string, unknown>> {
-    const elements = await this.readSequenceElements(input, parameters, matchLabelOnly)
-    return this.selectSequenceElement(elements, action, parameters, matchLabelOnly)
-  }
-
   /** Get fresh handles scoped to the requested window, optionally filtered by name. */
   private async readSequenceElements(
     input: ToolExecutionContext,
     parameters: Record<string, unknown>,
-    matchLabelOnly = false
+    dialogTitle?: string
   ): Promise<unknown[]> {
     const target = asRecord(parameters['target'])
     const pid = target?.['pid'] ?? parameters['pid']
@@ -1959,8 +1977,17 @@ export class CuaRuntime {
     this.forgetVisualState(input, parameters)
     const state = parseJsonRecord(observed.structuredJson) || parseJsonRecord(observed.rawJson)
     const byId = hasText(parameters['automation_id'])
+    // macOS reports elements_complete=false even for an uncut AX walk. In
+    // a verified dialog we only accept positive, exact field matches from
+    // the full actionable list. Never use this to infer absence.
+    const dialogRows = process.platform === 'darwin' && dialogTitle !== undefined &&
+      state?.['window_title'] === dialogTitle && hasText(state['snapshot_id']) &&
+      state['truncated'] === false && !state['truncation_reason'] && !state['depth_truncated'] &&
+      state['filtered_element_count'] === undefined && Array.isArray(state['elements']) &&
+      state['elements'].length === state['total_element_count'] &&
+      state['elements'].length === state['returned_element_count']
     if (hasCuaError(observed) || !Array.isArray(state?.['elements']) || state['truncated'] === true ||
-        ((matchLabelOnly || byId) && (observed.degraded || state['elements_complete'] === false)) ||
+        ((dialogTitle !== undefined || byId) && state['elements_complete'] === false && !dialogRows) ||
         ((!parameters['name'] || byId) && (observed.degraded || state['degraded'] || this.resultCompactor.getStructuredFailure(state))) ||
         state['pid'] !== pid || state['window_id'] !== windowId) {
       throw new Error('Fresh window observation failed or was incomplete. Observe the exact window before continuing.')
