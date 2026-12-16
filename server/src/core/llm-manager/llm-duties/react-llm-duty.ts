@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { presentAurora, finishAuroraAnswer } from '@/core/aurora/answer-presentation'
 import { AsyncResource } from 'node:async_hooks'
 import { ModelResponseState, type ModelResponseStatus } from '@/core/leon-interface/types'
+import { getSelectedDevice } from '@/core/satellite/device-context'
 import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 import type { AgentSkillSnapshot } from '@/core/llm-manager/agent-progress-contract'
 import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
@@ -150,7 +151,7 @@ import {
   buildAgentConnectionGuidance,
   buildAgentToolCatalog,
   buildAgentToolkitPreload,
-  offerDesktopWindowTools,
+  offerInteractionTools,
   buildAgentTranscriptHistory,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
@@ -618,11 +619,11 @@ export class ReActLLMDuty extends LLMDuty {
         }
       }
 
-      if (canPreload && !conversationState && !catalog.loadedToolkitIds.has(COMPUTER_USE_TOOLKIT_ID) &&
-          catalog.availableToolkitsById.has(COMPUTER_USE_TOOLKIT_ID) &&
-          matchedSelection?.toolkitId === COMPUTER_USE_TOOLKIT_ID &&
-          TOOLKIT_REGISTRY.getToolDeviceSelection(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID) === CORE_DEVICE_SELECTION) {
-        offerDesktopWindowTools(catalog)
+      // A local command can choose a first read directly. Preserve ordinary
+      // discovery for unbound requests and explicit non-interaction selections.
+      if (canPreload && !conversationState &&
+          (matchedSelection || getSelectedDevice() === CORE_DEVICE_SELECTION)) {
+        offerInteractionTools(catalog, matchedSelection?.toolkitId)
       }
 
       if (catalog.tools.length === 0) {

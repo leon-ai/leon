@@ -13,8 +13,8 @@ const FOCUSED_DISCOVERY = 'Call alone to switch toolkits or discover more functi
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' })
 const DESKTOP_MENU = `${COMPUTER_USE_DEVICE_TOOL}.invoke_menu`
 const DESKTOP_ACT = `${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER_USE_FOCUSED_SEQUENCE_NAME}`
-export const DESKTOP_WINDOW_FUNCTIONS = [COMPUTER_USE_OPEN_APP_NAME, 'observe'].map((name) =>
-  `${COMPUTER_USE_DEVICE_TOOL}.${name}`)
+export const DESKTOP_OBSERVE = `${COMPUTER_USE_DEVICE_TOOL}.observe`
+export const DESKTOP_WINDOW_FUNCTIONS = [`${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER_USE_OPEN_APP_NAME}`, DESKTOP_OBSERVE]
 export const DESKTOP_ENTRY_FUNCTIONS = [
   ...DESKTOP_WINDOW_FUNCTIONS,
   ...COMPUTER_USE_WINDOW_BATCHES.map((name) => `${COMPUTER_USE_DEVICE_TOOL}.${name}`),

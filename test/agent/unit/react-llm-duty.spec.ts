@@ -1,3 +1,4 @@
+import { runWithSelectedDevice } from '@/core/satellite/device-context'
 import { CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
 import { ToolCompletionReview, ToolConcurrency } from '@/types'
 import fs from 'node:fs'
@@ -52,7 +53,7 @@ import {
   buildAgentToolkitPreload,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
-  offerDesktopWindowTools,
+  offerInteractionTools,
   runAgentLoop as runAgentLoopWithCompletionReview
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-loop'
 import {
@@ -5608,6 +5609,52 @@ describe('continuous agent loop', () => {
     expect(findHighConfidenceAgentToolSelection('深圳今天天气如何？')).toBeNull()
   })
 
+  it('offers local reads without loading either toolkit until the model selects one', async () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'computer_use', toolkitName: 'Computer Use', toolId: 'cua', toolName: 'Cua' },
+      { toolkitId: 'browser_use', toolkitName: 'Browser Use', toolId: 'browser-use', toolName: 'Browser' }
+    ])
+    const config = { description: 'Use a tool.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((id: string) => id === 'computer_use'
+      ? { observe: config, open_app: config, act: config }
+      : { inspect: config, act: config, navigate: config, run: config })
+    const catalog = buildAgentToolCatalog()
+    coreMocks.getToolDeviceSelection.mockReturnValue(undefined)
+    offerInteractionTools(catalog)
+    coreMocks.getToolDeviceSelection.mockReturnValue('paired')
+    offerInteractionTools(catalog)
+    coreMocks.getToolDeviceSelection.mockReturnValue(CORE_DEVICE_SELECTION)
+    offerInteractionTools(catalog, 'weather')
+    expect(catalog.functionsByToolName.size).toBe(0)
+
+    offerInteractionTools(catalog)
+    const inspect = 'browser_use__browser-use__inspect'
+    expect([...catalog.functionsByToolName.keys()]).toEqual(['computer_use__cua__observe', inspect])
+    expect(catalog.loadedToolkitIds.size).toBe(0)
+    expect(catalog.loadedToolNames.size).toBe(0)
+    expect(catalog.loadedProgressiveGuidance.size).toBe(0)
+    const loadToolkitContext = vi.fn(() => 'Browser context')
+    let turn = 0
+    await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Read the current page.' }],
+      catalog,
+      callModel: async () => ++turn === 1
+        ? { toolCalls: [toolCall('read', inspect, { [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Read page' })] }
+        : { textContent: 'Page read.' },
+      executeFunction: async (selected) => ({
+        execution: { function: selected.qualifiedName, status: 'success', observation: 'Page read.' }
+      }),
+      loadToolkitContext,
+      loadAgentSkill: async () => null
+    })
+    expect(loadToolkitContext).toHaveBeenCalledOnce()
+    expect([...catalog.loadedToolkitIds]).toEqual(['browser_use'])
+    expect([...catalog.functionsByToolName.keys()].sort()).toEqual([
+      'browser_use__browser-use__act', inspect, 'browser_use__browser-use__navigate', 'computer_use__cua__observe'
+    ])
+    expect(catalog.tools.some((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)).toBe(true)
+  })
+
   it.each(['direct', 'broad', 'explicit'])('respects the scope of a %s native selection', async (scope) => {
     const name = scope === 'direct' ? 'open_app' : 'observe'
     coreMocks.getFlattenedTools.mockReturnValue([{
@@ -5624,15 +5671,16 @@ describe('continuous agent loop', () => {
     })
     const restricted = buildAgentToolCatalog()
     restricted.restricted = true
-    offerDesktopWindowTools(restricted)
+    coreMocks.getToolDeviceSelection.mockReturnValue(CORE_DEVICE_SELECTION)
+    offerInteractionTools(restricted, 'computer_use')
     expect(restricted.functionsByToolName.size).toBe(0)
 
     const catalog = buildAgentToolCatalog()
     const launcher = 'computer_use__cua__open_app'
     expect(catalog.functionsByToolName.size).toBe(0)
     if (scope === 'direct') {
-      offerDesktopWindowTools(catalog)
-      offerDesktopWindowTools(catalog)
+      offerInteractionTools(catalog, 'computer_use')
+      offerInteractionTools(catalog, 'computer_use')
       expect([...catalog.functionsByToolName.keys()]).toEqual(expect.arrayContaining([launcher, 'computer_use__cua__observe']))
       expect(catalog.functionsByToolName.size).toBe(2)
     }
@@ -7023,12 +7071,14 @@ describe('model response status', () => {
     .map(([, status]) => status)
 
   it.each([
-    'What is 3 plus 8?',
-    'Translate the word Notes into French.',
-    'Open Notes is a book title. Translate it without using tools.',
-    'Open Calendar and show the current month.',
-    '请把“计算器”翻译成英文。'
-  ])('keeps the initial discovery catalog without probing the desktop for %s', async (input) => {
+    { input: 'What is 3 plus 8?', device: CORE_DEVICE_SELECTION },
+    { input: 'What is 3 plus 8?', device: undefined },
+    { input: 'Translate the word Notes into French.', device: 'paired' },
+    { input: 'Translate the word Notes into French.', device: undefined },
+    { input: 'Open Notes is a book title. Translate it without using tools.', device: undefined },
+    { input: 'Open Calendar and show the current month.', device: undefined },
+    { input: '请把“计算器”翻译成英文。', device: undefined }
+  ])('offers only eligible reads without probing the desktop for $input on $device', async ({ input, device }) => {
     coreMocks.getFlattenedTools.mockReturnValue([{
       toolkitId: 'computer_use', toolkitName: 'Computer Use',
       toolkitDescription: 'Work with native applications.',
@@ -7049,12 +7099,21 @@ describe('model response status', () => {
       buildAgentGrounding: async () => ({}),
       writeAgentPromptLog: vi.fn()
     })
-    await duty.execute()
+    const result = await runWithSelectedDevice(device, () => duty.execute())
 
-    // Detect cold-start device work without relying on machine-specific timings.
-    expect(coreMocks.getToolDeviceSelection).not.toHaveBeenCalled()
+    expect(result?.output).toBe('Done.')
     expect(coreMocks.prompt).toHaveBeenCalledOnce()
-    expect(coreMocks.prompt.mock.calls[0]?.[1].tools).toEqual(discovery)
+    expect(coreMocks.executeTool).not.toHaveBeenCalled()
+    const tools = coreMocks.prompt.mock.calls[0]?.[1].tools
+    if (device === CORE_DEVICE_SELECTION) {
+      expect(tools).toEqual([
+        ...discovery,
+        expect.objectContaining({ function: expect.objectContaining({ name: 'computer_use__cua__observe' }) })
+      ])
+    } else {
+      expect(coreMocks.getToolDeviceSelection).not.toHaveBeenCalled()
+      expect(tools).toEqual(discovery)
+    }
   })
 
   it('keeps answer drafts private while review and tool work continue', async () => {

@@ -11,7 +11,10 @@ import {
   type ExperienceLoadResult
 } from '@/core/experience-manager/experience-manager'
 import { CATALOG_SEARCH_TOOL_NAME, createCatalogSearchTool } from '@/core/tool-manager/catalog/agent-catalog'
-import { BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID } from '@@/bridges/runtime/contracts/device-execution'
+import {
+  BROWSER_USE_DEVICE_TOOL, BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID,
+  COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION
+} from '@@/bridges/runtime/contracts/device-execution'
 import {
   CONNECTION_SETUP_TOOL_NAME,
   setupConnection,
@@ -59,7 +62,7 @@ import type {
 } from './agent-types'
 import { browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
 import { isNativeDesktopTurn } from './desktop-focus'
-import { CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_WINDOW_FUNCTIONS, requestsDesktopWindowTools } from './desktop-tools'
+import { CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_OBSERVE, DESKTOP_WINDOW_FUNCTIONS, requestsDesktopWindowTools } from './desktop-tools'
 import { createAgentPlanTool, isAgentPlanComplete, parseAgentPlan } from './agent-plan'
 import {
   appendAgentRuntimeContext,
@@ -111,6 +114,8 @@ const MAX_CREATIVE_REVIEW_IMAGES = 3
 const AGENT_PLAN_REMINDER_INTERVAL = 4
 const AGENT_REPEATED_REJECTION_LIMIT = 3
 const AGENT_STALL_RETRY_DELAY_MS = 5_000
+const BROWSER_INSPECT = `${BROWSER_USE_DEVICE_TOOL}.inspect`
+const BROWSER_ENTRY_FUNCTIONS = [BROWSER_INSPECT, `${BROWSER_USE_DEVICE_TOOL}.act`, `${BROWSER_USE_DEVICE_TOOL}.navigate`]
 const AGENT_DIRECT_TOOL_LOAD_MAX_CHARS = 8_000
 const AGENT_FUNCTION_INDEX_MAX_CHARS = 8_000
 const AGENT_RESUMABLE_STEP_LIMIT = 8
@@ -702,22 +707,29 @@ export function buildAgentToolkitPreload(
 }
 
 /**
- * Offer window discovery and launch. Defer desktop context and input schemas
- * until selection, so unrelated requests do not load the whole toolkit.
+ * Offer local inspections without activating a toolkit, reading the device or
+ * adding action schemas. Only an explicit native selection also offers launch.
  */
-export function offerDesktopWindowTools(catalog: AgentToolCatalog): void {
-  const toolkit = catalog.availableToolkitsById.get(COMPUTER_USE_TOOLKIT_ID)
-  if (catalog.restricted || !toolkit?.tools.some((tool) => tool.id === COMPUTER_USE_TOOL_ID) ||
-      catalog.loadedToolkitIds.has(COMPUTER_USE_TOOLKIT_ID)) return
+export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkitId?: string): void {
+  if (catalog.restricted) return
 
-  const candidate = buildAgentToolkitPreload(catalog, COMPUTER_USE_TOOLKIT_ID, DESKTOP_WINDOW_FUNCTIONS)
-  for (const tool of candidate.tools.slice(catalog.tools.length)) {
-    const callable = candidate.functionsByToolName.get(tool.function.name)
-    if (callable && DESKTOP_WINDOW_FUNCTIONS.includes(callable.qualifiedName)) {
-      catalog.tools.push(tool)
-      catalog.functionsByToolName.set(tool.function.name, callable)
+  const offer = (toolkitId: string, toolId: string, functions: string[]): void => {
+    if ((selectedToolkitId && selectedToolkitId !== toolkitId) || catalog.loadedToolkitIds.has(toolkitId) ||
+        !catalog.availableToolkitsById.get(toolkitId)?.tools.some((tool) => tool.id === toolId) ||
+        TOOLKIT_REGISTRY.getToolDeviceSelection(toolkitId, toolId) !== CORE_DEVICE_SELECTION) return
+
+    const candidate = buildAgentToolkitPreload(catalog, toolkitId, functions)
+    for (const tool of candidate.tools.slice(catalog.tools.length)) {
+      const callable = candidate.functionsByToolName.get(tool.function.name)
+      if (callable && functions.includes(callable.qualifiedName)) {
+        catalog.tools.push(tool)
+        catalog.functionsByToolName.set(tool.function.name, callable)
+      }
     }
   }
+
+  offer(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, selectedToolkitId ? DESKTOP_WINDOW_FUNCTIONS : [DESKTOP_OBSERVE])
+  offer(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID, [BROWSER_INSPECT])
 }
 
 /**
@@ -3319,16 +3331,15 @@ async function executeAgentToolCall(
   const executionStartedAt = Date.now()
   try {
     params.signal?.throwIfAborted()
-    if (DESKTOP_WINDOW_FUNCTIONS.includes(callable.qualifiedName) && !params.catalog.restricted &&
-        !params.catalog.loadedToolkitIds.has(COMPUTER_USE_TOOLKIT_ID)) {
-      // Validate and dispatch the same registered function as an explicit load.
-      // The first observation can then be used immediately on the next turn.
-      loadToolkitFunctions(params.catalog, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, {
-        functionNames: new Set(DESKTOP_ENTRY_FUNCTIONS)
+    const desktopEntry = DESKTOP_WINDOW_FUNCTIONS.includes(callable.qualifiedName)
+    if ((desktopEntry || callable.qualifiedName === BROWSER_INSPECT) && !params.catalog.restricted &&
+        !params.catalog.loadedToolkitIds.has(callable.toolkitId)) {
+      // Selection activates only this surface. Keep discovery available for
+      // other tools and avoid a fresh app inventory before a window read.
+      loadToolkitFunctions(params.catalog, callable.toolkitId, callable.toolId, {
+        functionNames: new Set(desktopEntry ? DESKTOP_ENTRY_FUNCTIONS : BROWSER_ENTRY_FUNCTIONS)
       })
-      // Opening or observing a window supplies fresh evidence. Do not block
-      // that input on generating an inventory of unrelated applications.
-      toolkitContext = params.loadToolkitContext?.(COMPUTER_USE_TOOLKIT_ID, 'cached').trim()
+      toolkitContext = params.loadToolkitContext?.(callable.toolkitId, desktopEntry ? 'cached' : undefined).trim()
     }
     const result = await params.executeFunction(
       callable,
