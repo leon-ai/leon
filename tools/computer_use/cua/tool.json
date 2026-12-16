@@ -841,7 +841,7 @@
       }
     },
     "invoke_menu": {
-      "description": "First choice for macOS navigation when the destination has a menu command. Use the observed menu path and wait_for_title for the destination in the same window.",
+      "description": "First choice for macOS navigation when the destination has a menu command. Use the observed menu path. Omit wait_for_title for dialogs.",
       "progressive_guidance": "Use an exact observed application-menu path, including menu-bar entries exposed by get_window_state. On macOS, three periods (...) also match the native ellipsis (\u2026). Those entries are application controls outside the window and cannot be clicked with window tokens. The driver handles activation and restoration; a separate bring_to_front is unnecessary. Inspect the result rather than treating delivery as completion.",
       "deduplicate_calls": false,
       "parameters": {
@@ -851,7 +851,7 @@
           "wait_for_title": {
             "type": "string",
             "minLength": 1,
-            "description": "Wait for this exact title on the same window after navigation and return its current view. Omit for commands that open other windows."
+            "description": "Wait for an exact title after navigation. A matching newly frontmost window from the same app can supply the observation."
           },
           "path": {
             "items": {

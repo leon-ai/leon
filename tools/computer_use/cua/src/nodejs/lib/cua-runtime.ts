@@ -733,8 +733,8 @@ export class CuaRuntime {
       if ((captureAfter && !(captureActivatedWindow && actionFailed)) || recoverObservation) {
         const panel = observationOptions.returnPanel
         if ((observeMenuWindow || panel) && !actionFailed) {
-          // Navigation can return while the old title and list are still visible.
-          // Wait only for this window and never issue the menu command twice.
+          // A menu can open a separate window instead of renaming its source.
+          // Follow only a newly visible, exact-title destination for observation.
           const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
           while (performance.now() < deadline) {
             const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true }).catch(() => [])
@@ -749,6 +749,18 @@ export class CuaRuntime {
             } else {
               const window = windows.find((item) => item['pid'] === actionParameters['pid'] &&
                 item['window_id'] === actionParameters['window_id'])
+              if (foreground && input.functionName === action) {
+                const front = getFrontWindow(windows.filter(isVisibleWindow))
+                if (front && front !== window) {
+                  if (front['pid'] === actionParameters['pid'] && isWindowId(front['window_id']) &&
+                      front['title'] === menuTitle && !foreground.some((item) => item['window_id'] === front['window_id'])) {
+                    capturedState = await capture({
+                      pid: front['pid'], window_id: front['window_id'], session: actionParameters['session']
+                    }, true)
+                  }
+                  break
+                }
+              }
               if (!window || window['title'] === menuTitle) break
             }
             await delay(COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, undefined, { signal: input.signal })
