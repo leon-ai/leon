@@ -193,7 +193,7 @@ import {
   estimateAgentInputTokens,
   resolveAgentMaxOutputTokens
 } from './react-llm-duty/agent-context-budget'
-import { DesktopInteractionLoop } from './react-llm-duty/desktop-interaction-loop'
+import { browserInspection, DesktopInteractionLoop } from './react-llm-duty/desktop-interaction-loop'
 import { isBrowserCall } from './react-llm-duty/browser-evidence'
 import {
   DESKTOP_ENTRY_FUNCTIONS,
@@ -759,6 +759,14 @@ export class ReActLLMDuty extends LLMDuty {
       const native = target.isLocal ? undefined : await LLM_PROVIDER.getAgentNativeModelCapabilities()
       this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
+      // Only an explicit Browser Use command on the owner's selected device
+      // can begin with a read. An installed tool or a warm worker is insufficient.
+      const selectedDevice = getSelectedDevice()
+      const inspectBrowserOnEntry = this.activeForcedToolName === BROWSER_USE_TOOL_ID && selectedDevice &&
+        !this.backgroundTools && !loadedState && !caller.agentSkillContext && !this.additionalInstructions &&
+        !this.files?.length && transcript.length === 1 &&
+        TOOLKIT_REGISTRY.getToolDeviceSelection(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID) === selectedDevice &&
+        TOOLKIT_REGISTRY.getToolAvailability(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID).available
       const interactionLoop = new DesktopInteractionLoop(() => {
         const device = TOOLKIT_REGISTRY.getToolDeviceSelection(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID)
         return device && device === TOOLKIT_REGISTRY.getToolDeviceSelection(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID)
@@ -818,6 +826,12 @@ export class ReActLLMDuty extends LLMDuty {
             return this.callAgentModel(
               messages, this.appendAdditionalInstructions(reviewPrompt), [], options
             )
+          }
+
+          if (inspectBrowserOnEntry && !this.hasOwnerMessages && messages.length === 1 && !options.isRecoveryAttempt &&
+              !options.isFinalizationAttempt && (options.remainingIterations ?? Infinity) > 1) {
+            const inspect = browserInspection(tools, catalog.functionsByToolName)
+            if (inspect) return { toolCalls: [inspect] }
           }
 
           // Loaded guidance and skills must survive compaction and pauses.

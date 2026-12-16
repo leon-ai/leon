@@ -78,6 +78,7 @@ function browserResult(result: Record<string, unknown>): Record<string, unknown>
 }
 
 interface BrowserPage {
+  items: unknown[]
   args: Record<string, unknown>
   runtime: Record<string, unknown>
   url: string
@@ -136,7 +137,7 @@ function readPage(message: AgentToolTranscriptMessage, call: OpenAIToolCall): Br
           ((scope === 'frame' || scope === 'shadow' || scope === 'accessibility') &&
             typeof ref === 'string' && ref.trim())
       })) return
-  const current = { url, page, result, args, runtime }
+  const current = { url, page, items: page['items'], result, args, runtime }
   if (partial && !verifiedControls(current, true)) return
   return current
 }
@@ -229,22 +230,47 @@ export function projectBrowserContext(transcript: AgentToolTranscriptMessage[]):
   // cannot establish the owner's requested outcome, such as a saved draft.
   const page = { tabId: current.page['tab_id'] as string, url: current.url }
   const checkOutcome = last.toolName === ACT && !verifiedControls(current)
-  if (last.toolName !== INSPECT) {
-    return { messages, checkOutcome, page }
+  if (last.toolName === RUN) return { messages, checkOutcome, page }
+
+  // A control's ref identifies it, but its checked state, options and
+  // availability may have changed. Share only fully identical descriptors.
+  const live = new Map<string, unknown>()
+  for (const item of current.items) {
+    const ref = asRecord(item)?.['ref']
+    if (typeof ref === 'string' && ref) live.set(ref, item)
   }
-  for (const exchange of exchanges.slice(0, -1)) {
-    const previous = exchange.toolMessages[0]
+  for (const exchange of exchanges) {
+    const message = exchange.toolMessages[0]
     const request = exchange.assistantMessage.toolCalls[0]
-    if (exchange.toolMessages.length !== 1 || previous?.toolName !== INSPECT || !request) continue
-    const snapshot = readPage(previous, request)
-    // The state ID covers page text, but distinct control sets and pagination
-    // can share that ID. Preserve those views even on the same tab.
-    if (!snapshot || !isDeepStrictEqual(snapshot.page, current.page)) continue
-    // Only replace the duplicate object. Keep every other result field so
-    // switching tools or answering never requires a second inference.
-    const content = JSON.stringify(snapshot.result, (_, value) =>
-      value === snapshot.page ? { identical_to_tool_call: call.id } : value)
-    messages[owner + exchange.endIndex] = { ...previous, content }
+    if (exchange.toolMessages.length !== 1 || exchange.assistantMessage.toolCalls.length !== 1 ||
+        !message || !request || ![INSPECT, NAVIGATE, ACT].includes(message.toolName)) continue
+    const snapshot = message === last ? current : readPage(message, request)
+    if (!snapshot || snapshot.runtime['success'] !== true || snapshot.page['tab_id'] !== page.tabId ||
+        snapshot.url !== page.url) continue
+
+    let projected: Record<string, unknown>
+    if (message !== last && isDeepStrictEqual(snapshot.page, current.page)) {
+      projected = { identical_to_tool_call: call.id }
+    } else {
+      const items = snapshot.items.map((item) => {
+        const control = asRecord(item)
+        const ref = control?.['ref']
+        if (!control || typeof ref !== 'string' || !ref) return item
+        if (message !== last && isDeepStrictEqual(live.get(ref), item)) return { unchanged_ref: ref }
+        // Only omit empty display metadata. False states, empty form
+        // values and any new fields from paired devices remain evidence.
+        const compact = { ...control }
+        for (const key of ['role', 'label', 'text', 'context', 'href']) {
+          if (compact[key] === null || compact[key] === '') delete compact[key]
+        }
+        return compact
+      })
+      projected = { ...snapshot.page, items }
+    }
+    // Only the focused model sees the projection. Receipts and the canonical
+    // transcript retain every field for recovery or switching tools.
+    const content = JSON.stringify(snapshot.result, (_, value) => value === snapshot.page ? projected : value)
+    if (content.length < message.content.length) messages[owner + exchange.endIndex] = { ...message, content }
   }
   return { messages, checkOutcome, page }
 }

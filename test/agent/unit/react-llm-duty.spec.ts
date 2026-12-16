@@ -105,6 +105,7 @@ import { validateGeneratedSurfaces } from '@/core/aurora/generated-validation'
 
 const coreMocks = vi.hoisted(() => ({
   getToolDeviceSelection: vi.fn(),
+  getToolAvailability: vi.fn(),
   getFlattenedTools: vi.fn(),
   getToolFunctions: vi.fn(),
   needsToolConnection: vi.fn().mockReturnValue(true),
@@ -164,6 +165,7 @@ vi.mock('@/core', () => ({
   },
   TOOLKIT_REGISTRY: {
     getToolDeviceSelection: coreMocks.getToolDeviceSelection,
+    getToolAvailability: coreMocks.getToolAvailability,
     getConnectionTools: (): never[] => [],
     getConnectionTool: (): Record<string, unknown> => ({
       toolkit_id: 'example', tool_id: 'account',
@@ -7506,6 +7508,46 @@ describe('model response status', () => {
       expect(tools).toEqual(discovery)
     }
   })
+
+  it.each(['explicit', 'unselected', 'different device', 'unavailable', 'background', 'extra instructions'])(
+    'starts a browser read only for an authorized foreground selection (%s)', async (scenario) => {
+      const browser = { toolkitId: 'browser_use', toolkitName: 'Browser Use', toolId: 'browser-use', toolName: 'Browser' }
+      coreMocks.getFlattenedTools.mockReturnValue([browser])
+      coreMocks.resolveToolById.mockReturnValue(browser)
+      coreMocks.getToolFunctions.mockReturnValue({
+        inspect: { description: 'Read current tab.', parameters: { type: 'object', properties: {} }, background: scenario === 'background' }
+      })
+      coreMocks.getToolDeviceSelection.mockReturnValue('paired')
+      coreMocks.getToolAvailability.mockReturnValue({ available: scenario !== 'unavailable' })
+      coreMocks.loadConversationLogs.mockResolvedValueOnce([])
+      coreMocks.prompt.mockResolvedValueOnce({ output: 'Done.' })
+      vi.spyOn(ContextStateStore.prototype, 'load').mockReturnValue(null)
+      vi.spyOn(ContextStateStore.prototype, 'save').mockReturnValue(true)
+      if (scenario === 'explicit') {
+        coreMocks.executeTool.mockResolvedValueOnce({
+          status: 'success', message: 'Read.', data: { output: { result: { success: true, observation: {
+            tab_id: 'active', state_id: 'v1', url: 'https://example.org', items: [{ selector: '#orders' }]
+          } } } }
+        })
+      }
+      const duty = new ReActLLMDuty({
+        input: 'Check my current tab.',
+        ...(scenario === 'unselected' ? {} : { forcedToolName: browser.toolId }),
+        ...(scenario === 'extra instructions' ? { additionalInstructions: 'Wait for approval.' } : {})
+      })
+      Object.assign(duty, { createLLMCaller: () => ({}), buildAgentGrounding: async () => ({}), writeAgentPromptLog: vi.fn() })
+      const device = scenario === 'different device' ? 'other' : 'paired'
+      const result = await runWithSelectedDevice(device, () => duty.execute())
+      expect(result?.output).toBe('Done.')
+      expect(coreMocks.prompt).toHaveBeenCalledOnce()
+      expect(coreMocks.executeTool).toHaveBeenCalledTimes(scenario === 'explicit' ? 1 : 0)
+      if (scenario === 'explicit') {
+        expect(coreMocks.executeTool.mock.calls[0]?.[0]).toMatchObject({ toolId: browser.toolId, functionName: 'inspect' })
+        expect(coreMocks.executeTool.mock.invocationCallOrder[0]).toBeLessThan(coreMocks.prompt.mock.invocationCallOrder[0]!)
+      }
+      coreMocks.resolveToolById.mockReturnValue(null)
+    }
+  )
 
   it('keeps answer drafts private while review and tool work continue', async () => {
     const progress = 'I verified the first archive and will check the second.'

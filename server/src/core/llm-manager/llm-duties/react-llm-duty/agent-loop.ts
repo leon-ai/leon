@@ -731,6 +731,14 @@ export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkit
     for (const tool of candidate.tools.slice(catalog.tools.length)) {
       const callable = candidate.functionsByToolName.get(tool.function.name)
       if (callable && functions.includes(callable.qualifiedName)) {
+        // Inspection activates browser actions in the same turn. Explain this
+        // on the discovery tool itself so the model needn't load them first.
+        if (callable.qualifiedName === BROWSER_INSPECT) {
+          const loader = catalog.tools.find((entry) => entry.function.name === AGENT_TOOLKIT_LOADER_NAME)
+          if (loader) {
+            loader.function.description = `For an open browser page, call ${tool.function.name} directly. It loads browser actions automatically.\n${loader.function.description}`
+          }
+        }
         catalog.tools.push(tool)
         catalog.functionsByToolName.set(tool.function.name, callable)
       }

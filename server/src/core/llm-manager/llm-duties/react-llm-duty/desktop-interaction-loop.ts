@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
 import { COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 
-import { AGENT_PLAN_TOOL_NAME, AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
+import { AGENT_PLAN_TOOL_NAME, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME, AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { findCompletedToolExchanges, getLoadedToolkitId, getToolkitIdFromFunctionName, UI_TOOLKIT_IDS } from './agent-context-budget'
 import { agentRuntimeMessage, appendAgentRuntimeContext } from './agent-helpers'
 import type { AgentLoopParams, AgentToolCatalog } from './agent-loop'
@@ -26,6 +26,21 @@ type FocusedModelCall = (
   options: ModelOptions & { interactionFocus?: 'desktop' | 'browser' },
   tools: Parameters<ModelCall>[1]
 ) => ReturnType<ModelCall>
+
+/** Propose the same foreground read as the model, leaving permissions and delivery to the executor. */
+export function browserInspection(
+  tools: Parameters<ModelCall>[1],
+  functions: AgentToolCatalog['functionsByToolName'] | undefined,
+  tabId?: string
+): OpenAIToolCall | undefined {
+  const inspect = tools.find(({ function: fn }) => {
+    const entry = functions?.get(fn.name)
+    return entry?.qualifiedName === BROWSER_INSPECT && !entry.functionConfig.background
+  })
+  if (!inspect) return
+  const args = tabId ? { tab_id: tabId } : { [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Inspect current browser tab' }
+  return { id: randomUUID(), type: 'function', function: { name: inspect.function.name, arguments: JSON.stringify(args) } }
+}
 
 /** Look past a single matching loader exchange without crossing owner turns. */
 function beforeInteractionDiscovery(transcript: AgentToolTranscriptMessage[]): AgentToolTranscriptMessage[] {
@@ -163,15 +178,8 @@ export class DesktopInteractionLoop {
     // Reuse the normal executor for one tab-scoped read. The resulting
     // page must still match before the next browser decision.
     if (active && page && picker && live?.state['open_panel_closed'] === true && (options.remainingIterations ?? Infinity) > 1) {
-      const inspect = tools.find(({ function: fn }) => {
-        const entry = functions?.get(fn.name)
-        return entry?.qualifiedName === BROWSER_INSPECT && !entry.functionConfig.background
-      })
-      if (inspect) {
-        const call: OpenAIToolCall = {
-          id: randomUUID(), type: 'function',
-          function: { name: inspect.function.name, arguments: JSON.stringify({ tab_id: page.tabId }) }
-        }
+      const call = browserInspection(tools, functions, page.tabId)
+      if (call) {
         this.pending = { owner: active.owner, browserPage: page, call }
         trace?.('inspect browser after native picker')
         return { toolCalls: [call] }

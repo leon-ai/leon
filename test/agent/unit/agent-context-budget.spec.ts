@@ -1202,6 +1202,28 @@ describe('agent context budget', () => {
       }
     })
 
+    it('shares identical controls while retaining earlier state and the full browser transcript', async () => {
+      const fixed = { selector: '#help', ref: 'help', text: 'Help center', label: '', href: null }
+      const choice = { selector: '#send', ref: 'send', disabled: false, checked: 'false', value: '' }
+      const history = view('inspect', { observation: { ...page, items: [fixed, choice] } })
+      history.push(...view('act', { observation: {
+        ...page, state_id: 'new', items: [fixed, { ...choice, checked: 'true' }]
+      } }).slice(1))
+      const original = structuredClone(history)
+      await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages) => {
+        const results = messages.filter((message) => message.role === 'tool')
+        expect(results[0]?.content).toContain('"unchanged_ref":"help"')
+        expect(results[0]?.content).toContain('"checked":"false"')
+        expect(results[1]?.content).toContain('"checked":"true"')
+        expect(results[1]?.content).toContain('"disabled":false')
+        expect(results[1]?.content).toContain('"value":""')
+        expect(results[1]?.content).toContain('Help center')
+        expect(results[1]?.content).not.toContain('"label":""')
+        return { textContent: 'Checked.' }
+      }, () => {})
+      expect(history).toEqual(original)
+    })
+
     it('reuses identical inspections without spending another inference or dropping different controls', async () => {
       const history = view()
       const other = view('inspect', { observation: { ...page, items: [{ selector: '#previous' }] } })
