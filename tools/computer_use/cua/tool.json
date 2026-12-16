@@ -2814,7 +2814,7 @@
       "output_schema": { "type": "object", "additionalProperties": true }
     },
     "act": {
-      "description": "Batch up to eight inputs on one target. For macOS Open panels use open_path alone. Use prepare_save for Save sheets.",
+      "description": "Up to eight inputs on one target. For one pixel click use focus={x,y}, never steps. For macOS Open panels use open_path alone. Use prepare_save for Save sheets.",
       "progressive_guidance": "For macOS navigation use invoke_menu with wait_for_title. Use press_buttons for labeled buttons and prepare_save for a filename and destination. Batch typing and the next known shortcut together when no decision intervenes. Reuse the returned capture_target and frame. A name or check refreshes tokens. Use wait_for or expect for text. Guard a step after navigation with wait_for_title. For a known new dialog, use a semantic left-click or key, then set_value for each field with the same wait_for_window, field name, role and value. Stop before submission.",
       "deduplicate_calls": false,
       "parameters": {
@@ -2861,7 +2861,7 @@
             }
           },
           "steps": {
-            "description": "Batch predictable inputs on one target. For keyboard steps use one field per step, e.g. [{\"text\":\"Draft\"},{\"key\":\"tab\"}]. For other inputs or extra options use action and parameters. Use expect to stop on a missing result.",
+            "description": "Keyboard steps use one field, e.g. [{\"keys\":[\"cmd\",\"a\"]},{\"text\":\"Draft\"},{\"key\":\"tab\"}]. Otherwise use {action,parameters}. Put settle_ms inside parameters. For a dropdown use set_value with its element_token and value.",
             "items": {
               "additionalProperties": false,
               "properties": {

@@ -768,6 +768,20 @@ describe('continuous agent loop', () => {
   })
 
   it.each([
+    ...[
+      { keys: ['cmd', ','], settle_ms: 1_000 },
+      { action: 'hotkey', keys: ['cmd', ','], settle_ms: 1_000 },
+      { action: 'hotkey', parameters: { keys: ['cmd', ','] }, settle_ms: 1_000 }
+    ].map((step) => ({
+      target: { kind: 'window', pid: 42, window_id: 7 }, step,
+      expected: { steps: [{ action: 'hotkey', parameters: { keys: ['cmd', ','], settle_ms: 1_000 } }] }
+    })),
+    ...[
+      { action: 'click', x: 20, y: 10 },
+      { action: 'click', parameters: { x: 20, y: 10 } }
+    ].map((step) => ({
+      target: { kind: 'window', pid: 42, window_id: 7 }, step, expected: { focus: { x: 20, y: 10 } }
+    })),
     { target: { kind: 'window', pid: 42, window_id: 7 },
       step: { action: 'hotkey', keys: ['cmd', ','] },
       expected: { steps: [{ action: 'hotkey', parameters: { keys: ['cmd', ','] } }] } },
@@ -825,7 +839,16 @@ describe('continuous agent loop', () => {
     const window = { kind: 'window', pid: 42, window_id: 7 }
     for (const input of [
       { steps: [click] },
-      { target: window, steps: [click] },
+      { target: { ...window, window_id: 0 }, steps: [click] },
+      { target: window, steps: [{ ...click, x: 10, y: 20 }] },
+      { target: window, steps: [{ ...click, parameters: { ...point, element_token: 'view:3' } }] },
+      { target: window, steps: [{ ...click, parameters: { ...point, x: -1 } }] },
+      { target: window, steps: [{ ...key, expect: 'Saved' }] },
+      { target: window, steps: [{ keys: ['cmd', 's'], wait_for: 'Ready', settle_ms: 100 }] },
+      { target: window, steps: [{ ...key, wait_for_title: 'Editor' }] },
+      { target: window, steps: [{ ...key, settle_ms: -1 }] },
+      { target: window, steps: [{ ...key, settle_ms: 2_001 }] },
+      { target: window, steps: [{ action: 'press_key', parameters: { key: 'f', settle_ms: 50 }, settle_ms: 100 }] },
       { target, steps: [click, key] },
       { target, steps: [click], focus: point },
       { target, steps: [{ ...click, expect: 'Done' }] },

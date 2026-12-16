@@ -2317,13 +2317,23 @@ export class CuaRuntime {
     if (!hasSequenceSelector(parameters)) {
       throw new Error('An exact observed name or automation_id is required.')
     }
+    // Accept the native macOS role with or without its AX prefix. Keep
+    // dialog bindings exact and never infer a role from the control label.
+    const role = parameters['role']
+    const matchesRole = (native: unknown): boolean => {
+      if (!hasText(role) || role === native) return true
+      if (process.platform !== 'darwin' || matchLabelOnly || (action !== 'click' && action !== 'set_value') ||
+          !hasText(native) || !native.startsWith('AX')) return false
+      const requested = role.toLowerCase()
+      return native.toLowerCase() === requested || native.toLowerCase() === 'ax' + requested
+    }
     // Native identifiers can repeat in list rows. Intersect every supplied
     // constraint and require one live control before resolving its token.
     const namedMatches = elements.map(asRecord).filter((element) => element &&
       (!hasText(parameters['automation_id']) || element['automation_id'] === parameters['automation_id']) &&
       (!hasText(parameters['name']) || element['label'] === parameters['name'] ||
         !matchLabelOnly && element['value'] === parameters['name']) &&
-      (!hasText(parameters['role']) || element['role'] === parameters['role']))
+      matchesRole(element['role']))
     // Structured AX names use AXPress/AXShowMenu; Markdown uses press/show_menu.
     const nativeAction = parameters['action'] ?? 'press'
     const intent = parameters['button'] === 'right' && nativeAction === 'press' ? 'show_menu' : nativeAction

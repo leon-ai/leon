@@ -2,10 +2,13 @@ import { ToolConcurrency } from '@/types'
 import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall } from '@/core/llm-manager/types'
 import { COMPUTER_USE_DEVICE_TOOL, COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
-  COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES
+  COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES,
+  expandKeyboardStep
 } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 import { hasText, parseJsonRecord } from '@@/tools/computer_use/cua/src/nodejs/lib/utils'
-import { COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_CAPTURE_AFTER_PARAMETER } from '@@/tools/computer_use/cua/src/nodejs/lib/constants'
+import {
+  COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_CAPTURE_AFTER_PARAMETER, COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+} from '@@/tools/computer_use/cua/src/nodejs/lib/constants'
 
 import { AGENT_TOOLKIT_LOADER_NAME, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME } from './agent-constants'
 import { getLoadedToolkitId, getToolkitIdFromFunctionName, UI_TOOLKIT_IDS } from './agent-context-budget'
@@ -157,24 +160,38 @@ export function normalizeDesktopAction(call: OpenAIToolCall): OpenAIToolCall {
   if (!step || !target) return call
 
   const window = target['kind'] === 'window' && Object.keys(target).length === 3 && hasWindowIds(target)
-  if (step['action'] === 'hotkey' && window) {
-    const { action, keys, ...extra } = step
-    if (Object.keys(extra).length || !Array.isArray(keys) || keys.length < 2 || !keys.every(hasText)) return call
-    args['steps'] = [{ action, parameters: { keys } }]
-  } else if (step['action'] === 'press_key' && window) {
-    const { action, key, modifiers, ...extra } = step
-    if (Object.keys(extra).length || !hasText(key) ||
-        (modifiers !== undefined && (!Array.isArray(modifiers) || !modifiers.every(hasText)))) return call
-    args['steps'] = [{ action, parameters: { key, modifiers } }]
-  } else if (step['action'] === 'click' && target['kind'] === 'desktop' &&
-      Object.keys(target).length === 2 && hasText(target['display_id'])) {
-    const point = asRecord(step['parameters'])
-    if (!point || Object.keys(step).length !== 2 || Object.keys(point).length !== 2 ||
-        !Number.isFinite(point['x']) || !Number.isFinite(point['y'])) return call
-    args['focus'] = point
+  const desktop = target['kind'] === 'desktop' && Object.keys(target).length === 2 && hasText(target['display_id'])
+  if (!window && !desktop) return call
+
+  // Accept one argument location only. Moving an explicit observation delay
+  // must never drop a condition, override another delay or change the target.
+  const { action, parameters, settle_ms: outerDelay, ...inline } = step
+  const nested = asRecord(parameters)
+  if (parameters !== undefined && (!nested || Object.keys(inline).length)) return call
+  if (outerDelay !== undefined && nested && 'settle_ms' in nested) return call
+  const { settle_ms: delay = outerDelay, ...fields } = nested ?? inline
+  if (delay !== undefined && (typeof delay !== 'number' || !Number.isInteger(delay) ||
+      delay < 0 || delay > COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS)) return call
+  const input = delay === undefined ? fields : { ...fields, settle_ms: delay }
+
+  if (action === 'click' && Object.keys(fields).length === 2 &&
+      Number.isFinite(fields['x']) && Number(fields['x']) >= 0 &&
+      Number.isFinite(fields['y']) && Number(fields['y']) >= 0) {
+    // focus uses the same screenshot coordinates. Cua still checks the
+    // matching capture and maps pixels within the original target.
+    args['focus'] = input
     delete args['steps']
   } else {
-    return call
+    // Already valid compact steps and guarded steps keep their original form.
+    if (!window || (nested && outerDelay === undefined)) return call
+    if (action === undefined && (nested || delay === undefined)) return call
+    const { modifiers, ...keyFields } = fields
+    if (Object.keys(keyFields).length !== 1) return call
+    const keyboard = expandKeyboardStep(keyFields)
+    if (!keyboard || keyboard === keyFields || (action !== undefined && action !== keyboard['action'])) return call
+    if (modifiers !== undefined && (keyboard['action'] !== 'press_key' ||
+        !Array.isArray(modifiers) || !modifiers.every(hasText))) return call
+    args['steps'] = [{ action: keyboard['action'], parameters: input }]
   }
 
   return { ...call, function: { ...call.function, arguments: JSON.stringify(args) } }
