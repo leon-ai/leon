@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 import Ajv from 'ajv'
@@ -12,6 +13,7 @@ import {
   shouldUseCuaSafeX11Input
 } from '@@/tools/computer_use/cua/src/nodejs/lib/cua-runtime'
 import { expandComputerUseSequenceSteps } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
+import { panelOutputPath, watchPanelOutput } from '@@/tools/computer_use/cua/src/nodejs/lib/file-panel-output'
 import { createComputerUseSetOfMarkPlan } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-set-of-mark'
 import CuaTool from '@@/tools/computer_use/cua/src/nodejs/cua-tool'
 import { ComputerUseSetOfMarkMode } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
@@ -1052,6 +1054,34 @@ describe('CuaRuntime', () => {
     expect(driver.callTool).not.toHaveBeenCalled()
   })
 
+  it('reports a changed regular file only after the panel confirmation', async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-output-'))
+    try {
+      const file = panelOutputPath(folder, 'Report.pdf')!
+      expect(panelOutputPath(folder, '../Report.pdf')).toBeUndefined()
+      expect(panelOutputPath('relative', 'Report.pdf')).toBeUndefined()
+      const created = await watchPanelOutput(file)
+      expect(await created?.()).toBeUndefined()
+      fs.writeFileSync(file, '')
+      expect(await created?.()).toBeUndefined()
+      fs.writeFileSync(file, 'PDF')
+      expect(await created?.()).toEqual({ path: file, bytes: 3, change: 'created' })
+      const updated = await watchPanelOutput(file)
+      expect(await updated?.()).toBeUndefined()
+      fs.appendFileSync(file, ' data')
+      expect(await updated?.()).toEqual({ path: file, bytes: 8, change: 'updated' })
+      if (process.platform === 'darwin') {
+        const link = path.join(folder, 'Alias')
+        const pending = await watchPanelOutput(link)
+        fs.symlinkSync(file, link)
+        expect(await pending?.()).toBeUndefined()
+        expect(await watchPanelOutput(link)).toBeUndefined()
+      }
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
   it('leaves home expansion to the file panel and stops before Save', () => {
     const directory = '~/Documents/Notes'
     const prepare = (path: string): unknown[] | null => expandComputerUseSequenceSteps([], null, null, {
@@ -1201,6 +1231,46 @@ describe('CuaRuntime', () => {
         expect(result.output['post_action_state']).not.toHaveProperty('document_path')
       }
       expect(driver.callTool.mock.calls.filter(([action]) => action === 'click')).toHaveLength(1)
+    }
+  )
+
+  it.skipIf(process.platform !== 'darwin').each(['front', 'ambiguous', 'background'])(
+    'follows only an unambiguous front window after a single menu dispatch (%s)', async (scenario) => {
+      const parent = { pid: 42, window_id: 7, is_on_screen: true, z_index: 1 }
+      const child = { ...parent, window_id: 8, z_index: scenario === 'background' ? 0 : 2 }
+      const path = ['Document', 'Create', 'Copy']
+      const resolved = ['Document', 'Create', 'Copy…']
+      const driver = Object.assign(createDriver({}), { readMenuPaths: async () => [resolved] })
+      let invoked = false
+      driver.callTool.mockImplementation(async (name, raw) => {
+        const result = { text: '', images: [], isError: false, degraded: false }
+        if (name === 'list_windows') {
+          const windows = invoked ? [parent, child] : [parent]
+          if (invoked && scenario === 'ambiguous') {
+            windows.push({ ...child, window_id: 9, z_index: 3 })
+          }
+          return { ...result, structuredJson: JSON.stringify({ windows }) }
+        }
+        if (name === 'invoke_menu') {
+          invoked = true
+          expect(JSON.parse(raw).path).toEqual(resolved)
+        }
+        if (name === 'get_window_state') {
+          return { ...result, images: [{ dataBase64: 'aW1hZ2U=', mimeType: 'image/png' }],
+            structuredJson: JSON.stringify({ ...child, screenshot_frame_valid: true, screenshot_width: 1, screenshot_height: 1 }) }
+        }
+        return { ...result, structuredJson: '{"success":true}' }
+      })
+      const runtime = new CuaRuntime(async () => driver as never)
+      const result = await runtime.execute({ toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME,
+        conversationSessionId: 'menu', functionName: 'invoke_menu', parameters: { pid: 42, window_id: 7, path } })
+      expect(result.success, result.message).toBe(true)
+      expect(driver.callTool.mock.calls.filter(([name]) => name === 'invoke_menu')).toHaveLength(1)
+      if (scenario === 'front') {
+        expect(result.output['post_action_state']).toMatchObject({ pid: 42, window_id: 8 })
+      } else {
+        expect(driver.callTool.mock.calls.some(([name]) => name === 'get_window_state')).toBe(false)
+      }
     }
   )
 

@@ -22,7 +22,7 @@ export interface ComputerUseDriver extends Pick<
   supportsPostActionCapture?: boolean
   localizeFolderTitle?(title: string, signal?: AbortSignal): Promise<string | null>
   readNewDocumentButton?(pid: number, signal?: AbortSignal): Promise<string | null>
-  readMenuPaths?(pid: number, signal?: AbortSignal): Promise<string[][]>
+  readMenuPaths?(pid: number, signal?: AbortSignal, requested?: string[]): Promise<string[][]>
   waitForTableRows?(pid: number, timeoutMs: number, signal?: AbortSignal): Promise<boolean>
   readSavedDocument?(pid: number, title: string, verifyContent: boolean, signal?: AbortSignal): Promise<{
     path: string

@@ -2896,6 +2896,52 @@ describe('continuous agent loop', () => {
     expect(calls).toEqual([mode])
   })
 
+  it.each([false, true])('keeps the originating tab inspectable after native history shrinks (redirect %s)', async (redirect) => {
+    const web = 'browser_use__browser-use__inspect'
+    const native = 'computer_use__cua__observe'
+    const functions = new Map<string, AgentCallableFunction>()
+    const tools: OpenAITool[] = ['load_toolkit', web, native, 'browser_use__browser-use__act'].map((name) => {
+      const [toolkitId, toolId, functionName] = name.split('__')
+      if (toolkitId && toolId && functionName) {
+        functions.set(name, { ...callable, toolkitId, toolId, functionName, qualifiedName: name.replaceAll('__', '.') })
+      }
+      return { type: 'function', function: { name, description: name, parameters: { type: 'object' } } }
+    })
+    const loop = new DesktopInteractionLoop()
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Check the attachment.' }]
+    const tab = (url: string): object => ({ observation: {
+      tab_id: 'source', state_id: 'state', url, items: [{ selector: '#file' }]
+    } })
+    const add = (call: OpenAIToolCall, result: object): void => {
+      history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+        role: 'tool', toolName: call.function.name, toolCallId: call.id, content: JSON.stringify({
+          status: 'success', output_log_path: call.id, data: { output: { result: { success: true, ...result } } }
+        })
+      })
+    }
+    const url = 'https://example.org/'
+    add(toolCall('start', web, {}), tab(url))
+    for (const id of ['first', 'second']) {
+      const read = toolCall(id, native, {})
+      await loop.next(history, tools, { isRecoveryAttempt: false }, async () => ({ toolCalls: [read] }), () => {}, functions)
+      add(read, { result: { pid: 3, window_id: 4, snapshot_id: id, elements_complete: true,
+        tree_markdown: 'Ready', element_count: 1 } })
+    }
+    const inspected = await loop.next(history, tools, { isRecoveryAttempt: false }, async (view, options, available) => {
+      expect(options.interactionFocus).toBe('desktop')
+      expect(view[4]).not.toBe(history[4])
+      expect(available.map((tool) => tool.function.name)).toEqual(['load_toolkit', web, native])
+      return { toolCalls: [toolCall('return', web, {})] }
+    }, () => { throw new Error('Unexpected reconsideration') }, functions)
+    const call = inspected!.toolCalls![0]!
+    expect(JSON.parse(call.function.arguments)).toEqual({ tab_id: 'source' })
+    add(call, tab(redirect ? 'https://other.example/' : url))
+    await loop.next(history, tools, { isRecoveryAttempt: false }, async (_, options) => {
+      expect(options.interactionFocus).toBe(redirect ? undefined : 'browser')
+      return { textContent: 'Checked.' }
+    }, () => {}, functions)
+  })
+
   it.each(['native', 'browser', 'file then native'])('uses the final interaction mode for %s after earlier failure or mixed work', async (mode) => {
     const mixed = mode === 'file then native'
     const failed = toolCall('attempt', mixed ? 'file_system__file__read' : 'computer_use__cua__act', { target: { pid: 23, window_id: 42 } })

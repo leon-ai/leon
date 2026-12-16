@@ -555,6 +555,38 @@ describe('agent context budget', () => {
     expect(projectDesktopAgentContext(history)).toEqual(history)
   })
 
+  it('bounds logged partial trees across browser handoff without losing the current selection or changing the transcript', async () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Attach my selection.' }]
+    for (const id of ['old', 'new']) {
+      const read = createComputerUseToolCall(id, 'observe')
+      history.push({ role: 'assistant', content: '', toolCalls: [read] }, {
+        role: 'tool', toolName: read.function.name, toolCallId: id,
+        content: JSON.stringify({ status: 'success', output_log_path: id, data: { output: { result: {
+          pid: 42, window_id: 7, snapshot_id: id, tree_markdown: id.repeat(3_000), element_count: 40,
+          returned_element_count: 40, total_element_count: 40, elements_complete: false, truncated: false
+        } } } })
+      })
+    }
+    const original = structuredClone(history)
+    const view = projectDesktopAgentContext(history)!
+    expect(view[2]!.content!.length).toBeLessThan(2_000)
+    expect(view[4]).toEqual(original[4])
+    const call = createComputerUseToolCall('tab')
+    call.function = { name: 'browser_use__browser-use__inspect', arguments: '{}' }
+    history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+      role: 'tool', toolName: call.function.name, toolCallId: call.id,
+      content: JSON.stringify({ status: 'success', data: { output: { result: { success: true, observation: {
+        tab_id: 'tab', state_id: 'page', url: 'https://example.org', items: [{ selector: '#next' }]
+      } } } } })
+    })
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
+      expect(options.interactionFocus).toBe('browser')
+      expect(messages.filter((m) => m.role === 'tool').slice(0, 2)).toEqual([view[2], original[4]])
+      return { textContent: 'Checked.' }
+    }, () => {})
+    expect(history.slice(0, original.length)).toEqual(original)
+  })
+
   it.each(['recent.png', 'other.png'])('only replaces a logged screenshot with a matching new capture (%s)', async (recent) => {
     const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Update the selection.' }]
     for (const id of ['old', 'recent', 'current']) {

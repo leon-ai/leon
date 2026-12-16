@@ -17,6 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { ToolRuntimeResult } from '@sdk/tool-runtime-types'
 import { LogHelper } from '@/helpers/log-helper'
 
+import { panelOutputPath, watchPanelOutput } from './file-panel-output'
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
 import {
   COMPUTER_USE_BUTTONS_NAME,
@@ -172,6 +173,11 @@ function sameFrame(frame: Record<string, unknown> | SheetFocus | null, focus: Sh
     frame['w'] === focus.w && frame['h'] === focus.h
 }
 
+function opensDialog(labels: unknown): boolean {
+  const leaf = Array.isArray(labels) ? labels.at(-1) : undefined
+  return hasText(leaf) && (leaf.endsWith('…') || leaf.endsWith('...'))
+}
+
 function isVisibleWindow(window: Record<string, unknown>): boolean {
   return window['is_on_screen'] === true && window['minimized'] !== true &&
     window['on_current_space'] !== false && (window['layer'] === undefined || window['layer'] === 0)
@@ -213,7 +219,7 @@ export class CuaRuntime {
   private readonly revisions = new Map<string, { snapshot: string, revision: number }>()
   private readonly snapshotViews = new Map<string, string>()
   private openOnly?: OpenOnlyControls
-  private sheet?: { window: string, savePanel: boolean, fields: Map<string, Record<string, unknown> | null> }
+  private sheet?: { window: string, savePanel: boolean, outputPath?: string, fields: Map<string, Record<string, unknown> | null> }
   private readonly artifactStore = new ComputerUseArtifactStore()
   private readonly applicationLauncher = new ComputerUseApplicationLauncher()
   private readonly resultCompactor: ComputerUseResultCompactor
@@ -492,8 +498,23 @@ export class CuaRuntime {
           ? await this.applicationLauncher.captureWindowBaseline(runtime.driver)
           : null
       const source = asRecord(actionParameters['target'])
-      const followWindowPid = captureAfter && observationOptions.followNewWindow && source?.['kind'] === 'window'
-        ? source['pid'] : undefined
+      const menu = captureAfter && action === 'invoke_menu' && !observeMenuWindow &&
+        input.functionName === action && process.platform === 'darwin'
+      const followWindowPid = menu ? actionParameters['pid']
+        : captureAfter && observationOptions.followNewWindow && source?.['kind'] === 'window'
+          ? source['pid'] : undefined
+      const path = actionParameters['path']
+      // Resolve an omitted dialog ellipsis before dispatch. Never replay a
+      // menu command after delivery or infer a match from a driver error.
+      if (menu && isWindowId(followWindowPid) && Array.isArray(path) && path.length > 2 &&
+          path.every(hasText) && !opensDialog(path)) {
+        const matches = await runtime.driver.readMenuPaths?.(followWindowPid, input.signal, path).catch(() => [])
+        const match = matches?.length === 1 ? matches[0] : undefined
+        if (match && match.length === path.length && match.slice(0, -1).every((label, i) => label === path[i]) &&
+            [path.at(-1) + '…', path.at(-1) + '...'].includes(match.at(-1)!)) {
+          actionParameters['path'] = match
+        }
+      }
       const windowBaseline = isWindowId(followWindowPid)
         ? await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => null)
         : null
@@ -658,7 +679,7 @@ export class CuaRuntime {
         (actionParameters['button'] === 'right' || actionParameters['action'] === 'show_menu'))
       const capture = (targetParameters: Record<string, unknown>, verifyWindow = false): Promise<CapturedComputerUseState | null> =>
         this.captureStateAfterAction(runtime, input,
-          menuAction ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action,
+          menuAction && !verifyWindow ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action,
           verifyWindow || (observeMenuWindow && !actionFailed),
           recording || actionFailed || menuAction || process.platform !== 'darwin'
             ? undefined : observeMenuWindow ? 'window' : observationOptions.treePreference,
@@ -693,19 +714,35 @@ export class CuaRuntime {
             await delay(COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, undefined, { signal: input.signal })
           }
         }
-        if (windowBaseline && !actionFailed && !menuAction) {
+        if (windowBaseline && !actionFailed && (!menuAction || menu)) {
           // Some native routes omit opened-window metadata. Compare the
           // process's window inventory on either side of the input instead.
-          const windows = await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => [])
           const previousIds = new Set(windowBaseline.map((window) => window['window_id']))
-          const candidates = windows.filter((window) => window['pid'] === followWindowPid &&
-            isVisibleWindow(window) && isWindowId(window['window_id']) &&
-            window['window_id'] !== source?.['window_id'] && !previousIds.has(window['window_id']))
-          if (candidates.length === 1) {
-            capturedState = await capture({
-              pid: followWindowPid, window_id: candidates[0]!['window_id'], session: actionParameters['session']
-            }, true)
-          }
+          const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+          const identified = menu && windowBaseline.some((item) =>
+            item['pid'] === followWindowPid && item['window_id'] === actionParameters['window_id'])
+          const wait = identified && opensDialog(actionParameters['path'])
+          do {
+            const windows = await this.readWindowInventory(runtime, input,
+              menu ? { on_screen_only: true } : { pid: followWindowPid }).catch(() => [])
+            const candidates = windows.filter((window) => window['pid'] === followWindowPid &&
+              isVisibleWindow(window) && isWindowId(window['window_id']) &&
+              window['window_id'] !== source?.['window_id'] && !previousIds.has(window['window_id']))
+            const front = menu ? getFrontWindow(windows.filter(isVisibleWindow)) : undefined
+            // The menu can return before its sheet appears. Wait only while
+            // the original window remains in front, without repeating input.
+            if (candidates.length === 1 && (!menu || (identified && front === candidates[0]))) {
+              capturedState = await capture({
+                pid: followWindowPid, window_id: candidates[0]!['window_id'], session: actionParameters['session']
+              }, true)
+              break
+            }
+            if (!wait || candidates.length || front?.['pid'] !== followWindowPid ||
+                front?.['window_id'] !== actionParameters['window_id']) {
+              break
+            }
+            await delay(COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+          } while (performance.now() < deadline)
         }
         if (!capturedState || capturedState.result['success'] === false) {
           capturedState = await capture(captureParameters,
@@ -1522,6 +1559,13 @@ export class CuaRuntime {
     // AXDocument path only identifies the editor, never the exported copy.
     const closingPanel = buttons && steps.length === 1 && batchTarget !== null &&
       this.sheet?.savePanel === true && this.sheet.window === getVisualTransformKey(input, batchTarget)
+    // Bind evidence to this exact sheet and one submission. A new snapshot
+    // or an intervening edit invalidates the prepared destination.
+    const outputPath = closingPanel && this.sheet?.outputPath
+    const checkOutput = outputPath ? await watchPanelOutput(outputPath) : undefined
+    if (this.sheet) {
+      delete this.sheet.outputPath
+    }
     const stepResults: Array<Record<string, unknown>> = []
     const artifacts: Array<Record<string, unknown>> = []
     let modelFiles: ToolRuntimeResult['modelFiles'] = []
@@ -1682,6 +1726,13 @@ export class CuaRuntime {
           delete result.output['next_step']
         } else {
           if (state) delete state['input_hint']
+          if (!openPanel && this.sheet?.savePanel && batchTarget &&
+              this.sheet.window === getVisualTransformKey(input, batchTarget) && hasText(state?.['save_panel_filename'])) {
+            const path = panelOutputPath(asRecord(parameters['file_panel'])?.['directory'], state['save_panel_filename'])
+            if (path) {
+              this.sheet.outputPath = path
+            }
+          }
           result.output['next_step'] = openPanel
             ? 'Check the selected file. Confirm Open separately only if it matches the authorized file.'
             : 'Verify the name and folder before an authorized Save or Export. For a save-only task use press_buttons with finish_if_saved=true. Use false for an export, additional request or explanation.'
@@ -1704,8 +1755,15 @@ export class CuaRuntime {
       postActionState = result.output['post_action_state']
       recovery = result.output['recovery']
       nextStep = result.output['next_step']
-      if (asRecord(postActionState)?.['file_panel_closed']) {
-        nextStep = 'The file panel closed. The current document path may belong to the original. Check any missing evidence once with an authorized read. If unavailable, report what remains unverified. Do not repeat the submission.'
+      const closed = asRecord(postActionState)
+      if (closed?.['file_panel_closed']) {
+        const output = result.success && checkOutput ? await checkOutput() : undefined
+        if (output) {
+          closed['file_panel_output'] = output
+          nextStep = 'The requested file changed on disk. This verifies the path and size only. Do not repeat the submission.'
+        } else {
+          nextStep = 'The file panel closed. The current document path may belong to the original. Check any missing evidence once with an authorized read. If unavailable, report what remains unverified. Do not repeat the submission.'
+        }
       }
       stepResults.push({
         action: stepAction,

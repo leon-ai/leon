@@ -55,13 +55,19 @@ function hasCapture(result: Record<string, unknown>, filename?: string): boolean
 function projectWindowHistory(
   messages: AgentToolTranscriptMessage[],
   current?: WindowEvidence,
-  keepPartialTrees = false
+  keepPartialTrees = false,
+  latest?: WindowEvidence
 ): AgentToolTranscriptMessage[] {
   // A sheet can take focus after several observations of its parent. Keep
   // each window's latest full view, including when it is no longer in front.
   const replaced = new Set<string>()
   const partialViews = new Set<string>()
   const recentImages = new Set<string>()
+  // Some drivers never mark a walk complete. Matching counts can retire
+  // earlier partial trees, but never a complete baseline or a diff source.
+  if (latest && hasFullElementCount(latest.state) && hasUsableAccessibilityTree(latest.result)) {
+    partialViews.add(`${latest.pid}:${latest.windowId}`)
+  }
   if (current) replaced.add(`${current.pid}:${current.windowId}`)
   // Reuse short text prefixes in pairs. A superseded tree or screenshot
   // can cost another network round trip even on a cache hit.
@@ -93,12 +99,19 @@ function projectWindowHistory(
     }
     // Partial snapshots never retire a baseline. Trim only a logged
     // tree with a newer independent view, leaving warnings and effects intact.
-    if (!current && !keepPartialTrees && state['elements_complete'] === false &&
+    if (!keepPartialTrees && state['elements_complete'] === false &&
         state['truncated'] === false && hasUsableAccessibilityTree(result)) {
       const tree = state['tree_markdown']
       if (partialViews.has(key) && logged &&
           typeof tree === 'string' && tree.length > OLDER_UI_OBSERVATION_MAX_CHARS) {
         state['tree_markdown'] = createAgentTextPreview(tree, OLDER_UI_OBSERVATION_MAX_CHARS)
+        // These instructions apply to the old frame only. Retain the
+        // action, selected values, evidence paths and any recovery details.
+        delete state['coordinate_hint']
+        delete state['grounding_hint']
+        if (!result['computer_use_convergence']) {
+          delete state['input_hint']
+        }
         projected = { ...projected, content: JSON.stringify(result) }
       }
       // A query may return only the matching controls. It cannot replace
@@ -140,10 +153,11 @@ export function projectDesktopHistory(
   if (owner < 0 || !latest || latest.startIndex <= owner) return [...transcript]
 
   const independent = current && isCompleteWindow(current) ? current : undefined
+  const frame = latest.toolMessages.length === 1 ? nativeWindow(latest.toolMessages[0]) : undefined
   const hasDiff = latest.toolMessages.some((message) => nativeWindow(message)?.state['tree_diff'])
   return [
     ...transcript.slice(0, owner),
-    ...projectWindowHistory(transcript.slice(owner, latest.startIndex), independent, hasDiff),
+    ...projectWindowHistory(transcript.slice(owner, latest.startIndex), independent, hasDiff, frame),
     ...transcript.slice(latest.startIndex)
   ]
 }

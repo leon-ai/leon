@@ -8,7 +8,7 @@ import type { AgentLoopParams, AgentToolCatalog } from './agent-loop'
 import { BROWSER_INSPECT, isBrowserCall, projectBrowserContext } from './browser-evidence'
 import { asRecord, parseToolCallArguments } from './agent-utils'
 import { hasUsableAccessibilityTree, nativeWindow, verifiedActionAnswer, verifiedButtonAnswer } from './desktop-evidence'
-import { isNativeDesktopTurn, projectDesktopAgentContext, projectDesktopHistory, resumeDesktopContext } from './desktop-focus'
+import { isInteractionTurn, isNativeDesktopTurn, projectDesktopAgentContext, projectDesktopHistory, resumeDesktopContext } from './desktop-focus'
 import { CUA_TOOL_PREFIX, DESKTOP_OBSERVE, isDesktopAgentToolCall, isIndependentInspectionBatch, projectDesktopTools, withDesktopObservation } from './desktop-tools'
 
 const DESKTOP_REPLY = 'For a verified routine action, confirm the outcome in one short sentence. Skip the steps. Include any requested details, unfinished work and material uncertainty.'
@@ -45,6 +45,7 @@ function beforeInteractionDiscovery(transcript: AgentToolTranscriptMessage[]): A
 interface PendingInteraction {
   owner: AgentToolTranscriptMessage
   call: OpenAIToolCall
+  browserPage: { tabId: string, url: string } | undefined
 }
 
 /**
@@ -126,6 +127,13 @@ export class DesktopInteractionLoop {
     }
     const evidence = active ? transcript : beforeInteractionDiscovery(transcript)
     const browser = projectBrowserContext(evidence)
+    // The picker can outlive the tab that opened it. Re-enter through a
+    // fresh inspection and leave redirects or changed tabs to the main loop.
+    const page = active?.browserPage
+    if (page && active && isBrowserCall(active.call) &&
+        (browser?.page?.tabId !== page.tabId || browser.page.url !== page.url)) {
+      return callModel(transcript, options, tools)
+    }
     const last = evidence.findLast((message) => message.role !== 'user' || !message.runtimeContext)
     // A failed action can guide recovery, but cannot support a plan update.
     const reconcile = options.requiresPlanReconciliation
@@ -147,7 +155,11 @@ export class DesktopInteractionLoop {
     const desktop = reconcile ? [...transcript] : browser ? null : fresh
       ? projectDesktopHistory(evidence, live)
       : projectDesktopAgentContext(evidence)
-    let focusedTranscript = browser?.messages ?? desktop ?? resumeDesktopContext(evidence)
+    // Browser inspection should not restore every earlier native screen.
+    // Keep the unprojected transcript for handoffs outside UI work.
+    const browserView = browser && isInteractionTurn(evidence)
+      ? projectDesktopHistory(browser.messages) : browser?.messages
+    let focusedTranscript = browserView ?? desktop ?? resumeDesktopContext(evidence)
     let refresh = false
     if (active && !focusedTranscript && canRefreshWindow(last) &&
         functions?.get(active.call.function.name)?.qualifiedName !== DESKTOP_OBSERVE &&
@@ -161,15 +173,19 @@ export class DesktopInteractionLoop {
     if (focusedTranscript) {
       // A direct read may leave focus in one decision only when all previous
       // constraints and evidence are still visible. Keep normal dispatch and permissions.
-      const fullHistory = Boolean(browser) || (focusedTranscript.length === transcript.length &&
-        focusedTranscript.every((message, index) => message === transcript[index]))
+      const source = browser?.messages ?? transcript
+      const fullHistory = focusedTranscript.length === source.length &&
+        focusedTranscript.every((message, index) => message === source[index])
+      // Trimming a superseded native frame must not hide the read-only
+      // route back to the page that yielded to this native interaction.
+      const resume = !fullHistory && fresh && live.result['status'] === 'success' ? page : undefined
       const canRead = (name: string): boolean => {
-        if (!fullHistory) {
-          return false
-        }
         const fn = functions?.get(name)
         if (!fn || fn.functionConfig.background) {
           return false
+        }
+        if (!fullHistory) {
+          return browser ? fn.qualifiedName === DESKTOP_OBSERVE : Boolean(resume && fn.qualifiedName === BROWSER_INSPECT)
         }
         // Cross interfaces only through a standalone inspection. The result
         // must supply its own evidence before any focused input can follow.
@@ -243,7 +259,13 @@ export class DesktopInteractionLoop {
         // result ends focus before the model can use the newly loaded tools.
         if (proposal?.toolCalls?.length === 1 && available.some((tool) => tool.function.name === call.function.name)) {
           if (call.function.name === AGENT_TOOLKIT_LOADER_NAME) return getLoadedToolkitId(call.function.arguments) !== null
-          if (canRead(call.function.name)) return true
+          if (canRead(call.function.name)) {
+            if (!resume) {
+              return true
+            }
+            const args = parseToolCallArguments(call.function.arguments)
+            return Boolean(args && (args['tab_id'] === undefined || args['tab_id'] === resume.tabId))
+          }
         }
         return browser
           ? call.function.name !== AGENT_TOOLKIT_LOADER_NAME && isBrowserCall(call) && available.some((tool) => tool.function.name === call.function.name)
@@ -264,7 +286,19 @@ export class DesktopInteractionLoop {
           const owner = transcript.findLast((message) => message.role === 'user' && !message.runtimeContext)
           if (call && owner && call.function.name !== AGENT_TOOLKIT_LOADER_NAME &&
               (isDesktopAgentToolCall(call) || isBrowserCall(call))) {
-            this.pending = { owner, call }
+            if (resume && isBrowserCall(call)) {
+              const args = parseToolCallArguments(call.function.arguments)
+              if (args && args['tab_id'] === undefined) {
+                toolCalls[0] = { ...call, function: {
+                  ...call.function, arguments: JSON.stringify({ ...args, tab_id: resume.tabId })
+                } }
+              }
+            }
+            this.pending = {
+              owner,
+              call: toolCalls[0]!,
+              browserPage: isDesktopAgentToolCall(call) ? browser?.page ?? page : resume
+            }
           }
           if (canFinishPlan && call && call.function.name === AGENT_PLAN_TOOL_NAME && !proposal.isTruncated) {
             const answer = parseToolCallArguments(call.function.arguments)?.['final_answer']

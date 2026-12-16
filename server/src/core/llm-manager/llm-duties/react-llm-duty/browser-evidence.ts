@@ -154,6 +154,7 @@ function verifiedControls({ args, page, runtime }: BrowserPage): boolean {
 export function projectBrowserContext(transcript: AgentToolTranscriptMessage[]): {
   messages: AgentToolTranscriptMessage[]
   checkOutcome: boolean
+  page?: { tabId: string, url: string }
 } | null {
   const last = transcript.findLast((message) => message.role !== 'user' || !message.runtimeContext)
   if (last?.role !== 'tool' || !last.toolName.startsWith(PREFIX)) return null
@@ -186,9 +187,10 @@ export function projectBrowserContext(transcript: AgentToolTranscriptMessage[]):
   }
   // Keep device checks in the acting decision. A changed control alone
   // cannot establish the owner's requested outcome, such as a saved draft.
+  const page = { tabId: current.page['tab_id'] as string, url: current.url }
   const checkOutcome = last.toolName === ACT && !verifiedControls(current)
   if (last.toolName !== INSPECT) {
-    return { messages, checkOutcome }
+    return { messages, checkOutcome, page }
   }
   for (const exchange of exchanges.slice(0, -1)) {
     const previous = exchange.toolMessages[0]
@@ -204,5 +206,5 @@ export function projectBrowserContext(transcript: AgentToolTranscriptMessage[]):
       value === snapshot.page ? { identical_to_tool_call: call.id } : value)
     messages[owner + exchange.endIndex] = { ...previous, content }
   }
-  return { messages, checkOutcome }
+  return { messages, checkOutcome, page }
 }
