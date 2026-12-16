@@ -374,6 +374,8 @@ export interface CompletionAttemptTiming extends ProviderActivitySnapshot {
   firstEventMs?: number | undefined
   firstTokenMs?: number | undefined
   firstReasoningTokenMs?: number | undefined
+  /** Observed span of sustained reasoning before text or tool output, when flagged. */
+  prolongedReasoningMs?: number
   /**
    * Longest silent interval after reasoning ends before ordinary output begins.
    * The next stream event or attempt outcome distinguishes progress from timeout.
@@ -392,6 +394,8 @@ export interface CompletionParams {
   promptCachePhase?: AgentPromptPhase
   systemPrompt: string
   maxTokens?: number | undefined
+  /** Set only when retrying a response truncated by the output limit. */
+  isOutputRecoveryAttempt?: boolean
   /**
    * Context preparation measurements for failure diagnostics.
    */

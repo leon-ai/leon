@@ -1127,6 +1127,7 @@ describe('AISDKRemoteLLMProvider', () => {
       })
     } else {
       expect(String(fetch.mock.calls[0]![0])).toBe(`${baseURL}/chat/completions`)
+      expect(body).not.toHaveProperty('max_tokens')
       expect(body.reasoning_split).toBe(true)
       expect(new Headers(fetch.mock.calls[0]![1].headers).get('authorization')).toBe('Bearer minimax-account-key')
       expect(content).toContainEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } })
@@ -2359,6 +2360,35 @@ describe('AISDKRemoteLLMProvider', () => {
   }
 
   it.each([
+    [LLMProviders.DeepSeek, 'deepseek-flash', DeepSeekLLMProvider, 'disabled'],
+    [LLMProviders.MiniMax, 'MiniMax-M4', MiniMaxLLMProvider, 'adaptive']
+  ] as const)('keeps %s Messages output limits independent of recovery phase and reasoning mode', async (name, model, Adapter, thinking) => {
+    const provider = new Adapter({ ...TARGET, provider: name, model,
+      ...(name === LLMProviders.MiniMax ? { accountCredentials: {
+        api_key: 'fixture-key', base_url: 'https://api.minimax.io/anthropic/v1'
+      } } : {}) })
+    const fetch = vi.fn().mockImplementation(async () => Response.json({
+      id: 'msg', type: 'message', role: 'assistant', model, stop_reason: 'end_turn',
+      content: [{ type: 'text', text: 'Ready.' }], usage: { input_tokens: 24, output_tokens: 2 }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const params = {
+        ...PARAMS, promptCachePhase: AgentPromptPhase.Desktop, reasoningMode: 'off' as const
+      }
+      await provider.runChatCompletion('Check.', { ...params, isOutputRecoveryAttempt: true })
+      await provider.runChatCompletion('Check.', { ...params, promptCachePhase: AgentPromptPhase.Recovery })
+      await provider.runChatCompletion('Check.', { ...params, isOutputRecoveryAttempt: true, maxTokens: 2_048 })
+      await provider.runChatCompletion('Check.', { ...params, maxTokens: 32_768 })
+      const bodies = fetch.mock.calls.map(([, request]) => JSON.parse(request.body))
+      expect(bodies.map((body) => body.max_tokens)).toEqual([16_384, 8_192, 2_048, 32_768])
+      expect(bodies.map((body) => body.thinking.type)).toEqual(Array(4).fill(thinking))
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  it.each([
     [AgentPromptPhase.Acting, 'pause_turn', true],
     [AgentPromptPhase.Desktop, 'max_tokens', true],
     [AgentPromptPhase.Browser, 'end_turn', false],
@@ -3169,6 +3199,8 @@ describe('AISDKRemoteLLMProvider', () => {
       data: { done: { type: 'boolean' } }
     })
     expect(fetch.mock.calls[1]![0]).toMatch(/\/responses$/)
+    expect(JSON.parse(fetch.mock.calls[0]![1].body)).not.toHaveProperty('max_tokens')
+    expect(JSON.parse(fetch.mock.calls[1]![1].body)).not.toHaveProperty('max_output_tokens')
     expect(JSON.parse(fetch.mock.calls[1]![1].body).text.format.type).toBe('json_schema')
     expect(onStreamEvent.mock.calls.filter(([event]) => event.type === 'prompt-cache')).toHaveLength(2)
     expect(JSON.parse(fetch.mock.calls[0]![1].body)).not.toHaveProperty('prompt_cache_key')

@@ -29,6 +29,7 @@ import { AgentRunBudget, AgentRunDeadlineError } from '@/core/llm-manager/llm-du
 import { AgentSessionState, type AgentConversationState } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-session-state'
 import { ContextStateStore } from '@/core/context-manager/context-state-store'
 import type { MessageLog } from '@/types'
+import DeepSeekLLMProvider from '@/core/llm-manager/llm-providers/deepseek/deepseek-llm-provider'
 import { runCompletionAttempt } from '@/core/llm-manager/llm-provider/llm-provider-attempt'
 import { getTurnTimings, runWithTurnTiming, TurnPhase } from '@/core/turn-lifecycle/observability/timing'
 import { prepareCompletionRequest } from '@/core/llm-manager/llm-provider/llm-provider-request'
@@ -728,6 +729,26 @@ describe('continuous agent loop', () => {
     })
     expect(JSON.stringify(result.transcript)).not.toContain('Repeated private deliberation.')
     expect(result.answer).toBe('Here is the completed answer.')
+  })
+
+  it('uses completed UI work after reasoning exhaustion even after switching tools', async () => {
+    const executeFunction = vi.fn()
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Summarize the selected thread.' }],
+      initialExecutionHistory: [
+        { function: 'computer_use.cua.observe', status: 'success', observation: 'Thread selected.' },
+        { function: 'system_utilities.tool_executions.read', status: 'success', observation: 'Release approved.' }
+      ],
+      catalog: createCatalog(), executeFunction, loadAgentSkill: async () => null,
+      callModel: async (messages, _tools, options) => {
+        if (!options.isRecoveryAttempt) return { reasoning: 'Unfinished.', isTruncated: true }
+        expect(messages.at(-1)?.content).toContain('without repeating completed work')
+        return { textContent: 'Release approved.' }
+      }
+    })
+
+    expect(result.answer).toBe('Release approved.')
+    expect(executeFunction).not.toHaveBeenCalled()
   })
 
   it('explains function selection errors and loads the corrected schema without executing it', async () => {
@@ -8175,6 +8196,108 @@ describe('model response status', () => {
     expect(first['totalInputTokens']).toBe(147_000)
     expect(second['contextUsage']?.contextUsagePercent).toBe(20)
     expect(coreMocks.prompt).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['reasoning', 'text', 'tool', 'high effort'] as const)('diagnoses sustained reasoning only before actionable output (%s)', async (kind) => {
+    const warning = vi.mocked(LogHelper.warning)
+    const runChatCompletion = vi.fn(async (_history, params: CompletionParams) => {
+      params.onReasoningToken?.('Checking.')
+      if (kind === 'text') params.onToken?.('Progress.')
+      if (kind === 'tool') params.onStreamEvent?.({ type: 'tool-input-start' })
+      await vi.advanceTimersByTimeAsync(14_999)
+      params.onReasoningToken?.('Still checking.')
+      expect(warning).not.toHaveBeenCalledWith(expect.stringContaining('reasoning without actionable output'))
+      await vi.advanceTimersByTimeAsync(1)
+      params.onReasoningToken?.('One more check.')
+      await vi.advanceTimersByTimeAsync(1_000)
+      params.onReasoningToken?.('Ready.')
+      expect(params.signal?.aborted).toBe(false)
+      params.onToken?.('Done.')
+      params.onStreamEvent?.({ type: 'finish' })
+      return { data: { choices: [{ message: { content: 'Done.' }, finish_reason: 'stop' }] } }
+    })
+    const params: CompletionParams = {
+      dutyType: LLMDuties.ReAct, systemPrompt: '', shouldStream: true,
+      reasoningEffort: kind === 'high effort' ? 'high' : 'low'
+    }
+    prepareCompletionRequest(params, LLMProviders.DeepSeek, {
+      provider: LLMProviders.DeepSeek, model: 'deepseek-flash', label: 'DeepSeek',
+      isEnabled: true, isLocal: false, isResolved: true
+    })
+    await runWithTurnTiming('reasoning-test', null, async () => {
+      const result = await runCompletionAttempt(
+        { modelName: 'deepseek-flash', runChatCompletion }, LLMProviders.DeepSeek,
+        'Check.', params, 'reasoning-test', vi.fn(), vi.fn()
+      )
+
+      expect(result?.output).toBe('Done.')
+      const inference = getTurnTimings().find((timing) => timing.kind === 'inference')
+      expect(inference?.prolongedReasoningMs).toBe(kind === 'reasoning' ? 16_000 : undefined)
+    })
+    expect(runChatCompletion).toHaveBeenCalledOnce()
+    expect(warning.mock.calls.filter(([line]) => String(line).includes('reasoning without actionable output')))
+      .toHaveLength(kind === 'reasoning' ? 1 : 0)
+  })
+
+  it.each([false, true])('bounds DeepSeek length recovery when the retry is truncated=%s', async (truncated) => {
+    vi.useRealTimers()
+    const model = 'deepseek-flash'
+    const target = {
+      provider: LLMProviders.DeepSeek, model, label: 'DeepSeek',
+      isEnabled: true, isLocal: false, isResolved: true, accountCredentials: { api_key: 'fixture-key' }
+    }
+    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({ provider: target.provider, model })
+    vi.spyOn(CONFIG_STATE.getModelSettingsState(), 'getSettings').mockReturnValue({
+      reasoning: 'low', speed: 'auto'
+    })
+    vi.spyOn(LogHelper, 'timeEnd').mockImplementation(() => {})
+    const provider = new DeepSeekLLMProvider(target)
+    const fetch = vi.fn().mockImplementation(async () => {
+      const capped = fetch.mock.calls.length === 1 || truncated
+      const events = [
+        { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model,
+          content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 0 } } },
+        { type: 'content_block_start', index: 0, content_block: capped
+          ? { type: 'thinking', thinking: '' } : { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: capped
+          ? { type: 'thinking_delta', thinking: 'Unfinished.' } : { type: 'text_delta', text: 'Done.' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: capped ? 'max_tokens' : 'end_turn', stop_sequence: null },
+          usage: { output_tokens: 20 } },
+        { type: 'message_stop' }
+      ]
+      const body = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    vi.stubGlobal('fetch', fetch)
+    coreMocks.prompt.mockImplementation((history, params: CompletionParams) => {
+      prepareCompletionRequest(params, target.provider, target)
+      return runCompletionAttempt(provider, target.provider, history, params, 'length-test',
+        (retryParams) => coreMocks.prompt(history, retryParams), vi.fn())
+    })
+    const duty = new ReActLLMDuty({ input: 'Check the window.' })
+    Object.assign(duty, { writeAgentPromptLog: vi.fn() })
+    const executeFunction = vi.fn()
+    try {
+      const result = await runAgentLoop({
+        transcript: [{ role: 'user', content: 'Check the window.' }],
+        catalog: createCatalog(), executeFunction, loadAgentSkill: async () => null,
+        callModel: (messages, tools, options) => duty['callAgentModel'](
+          messages, 'Follow the request.', tools, options
+        )
+      })
+
+      const bodies = fetch.mock.calls.map(([, request]) => JSON.parse(request.body))
+      expect(bodies.map((body) => body.max_tokens)).toEqual([8_192, 16_384])
+      expect(bodies.map((body) => body.output_config.effort)).toEqual(['low', 'low'])
+      expect(JSON.stringify(bodies[1].messages)).not.toContain('Unfinished.')
+      expect(executeFunction).not.toHaveBeenCalled()
+      expect(result.intent).toBe(truncated ? 'error' : 'answer')
+      if (!truncated) expect(result.answer).toBe('Done.')
+    } finally {
+      provider.dispose()
+      vi.unstubAllGlobals()
+    }
   })
 
   it.each([

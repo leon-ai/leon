@@ -150,6 +150,8 @@ interface CallState {
 }
 
 const MESSAGE_DRAIN_TIMEOUT_MS = 2_000
+const COMPATIBLE_MESSAGES_OUTPUT_TOKENS = 8_192
+const COMPATIBLE_MESSAGES_RECOVERY_TOKENS = 16_384
 
 const SDK_CLIENTS = {
   zai: createZai,
@@ -1245,6 +1247,16 @@ export default class AISDKRemoteLLMProvider {
         typeof completionParams.temperature === 'number'
         ? { temperature: completionParams.temperature }
         : {})
+    }
+
+    // The Messages SDK gives unrecognized models 4,096 tokens shared by
+    // reasoning, text and tool arguments. Expand only after a length stop.
+    const usesCompatibleMessages = this.config.flavor === 'minimax' ||
+      (usesAnthropicMessages && this.config.flavor === 'deepseek')
+    if (usesCompatibleMessages && completionParams.dutyType === LLMDuties.ReAct) {
+      options.maxOutputTokens ??= completionParams.isOutputRecoveryAttempt
+        ? COMPATIBLE_MESSAGES_RECOVERY_TOKENS
+        : COMPATIBLE_MESSAGES_OUTPUT_TOKENS
     }
 
     const toolChoice = this.toToolChoice(completionParams.toolChoice)

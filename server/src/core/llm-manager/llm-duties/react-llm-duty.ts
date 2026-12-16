@@ -1812,7 +1812,7 @@ export class ReActLLMDuty extends LLMDuty {
       : resolveAgentMaxOutputTokens(providerName, preparedContext.estimatedInputTokens)
     if (options.isOutputRecoveryAttempt) {
       LogHelper.info(
-        `Retrying truncated agent output with max_tokens=${maxOutputTokens ?? 'provider default'}; reasoning effort=${reasoningEffort ?? 'provider default'}`
+        `Retrying truncated agent output with max_tokens=${maxOutputTokens ?? 'provider policy'}; reasoning effort=${reasoningEffort ?? 'provider default'}`
       )
     }
     const shouldEmitReasoning =
@@ -2059,6 +2059,7 @@ export class ReActLLMDuty extends LLMDuty {
           )
         },
         maxTokens: maxOutputTokens,
+        ...(options.isOutputRecoveryAttempt ? { isOutputRecoveryAttempt: true } : {}),
         estimatedInputTokens: preparedContext.estimatedInputTokens,
         portableCompactionThresholdTokens: providerManagesContext
           ? undefined

@@ -1462,13 +1462,19 @@ export async function runAgentLoop(
       if (modelResult.isTruncated && !hasUsableOutput &&
           (modelResult.reasoning || modelResult.reasoningItems?.length)) {
         // A reasoning-only length stop needs a fresh evidence view, not the same
-        // deliberation again. Keep the owner's reasoning setting and output capacity.
+        // deliberation again. Keep the owner's reasoning setting.
         hasUsedStallRecovery = true
         isStallRecoveryAttempt = true
         isContextRecoveryAttempt = true
+        // A UI task can have returned to the main loop for a lookup. Preserve
+        // completed actions even when the most recent tool was not interactive.
+        const hadInteraction = executionHistory.some((entry) =>
+          UI_TOOLKIT_IDS.some((id) => entry.function.startsWith(`${id}.`)))
         transcript.push({
           role: 'user',
-          content: 'Reasoning exhausted the output budget without an answer or tool call. Recover from the retained evidence.',
+          content: hadInteraction
+            ? 'Reasoning reached its limit. Use the retained evidence now. Answer briefly if complete, otherwise take the next safe action without repeating completed work.'
+            : 'Reasoning exhausted the output budget without an answer or tool call. Recover from the retained evidence.',
           runtimeContext: { reasoningOutputRecovery: true }
         })
         await params.onProgressMessage?.('I am recovering from an unfinished model response using the retained evidence.')
