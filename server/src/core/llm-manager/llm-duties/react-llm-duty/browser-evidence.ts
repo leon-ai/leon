@@ -10,6 +10,7 @@ import { hasRepeatedBrowserFailure } from './computer-use-convergence'
 import { asRecord, parseToolCallArguments } from './agent-utils'
 
 const PREFIX = `${BROWSER_USE_TOOLKIT_ID}__${BROWSER_USE_TOOL_ID}__`
+export const BROWSER_INSPECT = `${BROWSER_USE_DEVICE_TOOL}.inspect`
 const INSPECT = PREFIX + 'inspect'
 const NAVIGATE = PREFIX + 'navigate'
 const ACT = PREFIX + 'act'

@@ -81,14 +81,16 @@ export function projectDesktopTools(
   if (latest?.role !== 'tool') return tools
   const active = getToolkitIdFromFunctionName(latest.toolName)
   if (!UI_TOOLKIT_IDS.some((id) => id === active)) return tools
-  // Spend only the space freed by shortening discovery on already loaded
-  // reads. Larger schemas remain available through the original loader.
+  // Keep a direct switch to the other interface. Budget unrelated reads
+  // against the space freed by shortening discovery.
   let remaining = (loader.function.description?.length ?? 0) - FOCUSED_DISCOVERY.length
   const focused = tools.filter((tool) => {
     const name = tool.function.name
     const toolkit = getToolkitIdFromFunctionName(name)
     if (!toolkit || toolkit === active) return true
-    if (remaining <= 0 || !canRead?.(name)) return false
+    if (!canRead?.(name)) return false
+    if (UI_TOOLKIT_IDS.some((id) => id === toolkit)) return true
+    if (remaining <= 0) return false
     const size = JSON.stringify(tool).length + 1
     if (size > remaining) return false
     remaining -= size

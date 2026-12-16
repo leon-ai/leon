@@ -56,7 +56,7 @@ export function resolveComputerUseSequenceParameters(
 /**
  * Let the native file panel resolve the signed-in user's home on its own device.
  */
-export function isFilePanelDirectory(value: unknown): value is string {
+export function isFilePanelPath(value: unknown): value is string {
   return hasText(value) && (isAbsolute(value) || value.startsWith('~/')) &&
     !Array.from(value).some((character) => character.charCodeAt(0) < 32)
 }
@@ -105,28 +105,30 @@ export function expandComputerUseSequenceSteps(
   steps: unknown,
   focus?: Record<string, unknown> | null,
   buttons?: unknown,
-  filePanel?: unknown
+  filePanel?: unknown,
+  openPath?: unknown
 ): unknown[] | null {
   if (!Array.isArray(steps)) {
     return null
   }
 
-  if (filePanel != null) {
+  if (filePanel != null || openPath != null) {
     const panel = asRecord(filePanel)
     const filename = panel?.['filename']
-    const directory = panel?.['directory']
-    if (!panel || focus || steps.length || buttons != null || Object.keys(panel).length !== 2 ||
-        !hasText(filename) || filename === '.' || filename === '..' || filename.includes('/') ||
-        filename.includes(':') || !isFilePanelDirectory(directory) ||
-        Array.from(filename).some((character) => character.charCodeAt(0) < 32)) {
+    const path = openPath ?? panel?.['directory']
+    if (focus || steps.length || buttons != null || !isFilePanelPath(path)) return null
+    if (openPath != null && filePanel != null) return null
+    if (openPath == null && (!panel || Object.keys(panel).length !== 2 || !hasText(filename) ||
+        filename === '.' || filename === '..' || filename.includes('/') || filename.includes(':') ||
+        Array.from(filename).some((character) => character.charCodeAt(0) < 32))) {
       return null
     }
 
-    // Return dismisses only the folder sheet. Saving requires a new decision.
+    // Return dismisses only Go to Folder. Open and Save require a new decision.
     return [
-      { action: 'type_text', parameters: { text: filename, mode: 'replace' } },
+      ...(openPath == null ? [{ action: 'type_text', parameters: { text: filename, mode: 'replace' } }] : []),
       { action: 'hotkey', parameters: { keys: MACOS_FOLDER_SHORTCUT } },
-      { action: 'type_text', parameters: { text: directory, mode: 'replace' }, wait_for_folder_sheet: true },
+      { action: 'type_text', parameters: { text: path, mode: 'replace' }, wait_for_folder_sheet: true },
       { action: 'press_key', parameters: { key: 'return' } }
     ]
   }

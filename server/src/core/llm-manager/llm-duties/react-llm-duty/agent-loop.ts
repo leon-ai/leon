@@ -60,7 +60,7 @@ import type {
   ToolExecutionResult,
   TrackedPlanStep
 } from './agent-types'
-import { browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
+import { BROWSER_INSPECT, browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
 import { isNativeDesktopTurn } from './desktop-focus'
 import { CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_OBSERVE, DESKTOP_WINDOW_FUNCTIONS, requestsDesktopWindowTools } from './desktop-tools'
 import { createAgentPlanTool, isAgentPlanComplete, parseAgentPlan } from './agent-plan'
@@ -114,7 +114,6 @@ const MAX_CREATIVE_REVIEW_IMAGES = 3
 const AGENT_PLAN_REMINDER_INTERVAL = 4
 const AGENT_REPEATED_REJECTION_LIMIT = 3
 const AGENT_STALL_RETRY_DELAY_MS = 5_000
-const BROWSER_INSPECT = `${BROWSER_USE_DEVICE_TOOL}.inspect`
 const BROWSER_ENTRY_FUNCTIONS = [BROWSER_INSPECT, `${BROWSER_USE_DEVICE_TOOL}.act`, `${BROWSER_USE_DEVICE_TOOL}.navigate`]
 const AGENT_DIRECT_TOOL_LOAD_MAX_CHARS = 8_000
 const AGENT_FUNCTION_INDEX_MAX_CHARS = 8_000

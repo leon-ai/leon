@@ -1,6 +1,7 @@
 import { win32 } from 'node:path'
 
 import type { AgentToolTranscriptMessage } from '@/core/llm-manager/types'
+import { AGENT_CLARIFICATION_TOOL_NAME } from '@/core/aurora/agent-ui-contract'
 import { CATALOG_SEARCH_TOOL_NAME } from '@/core/tool-manager/catalog/agent-catalog'
 import { OLDER_UI_OBSERVATION_MAX_CHARS } from '@/constants'
 
@@ -11,7 +12,8 @@ import {
   createAgentTextPreview,
   findCompletedToolExchanges,
   getLoadedToolkitId,
-  getToolkitIdFromFunctionName
+  getToolkitIdFromFunctionName,
+  UI_TOOLKIT_IDS
 } from './agent-context-budget'
 import { asRecord, parseToolCallArguments } from './agent-utils'
 import {
@@ -264,20 +266,26 @@ export function resumeDesktopContext(
 ): AgentToolTranscriptMessage[] | null {
   const last = transcript.findLast((message) => message.role !== 'user' || !message.runtimeContext)
   const window = nativeWindow(last)
-  if (!window || typeof window.state['snapshot_id'] !== 'string' || !window.state['snapshot_id'].trim() ||
-      !hasUsableAccessibilityTree(window.result)) {
-    return null
-  }
+  if (!window || last?.role !== 'tool') return null
 
-  // The driver can mark the tree incomplete even when it returned every
-  // reported control. Allow navigation while keeping the baseline for verification.
   const { state } = window
+  const snapshot = state['snapshot_id']
   const complete = isCompleteWindow(window)
+  // Some drivers mark the tree partial even when every control was returned.
   const returned = state['returned_element_count']
-  if (!complete && (state['truncated'] !== false || state['tree_diff'] ||
-      typeof returned !== 'number' || !Number.isSafeInteger(returned) || returned < 1 ||
-      returned !== state['element_count'] ||
-      returned !== state['total_element_count'] || state['omitted_element_count'])) {
+  const counted = state['truncated'] === false && !state['tree_diff'] &&
+    typeof returned === 'number' && Number.isSafeInteger(returned) && returned > 0 &&
+    returned === state['element_count'] && returned === state['total_element_count'] && !state['omitted_element_count']
+  const tree = (complete || counted) && typeof snapshot === 'string' && snapshot.trim() &&
+    hasUsableAccessibilityTree(window.result)
+
+  // A dialog may expose only pixels. Require a fresh device capture of
+  // this window and keep earlier evidence, including the failed action.
+  const visualId = state['visual_state_id']
+  const frame = last.files?.[0]
+  if (!tree && (typeof visualId !== 'string' || !visualId.trim() || state['screenshot_frame_valid'] !== true ||
+      state['tree_diff'] || last.files?.length !== 1 || !frame?.mediaType.startsWith('image/') ||
+      frame.inspectionPending || !frame.dataBase64 || !hasCapture(window.result, frame.filename))) {
     return null
   }
 
@@ -292,7 +300,7 @@ export function resumeDesktopContext(
   const call = latest?.assistantMessage.toolCalls[0]
   if (!latest || !call || latest.assistantMessage.toolCalls.length !== 1 ||
       latest.toolMessages.length !== 1 || latest.toolMessages[0] !== last ||
-      last?.role !== 'tool' || last.toolName !== call.function.name) {
+      last.toolName !== call.function.name) {
     return null
   }
 
@@ -305,24 +313,34 @@ export function resumeDesktopContext(
     return null
   }
 
-  // Clarification and other non-toolkit operations still require the normal agent.
   for (const exchange of exchanges.slice(0, -1)) {
-    if (exchange.assistantMessage.toolCalls.some(({ function: fn }) =>
-      !isBookkeeping(fn.name) && !getToolkitIdFromFunctionName(fn.name) &&
-      !(fn.name === AGENT_TOOLKIT_LOADER_NAME && getLoadedToolkitId(fn.arguments)))) {
-      return null
+    // Only an internal decision to continue retires an unasked question.
+    // Keep the review feedback in view and never infer an owner's answer.
+    const calls = exchange.assistantMessage.toolCalls
+    const feedback = turn[exchange.endIndex + 1]
+    if (calls.length === 1 && calls[0]?.function.name === AGENT_CLARIFICATION_TOOL_NAME &&
+        exchange.toolMessages.length === 1 && exchange.toolMessages[0]?.toolName === AGENT_CLARIFICATION_TOOL_NAME &&
+        feedback?.role === 'user' && feedback.runtimeContext?.['clarification_review_feedback']) continue
+
+    for (const { function: fn } of calls) {
+      if (isBookkeeping(fn.name)) continue
+      const toolkit = fn.name === AGENT_TOOLKIT_LOADER_NAME
+        ? getLoadedToolkitId(fn.arguments) : getToolkitIdFromFunctionName(fn.name)
+      // Pixels alone cannot resolve obligations from a non-UI tool.
+      if (!toolkit || (!tree && !UI_TOOLKIT_IDS.some((id) => id === toolkit))) return null
     }
 
     for (const message of exchange.toolMessages) {
       const prior = nativeWindow(message)
       if (prior?.pid === window.pid && prior.windowId === window.windowId &&
-          prior.state['snapshot_id'] === window.state['snapshot_id']) {
+          ((snapshot && prior.state['snapshot_id'] === snapshot) ||
+            (!tree && prior.state['visual_state_id'] === visualId))) {
         return null
       }
     }
   }
 
-  if (!complete) {
+  if (!tree || !complete) {
     return isNativeDesktopTurn(transcript) ? projectDesktopHistory(transcript) : [...transcript]
   }
 

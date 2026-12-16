@@ -25,7 +25,7 @@ import {
   MACOS_FOLDER_SHORTCUT,
   getComputerUseWindowBatch,
   isComputerUseEffectUncertain,
-  isFilePanelDirectory
+  isFilePanelPath
 } from './action-contract'
 import { hasSequenceSelector, prepareActionSequence, resolveSettleMs, type OpenOnlyControls, type SequenceStep } from './computer-use-action-sequence'
 import { ComputerUseApplicationLauncher } from './computer-use-application-launcher'
@@ -78,6 +78,10 @@ import {
 
 class ClipboardWriteError extends Error {}
 
+// AppKit identifiers are independent of the application and UI language.
+const OPEN_PANEL_ID = 'open-panel'
+const FOLDER_SHEET_ID = 'GoToWindow'
+const FOLDER_FIELD_ID = 'PathTextField'
 const PASTE_RECOVERY = 'Paste was not sent. Focus or selection may have changed. Inspect the field first. If authorized, use direct typing for the remaining text without replaying earlier inputs.'
 
 interface SequenceTextCheck {
@@ -1366,7 +1370,9 @@ export class CuaRuntime {
     parameters: Record<string, unknown>,
     focused = false
   ): Promise<ToolRuntimeResult> {
-    const { batchTarget, steps } = prepareActionSequence(input, parameters, focused, this.openOnly)
+    const { batchTarget: requestedTarget, steps } = prepareActionSequence(input, parameters, focused, this.openOnly)
+    const openPanel = focused && parameters['open_path'] != null
+    let batchTarget = requestedTarget
     const captureAfter = (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] ?? true) === true
     const dialogEdit = steps.some((step) => step['wait_for_window'] !== undefined)
     const finalStep = steps.at(-1)!
@@ -1401,7 +1407,7 @@ export class CuaRuntime {
           folderIndex !== steps.length - 2 || finalStep['wait_for_folder_sheet'] === true ||
           shortcut?.action !== 'hotkey' ||
           JSON.stringify(shortcut.parameters['keys']) !== JSON.stringify(MACOS_FOLDER_SHORTCUT) ||
-          edit.action !== 'type_text' || !isFilePanelDirectory(path) ||
+          edit.action !== 'type_text' || !isFilePanelPath(path) ||
           (edit.parameters['mode'] != null && edit.parameters['mode'] !== ComputerUseTextInputMode.Replace) ||
           finalStep.action !== 'press_key' || finalStep.parameters['key'] !== 'return' ||
           steps.slice(folderIndex - 1).some((step) =>
@@ -1412,6 +1418,10 @@ export class CuaRuntime {
             }))) {
         return this.failure('Folder navigation requires a visible macOS window and final steps Cmd+Shift+G, type_text with an absolute or ~/ folder path and wait_for_folder_sheet, then Return. No input was sent.')
       }
+    }
+    if (openPanel && batchTarget) {
+      batchTarget = await this.resolveOpenPanel(input, batchTarget)
+      steps[0]!.parameters['target'] = batchTarget
     }
     if (dialogEdit) {
       return this.executeDialogContinuation(input, batchTarget, steps, captureAfter)
@@ -1428,10 +1438,11 @@ export class CuaRuntime {
     let nextStep: unknown
     let failure: ToolRuntimeResult | undefined
 
-    // A single button can close a sheet or open an editor. Preserve the
-    // image unless the resulting window has native editing controls.
-    const treePreference = buttons && steps.length > 1 && !followNewWindow ? 'window'
-      : buttons || followNewWindow || folderIndex >= 0 ? 'editor' : undefined
+    // An Open panel can report the filenames without the selection. Keep
+    // its highlight visible even when the sheet also has a text field.
+    const treePreference = openPanel ? undefined
+      : buttons && steps.length > 1 && !followNewWindow ? 'window'
+        : buttons || followNewWindow || folderIndex >= 0 ? 'editor' : undefined
     let folderBaseline: Set<unknown> | undefined
     let verifyFrontWindow = false
     let verifiedElements: unknown[] | undefined
@@ -1461,7 +1472,7 @@ export class CuaRuntime {
           const front = getFrontWindow(visible.filter(isVisibleWindow))
           if (front?.['pid'] !== pid || front?.['window_id'] !== batchTarget['window_id'] ||
               !windows.some((item) => item['pid'] === pid && item['window_id'] === front['window_id']) ||
-              !await runtime.driver.readSheetFocus?.(pid, input.signal)) {
+              (!openPanel && !await runtime.driver.readSheetFocus?.(pid, input.signal))) {
             throw new Error('The file panel is not focused. Inspect it before navigating.')
           }
           folderBaseline = new Set(windows.map((window) => window['window_id']))
@@ -1568,7 +1579,9 @@ export class CuaRuntime {
           delete result.output['next_step']
         } else {
           if (state) delete state['input_hint']
-          result.output['next_step'] = 'Verify the name and folder before an authorized Save or Export. For a save-only task use press_buttons with finish_if_saved=true. Use false for an export, additional request or explanation.'
+          result.output['next_step'] = openPanel
+            ? 'Check the selected file. Confirm Open separately only if it matches the authorized file.'
+            : 'Verify the name and folder before an authorized Save or Export. For a save-only task use press_buttons with finish_if_saved=true. Use false for an export, additional request or explanation.'
         }
       }
       verifyFrontWindow = nextNamedClick || index === folderIndex
@@ -1678,6 +1691,35 @@ export class CuaRuntime {
       })),
       ...(modelFiles.length > 0 ? { modelFiles } : {})
     }
+  }
+
+  /**
+   * A parent window can include the Open sheet in its tree. Match that
+   * sheet to exactly one visible foreground window before sending a shortcut.
+   */
+  private async resolveOpenPanel(
+    input: ToolExecutionContext, target: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const elements = await this.readSequenceElements(input, target)
+    const sheets = elements.map(asRecord).filter((item) => item?.['role'] === 'AXSheet')
+    const frame = asRecord(sheets[0]?.['frame'])
+    if (sheets.length !== 1 || sheets[0]?.['automation_id'] !== OPEN_PANEL_ID || !frame) {
+      throw new Error('Observe the active Open sheet before using open_path. No input was sent.')
+    }
+    const runtime = await this.runtimeManager.get(input)
+    const visible = (await this.readWindowInventory(runtime, input, { on_screen_only: true })).filter(isVisibleWindow)
+    const front = getFrontWindow(visible)
+    const matches = visible.filter((item) => {
+      const bounds = asRecord(item['bounds'])
+      return item['pid'] === target['pid'] && bounds && Number(bounds['width']) > 0 && Number(bounds['height']) > 0 &&
+        frame['x'] === bounds['x'] && frame['y'] === bounds['y'] &&
+        frame['w'] === bounds['width'] && frame['h'] === bounds['height']
+    })
+    if (!front || matches.length !== 1 || matches[0] !== front || !isWindowId(front['window_id']) ||
+        !visible.some((item) => item['pid'] === target['pid'] && item['window_id'] === target['window_id'])) {
+      throw new Error('The Open sheet is not uniquely in front. Observe the frontmost window. No input was sent.')
+    }
+    return { kind: 'window', pid: target['pid'], window_id: front['window_id'] }
   }
 
   /** Wait for one new, untitled sheet above the same file panel. */
@@ -2163,6 +2205,10 @@ export class CuaRuntime {
           !field || field['enabled'] !== true || field['subrole'] || !hasText(field['element_token'])) {
         throw new Error('Could not identify a unique editable sheet field. Observe the frontmost sheet and use its window target before continuing.')
       }
+      if (requireSheet === 'new' && input.parameters['open_path'] != null &&
+          (asRecord(elements[0])?.['automation_id'] !== FOLDER_SHEET_ID || field['automation_id'] !== FOLDER_FIELD_ID)) {
+        throw new Error('The Go to Folder field could not be verified. Inspect the active sheet.')
+      }
       if (checkName && namedTarget &&
           this.selectSequenceElement(elements, 'type_text', namedTarget, false) !== field) {
         throw new Error('The named field does not have focus. No text was sent.')
@@ -2459,9 +2505,11 @@ export class CuaRuntime {
         // A sheet alone does not establish that saving is intended or authorized.
         const roles = new Set<unknown>()
         const tokens = new Set<string>()
+        const sheets = new Set<unknown>()
         for (const item of state['elements']) {
           const element = asRecord(item)
           roles.add(element?.['role'])
+          if (element?.['role'] === 'AXSheet') sheets.add(element['automation_id'])
           const actions = element?.['actions']
           if (hasText(element?.['element_token']) && Array.isArray(actions) && actions.length === 1 &&
               (actions[0] === 'AXOpen' || actions[0] === 'open')) {
@@ -2476,9 +2524,18 @@ export class CuaRuntime {
           if (name && this.sheet?.savePanel && hasText(name['value'])) {
             state['save_panel_filename'] = name['value']
           }
-          if (roles.has('AXTextField')) {
-            state['input_hint'] = `For an authorized Save or Export on the system file panel, call prepare_save(pid=${state['pid']}, window_id=${state['window_id']}, filename, directory) directly. It navigates to the folder for you, including ~/ paths. Verify the result before a separate authorized Save.`
-          }
+        }
+        // A modal owns input even when the parent tree still exposes web controls.
+        if (sheets.has(FOLDER_SHEET_ID)) {
+          state['input_hint'] = 'Go to Folder is already open. Use its own frontmost sheet target and verify the path before Return.'
+        } else if (sheets.has(OPEN_PANEL_ID)) {
+          state['input_hint'] = 'For an authorized file choice, use act with this window target and open_path set to the full file path. Check the selected file before confirming Open separately.'
+        } else if (asRecord(state['elements'][0])?.['automation_id'] === SAVE_PANEL_ID && roles.has('AXTextField')) {
+          state['input_hint'] = `For an authorized Save or Export on the system file panel, call prepare_save(pid=${state['pid']}, window_id=${state['window_id']}, filename, directory) directly. It navigates to the folder for you, including ~/ paths. Verify the result before a separate authorized Save.`
+        } else if (sheets.size) {
+          state['input_hint'] = 'Inspect the frontmost sheet before interacting with its controls.'
+        } else if (roles.has('AXWebArea') && asRecord(state['capture_coverage'])?.['browser_chrome']) {
+          state['input_hint'] = 'For web page controls use browser inspect directly when available. Match the intended tab. Use native input for browser chrome and system dialogs.'
         } else if (roles.has('AXOutline') || roles.has('AXTable')) {
           // An open-only cell may expose its title through a static child.
           if (tokens.size) {

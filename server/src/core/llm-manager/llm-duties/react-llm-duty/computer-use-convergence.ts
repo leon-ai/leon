@@ -139,7 +139,8 @@ function parseComputerUseExecutions(
     input?.['steps'] ?? (focusedSequence ? [] : undefined),
     focusedSequence ? asRecord(input?.['focus']) : undefined,
     focusedSequence ? input?.['buttons'] : undefined,
-    focusedSequence ? input?.['file_panel'] : undefined
+    focusedSequence ? input?.['file_panel'] : undefined,
+    focusedSequence ? input?.['open_path'] : undefined
   )
   if (!Array.isArray(steps)) return []
   const results = findNestedRecord(

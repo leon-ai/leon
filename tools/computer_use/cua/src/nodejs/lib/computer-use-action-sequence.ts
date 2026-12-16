@@ -82,9 +82,11 @@ function expandFocusedSteps(
     }
   }
 
-  const inputs = expandComputerUseSequenceSteps(expanded, focus, parameters['buttons'], parameters['file_panel'])
+  const inputs = expandComputerUseSequenceSteps(
+    expanded, focus, parameters['buttons'], parameters['file_panel'], parameters['open_path']
+  )
   if (!inputs) {
-    throw new Error('Use buttons or file_panel (filename and absolute or ~/ directory) alone, without focus or steps. No input was sent.')
+    throw new Error('Use buttons, open_path or file_panel (absolute or ~/ path) alone, without focus or steps. No input was sent.')
   }
   return inputs
 }

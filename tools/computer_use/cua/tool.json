@@ -34,7 +34,7 @@
   "functions": {
     "observe": {
       "description": "Inspect an already open window by exact title, app name, observed IDs or frontmost position. Call directly without loading a toolkit or listing windows first. This also enables act.",
-      "progressive_guidance": "Use window_title for a known open document or folder, optionally with app_name. Otherwise use app_name or both observed IDs. Omit selectors for the frontmost window. Check app/title and copy capture_target into every input step. Use query for missing controls, include_screenshot=true for visual work or pixels, and false for accessibility only. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed.",
+      "progressive_guidance": "For website content use the browser inspection tool when available. Use observe for native windows and system dialogs. Use window_title for a known open document or folder, optionally with app_name. Otherwise use app_name or both observed IDs. Omit selectors for the frontmost window. Check app/title and copy capture_target into every input step. Use query for missing controls, include_screenshot=true for visual work or pixels, and false for accessibility only. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -83,7 +83,7 @@
     },
     "open_app": {
       "description": "Open an app and inspect its window. On macOS include menu_destination for a named folder or new_document=true to start a document in the same call. Verify the returned view.",
-      "progressive_guidance": "When asked to open, switch to, or start work in a named app, call this directly with its name. This also makes observe and act available, so omit a separate toolkit load. On macOS, this activates the existing instance or opens it if closed. Reuse capture_target for input. Set capture_after=false when the request only asks to open the app.",
+      "progressive_guidance": "Use observe with app_name or window_title for existing windows. Call open_app when asked to launch or activate an app. This also makes observe and act available, so omit a separate toolkit load. On macOS, this activates the existing instance or opens it if closed. Reuse capture_target for input. Set capture_after=false when the request only asks to open the app.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -2811,7 +2811,7 @@
       "output_schema": { "type": "object", "additionalProperties": true }
     },
     "act": {
-      "description": "Batch up to eight mixed inputs on one target. Prefer press_buttons for named clicks and prepare_save for Save sheets.",
+      "description": "Batch up to eight inputs on one target. For macOS Open panels use open_path alone. Use prepare_save for Save sheets.",
       "progressive_guidance": "For macOS navigation use invoke_menu with wait_for_title. Use press_buttons for labeled buttons and prepare_save for a filename and destination. Batch typing and the next known shortcut together when no decision intervenes. Reuse the returned capture_target and frame. A name or check refreshes tokens. Use wait_for or expect for same-window text. For a new dialog use a semantic left-click or key, then set_value with wait_for_window, field name, role and value. This verifies the uniquely frontmost field and stops.",
       "deduplicate_calls": false,
       "parameters": {
@@ -2831,6 +2831,11 @@
             "minItems": 1,
             "maxItems": 16,
             "type": "array"
+          },
+          "open_path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "On an observed macOS Open panel or its parent, navigate to an exact absolute or ~/ file path. Use only target and open_path. Check the selection before confirming Open separately."
           },
           "file_panel": {
             "description": "Supply filename and directory (absolute or starting with ~/) on an observed visible macOS Save sheet with the filename focused. Stops before Save. Omit buttons, steps, focus and follow_new_window.",

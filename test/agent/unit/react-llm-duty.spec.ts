@@ -2806,6 +2806,41 @@ describe('continuous agent loop', () => {
     expect(calls).toEqual(review ? ['browser', 'review'] : ['browser'])
   })
 
+  it.each(['desktop', 'browser'])('switches from %s with one inspection and no cross-interface input', async (mode) => {
+    const native = 'computer_use__cua__observe'
+    const web = 'browser_use__browser-use__inspect'
+    const [source, destination] = mode === 'desktop' ? [native, web] as const : [web, native] as const
+    const input = destination.slice(0, destination.lastIndexOf('__')) + '__act'
+    const functions = new Map<string, AgentCallableFunction>()
+    const tools: OpenAITool[] = ['load_toolkit', source, destination, input].map((name) => {
+      const [toolkitId, toolId, functionName] = name.split('__')
+      if (toolkitId && toolId && functionName) {
+        functions.set(name, { ...callable, toolkitId, toolId, functionName, qualifiedName: name.replaceAll('__', '.') })
+      }
+      return { type: 'function', function: { name, description: name, parameters: { type: 'object' } } }
+    })
+    const state = mode === 'desktop'
+      ? { result: { pid: 23, window_id: 43, snapshot_id: 'current', tree_markdown: 'Ready', element_count: 1 } }
+      : { observation: { tab_id: 'tab', state_id: 'page', url: 'https://example.org', items: [{ selector: '#next' }] } }
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Compare the page with the document.' },
+      { role: 'assistant', content: '', toolCalls: [toolCall('read', source, {})] },
+      { role: 'tool', toolName: source, toolCallId: 'read', content: JSON.stringify({
+        status: 'success', data: { output: { result: { success: true, ...state } } }
+      }) }
+    ]
+    const inspect = toolCall('switch', destination, {})
+    const calls: string[] = []
+    const result = await callWithInteractionFocus(history, tools, { isRecoveryAttempt: false },
+      async (_, options, available) => {
+        calls.push(options.interactionFocus ?? 'full')
+        expect(available.map((tool) => tool.function.name)).toEqual(['load_toolkit', source, destination])
+        return { toolCalls: [inspect] }
+      }, () => { throw new Error('Unexpected reconsideration') }, functions)
+    expect(result?.toolCalls).toEqual([inspect])
+    expect(calls).toEqual([mode])
+  })
+
   it.each(['native', 'browser', 'file then native'])('uses the final interaction mode for %s after earlier failure or mixed work', async (mode) => {
     const mixed = mode === 'file then native'
     const failed = toolCall('attempt', mixed ? 'file_system__file__read' : 'computer_use__cua__act', { target: { pid: 23, window_id: 42 } })

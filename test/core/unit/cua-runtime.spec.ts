@@ -429,7 +429,7 @@ describe('CuaRuntime', () => {
           ...win, snapshot_id: id, element_count: 3, truncated: false, elements_complete: true,
           tree_markdown: '[1] Name', tree_format: args.tree_format,
           ...(args.tree_format === 'markdown' ? {} : { elements: [
-            { role: sheet ? 'AXSheet' : 'AXWindow' }, field,
+            { role: sheet ? 'AXSheet' : 'AXWindow', automation_id: prepare ? 'save-panel' : undefined }, field,
             { ...field, frame: scenario === 'ambiguous field' ? frame : { ...frame, y: 50 },
               label: 'Tags', element_token: `${id}:2` }
           ] })

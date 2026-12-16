@@ -656,6 +656,31 @@ describe('agent context budget', () => {
     }
   })
 
+  it('resumes from fresh evidence only after review dismissed a proposed clarification', () => {
+    const question = createToolCall('question')
+    question.function = { name: 'request_clarification', arguments: JSON.stringify({ question: 'Which window?' }) }
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Read the selected document.' },
+      { role: 'assistant', content: '', toolCalls: [question] },
+      { role: 'tool', toolCallId: question.id, toolName: question.function.name, content: 'Clarification requested.' }
+    ]
+    const read = createComputerUseToolCall('read', 'observe')
+    const fresh: AgentToolTranscriptMessage[] = [
+      { role: 'assistant', content: '', toolCalls: [read] },
+      { role: 'tool', toolCallId: read.id, toolName: read.function.name, content: JSON.stringify({
+        status: 'success', data: { output: { result: {
+          pid: 42, window_id: 7, snapshot_id: 'current', tree_markdown: 'Document', element_count: 1
+        } } }
+      }) }
+    ]
+    expect(resumeDesktopContext([...history, ...fresh])).toBeNull()
+    const feedback = { role: 'user' as const, content: 'Inspect the selection.',
+      runtimeContext: { clarification_review_feedback: 'Inspect the selection.' } }
+    expect(resumeDesktopContext([...history, feedback])).toBeNull()
+    expect(resumeDesktopContext([...history, feedback, ...fresh])).toEqual([...history, feedback, ...fresh])
+    expect(resumeDesktopContext([...history, { ...feedback, runtimeContext: { elapsed_ms: 1 } }, ...fresh])).toBeNull()
+  })
+
   it('shortens the discovery index only in the focused view and keeps toolkit selection', () => {
     const loader: OpenAITool = { type: 'function', function: {
       name: 'load_toolkit', description: 'Function index '.repeat(100),
@@ -668,7 +693,7 @@ describe('agent context budget', () => {
     expect(focused!.function.parameters).toEqual(loader.function.parameters)
   })
 
-  it('keeps full recovery after an error when only a partial tree and screenshot are available', () => {
+  it('requires an identified, valid capture to recover with a partial tree', () => {
     const failed = createComputerUseToolCall('failed', 'act')
     const read = createComputerUseToolCall('fresh', 'observe')
     const history: AgentToolTranscriptMessage[] = [
@@ -677,19 +702,29 @@ describe('agent context budget', () => {
       { role: 'tool', toolCallId: failed.id, toolName: failed.function.name, content: '{"status":"error"}' },
       { role: 'assistant', content: '', toolCalls: [read] }
     ]
-    const resume = (filename: string, valid: boolean): AgentToolTranscriptMessage[] | null =>
+    const resume = (filename: string, valid: boolean, visualId?: string): AgentToolTranscriptMessage[] | null =>
       resumeDesktopContext([...history, {
         role: 'tool', toolCallId: read.id, toolName: read.function.name,
         files: [{ filename, mediaType: 'image/jpeg', dataBase64: 'AA==' }],
         content: JSON.stringify({ status: 'success', data: { output: { result: {
-          pid: 42, window_id: 7, snapshot_id: 'view', tree_markdown: 'Selection', element_count: 3,
+          pid: 42, window_id: 7, snapshot_id: 'view', visual_state_id: visualId, tree_markdown: 'Selection', element_count: 3,
           elements_complete: false, truncated: false, screenshot_frame_valid: valid,
           artifacts: [{ path: '/tmp/frame.png', mime_type: 'image/png' }]
         } } } })
       }])
     expect(resume('frame.jpg', true)).toBeNull()
-    expect(resume('other.jpg', true)).toBeNull()
-    expect(resume('frame.jpg', false)).toBeNull()
+    expect(resume('other.jpg', true, 'pixels')).toBeNull()
+    expect(resume('frame.jpg', false, 'pixels')).toBeNull()
+    const resumed = resume('frame.jpg', true, 'pixels')
+    expect(resumed).toContain(history[2])
+    expect(resumed?.at(-1)).toMatchObject({ files: [{ filename: 'frame.jpg' }] })
+    history.splice(1, 0, { role: 'assistant', content: '', toolCalls: [createComputerUseToolCall('old')] }, {
+      role: 'tool', toolName: 'computer_use__cua__get_window_state', toolCallId: 'old',
+      content: JSON.stringify({ status: 'success', data: { output: { result: {
+        pid: 42, window_id: 7, snapshot_id: 'older', visual_state_id: 'pixels'
+      } } } })
+    })
+    expect(resume('frame.jpg', true, 'pixels')).toBeNull()
   })
 
   it('keeps discovery and active desktop schemas without changing the full catalog', () => {
@@ -785,6 +820,24 @@ describe('agent context budget', () => {
         }, () => { throw new Error('Unexpected second decision') })
       expect(proposal?.toolCalls).toEqual([run])
       expect(proposal?.verifyToolAnswer).toBeUndefined()
+    })
+
+    it.each(['browser_use', 'computer_use', 'file_system'])('retains page evidence only for same-toolkit discovery of %s', async (toolkit) => {
+      const messages = view()
+      const load = createToolCall('load')
+      load.function = { name: 'load_toolkit', arguments: JSON.stringify({ toolkit_id: toolkit }) }
+      messages.push(
+        { role: 'assistant', content: '', toolCalls: [load] },
+        { role: 'tool', toolCallId: load.id, toolName: load.function.name, content: 'Additional guidance' }
+      )
+      const original = structuredClone(messages)
+      const result = await callWithInteractionFocus(messages, [], { isRecoveryAttempt: false }, async (history, options) => {
+        expect(options.interactionFocus).toBe(toolkit === 'browser_use' ? 'browser' : undefined)
+        expect(history.at(-1)).toEqual(original.at(-1))
+        return { textContent: page.title }
+      }, () => {})
+      expect(result?.isInteractionAnswer).toBeFalsy()
+      expect(messages).toEqual(original)
     })
 
     it('restores the full model for extraction, failed or stale browser state', async () => {
