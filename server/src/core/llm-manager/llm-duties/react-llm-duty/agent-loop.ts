@@ -63,7 +63,7 @@ import type {
 import { BROWSER_INSPECT, browserActionParameters, browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
 import { isInteractionTurn, isNativeDesktopTurn } from './desktop-focus'
 import {
-  CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_OBSERVE, DESKTOP_WINDOW_FUNCTIONS,
+  CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_WINDOW_FUNCTIONS,
   isIndependentInspectionBatch, isInteractionInspection, normalizeDesktopAction, requestsDesktopWindowTools
 } from './desktop-tools'
 import { createAgentPlanTool, isAgentPlanComplete, parseAgentPlan } from './agent-plan'
@@ -718,8 +718,8 @@ export function buildAgentToolkitPreload(
 }
 
 /**
- * Offer local inspections without activating a toolkit, reading the device or
- * adding action schemas. Only an explicit native selection also offers launch.
+ * Let the first local decision choose between passive inspection and visible
+ * interaction. Offering a schema never starts an app or reads the device.
  */
 export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkitId?: string): void {
   if (catalog.restricted) return
@@ -747,7 +747,7 @@ export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkit
     }
   }
 
-  offer(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, selectedToolkitId ? DESKTOP_WINDOW_FUNCTIONS : [DESKTOP_OBSERVE])
+  offer(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, DESKTOP_WINDOW_FUNCTIONS)
   offer(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID, [BROWSER_INSPECT])
 }
 

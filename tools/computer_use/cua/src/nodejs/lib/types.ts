@@ -31,6 +31,7 @@ export interface ComputerUseDriver extends Pick<
   } | null>
   readSheetFocus?(pid: number, signal?: AbortSignal, savePanel?: Record<string, unknown>): Promise<SheetFocus | null>
   replaceSheetValue?(pid: number, focus: SheetFocus, previous: string, value: string, signal?: AbortSignal): Promise<void>
+  findApplicationPaths?(name: string, paths: string[], signal?: AbortSignal): Promise<string[]>
   openRegisteredApplication?(bundleId: string, signal?: AbortSignal): Promise<void>
   setAgentCursorEnabled?: CuaDriverLike['setAgentCursorEnabled']
   uniffiDestroy(): void

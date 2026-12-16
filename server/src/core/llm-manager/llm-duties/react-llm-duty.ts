@@ -627,8 +627,8 @@ export class ReActLLMDuty extends LLMDuty {
         }
       }
 
-      // A local command can choose a first read directly. Preserve ordinary
-      // discovery for unbound requests and explicit non-interaction selections.
+      // Offer local window entry points without probing the desktop. Preserve
+      // ordinary discovery for unbound requests and explicit non-UI selections.
       if (canPreload && !conversationState &&
           (matchedSelection || getSelectedDevice() === CORE_DEVICE_SELECTION)) {
         offerInteractionTools(catalog, matchedSelection?.toolkitId)

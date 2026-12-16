@@ -6114,7 +6114,7 @@ describe('continuous agent loop', () => {
     expect(catalog.functionsByToolName.get(name)?.functionConfig.parameters).toEqual(parameters)
   })
 
-  it('offers local reads without loading either toolkit until the model selects one', async () => {
+  it('offers native activation and passive reads without loading either toolkit', async () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'computer_use', toolkitName: 'Computer Use', toolId: 'cua', toolName: 'Cua' },
       { toolkitId: 'browser_use', toolkitName: 'Browser Use', toolId: 'browser-use', toolName: 'Browser' }
@@ -6134,7 +6134,7 @@ describe('continuous agent loop', () => {
 
     offerInteractionTools(catalog)
     const inspect = 'browser_use__browser-use__inspect'
-    expect([...catalog.functionsByToolName.keys()]).toEqual(['computer_use__cua__observe', inspect])
+    expect([...catalog.functionsByToolName.keys()]).toEqual(['computer_use__cua__observe', 'computer_use__cua__open_app', inspect])
     expect(catalog.loadedToolkitIds.size).toBe(0)
     expect(catalog.loadedToolNames.size).toBe(0)
     expect(catalog.loadedProgressiveGuidance.size).toBe(0)
@@ -6155,7 +6155,7 @@ describe('continuous agent loop', () => {
     expect(loadToolkitContext).toHaveBeenCalledOnce()
     expect([...catalog.loadedToolkitIds]).toEqual(['browser_use'])
     expect([...catalog.functionsByToolName.keys()].sort()).toEqual([
-      'browser_use__browser-use__act', inspect, 'browser_use__browser-use__navigate', 'computer_use__cua__observe'
+      'browser_use__browser-use__act', inspect, 'browser_use__browser-use__navigate', 'computer_use__cua__observe', 'computer_use__cua__open_app'
     ])
     expect(catalog.tools.some((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)).toBe(true)
   })
@@ -7583,7 +7583,7 @@ describe('model response status', () => {
     { input: 'Open Notes is a book title. Translate it without using tools.', device: undefined },
     { input: 'Open Calendar and show the current month.', device: undefined },
     { input: '请把“计算器”翻译成英文。', device: undefined }
-  ])('offers only eligible reads without probing the desktop for $input on $device', async ({ input, device }) => {
+  ])('offers only eligible local entry points without probing the desktop for $input on $device', async ({ input, device }) => {
     coreMocks.getFlattenedTools.mockReturnValue([{
       toolkitId: 'computer_use', toolkitName: 'Computer Use',
       toolkitDescription: 'Work with native applications.',
@@ -7613,7 +7613,8 @@ describe('model response status', () => {
     if (device === CORE_DEVICE_SELECTION) {
       expect(tools).toEqual([
         ...discovery,
-        expect.objectContaining({ function: expect.objectContaining({ name: 'computer_use__cua__observe' }) })
+        expect.objectContaining({ function: expect.objectContaining({ name: 'computer_use__cua__observe' }) }),
+        expect.objectContaining({ function: expect.objectContaining({ name: 'computer_use__cua__open_app' }) })
       ])
     } else {
       expect(coreMocks.getToolDeviceSelection).not.toHaveBeenCalled()

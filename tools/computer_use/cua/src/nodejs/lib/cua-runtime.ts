@@ -33,7 +33,7 @@ import {
   resolveSettleMs, type DialogContinuation, type OpenOnlyControls
 } from './computer-use-action-sequence'
 import { nativeKeys, readBatchReport, resolveRowSelection, supportsSelection } from './native-batch'
-import { ComputerUseApplicationLauncher } from './computer-use-application-launcher'
+import { ComputerUseApplicationLauncher, matchRegisteredApplications } from './computer-use-application-launcher'
 import {
   COMPUTER_USE_ACTIONS,
   COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS,
@@ -74,7 +74,7 @@ import {
   resolvePreferredApplications
 } from './computer-use-settings'
 import { SAVE_NAME_ID, SAVE_PANEL_ID } from './cua/automation-scripts/save-panel'
-import { createCuaDriverAdapter } from './cua/cua-driver-adapter'
+import { assertOpenableBundle, createCuaDriverAdapter } from './cua/cua-driver-adapter'
 import { CuaDesktopSetupPendingError, CuaDesktopSetupState } from './cua/cua-desktop-setup'
 import {
   asRecord, getApplicationIdentity, getApplicationWindows, hasCuaError, hasText,
@@ -114,6 +114,8 @@ const DISPLAY_GROUP = DISPLAY_PARTS.find((part) => part.type === 'group')?.value
 const DISPLAY_DECIMAL = DISPLAY_PARTS.find((part) => part.type === 'decimal')?.value
 
 const TABLE_POLL_INTERVAL_MS = 500
+const MACOS_INITIAL_WINDOW_CHECKS = 3
+const MACOS_INITIAL_WINDOW_INTERVAL_MS = 25
 const SAVE_PANEL_STAGES = ['filename', 'open_folder', 'directory', 'return_to_panel']
 const SURFACE_IDENTITY_UNPROVEN = 'surface_identity_unproven'
 const LATEST_SNAPSHOT = 'latest'
@@ -219,6 +221,10 @@ export class CuaRuntime {
   private readonly visualStateIds = new Map<string, string>()
   private readonly revisions = new Map<string, { snapshot: string, revision: number }>()
   private readonly snapshotViews = new Map<string, string>()
+  private readonly interactionWindows = new Map<string, {
+    pid: number
+    passive?: { windowId: number, front: string }
+  }>()
   private openOnly?: OpenOnlyControls
   private sheet?: { window: string, savePanel: boolean, openPanel: boolean, outputPath?: string, fields: Map<string, Record<string, unknown> | null> }
   private readonly artifactStore = new ComputerUseArtifactStore()
@@ -281,6 +287,7 @@ export class CuaRuntime {
     this.visualTransforms.clear()
     this.visualStateIds.clear()
     this.snapshotViews.clear()
+    this.interactionWindows.clear()
     this.revisions.clear()
     this.openOnly = undefined
     this.sheet = undefined
@@ -294,6 +301,11 @@ export class CuaRuntime {
     observationOptions: ActionObservationOptions = {}
   ): Promise<ToolRuntimeResult> {
     if (input.signal?.aborted) return this.failure('Computer-use execution canceled before this action.')
+    if (action === 'observe' || action === COMPUTER_USE_OPEN_APP_NAME || action === 'bring_to_front') {
+      // A new request supersedes a passive observation, even if it fails.
+      const previous = this.interactionWindows.get(getVisualTransformKey(input, { scope: 'desktop' }))
+      if (previous) delete previous.passive
+    }
     if (action === 'observe') {
       return this.observeWindow(input, parameters)
     }
@@ -494,6 +506,15 @@ export class CuaRuntime {
       const previousVisualStateId = this.visualStateIds.get(
         getVisualTransformKey(input, actionParameters)
       )
+      const launchBundle = actionParameters['bundle_id']
+      if (process.platform === 'darwin' && action === 'launch_app' && hasText(launchBundle)) {
+        assertOpenableBundle(launchBundle)
+        const apps = await this.readApplicationInventory(runtime, input)
+        const matches = await matchRegisteredApplications(runtime.driver, apps, [], 'bundle_id', launchBundle)
+        if (matches.length !== 1) {
+          return this.failure('No unique registered bundle ID. Use open_app with the application name. No launch was sent.')
+        }
+      }
       const launchWindowBaseline =
         action === 'launch_app'
           ? await this.applicationLauncher.captureWindowBaseline(runtime.driver)
@@ -516,11 +537,13 @@ export class CuaRuntime {
           actionParameters['path'] = match
         }
       }
+      const foreground = COMPUTER_USE_CAPTURE_ACTIONS.has(action)
+        ? await this.prepareWindowInput(runtime, input, source ?? actionParameters) : undefined
       const windowBaseline = isWindowId(followWindowPid)
-        ? await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => null)
+        ? foreground ?? await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => null)
         : null
       const driverStartedAt = performance.now()
-      if (action === 'click' && actionParameters['button'] === 'right' &&
+      if (!foreground && action === 'click' && actionParameters['button'] === 'right' &&
           actionParameters['delivery_mode'] === CUA_FOREGROUND_DELIVERY_MODE) {
         const target = asRecord(actionParameters['target']) ?? actionParameters
         if (Number.isInteger(target['pid']) && Number.isInteger(target['window_id'])) {
@@ -716,8 +739,9 @@ export class CuaRuntime {
           }
         }
         if (windowBaseline && !actionFailed && (!menuAction || menu)) {
-          // Some native routes omit opened-window metadata. Compare the
-          // process's window inventory on either side of the input instead.
+          // A panel can have an ID long before it appears. For visible
+          // interactions compare on-screen windows and require actual focus.
+          const requireFront = menu || foreground !== undefined
           const previousIds = new Set(windowBaseline.map((window) => window['window_id']))
           const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
           const identified = menu && windowBaseline.some((item) =>
@@ -725,14 +749,14 @@ export class CuaRuntime {
           const wait = identified && opensDialog(actionParameters['path'])
           do {
             const windows = await this.readWindowInventory(runtime, input,
-              menu ? { on_screen_only: true } : { pid: followWindowPid }).catch(() => [])
+              requireFront ? { on_screen_only: true } : { pid: followWindowPid }).catch(() => [])
             const candidates = windows.filter((window) => window['pid'] === followWindowPid &&
               isVisibleWindow(window) && isWindowId(window['window_id']) &&
               window['window_id'] !== source?.['window_id'] && !previousIds.has(window['window_id']))
-            const front = menu ? getFrontWindow(windows.filter(isVisibleWindow)) : undefined
+            const front = requireFront ? getFrontWindow(windows.filter(isVisibleWindow)) : undefined
             // The menu can return before its sheet appears. Wait only while
             // the original window remains in front, without repeating input.
-            if (candidates.length === 1 && (!menu || (identified && front === candidates[0]))) {
+            if (candidates.length === 1 && (!menu || identified) && (!requireFront || front === candidates[0])) {
               capturedState = await capture({
                 pid: followWindowPid, window_id: candidates[0]!['window_id'], session: actionParameters['session']
               }, true)
@@ -960,9 +984,20 @@ export class CuaRuntime {
     }
 
     const runtime = await this.runtimeManager.get(input)
-    const applications = await this.readApplicationInventory(runtime, input)
-    const normalized = requested.trim().toLowerCase()
-    const matches = applications.filter((app) => String(app[selector] ?? '').toLowerCase() === normalized)
+    const mac = process.platform === 'darwin'
+    // Read both inventories inside the authorized call. Drain both before
+    // releasing the serial driver, including on cancellation or failure.
+    const [inventory, views] = await Promise.allSettled([
+      this.readApplicationInventory(runtime, input),
+      mac ? this.readWindowInventory(runtime, input, { on_screen_only: true }) : []
+    ])
+    input.signal?.throwIfAborted()
+    if (inventory.status === 'rejected') throw inventory.reason
+    if (views.status === 'rejected') throw views.reason
+    const applications = inventory.value
+    const matches = await matchRegisteredApplications(
+      runtime.driver, applications, views.value, selector, requested, input.signal
+    )
     const linux = process.platform === 'linux'
     const application = matches[0]
     const name = application?.['name']
@@ -977,7 +1012,7 @@ export class CuaRuntime {
     const registration = linux && hasText(bundleId) ? getApplicationIdentity(application) : null
     if (matches.length > 1 &&
         (!registration || matches.some((app) => getApplicationIdentity(app) !== registration))) {
-      return this.failure('The app name matches more than one installed application. Use list_apps to find the exact bundle ID.')
+      return this.failure('More than one application matched. Use list_apps to find a unique registered identity.')
     }
 
     const launchPath = application['launch_path']
@@ -986,16 +1021,50 @@ export class CuaRuntime {
     const destination = parameters['menu_destination']
     const newDocument = parameters['new_document'] === true
     if (destination != null || newDocument) {
-      if (process.platform !== 'darwin' || parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false ||
+      if (!mac || parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false ||
           parameters['wait_for_rows'] === true || (destination != null && (!hasText(destination) || newDocument))) {
         return this.failure('Use one launch action on macOS with capture enabled and without wait_for_rows.')
       }
     }
 
     input.signal?.throwIfAborted()
-    if (hasText(bundleId) && runtime.driver.openRegisteredApplication) {
+    const pid = application['pid']
+    if (mac) {
+      if (hasText(bundleId)) assertOpenableBundle(bundleId)
+      // A unique name alone does not make a duplicated launch ID safe.
+      if (applications.some((app) => app !== application && (
+        (hasText(bundleId) && app['bundle_id'] === bundleId) || (isWindowId(pid) && app['pid'] === pid)
+      )) || (isWindowId(pid) && application['running'] === false)) {
+        return this.failure('Application identity is ambiguous. Inspect list_apps and list_windows before continuing.')
+      }
+    }
+    const visible = views.value.filter(isVisibleWindow)
+    const candidates = visible.filter((window) => isWindowId(pid) && window['pid'] === pid)
+    const existing = getFrontWindow(candidates)
+    if (candidates.length && (!existing || !isWindowId(existing['window_id']))) {
+      return this.failure('The app has no unique front window. Inspect list_windows and select the intended window.')
+    }
+    const previousFront = getFrontWindow(visible)
+    const active = existing && application['active'] === true && previousFront === existing
+    if (!active && hasText(bundleId) && runtime.driver.openRegisteredApplication) {
+      // LaunchServices normally reuses the running instance. Never continue
+      // into a different window if the app changed focus during activation.
       await runtime.driver.openRegisteredApplication(bundleId, input.signal)
-    } else {
+      if (existing) {
+        // macOS can acknowledge activation one frame before the stacking order
+        // changes. Only wait while the previous window is still in front.
+        for (let attempt = 0; ; attempt++) {
+          const current = await this.readWindowInventory(runtime, input, { on_screen_only: true })
+          const front = getFrontWindow(current.filter(isVisibleWindow))
+          if (front?.['pid'] === pid && front?.['window_id'] === existing['window_id']) break
+          if (!front || !previousFront || front['pid'] !== previousFront['pid'] ||
+              front['window_id'] !== previousFront['window_id'] || attempt >= MACOS_INITIAL_WINDOW_CHECKS) {
+            return this.failure('The requested window did not come forward. Inspect list_windows before continuing.')
+          }
+          await delay(MACOS_INITIAL_WINDOW_INTERVAL_MS, undefined, { signal: input.signal })
+        }
+      }
+    } else if (!active) {
       const action = 'launch_app'
       // Linux desktop IDs identify inventory entries, but the launcher ignores them.
       const linuxIdentity = hasText(launchPath) ? { launch_path: launchPath } : { name }
@@ -1020,14 +1089,15 @@ export class CuaRuntime {
     const identity = hasText(bundleId) ? 'bundle_id' : hasText(launchPath) ? 'launch_path' : 'name'
     const deadline = performance.now() + COMPUTER_USE_OPEN_APP_WAIT_MS
     let running = matches
+    let windowChecks = 0
 
     do {
       const pids = running.map((app) => app['pid']).filter(isWindowId)
 
       if (pids.length === 1 || (registration && pids.length > 1)) {
-        const windows = await this.readWindowInventory(runtime, input, {
+        const windows = existing ? [existing] : await this.readWindowInventory(runtime, input, {
           on_screen_only: !linux,
-          ...(pids.length === 1 ? { pid: pids[0] } : {})
+          ...(!mac && pids.length === 1 ? { pid: pids[0] } : {})
         }).catch(() => null)
 
         if (!windows) {
@@ -1045,16 +1115,18 @@ export class CuaRuntime {
           ? owned[0]
           : getFrontWindow(owned.filter(isVisibleWindow))
 
-        if (window) {
+        if (window && (!mac || existing || getFrontWindow(windows.filter(isVisibleWindow)) === window)) {
           const target = { pid: window['pid'], window_id: window['window_id'] }
           // A live table can expose its toolbar several seconds before its
           // first rows. Poll locally only when the model needs table data.
-          const waitForRows = process.platform === 'darwin' && parameters['wait_for_rows'] === true
+          const waitForRows = mac && parameters['wait_for_rows'] === true
           if (waitForRows) await this.waitForWindowRows(runtime, input, target, deadline)
           const observation = await this.observeExactWindow(input, {
             ...target, ...(waitForRows ? { include_screenshot: true } : {})
           })
 
+          // Never redirect an existing-window request to a replacement window.
+          if (existing && !observation.success) return observation
           if (observation.success && (observation.modelFiles?.length ||
               hasWindowTree(asRecord(observation.output['result']), target))) {
             if (newDocument || hasText(destination)) {
@@ -1076,7 +1148,16 @@ export class CuaRuntime {
         }
       }
 
-      await delay(COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+      if (existing) break
+      // Once a process registers, its window often follows within a few
+      // frames. Check only the window list briefly before rescanning all apps.
+      if (mac && pids.length === 1 && windowChecks++ < MACOS_INITIAL_WINDOW_CHECKS) {
+        await delay(MACOS_INITIAL_WINDOW_INTERVAL_MS, undefined, { signal: input.signal })
+        continue
+      }
+      if (!mac || running !== matches || pids.length) {
+        await delay(COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+      }
 
       // A launcher or updater can exit before the real app registers. Refresh
       // its process by registered identity instead of reusing the launch PID.
@@ -1180,7 +1261,7 @@ export class CuaRuntime {
   ): Promise<Record<string, unknown>[]> {
     const result = await this.callAction(runtime.driver, input, 'list_apps', {})
     const state = parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
-    if (hasCuaError(result) || !Array.isArray(state?.['apps'])) {
+    if (hasCuaError(result) || result.degraded || !Array.isArray(state?.['apps'])) {
       throw new Error(result.text || 'Application identity could not be established.')
     }
     return state['apps'].map(asRecord).filter((app): app is Record<string, unknown> => app !== null)
@@ -1207,7 +1288,13 @@ export class CuaRuntime {
       ...(typeof screenshot === 'boolean' ? { include_screenshot: screenshot } : {})
     }
     if (exact) {
-      return this.observeExactWindow(input, { ...options, pid, window_id: windowId })
+      // A direct ID can also refer to a covered window. Keep the inspection
+      // passive and never infer permission to activate from an unknown order.
+      const windows = process.platform === 'darwin'
+        ? await this.readWindowInventory(await this.runtimeManager.get(input), input, { on_screen_only: true }).catch(() => [])
+        : []
+      return this.observeExactWindow(input, { ...options, pid, window_id: windowId }, undefined,
+        getFrontWindow(windows.filter(isVisibleWindow)))
     }
     const name = hasText(appName) ? appName.trim().toLowerCase() : undefined
     const runtime = await this.runtimeManager.get(input)
@@ -1253,7 +1340,40 @@ export class CuaRuntime {
       ...options,
       pid: window['pid'],
       window_id: window['window_id']
-    }, typeof title === 'string' ? title : undefined)
+    }, typeof title === 'string' ? title : undefined, getFrontWindow(inventory.value.filter(isVisibleWindow)))
+  }
+
+  /**
+   * Foreground delivery restores the previous app after each input. Make the
+   * target persistent on the first authorized input after a passive read.
+   * A subsequent focus change belongs to the owner and must stop the action.
+   */
+  private async prepareWindowInput(
+    runtime: ManagedComputerUseRuntime, input: ToolExecutionContext, target: Record<string, unknown>
+  ): Promise<Record<string, unknown>[] | undefined> {
+    if (process.platform !== 'darwin' || !isWindowId(target['window_id'])) return
+    const interaction = this.interactionWindows.get(getVisualTransformKey(input, { scope: 'desktop' }))
+    if (!interaction || interaction.pid !== target['pid']) return
+
+    const windows = (await this.readWindowInventory(runtime, input, { on_screen_only: true })).filter(isVisibleWindow)
+    const front = getFrontWindow(windows)
+    const passive = interaction.passive
+    delete interaction.passive
+    const matches = (window: Record<string, unknown>): boolean =>
+      window['pid'] === target['pid'] && window['window_id'] === target['window_id']
+    if (front && matches(front)) return windows
+    if (!front || !passive || passive.windowId !== target['window_id'] ||
+        passive.front !== getVisualTransformKey(input, front) || !windows.some(matches)) {
+      throw new Error('The foreground changed. Inspect the current window before continuing. No input was sent.')
+    }
+    const activation = await this.executeAction(input, 'bring_to_front', {
+      pid: target['pid'], window_id: target['window_id'], [COMPUTER_USE_CAPTURE_AFTER_PARAMETER]: false
+    })
+    if (!activation.success) throw new Error(activation.message)
+    const current = (await this.readWindowInventory(runtime, input, { on_screen_only: true })).filter(isVisibleWindow)
+    const raised = getFrontWindow(current)
+    if (!raised || !matches(raised)) throw new Error('The exact window did not come forward. No input was sent.')
+    return current
   }
 
   /** Reads native window identities before any model-facing result trimming. */
@@ -1274,7 +1394,8 @@ export class CuaRuntime {
   private async observeExactWindow(
     input: ToolExecutionContext,
     parameters: Record<string, unknown>,
-    expectedTitle?: string
+    expectedTitle?: string,
+    front?: Record<string, unknown>
   ): Promise<ToolRuntimeResult> {
     const observation = await this.executeAction({ ...input, parameters }, 'get_window_state', parameters, {
       preferAccessibility: process.platform === 'darwin' && parameters['include_screenshot'] === undefined &&
@@ -1292,6 +1413,12 @@ export class CuaRuntime {
       return this.failure('The observation did not identify the exact requested window. Refresh the window list.')
     }
 
+    if (process.platform === 'darwin' && isWindowId(pid) && isWindowId(windowId)) {
+      const passive = front && isWindowId(front['pid']) && isWindowId(front['window_id']) &&
+        (front['pid'] !== pid || front['window_id'] !== windowId)
+        ? { windowId, front: getVisualTransformKey(input, front) } : undefined
+      this.rememberVisualState(this.interactionWindows, getVisualTransformKey(input, { scope: 'desktop' }), { pid, passive })
+    }
     return {
       ...observation,
       // Put the explicit target before the potentially long tree so a bounded
@@ -1450,7 +1577,8 @@ export class CuaRuntime {
     try {
       const selection = names ? await readSelection(names) : undefined
       const steps = selection?.pending.map(({ step }) => step) ?? keys ?? []
-      if (selection) await this.checkSequenceWindow(input, target, undefined, false)
+      const foreground = steps.length ? await this.prepareWindowInput(runtime, input, target) : undefined
+      if (selection && !foreground) await this.checkSequenceWindow(input, target, undefined, false)
       if (steps.length) {
         const args = await this.runtimeManager.prepareParameters(runtime, input, 'run_steps', {
           pid, window_id, steps, foreground_fallback: false
@@ -1521,8 +1649,10 @@ export class CuaRuntime {
     // A single button or shortcut can open a new window before the old
     // one disappears. Follow only the observation, never redirect input.
     const buttons = Array.isArray(parameters['buttons'])
+    const interaction = this.interactionWindows.get(getVisualTransformKey(input, { scope: 'desktop' }))
+    const visibleClick = finalStep.action === 'click' && !buttons && interaction && interaction.pid === batchTarget?.['pid']
     const autoFollow = process.platform === 'darwin' &&
-      (finalStep.action === 'hotkey' || (buttons && steps.length === 1)) &&
+      (finalStep.action === 'hotkey' || (buttons && steps.length === 1) || visibleClick) &&
       captureAfter && batchTarget?.['kind'] === 'window' && !dialog && !hasText(finalStep['expect'])
     const followNewWindow = focused && (parameters[COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER] ?? autoFollow) === true
     if (followNewWindow && (!captureAfter || batchTarget?.['kind'] !== 'window' || dialog ||

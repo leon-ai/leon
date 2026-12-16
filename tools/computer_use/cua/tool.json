@@ -33,8 +33,8 @@
   },
   "functions": {
     "observe": {
-      "description": "Inspect an already open window by exact title, app name, observed IDs or frontmost position. Call directly without loading a toolkit or listing windows first. This also enables act.",
-      "progressive_guidance": "For website content use the browser inspection tool when available. Use observe for native windows and system dialogs. Use window_title for a known open document or folder, optionally with app_name. Otherwise use app_name or both observed IDs. Omit selectors for the frontmost window. Check app/title and copy capture_target into every input step. Use query for missing controls, include_screenshot=true for visual work or pixels, and false for accessibility only. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed.",
+      "description": "Read an existing window without bringing it forward. For changes in a named native app, start with open_app. Use observe for read-only work, a specific window or a dialog.",
+      "progressive_guidance": "For website content use the browser inspection tool when available. Observe without changing focus. Use open_app to start interacting with a named native app. Use window_title for a known open document or folder, optionally with app_name. Otherwise use app_name or both observed IDs. Omit selectors for the frontmost window. Check app/title and copy capture_target into every input step. Use query for missing controls, include_screenshot=true for visual work or pixels, and false for accessibility only. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -82,14 +82,14 @@
       }
     },
     "open_app": {
-      "description": "Open an app and inspect its window. On macOS include menu_destination for a named folder or new_document=true to start a document in the same call. Verify the returned view.",
-      "progressive_guidance": "Use observe with app_name or window_title for existing windows. Call open_app when asked to launch or activate an app. This also makes observe and act available, so omit a separate toolkit load. On macOS, this activates the existing instance or opens it if closed. Reuse capture_target for input. Set capture_after=false when the request only asks to open the app.",
+      "description": "Start here to interact with a named native app, even if already running. Bring it forward or open it and inspect its window in one call. For read-only inspection use observe.",
+      "progressive_guidance": "Call directly for authorized work in a named native app. Reuse capture_target with act. No separate toolkit load or observation is needed. On macOS use menu_destination for a named folder or new_document to start a document. Set capture_after=false when the request only asks to open the app.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
-          "app_name": { "type": "string", "description": "Exact installed app name. Supply this or bundle_id." },
-          "bundle_id": { "type": "string", "description": "Exact registered application ID when known." },
+          "app_name": { "type": "string", "description": "Exact application name. macOS also matches running and bundle display names. Supply this or bundle_id." },
+          "bundle_id": { "type": "string", "description": "Use only an observed bundle ID. Otherwise supply app_name." },
           "menu_destination": { "type": "string", "minLength": 1, "description": "Exact folder title. Navigate only if the window and an enabled menu command both show it." },
           "new_document": { "type": "boolean", "description": "Choose New Document only in the native open panel. Existing documents are left alone." },
           "wait_for_rows": { "type": "boolean", "description": "Wait for a live table and capture its sort order on macOS. Leave unset unless reading sorted rows in the initial view." },
@@ -785,7 +785,7 @@
             "type": "array"
           },
           "bundle_id": {
-            "description": "macOS or Windows application identifier. On Linux use open_app to resolve a desktop ID.",
+            "description": "Observed macOS or Windows application identifier. For names or Linux desktop IDs use open_app.",
             "type": "string"
           },
           "launch_path": {
@@ -2825,7 +2825,7 @@
             "type": "boolean"
           },
           "follow_new_window": {
-            "description": "Observe a unique new same-process window after the final click or key. Defaults on for visible macOS hotkeys and single named button presses. Requires capture_after without expect or wait_for_window.",
+            "description": "Observe a unique new same-process window after the final click or key. Defaults on for macOS hotkeys, single named buttons and clicks during a visible app interaction. Requires capture_after without expect or wait_for_window.",
             "type": "boolean"
           },
           "finish_if_verified": {
