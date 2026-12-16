@@ -36,7 +36,8 @@ llm:
     llamacpp:
       base_url: http://127.0.0.1:8080/v1
       # Context is fitted to available memory and the model's native limit.
-      # Automatic sizing requires at least 131,072 tokens for agent work.
+      # Automatic sizing tries at least 131,072 tokens first. Only when no model
+      # fits at that size can Leon reduce the window to as few as 32,768 tokens.
       # Set a fixed capacity to override automatic sizing.
       # context_size: 32768
       # Q8 KV cache is the default. Q4 saves context memory at some accuracy cost.

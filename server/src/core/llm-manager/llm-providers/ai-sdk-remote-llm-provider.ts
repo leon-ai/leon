@@ -295,9 +295,14 @@ export default class AISDKRemoteLLMProvider {
   }
 
   public dispose(): void {
+    this.closeConnections()
+  }
+
+  private closeConnections(): void {
     this.hostedVideos?.close()
     this.hostedVideos = undefined
     this.openAITransport?.close()
+    this.openAITransport = undefined
   }
 
   protected setBaseURL(baseURL: string): void {
@@ -305,9 +310,10 @@ export default class AISDKRemoteLLMProvider {
       return
     }
 
+    // Switching to the allocated llama.cpp port must keep the loaded model
+    // and its verified context alive. Provider disposal also stops the process.
+    this.closeConnections()
     this.config.baseURL = baseURL
-    this.dispose()
-    this.openAITransport = undefined
     this.responsesModel = undefined
     this.languageModel = this.createLanguageModel()
   }
