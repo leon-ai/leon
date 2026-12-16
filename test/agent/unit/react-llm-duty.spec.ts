@@ -22,7 +22,7 @@ import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { ConversationSessionManager } from '@/core/session-manager'
 import { ReActLLMDuty } from '@/core/llm-manager/llm-duties/react-llm-duty'
 import Persona from '@/core/llm-manager/persona'
-import { callWithInteractionFocus } from '@/core/llm-manager/llm-duties/react-llm-duty/interaction-focus'
+import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AgentHistoryManager } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-history-manager'
 import { AgentRunBudget, AgentRunDeadlineError } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-run-budget'
 import { AgentSessionState, type AgentConversationState } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-session-state'
@@ -2201,6 +2201,61 @@ describe('continuous agent loop', () => {
       .map((message) => message.toolCallId)).toEqual(['first', 'second'])
   }, 5_000)
 
+  it.each([
+    ['computer_use__cua__observe', 'read', true],
+    ['browser_use__browser-use__inspect', 'read first', true],
+    ['computer_use__cua__act', 'read', false],
+    ['browser_use__browser-use__navigate', 'read first', false],
+    ['computer_use__cua__observe', 'write', false],
+    ['browser_use__browser-use__inspect', 'background', false],
+    ['computer_use__cua__observe', 'serial', false],
+    ['computer_use__cua__observe', 'second interface', false]
+  ] as const)('schedules %s alongside %s only when independent', async (name, mode, overlap) => {
+    const catalog = createCatalog()
+    const second = mode === 'second interface' ? 'browser_use__browser-use__inspect' : CALLABLE_TOOL_NAME
+    const names = mode === 'read first' ? [second, name] : [name, second]
+    for (const entry of names) {
+      const [toolkitId, toolId, functionName] = entry.split('__')
+      if (!toolkitId || !toolId || !functionName) {
+        throw new Error('Missing function identity')
+      }
+      const lookup = entry === CALLABLE_TOOL_NAME
+      catalog.functionsByToolName.set(entry, {
+        ...callable, toolkitId, toolId, functionName, qualifiedName: entry.replaceAll('__', '.'),
+        concurrency: lookup && mode !== 'serial' ? ToolConcurrency.Parallel : ToolConcurrency.Serial,
+        functionConfig: {
+          ...callable.functionConfig, read_only: lookup && mode !== 'write', background: mode === 'background' && lookup
+        }
+      })
+    }
+
+    const events: string[] = []
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Check the window and the reference.' }],
+      catalog, loadAgentSkill: async () => null,
+      callModel: vi.fn()
+        .mockResolvedValueOnce({ toolCalls: names.map((tool, index) =>
+          toolCall(String(index), tool, { query: String(index) })) })
+        .mockResolvedValueOnce({ textContent: 'Checked.' }),
+      executeFunction: async (fn, input) => {
+        const { query } = JSON.parse(input)
+        events.push('start ' + query)
+        // Give the other worker a chance to start without timing assertions.
+        if (query === '0') {
+          await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+        events.push('finish ' + query)
+        return { execution: { function: fn.qualifiedName, status: 'success', observation: query } }
+      }
+    })
+
+    expect(events).toEqual(overlap
+      ? ['start 0', 'start 1', 'finish 1', 'finish 0']
+      : ['start 0', 'finish 0', 'start 1', 'finish 1'])
+    expect(result.executionHistory.map((record) => record.function)).toEqual(names.map((tool) => tool.replaceAll('__', '.')))
+    expect(result.transcript.flatMap((message) => message.role === 'tool' ? [message.toolCallId] : [])).toEqual(['0', '1'])
+  })
+
   it('keeps shared-session calls ordered and deduplicates identical parallel calls within a batch', async () => {
     for (const parallel of [false, true]) {
       const catalog = createCatalog()
@@ -2749,7 +2804,7 @@ describe('continuous agent loop', () => {
         if (options.isCompletionReview) {
           return { textContent: JSON.stringify({ status: 'complete', reason: 'Status is visible.' }) }
         }
-        return callWithInteractionFocus(messages, tools, options, async (_, request) => {
+        return new DesktopInteractionLoop().next(messages, tools, options, async (_, request) => {
           if (!messages.some((message) => message.role === 'tool')) {
             return { toolCalls: [toolCall('read', name, { query: 'status',
               [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Read status' })] }
@@ -2769,11 +2824,11 @@ describe('continuous agent loop', () => {
   })
 
   it.each([
-    { action: 'fill', receipt: { effect: 'observed' }, result: { value_verified: true }, review: false },
-    { action: 'fill', receipt: { effect: 'observed' }, result: {}, review: true },
-    { action: 'click', receipt: { effect: 'unverifiable' }, result: { page_changed: true }, review: true },
-    { action: 'click', receipt: { effect: 'observed' }, result: { control_focused: true }, review: true }
-  ])('checks the browser outcome before reviewing a long $action turn ($result)', async ({ action, receipt, result, review }) => {
+    { action: 'fill', receipt: { effect: 'observed' }, result: { value_verified: true }, uncertain: false },
+    { action: 'fill', receipt: { effect: 'observed' }, result: {}, uncertain: true },
+    { action: 'click', receipt: { effect: 'unverifiable' }, result: { page_changed: true }, uncertain: true },
+    { action: 'click', receipt: { effect: 'observed' }, result: { control_focused: true }, uncertain: true }
+  ])('lets the acting model report the outcome of a long $action turn ($result)', async ({ action, receipt, result, uncertain }) => {
     const tab = 'active'
     const target = { selector: '#name' }
     const act = toolCall('edit', 'browser_use__browser-use__act', { tab_id: tab, action, target,
@@ -2796,14 +2851,14 @@ describe('continuous agent loop', () => {
           calls.push('review')
           return { textContent: JSON.stringify({ status: 'complete', reason: 'Checked.' }) }
         }
-        return callWithInteractionFocus(messages, tools, options, async (_, request) => {
+        return new DesktopInteractionLoop().next(messages, tools, options, async (_, request) => {
           calls.push(request.interactionFocus ?? 'full')
-          return { textContent: review ? 'I could not confirm the name.' : 'Entered Maya.' }
+          return { textContent: uncertain ? 'I could not confirm the name.' : 'Entered Maya.' }
         }, vi.fn())
       }
     })
-    expect(outcome.answer).toBe(review ? 'I could not confirm the name.' : 'Entered Maya.')
-    expect(calls).toEqual(review ? ['browser', 'review'] : ['browser'])
+    expect(outcome.answer).toBe(uncertain ? 'I could not confirm the name.' : 'Entered Maya.')
+    expect(calls).toEqual(['browser'])
   })
 
   it.each(['desktop', 'browser'])('switches from %s with one inspection and no cross-interface input', async (mode) => {
@@ -2831,7 +2886,7 @@ describe('continuous agent loop', () => {
     ]
     const inspect = toolCall('switch', destination, {})
     const calls: string[] = []
-    const result = await callWithInteractionFocus(history, tools, { isRecoveryAttempt: false },
+    const result = await new DesktopInteractionLoop().next(history, tools, { isRecoveryAttempt: false },
       async (_, options, available) => {
         calls.push(options.interactionFocus ?? 'full')
         expect(available.map((tool) => tool.function.name)).toEqual(['load_toolkit', source, destination])
@@ -2869,7 +2924,7 @@ describe('continuous agent loop', () => {
           calls.push('review')
           return { textContent: JSON.stringify({ status: 'complete', reason: 'Confirmed.' }) }
         }
-        return callWithInteractionFocus(messages, tools, options, async (_, request) => {
+        return new DesktopInteractionLoop().next(messages, tools, options, async (_, request) => {
           calls.push(request.interactionFocus ? 'focused' : 'full')
           return { textContent: 'Saved.' }
         }, vi.fn())
@@ -2877,7 +2932,7 @@ describe('continuous agent loop', () => {
     })
 
     expect(result.answer).toBe('Saved.')
-    expect(calls).toEqual(mode === 'browser' ? ['full', 'review'] : ['focused'])
+    expect(calls).toEqual(mode === 'browser' ? ['full'] : ['focused'])
   })
 
   it.each(['in_progress', 'completed'] as const)('keeps desktop focus with plan status %s in the finishing reserve', async (status) => {
@@ -2905,7 +2960,7 @@ describe('continuous agent loop', () => {
         if (!messages.some((message) => message.role === 'tool' && message.toolCallId === plan.id)) {
           return { toolCalls: [plan] }
         }
-        return callWithInteractionFocus(messages, tools, options, async (view, request) => {
+        return new DesktopInteractionLoop().next(messages, tools, options, async (view, request) => {
           expect(request.interactionFocus).toBe('desktop')
           expect(Boolean(request.deferAnswerStream)).toBe(state.trackedSteps[0]?.status === 'in_progress')
           expect(view.some((message) => message.role === 'user' && message.content.includes('<execution_finishing_pass>'))).toBe(true)
@@ -2961,11 +3016,12 @@ describe('continuous agent loop', () => {
     }
   )
 
-  it('keeps the shared safety and response rules in the focused desktop prompt', () => {
+  it('keeps shared safety rules and omits the general loop in the focused prompt', () => {
     expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('<safety>')
     expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('<response_policy>')
-    expect(AGENT_INTERACTION_SYSTEM_PROMPT.slice(AGENT_INTERACTION_SYSTEM_PROMPT.indexOf('<safety>')))
-      .toBe(AGENT_SYSTEM_PROMPT.slice(AGENT_SYSTEM_PROMPT.indexOf('<safety>')))
+    const safety = (prompt: string): string => prompt.slice(prompt.indexOf('<safety>'), prompt.indexOf('</safety>'))
+    expect(safety(AGENT_INTERACTION_SYSTEM_PROMPT)).toBe(safety(AGENT_SYSTEM_PROMPT))
+    expect(AGENT_INTERACTION_SYSTEM_PROMPT).not.toContain('<agent_loop>')
     for (const section of ['<coding>', '<creative_direction>', '<collection_work>']) {
       expect(AGENT_SYSTEM_PROMPT).toContain(section)
       expect(AGENT_INTERACTION_SYSTEM_PROMPT).not.toContain(section)
@@ -5339,7 +5395,7 @@ describe('continuous agent loop', () => {
       const closed = vi.fn()
       const calls: string[] = []
       const direct = mode === 'read'
-      const response = await callWithInteractionFocus(history, catalog.tools, { isRecoveryAttempt: false },
+      const response = await new DesktopInteractionLoop().next(history, catalog.tools, { isRecoveryAttempt: false },
         async (context, request, available) => {
           if (request.interactionFocus) {
             calls.push('focus')
@@ -5355,6 +5411,116 @@ describe('continuous agent loop', () => {
       expect(closed).toHaveBeenCalledTimes(direct ? 0 : 1)
       expect(response?.toolCalls).toEqual(direct ? [lookup] : undefined)
       expect(response?.isInteractionAnswer).toBeFalsy()
+    }
+  )
+
+  it('checkpoints each desktop result and inspects a missing frame before returning to a file lookup', async () => {
+    const loop = new DesktopInteractionLoop()
+    const catalog = createCatalog()
+    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
+      ...callable, functionConfig: { ...callable.functionConfig, read_only: true }
+    })
+    const observe = 'computer_use__cua__observe'
+    const act = 'computer_use__cua__act'
+    for (const name of [observe, act]) {
+      const functionName = name.split('__')[2]!
+      catalog.functionsByToolName.set(name, {
+        ...callable, toolkitId: 'computer_use', toolId: 'cua', functionName,
+        qualifiedName: 'computer_use.cua.' + functionName
+      })
+      catalog.tools.push({ type: 'function', function: { name, ...callable.functionConfig } })
+    }
+
+    const checkpoints: string[][] = []
+    const phases: string[] = []
+    const inspections: string[] = []
+    const actions = [observe, act, observe, CALLABLE_TOOL_NAME]
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Advance once, then look up the displayed reference.' }],
+      catalog, loadAgentSkill: async () => null,
+      onCheckpoint: ({ transcript, executionHistory }) => {
+        const receipts = transcript.flatMap((message) => message.role === 'tool' ? [message.toolCallId] : [])
+        expect(receipts).toHaveLength(executionHistory.length)
+        checkpoints.push(receipts)
+      },
+      executeFunction: async (fn) => {
+        const output = fn.functionName === 'observe'
+          ? { result: { pid: 42, window_id: 7, snapshot_id: String(checkpoints.length),
+            tree_markdown: checkpoints.length ? 'Record 37' : 'Next', element_count: 1 } }
+          : { effect: 'delivered' }
+        return { execution: {
+          function: fn.qualifiedName, status: 'success',
+          observation: JSON.stringify({ status: 'success', data: { output: { result: { success: true, ...output } } } })
+        } }
+      },
+      callModel: (messages, tools, options) => loop.next(messages, tools, options,
+        async (view, request, available) => {
+          const index = phases.length
+          phases.push(request.interactionFocus ?? 'general')
+          if (index === 2) {
+            inspections.push(...available.map((tool) => tool.function.name))
+          }
+          const name = actions[index]
+          if (!name) {
+            expect(view).toBe(messages)
+            expect(view.filter((message) => message.role === 'tool')).toHaveLength(actions.length)
+            return { textContent: 'Record 37 is ready.' }
+          }
+          return { toolCalls: [toolCall(String(index), name, {
+            query: String(index), [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Inspect record'
+          })] }
+        }, vi.fn(), catalog.functionsByToolName)
+    })
+    expect(phases).toEqual(['general', 'desktop', 'desktop', 'desktop', 'general'])
+    expect(inspections).toEqual([CALLABLE_TOOL_NAME, observe])
+    expect(checkpoints).toEqual([['0'], ['0', '1'], ['0', '1', '2'], ['0', '1', '2', '3']])
+    expect(result.transcript.some((message) => message.content.includes('<desktop_context>'))).toBe(false)
+  })
+
+  it.each(['steered', 'failed', 'stalled', 'mismatched', 'recovery'])(
+    'does not carry an inspection into a %s exchange', async (reason) => {
+      const loop = new DesktopInteractionLoop()
+      const catalog = createCatalog()
+      const observe = 'computer_use__cua__observe'
+      const act = 'computer_use__cua__act'
+      catalog.functionsByToolName.set(observe, {
+        ...callable, toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe',
+        qualifiedName: 'computer_use.cua.observe'
+      })
+      catalog.tools.push({ type: 'function', function: { name: observe, ...callable.functionConfig } })
+      const view = toolCall('view', observe, {})
+      const input = toolCall('step', act, {})
+      const history: AgentToolTranscriptMessage[] = [
+        { role: 'user', content: 'Advance one page.' },
+        { role: 'assistant', content: '', toolCalls: [view] },
+        { role: 'tool', toolName: observe, toolCallId: view.id,
+          content: JSON.stringify({ status: 'success', data: { output: { result: {
+            tree_markdown: 'Next', element_count: 1
+          } } } }) }
+      ]
+      const options = { isRecoveryAttempt: false }
+      await loop.next(history, catalog.tools, options, async (_, request) => {
+        expect(request.interactionFocus).toBe('desktop')
+        return { toolCalls: [input] }
+      }, vi.fn(), catalog.functionsByToolName)
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [input] },
+        { role: 'tool', toolName: act, toolCallId: reason === 'mismatched' ? 'different' : input.id,
+          content: JSON.stringify({
+            status: reason === 'failed' ? 'error' : 'success',
+            computer_use_convergence: reason === 'stalled',
+            data: { output: { result: { success: true, effect: 'delivered' } } }
+          }) }
+      )
+      if (reason === 'steered') {
+        history.push({ role: 'user', content: 'Stop.' })
+      }
+      await loop.next(history, catalog.tools, { isRecoveryAttempt: reason === 'recovery' },
+        async (_, request, tools) => {
+          expect(request.interactionFocus).toBeUndefined()
+          expect(tools).toBe(catalog.tools)
+          return { textContent: 'Stopped.' }
+        }, vi.fn(), catalog.functionsByToolName)
     }
   )
 
@@ -5380,7 +5546,7 @@ describe('continuous agent loop', () => {
         { role: 'tool', toolName: read.function.name, toolCallId: read.id, content: observation }
       ],
       catalog: buildAgentToolCatalog(), executeFunction, loadAgentSkill: async () => null,
-      callModel: (messages, tools, options) => callWithInteractionFocus(messages, tools, options,
+      callModel: (messages, tools, options) => new DesktopInteractionLoop().next(messages, tools, options,
         async (context, request) => {
           if (!calls.length) {
             expect(request.interactionFocus).toBe('desktop')

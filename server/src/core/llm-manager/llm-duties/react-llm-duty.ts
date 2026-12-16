@@ -18,7 +18,7 @@ import { ModelResponseState, type ModelResponseStatus } from '@/core/leon-interf
 import { getSelectedDevice } from '@/core/satellite/device-context'
 import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 import type { AgentSkillSnapshot } from '@/core/llm-manager/agent-progress-contract'
-import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
 
 import {
   DEFAULT_INIT_PARAMS,
@@ -193,7 +193,7 @@ import {
   estimateAgentInputTokens,
   resolveAgentMaxOutputTokens
 } from './react-llm-duty/agent-context-budget'
-import { callWithInteractionFocus } from './react-llm-duty/interaction-focus'
+import { DesktopInteractionLoop } from './react-llm-duty/desktop-interaction-loop'
 import { isBrowserCall } from './react-llm-duty/browser-evidence'
 import {
   DESKTOP_ENTRY_FUNCTIONS,
@@ -545,6 +545,12 @@ export class ReActLLMDuty extends LLMDuty {
           : undefined,
         this.backgroundTools
       ))
+      if (this.activeForcedToolName) {
+        // Explicit selection has no discovery step to start the worker.
+        for (const toolkitId of catalog.loadedToolkitIds) {
+          this.prepareInteractionWorker(toolkitId)
+        }
+      }
       const canPreload =
         !this.backgroundTools &&
         !continuation &&
@@ -559,6 +565,9 @@ export class ReActLLMDuty extends LLMDuty {
       let lookupToolName: string | undefined
       if (matchedSelection && !catalog.loadedToolkitIds.has(matchedSelection.toolkitId)) {
         const { toolkitId: matchedToolkitId, toolIds } = matchedSelection
+        // Start the local bridge while building the catalog and first prompt.
+        // No window, tab or screen is read until a validated call is dispatched.
+        this.prepareInteractionWorker(matchedToolkitId)
         // A tool label selects that tool's contract, never its toolkit siblings.
         // Oversized selections fall back to ordinary progressive discovery.
         const selectedFunctions = matchedToolkitId === COMPUTER_USE_TOOLKIT_ID
@@ -599,7 +608,6 @@ export class ReActLLMDuty extends LLMDuty {
           (conversationState ? addedFunctions === 1 : addedFunctions > 0) &&
           candidateCatalog.loadedToolkitIds.has(matchedToolkitId)
         ) {
-          this.prepareDesktop(matchedToolkitId)
           catalog = candidateCatalog
           preloadedToolkitContext = candidateToolkitContext
           if (catalog.functionsByToolName.size === 1) {
@@ -751,6 +759,7 @@ export class ReActLLMDuty extends LLMDuty {
       const native = target.isLocal ? undefined : await LLM_PROVIDER.getAgentNativeModelCapabilities()
       this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
+      const interactionLoop = new DesktopInteractionLoop()
       const result = await runAgentLoop({
         ...(native?.videoInspectionTool ? { videoInspectionTool: native.videoInspectionTool } : {}),
         turnStartedAt: this.executionStartedAt,
@@ -903,7 +912,7 @@ export class ReActLLMDuty extends LLMDuty {
             activeSkillId: caller.agentSkillContext?.id ?? null
           }
 
-          return callWithInteractionFocus(
+          return interactionLoop.next(
             messages,
             tools,
             options,
@@ -973,7 +982,7 @@ export class ReActLLMDuty extends LLMDuty {
           this.closeStreamedToolCall(toolCallId, reason)
         },
         loadToolkitContext: (toolkitId, mode) => {
-          this.prepareDesktop(toolkitId)
+          this.prepareInteractionWorker(toolkitId)
           return buildToolkitContextSection(caller, toolkitId, mode)
         },
         searchExperiences: (query) => EXPERIENCE_MANAGER.search(query),
@@ -1105,12 +1114,12 @@ export class ReActLLMDuty extends LLMDuty {
   }
 
   /** Start only the local IPC bridge once a desktop tool has been selected. */
-  private prepareDesktop(toolkitId: string): void {
-    if (toolkitId === COMPUTER_USE_TOOLKIT_ID && !this.backgroundTools &&
-        TOOLKIT_REGISTRY.getToolDeviceSelection(toolkitId, COMPUTER_USE_TOOL_ID) === CORE_DEVICE_SELECTION) {
-      TOOL_WORKER_MANAGER.prewarm({
-        toolkitId, toolId: COMPUTER_USE_TOOL_ID, profileName: getActiveProfileName()
-      })
+  private prepareInteractionWorker(toolkitId: string): void {
+    const toolId = toolkitId === COMPUTER_USE_TOOLKIT_ID ? COMPUTER_USE_TOOL_ID :
+      toolkitId === BROWSER_USE_TOOLKIT_ID ? BROWSER_USE_TOOL_ID : undefined
+    if (toolId && !this.backgroundTools &&
+        TOOLKIT_REGISTRY.getToolDeviceSelection(toolkitId, toolId) === CORE_DEVICE_SELECTION) {
+      TOOL_WORKER_MANAGER.prewarm({ toolkitId, toolId, profileName: getActiveProfileName() })
     }
   }
 
@@ -2180,9 +2189,7 @@ export class ReActLLMDuty extends LLMDuty {
 
                 // The provider can announce the launcher before its arguments arrive.
                 // Authorization and native setup still wait for a validated call.
-                if (callable.toolkitId === COMPUTER_USE_TOOLKIT_ID && callable.toolId === COMPUTER_USE_TOOL_ID) {
-                  this.prepareDesktop(callable.toolkitId)
-                }
+                this.prepareInteractionWorker(callable.toolkitId)
                 const groupId = `agent_${StringHelper.random(12)}`
                 this.streamedToolCalls.set(call.id, { callable, groupId, input })
                 this.firstOutputAt ??= Date.now()

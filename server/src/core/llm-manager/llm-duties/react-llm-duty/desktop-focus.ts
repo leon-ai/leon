@@ -1,6 +1,6 @@
 import { win32 } from 'node:path'
 
-import type { AgentToolTranscriptMessage } from '@/core/llm-manager/types'
+import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
 import { AGENT_CLARIFICATION_TOOL_NAME } from '@/core/aurora/agent-ui-contract'
 import { CATALOG_SEARCH_TOOL_NAME } from '@/core/tool-manager/catalog/agent-catalog'
 import { OLDER_UI_OBSERVATION_MAX_CHARS } from '@/constants'
@@ -24,6 +24,7 @@ import {
   readWindowEvidence,
   type WindowEvidence
 } from './desktop-evidence'
+import { isBrowserControl } from './browser-evidence'
 import { CUA_TOOL_PREFIX, isDesktopAgentToolCall } from './desktop-tools'
 
 const RECENT_DESKTOP_RESULTS = 2
@@ -126,18 +127,22 @@ function projectWindowHistory(
 }
 
 /**
- * Keep the full tool catalog after a receipt or failure, but avoid replaying
- * older frames already replaced by complete, independent observations.
+ * Project the live window history without changing the shared transcript.
+ * Only an independent current frame can replace prior evidence.
  */
-export function projectDesktopHistory(transcript: AgentToolTranscriptMessage[]): AgentToolTranscriptMessage[] {
+export function projectDesktopHistory(
+  transcript: AgentToolTranscriptMessage[],
+  current?: WindowEvidence
+): AgentToolTranscriptMessage[] {
   const owner = transcript.findLastIndex((message) => message.role === 'user' && !message.runtimeContext)
   const latest = findCompletedToolExchanges(transcript).at(-1)
   if (owner < 0 || !latest || latest.startIndex <= owner) return [...transcript]
 
+  const independent = current && isCompleteWindow(current) ? current : undefined
   const hasDiff = latest.toolMessages.some((message) => nativeWindow(message)?.state['tree_diff'])
   return [
     ...transcript.slice(0, owner),
-    ...projectWindowHistory(transcript.slice(owner, latest.startIndex), undefined, hasDiff),
+    ...projectWindowHistory(transcript.slice(owner, latest.startIndex), independent, hasDiff),
     ...transcript.slice(latest.startIndex)
   ]
 }
@@ -234,25 +239,40 @@ export function projectDesktopAgentContext(
   return boundOlderUIObservations([...retained, ...turn], RECENT_DESKTOP_RESULTS)
 }
 
-/**
- * Recognize native-only execution even when the last result has no usable frame.
- */
-export function isNativeDesktopTurn(
+// Native history projection cannot discard browser evidence. Completion
+// policy, however, can follow one task across both UI surfaces.
+function interactionCalls(
   transcript: AgentToolTranscriptMessage[],
   finishingInstruction?: AgentToolTranscriptMessage
-): boolean {
+): OpenAIToolCall[] {
   // The loop sends its finishing instructions in a user message. Only a real
   // owner update should reset the scope of the work being judged.
   const owner = transcript.findLastIndex((message) =>
     message.role === 'user' && !message.runtimeContext && message !== finishingInstruction
   )
   if (owner < 0 || transcript.some((message) => message.role === 'assistant' && message.compactionContext)) {
-    return false
+    return []
   }
 
-  const calls = transcript.slice(owner + 1).flatMap((message) =>
+  return transcript.slice(owner + 1).flatMap((message) =>
     message.role === 'assistant' ? message.toolCalls ?? [] : []
   )
+}
+
+/** Keep one completion policy across UI switches, even after a bare input receipt. */
+export function isInteractionTurn(
+  transcript: AgentToolTranscriptMessage[],
+  finishingInstruction?: AgentToolTranscriptMessage
+): boolean {
+  const calls = interactionCalls(transcript, finishingInstruction)
+  return calls.some((call) => call.function.name.startsWith(CUA_TOOL_PREFIX) ||
+    (call.function.name !== AGENT_TOOLKIT_LOADER_NAME && isBrowserControl(call))) &&
+    calls.every((call) => isBookkeeping(call.function.name) || isDesktopAgentToolCall(call) || isBrowserControl(call))
+}
+
+/** Only native work can use the narrower native history projection. */
+export function isNativeDesktopTurn(transcript: AgentToolTranscriptMessage[]): boolean {
+  const calls = interactionCalls(transcript)
   return calls.some((call) => call.function.name.startsWith(CUA_TOOL_PREFIX)) &&
     calls.every((call) => isBookkeeping(call.function.name) || isDesktopAgentToolCall(call))
 }

@@ -12,7 +12,7 @@ import {
   retainRecentToolImages,
   reuseToolContext
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-context-budget'
-import { callWithInteractionFocus } from '@/core/llm-manager/llm-duties/react-llm-duty/interaction-focus'
+import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { isNativeDesktopTurn, projectDesktopAgentContext, resumeDesktopContext } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-focus'
 import { verifiedButtonAnswer } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-evidence'
@@ -130,7 +130,7 @@ describe('agent context budget', () => {
             tree_markdown: id, element_count: 1
           } } } }) }
       )
-      await callWithInteractionFocus(transcript, [], { isRecoveryAttempt: false }, async (messages, options) => {
+      await new DesktopInteractionLoop().next(transcript, [], { isRecoveryAttempt: false }, async (messages, options) => {
         expect(options.interactionFocus).toBe('desktop')
         requests.push(messages)
         return { textContent: 'Checked.' }
@@ -343,7 +343,7 @@ describe('agent context budget', () => {
       { role: 'tool', toolCallId: other.id, toolName: other.function.name, content: 'Command rejected' }
     ]
     const decide = async (focused: boolean): Promise<void> => {
-      const response = await callWithInteractionFocus(history, [], {
+      const response = await new DesktopInteractionLoop().next(history, [], {
         isRecoveryAttempt: false, deferAnswerStream: true
       }, async (messages, options) => {
         expect(options.interactionFocus).toBe(focused ? 'desktop' : undefined)
@@ -385,7 +385,7 @@ describe('agent context budget', () => {
       )
     }
     const decide = async (focused: boolean, nativeFallback = false): Promise<void> => {
-      const result = await callWithInteractionFocus(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
+      const result = await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
         expect(options.interactionFocus).toBe(focused ? 'desktop' : undefined)
         const original = messages.filter((message) => history.includes(message))
         expect(original).toEqual(history)
@@ -434,7 +434,7 @@ describe('agent context budget', () => {
       })
     }
     const original = structuredClone(history)
-    await callWithInteractionFocus(history, [], { isRecoveryAttempt: false }, async (view, options) => {
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view, options) => {
       expect(options.interactionFocus).toBe(mode === 'diff' ? 'desktop' : undefined)
       const tools = view.filter((message) => message.role === 'tool')
       expect(tools[0]).toEqual(history[2])
@@ -444,7 +444,7 @@ describe('agent context budget', () => {
     }, () => {})
     expect(history).toEqual(original)
     appendToolExchange(history, 'lookup', 'Another source')
-    await callWithInteractionFocus(history, [], { isRecoveryAttempt: false }, async (view, options) => {
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view, options) => {
       expect(options.interactionFocus).toBeUndefined()
       expect(view).toEqual(history)
       return { textContent: 'Checked.' }
@@ -466,7 +466,7 @@ describe('agent context budget', () => {
       })
     }
     const original = structuredClone(history)
-    await callWithInteractionFocus(history, [], { isRecoveryAttempt: false }, async (view) => {
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view) => {
       const frames = view.filter((message) => message.role === 'tool')
       expect(frames.filter((frame) => frame.toolCallId !== 'old')).toEqual(
         history.filter((message) => message.role === 'tool' && message.toolCallId !== 'old')
@@ -514,7 +514,7 @@ describe('agent context budget', () => {
       })
     }
     const original = structuredClone(history)
-    await callWithInteractionFocus(history, [], { isRecoveryAttempt: false }, async (view) => {
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view) => {
       const frames = view.filter((message) => message.role === 'tool')
       expect(frames.map((message) => message.files?.length)).toEqual([recent === 'recent.png' ? undefined : 1, 1, 1])
       expect(frames[0]!.content).toContain('Check previous input')
@@ -543,14 +543,14 @@ describe('agent context budget', () => {
     } }]
     expect(isNativeDesktopTurn(history)).toBe(true)
     const next = createComputerUseToolCall('next')
-    const result = await callWithInteractionFocus(history, tools, { isRecoveryAttempt: false }, async (view, options) => {
+    const result = await new DesktopInteractionLoop().next(history, tools, { isRecoveryAttempt: false }, async (view, options) => {
       expect(options.interactionFocus).toBe('desktop')
       expect(view).toContain(history.at(-1))
       return { toolCalls: [plan, next] }
     }, () => {})
     expect(result?.toolCalls).toEqual([plan, next])
     for (const unfinished of [true, false]) {
-      const answer = await callWithInteractionFocus(history, tools, {
+      const answer = await new DesktopInteractionLoop().next(history, tools, {
         isRecoveryAttempt: false, hasUnfinishedPlan: unfinished, deferAnswerStream: unfinished
       }, async (_, options) => {
         expect(options.deferAnswerStream).toBe(unfinished)
@@ -576,7 +576,7 @@ describe('agent context budget', () => {
       { role: 'tool', toolCallId: catalog.id, toolName: catalog.function.name, content: 'Viewer unavailable' }
     ]
     const decisions: string[] = []
-    await callWithInteractionFocus(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
       expect(options.interactionFocus).toBe('desktop')
       expect(messages).toContain(history.at(-1))
       return { textContent: 'Ready' }
@@ -604,7 +604,7 @@ describe('agent context budget', () => {
       }) }
     ]
     expect(isNativeDesktopTurn(history)).toBe(true)
-    const result = await callWithInteractionFocus(history, [], { isRecoveryAttempt: false, deferAnswerStream: true },
+    const result = await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false, deferAnswerStream: true },
       async (messages, options) => {
         expect(options.interactionFocus).toBe('desktop')
         expect(options.deferAnswerStream).toBe(false)
@@ -632,7 +632,7 @@ describe('agent context budget', () => {
           pid: 42, window_id: 7, snapshot_id: 'new', tree_markdown: 'Ready', element_count: 1, ...state
         } } } })
       }]
-      const result = await callWithInteractionFocus(messages, [], { isRecoveryAttempt: false, deferAnswerStream: true },
+      const result = await new DesktopInteractionLoop().next(messages, [], { isRecoveryAttempt: false, deferAnswerStream: true },
         async (view, options) => {
           expect(options.interactionFocus).toBe(focused ? 'desktop' : undefined)
           expect(options.deferAnswerStream).toBe(!focused)
@@ -772,7 +772,7 @@ describe('agent context budget', () => {
     const load = createToolCall('lookup')
     load.function = { name: loader, arguments: JSON.stringify({ toolkit_id: 'test' }) }
     const closed: string[] = []
-    const result = await callWithInteractionFocus(transcript, [
+    const result = await new DesktopInteractionLoop().next(transcript, [
       { type: 'function', function: { name: loader, description: loader, parameters: { type: 'object' } } }
     ], { isRecoveryAttempt: false }, async (_, request) => request.interactionFocus
       ? { toolCalls: [load, createComputerUseToolCall('input', 'click')] }
@@ -812,7 +812,7 @@ describe('agent context budget', () => {
       const tools: OpenAITool[] = ['load_toolkit', run.function.name, 'computer_use__cua__act'].map((name) => ({
         type: 'function', function: { name, description: name, parameters: { type: 'object' } }
       }))
-      const proposal = await callWithInteractionFocus(history, tools, { isRecoveryAttempt: false },
+      const proposal = await new DesktopInteractionLoop().next(history, tools, { isRecoveryAttempt: false },
         async (_, options, available) => {
           expect(options.interactionFocus).toBe('browser')
           expect(available).toEqual(tools.slice(0, 2))
@@ -831,12 +831,12 @@ describe('agent context budget', () => {
         { role: 'tool', toolCallId: load.id, toolName: load.function.name, content: 'Additional guidance' }
       )
       const original = structuredClone(messages)
-      const result = await callWithInteractionFocus(messages, [], { isRecoveryAttempt: false }, async (history, options) => {
+      const result = await new DesktopInteractionLoop().next(messages, [], { isRecoveryAttempt: false }, async (history, options) => {
         expect(options.interactionFocus).toBe(toolkit === 'browser_use' ? 'browser' : undefined)
         expect(history.at(-1)).toEqual(original.at(-1))
         return { textContent: page.title }
       }, () => {})
-      expect(result?.isInteractionAnswer).toBeFalsy()
+      expect(Boolean(result?.isInteractionAnswer)).toBe(toolkit === 'browser_use')
       expect(messages).toEqual(original)
     })
 
@@ -853,7 +853,7 @@ describe('agent context budget', () => {
         view('inspect', { observation: page }, { computer_use_convergence: 'Repeated input' }),
         [...view(), { role: 'user' as const, content: 'Stop.' }]
       ]) {
-        await callWithInteractionFocus(history, [], { isRecoveryAttempt: false }, async (messages, request) => {
+        await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, request) => {
           expect(request.interactionFocus).toBeUndefined()
           expect(messages).toBe(history)
           return { textContent: 'Checked.' }
@@ -874,14 +874,14 @@ describe('agent context budget', () => {
       const script = view('run', { ...failure, browser_actions: [{ tab_id: page.tab_id, state_id: page.state_id,
         success: false, effect: 'not_sent', error_code: 'target_covered' }] }, error)
       const check = async (history: AgentToolTranscriptMessage[], focused: boolean): Promise<void> => {
-        const answer = await callWithInteractionFocus(history, [], {
+        const answer = await new DesktopInteractionLoop().next(history, [], {
           isRecoveryAttempt: false, deferAnswerStream: true
         }, async (messages, options) => {
           expect(options.interactionFocus).toBe(focused ? 'browser' : undefined)
           expect(messages).toContain(history[history.length - 2])
           return { textContent: page.title }
         }, () => {})
-        expect(answer?.isInteractionAnswer).toBeFalsy()
+        expect(Boolean(answer?.isInteractionAnswer)).toBe(focused)
       }
       for (const recovery of [capture, rejected, script]) {
         await check([...view(), ...recovery.slice(1)], true)
@@ -899,9 +899,9 @@ describe('agent context budget', () => {
       ]) await check([...view(), ...invalid.slice(1)], false)
     })
 
-    it('requires a literal answer for read-only lookups on one verified page', async () => {
-      const decide = (history: AgentToolTranscriptMessage[], answer: string, revision = false): ReturnType<typeof callWithInteractionFocus> =>
-        callWithInteractionFocus(history, [], {
+    it('lets the acting browser model answer directly until control returns to the general agent', async () => {
+      const decide = (history: AgentToolTranscriptMessage[], answer: string, revision = false): ReturnType<DesktopInteractionLoop['next']> =>
+        new DesktopInteractionLoop().next(history, [], {
           isRecoveryAttempt: false, deferAnswerStream: true, isReviewRevision: revision
         }, async (_, options) => {
           expect(options.interactionFocus).toBe(revision ? undefined : 'browser')
@@ -909,7 +909,7 @@ describe('agent context budget', () => {
         }, () => {})
       expect((await decide(view(), page.title))?.isInteractionAnswer).toBe(true)
       expect((await decide(view('navigate'), page.url))?.isInteractionAnswer).toBe(true)
-      expect((await decide(view(), 'Analysis of the dashboard'))?.isInteractionAnswer).toBeFalsy()
+      expect((await decide(view(), 'Analysis of the dashboard'))?.isInteractionAnswer).toBe(true)
       expect((await decide(view(), page.title, true))?.isInteractionAnswer).toBeFalsy()
       for (const history of [
         view('run', { stdout: 'Extracted source' }),
@@ -917,11 +917,11 @@ describe('agent context budget', () => {
         view('inspect', { success: false })
       ]) {
         history.push(...view().slice(1))
-        expect((await decide(history, page.title))?.isInteractionAnswer).toBeFalsy()
+        expect((await decide(history, page.title))?.isInteractionAnswer).toBe(true)
       }
     })
 
-    it('requires complete matching control receipts before skipping browser answer review', async () => {
+    it('flags incomplete receipts for the acting model without a second reviewer', async () => {
       const steps = [{ action: 'select', ref: 'region', value: 'east' }, { action: 'click', ref: 'alerts' }]
       const receipt = { tab_id: 'active', success: true, effect: 'observed', state_id: page.state_id }
       const selected = { ...receipt, action: 'select', ref: 'region' }
@@ -933,15 +933,21 @@ describe('agent context budget', () => {
         assistant.toolCalls![0]!.function.arguments = JSON.stringify({ tab_id: page.tab_id, steps })
         return history
       }
-      const confirmed = async (history: AgentToolTranscriptMessage[], hasUnfinishedPlan = false): Promise<boolean> => {
-        const result = await callWithInteractionFocus(history, [], {
+      const checkOutcome = async (history: AgentToolTranscriptMessage[], hasUnfinishedPlan = false): Promise<boolean> => {
+        let warned = false
+        const result = await new DesktopInteractionLoop().next(history, [], {
           isRecoveryAttempt: false, deferAnswerStream: true, hasUnfinishedPlan
-        }, async () => ({ textContent: 'Changed the region and enabled alerts.' }), () => {})
-        return Boolean(result?.isInteractionAnswer)
+        }, async (messages, options) => {
+          expect(options.deferAnswerStream).toBe(hasUnfinishedPlan)
+          warned = messages.some((message) => message.role === 'user' && message.runtimeContext?.['browser_outcome'])
+          return { textContent: warned ? 'I could not confirm the change.' : 'Changed the region and enabled alerts.' }
+        }, () => {})
+        expect(Boolean(result?.isInteractionAnswer)).toBe(!hasUnfinishedPlan)
+        return warned
       }
       const complete = edit([selected, toggled])
-      expect(await confirmed([...view(), ...complete.slice(1)])).toBe(true)
-      expect(await confirmed(complete, true)).toBe(false)
+      expect(await checkOutcome([...view(), ...complete.slice(1)])).toBe(false)
+      expect(await checkOutcome(complete, true)).toBe(false)
       for (const history of [
         edit([selected]), edit([selected, toggled], 1),
         edit([{ ...selected, ref: 'wrong' }, toggled]),
@@ -949,12 +955,17 @@ describe('agent context budget', () => {
         edit([{ ...selected, effect: 'unverifiable' }, toggled]),
         edit([selected, { ...toggled, state_changed: false }]),
         edit([selected, { ...toggled, state_id: 'stale' }]),
-        edit([selected, { ...toggled, tab_id: 'other' }]),
+        edit([selected, { ...toggled, tab_id: 'other' }])
+      ]) {
+        expect(await checkOutcome(history)).toBe(true)
+      }
+      // Prior calls are still visible, but do not invalidate a new receipt.
+      for (const history of [
         [...view('act', { observation: page, success: false }), ...complete.slice(1)],
         [...view('run', { observation: page }), ...complete.slice(1)],
         [...view('inspect', { observation: { ...page, tab_id: 'other' } }), ...complete.slice(1)]
       ]) {
-        expect(await confirmed(history)).toBe(false)
+        expect(await checkOutcome(history)).toBe(false)
       }
     })
 
@@ -962,11 +973,11 @@ describe('agent context budget', () => {
       const history = view()
       const other = view('inspect', { observation: { ...page, items: [{ selector: '#previous' }] } })
       history.push(...other.slice(1), ...view().slice(1))
-      const proposal = await callWithInteractionFocus(history, [], {
+      const proposal = await new DesktopInteractionLoop().next(history, [], {
         isRecoveryAttempt: false, deferAnswerStream: true
       }, async (messages, request) => {
         expect(request.interactionFocus).toBe('browser')
-        expect(request.deferAnswerStream).toBe(true)
+        expect(request.deferAnswerStream).toBe(false)
         const results = messages.filter((message) => message.role === 'tool')
         expect(results[0]?.content).toContain('identical_to_tool_call')
         expect(results[0]?.content).toContain('/logs/view')
@@ -975,7 +986,7 @@ describe('agent context budget', () => {
         expect(results[2]?.content).toContain('#next')
         return { textContent: 'The views have different controls.' }
       }, () => {})
-      expect(proposal?.isInteractionAnswer).toBeFalsy()
+      expect(proposal?.isInteractionAnswer).toBe(true)
       expect(history[2]?.content).toContain('#next')
     })
   })

@@ -37,6 +37,12 @@ export function isBrowserCall(call: OpenAIToolCall): boolean {
       getLoadedToolkitId(call.function.arguments) === BROWSER_USE_TOOLKIT_ID)
 }
 
+/** Scripts and recordings can hand research or artifacts back to general synthesis. */
+export function isBrowserControl(call: OpenAIToolCall): boolean {
+  return [INSPECT, NAVIGATE, ACT, SCREENSHOT].includes(call.function.name) ||
+    (call.function.name === AGENT_TOOLKIT_LOADER_NAME && isBrowserCall(call))
+}
+
 /** Keep the extracted source ahead of script and recording metadata in review. */
 export function browserReviewText(tool: string, result: Record<string, unknown> | null): string | undefined {
   if ((tool !== RUN && tool !== BROWSER_USE_DEVICE_TOOL + '.run') || result?.['status'] !== 'success' ||
@@ -147,7 +153,7 @@ function verifiedControls({ args, page, runtime }: BrowserPage): boolean {
  */
 export function projectBrowserContext(transcript: AgentToolTranscriptMessage[]): {
   messages: AgentToolTranscriptMessage[]
-  canConfirm: (answer?: string) => boolean
+  checkOutcome: boolean
 } | null {
   const last = transcript.findLast((message) => message.role !== 'user' || !message.runtimeContext)
   if (last?.role !== 'tool' || !last.toolName.startsWith(PREFIX)) return null
@@ -174,31 +180,16 @@ export function projectBrowserContext(transcript: AgentToolTranscriptMessage[]):
       const previous = readPage(response, request)
       if (!previous) continue
       if (previous.page['tab_id'] !== current.page['tab_id'] || previous.url !== current.url) return null
-      return { messages, canConfirm: () => false }
+      return { messages, checkOutcome: true }
     }
     return null
   }
-  // Only a final verified act can relax the literal lookup rule. Never
-  // infer that a save or submission succeeded from text on the page.
-  const canConfirm = (answer?: string): boolean => {
-    const text = answer?.trim()
-    const acting = last.toolName === ACT
-    if (!text || (!acting && text !== current.url && text !== current.page['title'])) return false
-    // Incomplete exchanges are omitted by the history helper.
-    if (turn.filter((message) => message.role === 'assistant' && message.toolCalls?.length).length !== exchanges.length) return false
-    return exchanges.every(({ assistantMessage, toolMessages }) => {
-      const request = assistantMessage.toolCalls[0]
-      const response = toolMessages[0]
-      if (assistantMessage.toolCalls.length !== 1 || toolMessages.length !== 1 ||
-          !request || !response || response.toolCallId !== request.id || response.toolName !== request.function.name) return false
-      if (request.function.name === AGENT_TOOLKIT_LOADER_NAME) return isBrowserCall(request)
-      if (![INSPECT, NAVIGATE, ACT].includes(request.function.name)) return false
-      const observed = response === last ? current : readPage(response, request)
-      if (!observed || observed.runtime['success'] !== true || observed.url !== current.url || observed.page['tab_id'] !== current.page['tab_id']) return false
-      return request.function.name !== ACT || (acting && verifiedControls(observed))
-    })
+  // Keep device checks in the acting decision. A changed control alone
+  // cannot establish the owner's requested outcome, such as a saved draft.
+  const checkOutcome = last.toolName === ACT && !verifiedControls(current)
+  if (last.toolName !== INSPECT) {
+    return { messages, checkOutcome }
   }
-  if (last.toolName !== INSPECT) return { messages, canConfirm }
   for (const exchange of exchanges.slice(0, -1)) {
     const previous = exchange.toolMessages[0]
     const request = exchange.assistantMessage.toolCalls[0]
@@ -213,5 +204,5 @@ export function projectBrowserContext(transcript: AgentToolTranscriptMessage[]):
       value === snapshot.page ? { identical_to_tool_call: call.id } : value)
     messages[owner + exchange.endIndex] = { ...previous, content }
   }
-  return { messages, canConfirm }
+  return { messages, checkOutcome }
 }

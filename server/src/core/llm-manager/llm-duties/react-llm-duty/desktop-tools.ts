@@ -1,3 +1,4 @@
+import { ToolConcurrency } from '@/types'
 import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall } from '@/core/llm-manager/types'
 import { COMPUTER_USE_DEVICE_TOOL, COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
@@ -6,7 +7,9 @@ import {
 
 import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { getLoadedToolkitId, getToolkitIdFromFunctionName, UI_TOOLKIT_IDS } from './agent-context-budget'
+import type { AgentCallableFunction, AgentToolCatalog } from './agent-loop'
 import { asRecord } from './agent-utils'
+import { BROWSER_INSPECT } from './browser-evidence'
 
 export const CUA_TOOL_PREFIX = `${COMPUTER_USE_TOOLKIT_ID}__${COMPUTER_USE_TOOL_ID}__`
 const FOCUSED_DISCOVERY = 'Call alone to switch toolkits or discover more functions with the full conversation. Use supplied functions directly.'
@@ -20,6 +23,39 @@ export const DESKTOP_ENTRY_FUNCTIONS = [
   ...COMPUTER_USE_WINDOW_BATCHES.map((name) => `${COMPUTER_USE_DEVICE_TOOL}.${name}`),
   DESKTOP_ACT, DESKTOP_MENU
 ]
+
+/** Only these UI calls can share a decision with unrelated reads. */
+export function isInteractionInspection(fn?: AgentCallableFunction): boolean {
+  return fn?.qualifiedName === DESKTOP_OBSERVE || fn?.qualifiedName === BROWSER_INSPECT
+}
+
+/**
+ * One passive observation can overlap independent foreground lookups.
+ * Device workers still serialize access to their own session.
+ */
+export function isIndependentInspectionBatch(
+  calls: OpenAIToolCall[],
+  functions: AgentToolCatalog['functionsByToolName']
+): boolean {
+  let inspecting = false
+  for (const call of calls) {
+    const fn = functions.get(call.function.name)
+    if (!fn || fn.functionConfig.background) {
+      return false
+    }
+    if (isInteractionInspection(fn)) {
+      if (inspecting) {
+        return false
+      }
+      inspecting = true
+    } else if (fn.concurrency === ToolConcurrency.Serial || fn.functionConfig.read_only !== true ||
+        UI_TOOLKIT_IDS.some((id) => id === fn.toolkitId)) {
+      return false
+    }
+  }
+
+  return inspecting
+}
 
 /**
  * Check both word boundaries, including in scripts without spaces.
