@@ -568,6 +568,42 @@ describe('computer-use convergence hints', () => {
     )
   })
 
+  it('distinguishes new named controls from uncertain clicks, reused frames and navigation cycles', () => {
+    function advance(label: string, next: string, snapshot: string, changes = {}, buttons = false): ExecutionRecord {
+      const window = { pid: 77, window_id: 13 }
+      const step = { action: 'click', parameters: { name: label } }
+      return {
+        function: buttons ? 'computer_use.cua.press_buttons' : 'computer_use.cua.act', status: 'success',
+        requestedToolInput: JSON.stringify(buttons ? { ...window, buttons: [label] } : {
+          target: { kind: 'window', ...window }, steps: [step]
+        }),
+        observation: JSON.stringify({ status: 'success', data: { output: { result: {
+          success: true, steps: [{ action: 'click', success: true, result: { effect: 'unverifiable' } }],
+          post_action_state: {
+            ...window, snapshot_id: snapshot, tree_markdown: 'AXButton ' + JSON.stringify(next),
+            returned_element_count: 3, element_count: 3, total_element_count: 3,
+            truncated: false, elements_complete: false, ...changes
+          }
+        } } } })
+      }
+    }
+    const first = advance('Start', 'Edit', 'one')
+    const second = advance('Edit', 'Preview', 'two', {}, true)
+    const third = advance('Preview', 'Finish', 'three')
+    expect(getComputerUseConvergence([first, second, third])).toBeNull()
+    expect(getComputerUseConvergence([first, second, third, advance('Finish', 'Done', 'four')])).toBeNull()
+    for (const last of [
+      advance('Preview', 'Start', 'three'), advance('Preview', 'Preview', 'three'),
+      advance('Preview', 'Finish', 'one'), advance('Other', 'Finish', 'three'),
+      ...[{ truncated: true }, { degraded: true }, { window_id: 19 }, { tree_diff: 'new' },
+        { omitted_element_count: 1 }, { total_element_count: 5 }, { snapshot_id: '' }]
+        .map((change) => advance('Preview', 'Finish', 'three', change))
+    ]) {
+      expect(buildComputerUseConvergenceHint([first, second, last])).toContain('several recent inputs')
+    }
+    expect(buildComputerUseConvergenceHint([first, second, first, second])).toContain('same unverified sequence')
+  })
+
   it('requests verification after several uncertain inputs on the same target', () => {
     const executions = [
       [560, 160],

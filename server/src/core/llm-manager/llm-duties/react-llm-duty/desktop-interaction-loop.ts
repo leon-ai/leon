@@ -1,19 +1,20 @@
 import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
-import { COMPUTER_USE_BUTTONS_NAME } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
+import { COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 
 import { AGENT_PLAN_TOOL_NAME, AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { findCompletedToolExchanges, getLoadedToolkitId, getToolkitIdFromFunctionName, UI_TOOLKIT_IDS } from './agent-context-budget'
-import { appendAgentRuntimeContext } from './agent-helpers'
+import { agentRuntimeMessage, appendAgentRuntimeContext } from './agent-helpers'
 import type { AgentLoopParams, AgentToolCatalog } from './agent-loop'
 import { BROWSER_INSPECT, isBrowserCall, projectBrowserContext } from './browser-evidence'
-import { asRecord } from './agent-utils'
-import { hasUsableAccessibilityTree, nativeWindow, verifiedButtonAnswer } from './desktop-evidence'
+import { asRecord, parseToolCallArguments } from './agent-utils'
+import { hasUsableAccessibilityTree, nativeWindow, verifiedActionAnswer, verifiedButtonAnswer } from './desktop-evidence'
 import { isNativeDesktopTurn, projectDesktopAgentContext, projectDesktopHistory, resumeDesktopContext } from './desktop-focus'
 import { CUA_TOOL_PREFIX, DESKTOP_OBSERVE, isDesktopAgentToolCall, isIndependentInspectionBatch, projectDesktopTools, withDesktopObservation } from './desktop-tools'
 
 const DESKTOP_REPLY = 'For a verified routine action, confirm the outcome in one short sentence. Skip the steps. Include any requested details, unfinished work and material uncertainty.'
-const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use one act for the longest predictable sequence. Use act(select) for multiple list rows on macOS. Chain known typing and shortcuts. Use exact control names and wait_for or expect for predictable changes. Stop before a choice needs new evidence or permission. Reuse the returned frame.</desktop_context>'
+const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use one act for the longest predictable sequence. Use act(select) for multiple list rows on macOS. For final selections or new dialog edits, set finish_if_verified when a short confirmation suffices. Chain known typing and shortcuts. Use exact control names and wait_for or expect for predictable changes. Stop before a choice needs new evidence or permission. Reuse the returned frame.</desktop_context>'
 const BROWSER_FOCUS_INSTRUCTIONS = '<browser_context>Use act(tab_id, steps) with observed refs. Use run for missing capabilities. For research, return source excerpts to the main agent.</browser_context>'
+const DESKTOP_PLAN_GUIDANCE = 'Keep the owner\'s plan and evidence. One milestone covers repeated controls within a step. Continue from the current frame without logging each click. For a live sequence, record verified progress in step details at milestones. For enumerable collections, record scope, coverage and stable IDs before processing, then verified outcomes by ID. Keep gaps pending. Send only changed steps with stable labels. Pair updates with the next independent action. When the final observation resolves several steps, complete them together in one update_plan with final_answer. Never count input delivery alone as proof.'
 const FULL_CONTEXT_RECONSIDERATION = 'Reconsidering this proposal with the full conversation.'
 
 type ModelCall = AgentLoopParams['callModel']
@@ -110,11 +111,10 @@ export class DesktopInteractionLoop {
     this.pending = undefined
     if (options.isReviewRevision || options.isCompletionReview || options.isImageInspection || options.isStallRecoveryAttempt ||
         options.isRecoveryAttempt || options.isContextRecoveryAttempt || options.isOutputRecoveryAttempt ||
-        options.isFinalizationAttempt || options.hasPendingImages || options.requiresPlanReconciliation) {
+        options.isFinalizationAttempt || options.hasPendingImages) {
       trace?.(options.isCompletionReview || options.isReviewRevision ? 'review' :
         options.isFinalizationAttempt ? 'finalization' :
-          options.isImageInspection || options.hasPendingImages ? 'image inspection' :
-            options.requiresPlanReconciliation ? 'plan reconciliation' : 'recovery')
+          options.isImageInspection || options.hasPendingImages ? 'image inspection' : 'recovery')
       return callModel(transcript, options, tools)
     }
 
@@ -127,13 +127,24 @@ export class DesktopInteractionLoop {
     const evidence = active ? transcript : beforeInteractionDiscovery(transcript)
     const browser = projectBrowserContext(evidence)
     const last = evidence.findLast((message) => message.role !== 'user' || !message.runtimeContext)
-    const live = active && nativeWindow(last, active.call)
+    // A failed action can guide recovery, but cannot support a plan update.
+    const reconcile = options.requiresPlanReconciliation
+    const live = active && nativeWindow(last, reconcile ? undefined : active.call)
     const fresh = live && (hasUsableAccessibilityTree(live.result) ||
       (last?.role === 'tool' && last.files?.some((file) => file.mediaType.startsWith('image/') && !file.inspectionPending)))
 
-    // The live loop already owns the earlier exchanges. Keep their evidence,
-    // including failures, without making them disqualify every later action.
-    const desktop = browser ? null : fresh
+    if (reconcile && (!fresh || browser || !options.hasUnfinishedPlan || !isNativeDesktopTurn(transcript) ||
+        live.state['truncated'] || live.state['tree_diff'] ||
+        !tools.some((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME) ||
+        !transcript.slice(transcript.lastIndexOf(active.owner) + 1).some((message) =>
+          message.role === 'user' && Object.keys(asRecord(message.runtimeContext?.['reported_plan']) ?? {}).length > 0))) {
+      trace?.('plan reconciliation')
+      return callModel(transcript, options, tools)
+    }
+
+    // Reconciliation needs all earlier evidence, including superseded frames.
+    // Normal continuation can still project history after an earlier failure.
+    const desktop = reconcile ? [...transcript] : browser ? null : fresh
       ? projectDesktopHistory(evidence, live)
       : projectDesktopAgentContext(evidence)
     let focusedTranscript = browser?.messages ?? desktop ?? resumeDesktopContext(evidence)
@@ -168,6 +179,30 @@ export class DesktopInteractionLoop {
         return fn.functionConfig.read_only === true
       }
       const projected = projectDesktopTools(tools, transcript, canRead)
+      // Only a current native observation may support a combined plan and reply.
+      // Keep the shared catalog and transcript intact for recovery or a tool switch.
+      const planIndex = desktop && options.hasUnfinishedPlan && isNativeDesktopTurn(transcript)
+        ? projected.findIndex((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME) : -1
+      const plan = projected[planIndex]?.function
+      const properties = asRecord(plan?.parameters['properties'])
+      const frame = properties?.['steps'] && last?.role === 'tool' ? nativeWindow(last) : undefined
+      const canFinishPlan = frame && !frame.state['truncated'] && !frame.state['tree_diff'] &&
+        hasUsableAccessibilityTree(frame.result)
+      if (plan && canFinishPlan) {
+        for (const [index, message] of focusedTranscript.entries()) {
+          if (message.role === 'user' && message.runtimeContext?.['planning_guidance']) {
+            focusedTranscript[index] = agentRuntimeMessage({ ...message.runtimeContext, planning_guidance: DESKTOP_PLAN_GUIDANCE })
+          }
+        }
+        projected[planIndex] = { type: 'function', function: {
+          ...plan,
+          description: 'Update verified milestones alongside the next action. Finish all remaining verified steps and answer together using final_answer.',
+          parameters: { ...plan.parameters, properties: {
+            ...properties,
+            final_answer: { type: 'string', description: 'Brief owner-facing answer including requested details from the final observation. Only on a standalone update completing the entire plan. Omit while work remains.' }
+          } }
+        } }
+      }
       const available = refresh ? projected.filter(({ function: fn }) =>
         fn.name === AGENT_TOOLKIT_LOADER_NAME || functions?.get(fn.name)?.qualifiedName === DESKTOP_OBSERVE ||
         canRead(fn.name)
@@ -188,8 +223,8 @@ export class DesktopInteractionLoop {
           browser_outcome: 'The last action alone does not prove success. Use the returned state or report what remains uncertain.'
         })
       }
-      trace?.(refresh ? 'desktop inspection' : browser ? 'browser controls' : fresh ? 'desktop continued' :
-        desktop ? 'desktop observation' : 'desktop resumed')
+      trace?.(reconcile ? 'desktop plan reconciliation' : refresh ? 'desktop inspection' :
+        browser ? 'browser controls' : fresh ? 'desktop continued' : desktop ? 'desktop observation' : 'desktop resumed')
       const proposal = await callModel(focusedTranscript, {
         ...options, interactionFocus: browser ? 'browser' : 'desktop',
         deferAnswerStream: Boolean(options.hasUnfinishedPlan && options.deferAnswerStream)
@@ -231,13 +266,22 @@ export class DesktopInteractionLoop {
               (isDesktopAgentToolCall(call) || isBrowserCall(call))) {
             this.pending = { owner, call }
           }
+          if (canFinishPlan && call && call.function.name === AGENT_PLAN_TOOL_NAME && !proposal.isTruncated) {
+            const answer = parseToolCallArguments(call.function.arguments)?.['final_answer']
+            if (typeof answer === 'string' && answer.trim()) return { ...proposal, desktopPlanAnswer: answer.trim() }
+          }
           // Discovery may add obligations. It can share the compact working
           // view, but the acting model must still account for its guidance.
-          if (desktop && proposal.toolCalls.length === 1 &&
-              proposal.toolCalls[0]?.function.name === CUA_TOOL_PREFIX + COMPUTER_USE_BUTTONS_NAME &&
+          if (desktop && call &&
               focusedTranscript.slice(position).every((message) => message.role !== 'assistant' ||
                 !message.toolCalls || message.toolCalls.every(isDesktopAgentToolCall))) {
-            return { ...proposal, verifyToolAnswer: verifiedButtonAnswer }
+            if (call.function.name === CUA_TOOL_PREFIX + COMPUTER_USE_BUTTONS_NAME) {
+              return { ...proposal, verifyToolAnswer: verifiedButtonAnswer }
+            }
+            if (!proposal.isTruncated && call.function.name === CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME &&
+                parseToolCallArguments(call.function.arguments)?.['finish_if_verified'] === true) {
+              return { ...proposal, toolCalls, verifyToolAnswer: verifiedActionAnswer }
+            }
           }
           return { ...proposal, toolCalls }
         }

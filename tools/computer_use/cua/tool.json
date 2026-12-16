@@ -2828,6 +2828,10 @@
             "description": "Observe a unique new same-process window after the final click or key. Defaults on for visible macOS hotkeys and single named button presses. Requires capture_after without expect or wait_for_window.",
             "type": "boolean"
           },
+          "finish_if_verified": {
+            "type": "boolean",
+            "description": "Set true for a final exact row selection or filling a new dialog when a short English confirmation fully answers the request. Omit for more work, submission, requested details or uncertainty."
+          },
           "select": {
             "description": "macOS only. Select exactly these visible rows in one list by unique full names. Use alone with target. Verifies the selection without opening items.",
             "type": "array",

@@ -18,6 +18,7 @@ import {
 import { asRecord, parseToolCallArguments } from './agent-utils'
 import {
   desktopState,
+  hasFullElementCount,
   hasUsableAccessibilityTree,
   isCompleteWindow,
   nativeWindow,
@@ -291,12 +292,7 @@ export function resumeDesktopContext(
   const { state } = window
   const snapshot = state['snapshot_id']
   const complete = isCompleteWindow(window)
-  // Some drivers mark the tree partial even when every control was returned.
-  const returned = state['returned_element_count']
-  const counted = state['truncated'] === false && !state['tree_diff'] &&
-    typeof returned === 'number' && Number.isSafeInteger(returned) && returned > 0 &&
-    returned === state['element_count'] && returned === state['total_element_count'] && !state['omitted_element_count']
-  const tree = (complete || counted) && typeof snapshot === 'string' && snapshot.trim() &&
+  const tree = (complete || hasFullElementCount(state)) && typeof snapshot === 'string' && snapshot.trim() &&
     hasUsableAccessibilityTree(window.result)
 
   // A dialog may expose only pixels. Require a fresh device capture of

@@ -94,11 +94,16 @@ export function appendAgentRuntimeContext(
   }
 
   if (Object.keys(changes).length > 0) {
-    transcript.push({
-      role: 'user',
-      content: `<agent_runtime_context>\n${JSON.stringify(changes)}\n</agent_runtime_context>`,
-      runtimeContext: structuredClone(changes)
-    })
+    transcript.push(agentRuntimeMessage(structuredClone(changes)))
+  }
+}
+
+/** Keep the model-facing text and structured host context in sync. */
+export function agentRuntimeMessage(context: Record<string, unknown>): AgentToolTranscriptMessage {
+  return {
+    role: 'user',
+    content: `<agent_runtime_context>\n${JSON.stringify(context)}\n</agent_runtime_context>`,
+    runtimeContext: context
   }
 }
 

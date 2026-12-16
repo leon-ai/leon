@@ -15,7 +15,7 @@ import {
 import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { isNativeDesktopTurn, projectDesktopAgentContext, resumeDesktopContext } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-focus'
-import { nativeWindow, verifiedButtonAnswer } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-evidence'
+import { nativeWindow, verifiedActionAnswer, verifiedButtonAnswer } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-evidence'
 import { projectDesktopTools } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-tools'
 import { LOCAL_LLM_CONTEXT_WINDOW_TOKENS, resolveContextCompactionTriggerTokens } from '@/core/llm-manager/model-context-windows'
 import type {
@@ -226,6 +226,65 @@ describe('agent context budget', () => {
       expect(projectDesktopAgentContext(history)).toEqual('degraded' in partial ? null : history)
     }
   )
+
+  it.each(['selection', 'dialog'])('only closes a simple verified %s after the model opts in', async (mode) => {
+    const select = mode === 'selection'
+    const read = createComputerUseToolCall('view', 'observe')
+    const act = createComputerUseToolCall('act', 'act')
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const dialog = { ...target, window_id: 9 }
+    const owner = select ? 'Select Alpha and Bravo.' : 'Click Edit and fill City with Oslo in Contact.'
+    const view = { ...target, snapshot_id: 'initial', tree_markdown: 'Ready', element_count: 1 }
+    const final = { ...(select ? target : dialog), snapshot_id: 'new', window_title: 'Contact' }
+    const names = ['Alpha', 'Bravo']
+    const edits = [
+      { action: 'click', parameters: { name: 'Edit' } },
+      { action: 'set_value', wait_for_window: 'Contact', parameters: { role: 'AXTextField', name: 'City', value: 'Oslo' } }
+    ]
+    const args = { target, finish_if_verified: true, ...(select ? { select: names } : { steps: edits }) }
+    const steps = select ? names.map((name) => ({ action: 'click', name, success: true }))
+      : [{ action: 'click', success: true }, { action: 'set_value', resolved_target: dialog, success: true }]
+    const result = {
+      planned_action_count: 2, completed_action_count: 2, verified: true, success: true, steps,
+      ...(select ? { native_batch: true, selected: names } : { capture_target: dialog }), post_action_state: final
+    }
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: owner }, { role: 'assistant', content: '', toolCalls: [read] },
+      { role: 'tool', toolName: read.function.name, toolCallId: read.id,
+        content: JSON.stringify({ status: 'success', data: { output: { result: view } } }) }
+    ]
+    act.function.arguments = JSON.stringify(args)
+    const proposal = await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false },
+      async () => ({ toolCalls: [act] }), () => {})
+    expect(proposal?.verifyToolAnswer).toBe(verifiedActionAnswer)
+    const answer = (change = {}, input = {}, request = owner, warning = false): string | null => {
+      act.function.arguments = JSON.stringify({ ...args, ...input })
+      return verifiedActionAnswer([{ role: 'user', content: request }, ...history.slice(1),
+        { role: 'assistant', content: '', toolCalls: [act] }, {
+          role: 'tool', toolName: act.function.name, toolCallId: act.id,
+          content: JSON.stringify({ status: 'success', computer_use_convergence: warning,
+            data: { output: { result: { ...result, ...change } } } })
+        }])
+    }
+    expect(answer()).toBe(select ? 'I selected Alpha, Bravo.' : 'I filled City and left Contact open.')
+    expect(answer({}, { finish_if_verified: false })).toBeNull()
+    expect(answer({}, { target: { ...target, window_id: 8 } })).toBeNull()
+    expect(answer({}, { focus: { x: 1, y: 2 } })).toBeNull()
+    expect(answer({ steps: [{ ...steps[0], success: false }, steps[1]] })).toBeNull()
+    expect(answer({ steps: [steps[0], { ...steps[1], skipped: true }], completed_action_count: 1 })).not.toBeNull()
+    expect(answer({}, {}, 'Do the usual.')).toBeNull()
+    expect(answer({}, {}, owner, true)).toBeNull()
+    for (const change of [
+      { verified: false }, { success: false }, { completed_action_count: 1 }, { steps: [steps[0]] },
+      { post_action_state: { ...final, snapshot_id: 'initial' } }, { post_action_state: { ...final, truncated: true } },
+      { post_action_state: { ...final, pid: 43 } }, { post_action_state: { ...final, window_id: 10 } },
+      select ? { selected: ['Alpha', 'Charlie'] } : { capture_target: target }
+    ]) expect(answer(change)).toBeNull()
+    if (!select) {
+      expect(answer({}, { steps: [{ action: 'hotkey' }, edits[1]] })).toBeNull()
+      expect(answer({}, { steps: [edits[0], { ...edits[1], wait_for_window: 'Other' }] })).toBeNull()
+    }
+  })
 
   it('only answers with a changed display after the whole button sequence in the same window', () => {
     const call = createComputerUseToolCall('view')
@@ -523,6 +582,52 @@ describe('agent context budget', () => {
     }, () => {})
     expect(history).toEqual(original)
   })
+
+  it.each(['live', 'missing tool', 'missing plan', 'empty plan', 'prior plan', 'partial', 'failed', 'interrupted', 'recovery'])(
+    'reconciles a plan inside a settled desktop turn only (%s)', async (mode) => {
+      const loop = new DesktopInteractionLoop()
+      const plan: OpenAITool = { type: 'function', function: {
+        name: AGENT_PLAN_TOOL_NAME, description: 'Record progress', parameters: { type: 'object' }
+      } }
+      const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Process the queue in order.' }]
+      const reported = { inspect: { status: 'in_progress' } }
+      if (mode === 'prior plan') history.unshift({ role: 'user', content: 'Earlier plan.', runtimeContext: { reported_plan: reported } })
+      const observe = (id: string): void => {
+        const call = createComputerUseToolCall(id, 'observe')
+        history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+          role: 'tool', toolCallId: id, toolName: call.function.name, content: JSON.stringify({
+            status: id === 'second' && mode === 'failed' ? 'error' : 'success',
+            data: { output: { result: {
+              pid: 42, window_id: 7, snapshot_id: id, tree_markdown: 'Ready', element_count: 1,
+              truncated: id === 'second' && mode === 'partial'
+            } } }
+          })
+        })
+      }
+      observe('first')
+      await loop.next(history, [plan], { isRecoveryAttempt: false }, async () => ({
+        toolCalls: [createComputerUseToolCall('second', 'observe')]
+      }), () => {})
+      observe('second')
+      if (mode === 'interrupted') history.push({ role: 'user', content: 'Wait.' })
+      history.push({ role: 'user', content: 'Keep the last step pending.', runtimeContext: {
+        reported_plan: mode === 'missing plan' || mode === 'prior plan' ? undefined : mode === 'empty plan' ? {} : reported
+      } })
+      const original = structuredClone(history)
+      const answer = await loop.next(history, mode === 'missing tool' ? [] : [plan], {
+        isRecoveryAttempt: mode === 'recovery', requiresPlanReconciliation: true, hasUnfinishedPlan: true,
+        deferAnswerStream: true
+      }, async (view, options, tools) => {
+        expect(options.interactionFocus).toBe(mode === 'live' ? 'desktop' : undefined)
+        expect(options.deferAnswerStream).toBe(true)
+        if (mode === 'live') expect(tools).toContainEqual(plan)
+        expect(view).toEqual(expect.arrayContaining(original))
+        return { textContent: 'Work remains.' }
+      }, () => {})
+      expect(answer?.isInteractionAnswer).toBeFalsy()
+      expect(history).toEqual(original)
+    }
+  )
 
   it('retains plan updates alongside device evidence without treating a plan as proof', async () => {
     const plan = createToolCall('plan')

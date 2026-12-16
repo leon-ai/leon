@@ -88,10 +88,96 @@ export function hasUsableAccessibilityTree(result: Record<string, unknown>): boo
       typeof elementCount === 'number' && elementCount > 0)
 }
 
+/** Some drivers mark the tree partial even when every control was returned. */
+export function hasFullElementCount(state: Record<string, unknown>): boolean {
+  const returned = state['returned_element_count']
+  return state['truncated'] === false && !state['tree_diff'] &&
+    typeof returned === 'number' && Number.isSafeInteger(returned) && returned > 0 &&
+    returned === state['element_count'] && returned === state['total_element_count'] && !state['omitted_element_count']
+}
+
 /** Partial views are useful for navigation, but cannot supersede an earlier view. */
 export function isCompleteWindow({ state }: WindowEvidence): boolean {
   return !state['truncated'] && !state['tree_diff'] && state['elements_complete'] !== false &&
     !(Number(state['returned_element_count']) < Number(state['element_count']))
+}
+
+/**
+ * End a simple native request only when the model requested a short receipt
+ * and the device read back the complete selection or dialog edits.
+ */
+export function verifiedActionAnswer(transcript: AgentToolTranscriptMessage[]): string | null {
+  const owner = transcript.findLastIndex((message) => message.role === 'user' && !message.runtimeContext)
+  const request = transcript[owner]?.content
+  if (!request) return null
+  // Exclude discovery, earlier edits, incomplete exchanges and other obligations.
+  const turn = transcript.slice(owner + 1).filter((message) => message.role !== 'user' || !message.runtimeContext)
+  if (turn.length !== 4) return null
+  const [observe, act] = findCompletedToolExchanges(turn)
+  const read = observe?.assistantMessage.toolCalls[0]
+  const call = act?.assistantMessage.toolCalls[0]
+  const last = act?.toolMessages[0]
+  if (!observe || !act || !read || !call || !last || turn.at(-1) !== last ||
+      observe.assistantMessage.toolCalls.length !== 1 || observe.toolMessages.length !== 1 ||
+      act.assistantMessage.toolCalls.length !== 1 || act.toolMessages.length !== 1 ||
+      ![CUA_TOOL_PREFIX + 'observe', CUA_TOOL_PREFIX + 'get_window_state'].includes(read.function.name) ||
+      read.function.name !== observe.toolMessages[0]?.toolName || last.toolName !== call.function.name ||
+      call.function.name !== CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME) return null
+
+  const args = parseToolCallArguments(call.function.arguments)
+  const target = asRecord(args?.['target'])
+  const before = nativeWindow(observe.toolMessages[0])
+  const after = nativeWindow(last)
+  if (args?.['finish_if_verified'] !== true || args['focus'] || args['buttons'] || args['open_path'] ||
+      args['file_panel'] || !before || !after ||
+      target?.['kind'] !== 'window' || target['pid'] !== before.pid || target['window_id'] !== before.windowId ||
+      before.pid !== after.pid || before.state['snapshot_id'] === after.state['snapshot_id'] ||
+      [before, after].some(({ state }) => !state['snapshot_id'] || state['truncated'] || state['tree_diff'])) return null
+
+  const result = asRecord(asRecord(asRecord(after.result['data'])?.['output'])?.['result'])
+  const steps = result?.['steps']
+  if (result?.['success'] !== true || result['verified'] !== true || result['error_code'] ||
+      !result['post_action_state'] || !Array.isArray(steps) || !steps.length ||
+      result['planned_action_count'] !== steps.length || steps.some((step) => asRecord(step)?.['success'] !== true) ||
+      result['completed_action_count'] !== steps.filter((step) => !step.skipped).length) return null
+
+  const supplied = (value: unknown): value is string =>
+    typeof value === 'string' && Boolean(value.trim()) && mentionsName(request, [value])
+  const names = args['select']
+  if (Array.isArray(names)) {
+    const selected = result['selected']
+    return !args['steps'] && result['native_batch'] === true && before.windowId === after.windowId &&
+      names.length === steps.length && new Set(names).size === names.length &&
+      Array.isArray(selected) && selected.length === names.length &&
+      names.every((name, i) => supplied(name) && selected[i] === name && steps[i].action === 'click' &&
+        (steps[i].skipped || steps[i].name === name))
+      ? 'I selected ' + names.join(', ') + '.' : null
+  }
+
+  // The dialog verifier covers field edits, never an arbitrary earlier input.
+  // Limit navigation to named clicks and require the new dialog to stay open.
+  const actions = args['steps']
+  const dialog = asRecord(result['capture_target'])
+  const title = after.state['window_title']
+  if (!Array.isArray(actions) || actions.length !== steps.length || before.windowId === after.windowId ||
+      dialog?.['pid'] !== after.pid || dialog['window_id'] !== after.windowId || !supplied(title)) return null
+  const fields = new Set<string>()
+  for (const [index, input] of actions.entries()) {
+    const step = asRecord(input)
+    const parameters = asRecord(step?.['parameters'])
+    const name = parameters?.['name']
+    if (!step || !parameters || !supplied(name) || step['action'] !== steps[index].action) return null
+    if (step['action'] === 'click' && !fields.size) {
+      if (index > 0 && !supplied(step['wait_for_title'])) return null
+      continue
+    }
+    const resolved = asRecord(steps[index].resolved_target)
+    if (!index || step['action'] !== 'set_value' || step['wait_for_window'] !== title ||
+        parameters['role'] !== 'AXTextField' || !supplied(parameters['value']) || fields.has(name) ||
+        resolved?.['pid'] !== after.pid || resolved['window_id'] !== after.windowId) return null
+    fields.add(name)
+  }
+  return fields.size ? 'I filled ' + [...fields].join(', ') + ' and left ' + title + ' open.' : null
 }
 
 /**

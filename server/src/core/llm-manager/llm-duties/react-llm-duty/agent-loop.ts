@@ -61,7 +61,7 @@ import type {
   TrackedPlanStep
 } from './agent-types'
 import { BROWSER_INSPECT, browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
-import { isInteractionTurn } from './desktop-focus'
+import { isInteractionTurn, isNativeDesktopTurn } from './desktop-focus'
 import {
   CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_OBSERVE, DESKTOP_WINDOW_FUNCTIONS,
   isIndependentInspectionBatch, isInteractionInspection, requestsDesktopWindowTools
@@ -438,6 +438,8 @@ interface AgentProgressiveGuidance {
 interface AgentModelResult {
   /** The focused decision can be delivered without a separate completion review. */
   isInteractionAnswer?: boolean
+  /** Held until the single plan update has been validated and checkpointed. */
+  desktopPlanAnswer?: string
   /** A trusted verifier can finish a single batch only after its evidence is recorded. */
   verifyToolAnswer?: (transcript: AgentToolTranscriptMessage[]) => string | null
   textContent?: string
@@ -1795,9 +1797,14 @@ export async function runAgentLoop(
       )
     }
 
-    if (modelResult.verifyToolAnswer && !terminalSignal && !wasSteered && !hasOwnerUpdates &&
-        !trackedSteps.length && !finishingInstruction && !params.initialExecutionHistory && !reviewRevisionPending) {
-      const answer = modelResult.verifyToolAnswer(transcript)
+    // A final desktop observation can settle multiple milestones in one update.
+    // Never publish its answer after rejection, partial coverage or new work.
+    const planAnswer = modelResult.desktopPlanAnswer && planUpdated && hasUnfinishedPlan &&
+      emittedToolCalls.length === 1 && emittedToolCalls[0]?.function.name === AGENT_PLAN_TOOL_NAME &&
+      isAgentPlanComplete(trackedSteps) && isNativeDesktopTurn(transcript) ? modelResult.desktopPlanAnswer : undefined
+    if ((planAnswer || modelResult.verifyToolAnswer) && !terminalSignal && !wasSteered && !hasOwnerUpdates &&
+        !finishingInstruction && !params.initialExecutionHistory && !reviewRevisionPending) {
+      const answer = planAnswer ?? (!trackedSteps.length && modelResult.verifyToolAnswer?.(transcript))
       if (answer) {
         params.signal?.throwIfAborted()
         if (await appendPendingOwnerMessages(params, transcript)) {
@@ -3183,6 +3190,10 @@ async function executeAgentToolCall(
       }
     }
 
+    // Repeating an identical desktop plan must not refresh the progress timer.
+    if (isDeepStrictEqual(nextSteps, trackedSteps) && isNativeDesktopTurn(params.transcript)) {
+      return { content: 'Plan unchanged. Continue from the existing observation.', trackedSteps }
+    }
     enableAgentPlanTracking(params.catalog)
     params.onPlanUpdated?.(nextSteps)
 

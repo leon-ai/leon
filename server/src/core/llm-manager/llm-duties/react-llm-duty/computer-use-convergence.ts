@@ -23,6 +23,7 @@ import {
   AGENT_COMPUTER_USE_SCROLL_REVERSAL_THRESHOLD
 } from './agent-constants'
 import type { ExecutionRecord } from './agent-types'
+import { desktopState, hasFullElementCount } from './desktop-evidence'
 
 interface ParsedComputerUseExecution {
   action: string
@@ -36,6 +37,7 @@ interface ParsedComputerUseExecution {
   inputKey: string
   targetKey: string
   capture?: symbol
+  navigation?: { label: string, tree: string, snapshot: string }
   visualStateId?: string
   x?: number
   y?: number
@@ -144,8 +146,9 @@ function parseComputerUseExecutions(
     focusedSequence ? input?.['select'] : undefined
   )
   if (!Array.isArray(steps)) return []
+  const envelope = parseJsonRecord(execution.observation)
   const results = findNestedRecord(
-    parseJsonRecord(execution.observation),
+    envelope,
     (record) => Array.isArray(record['steps'])
   )?.['steps']
   const actions = steps.flatMap((value, index) => {
@@ -168,6 +171,21 @@ function parseComputerUseExecutions(
       ),
       observation: JSON.stringify(result ?? {})
     })
+    // Only a single named click can be attributed to this whole-window capture.
+    // Keep the original uncertain effect for retry checks and final verification.
+    const label = parameters['name']
+    if (!proposed && action?.action === 'click' && steps.length === 1 && result?.['success'] === true &&
+        execution.status === 'success' && hasText(label) && envelope && !envelope['observed_tool_failure'] &&
+        !envelope['observation_compacted'] && !envelope['execution']) {
+      const state = desktopState(envelope)
+      const tree = state?.['tree_markdown']
+      const snapshot = state?.['snapshot_id']
+      if (state && hasText(tree) && hasText(snapshot) && hasFullElementCount(state) &&
+          state['success'] !== false && !state['degraded'] && !state['refusal'] && !state['recovery'] &&
+          state['pid'] && state['window_id'] && action.targetKey === `${state['pid']}:${state['window_id']}:`) {
+        action.navigation = { label: JSON.stringify(label), tree, snapshot }
+      }
+    }
     return action ? [action] : []
   })
   // A batch capture describes only its final target, not every intermediate
@@ -179,6 +197,28 @@ function parseComputerUseExecutions(
       ? { ...action, capture, visualStateId: parsed.visualStateId }
       : action
   )
+}
+
+// A sequence of disappearing controls can advance even when the driver
+// cannot confirm the clicks. Never infer progress from a fresh ID or pixels alone.
+function hasForwardNavigation(recent: ParsedComputerUseExecution[]): boolean {
+  const suffix = recent.slice(-AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD)
+  if (suffix.length < AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD) return false
+  const labels = new Set<string>()
+  const snapshots = new Set<string>()
+  let previous: string | undefined
+  for (const { navigation, effectUnverifiable } of suffix) {
+    if (!navigation || !effectUnverifiable) return false
+    const { label, tree, snapshot } = navigation
+    if (labels.has(label) || snapshots.has(snapshot) || (previous && !previous.includes(label))) return false
+    labels.add(label)
+    snapshots.add(snapshot)
+    for (const clicked of labels) {
+      if (tree.includes(clicked)) return false
+    }
+    previous = tree
+  }
+  return true
 }
 
 // A batch can contain several identical keystrokes but only one final
@@ -518,7 +558,8 @@ export function getComputerUseConvergence(
     ...(scrollReversals >= AGENT_COMPUTER_USE_SCROLL_REVERSAL_THRESHOLD
       ? ['the same target has been scrolled back and forth repeatedly']
       : []),
-    ...(countObservations(unverifiedActions) >= AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD
+    ...(countObservations(unverifiedActions) >= AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD &&
+      !(desktop && hasForwardNavigation(matchingTargetExecutions))
       ? ['several recent inputs lack driver verification; their intended effects need checking in the observed state']
       : []),
     ...(repeatedVisualStateCount >=

@@ -440,9 +440,10 @@ export default class CuaTool extends Tool {
     buttons?: unknown,
     file_panel?: unknown,
     open_path?: unknown,
-    select?: unknown
+    select?: unknown,
+    finish_if_verified?: unknown
   ): Promise<Record<string, unknown>> {
-    return this.invoke('act', { capture_after, focus, steps, target, follow_new_window, buttons, file_panel, open_path, select })
+    return this.invoke('act', { capture_after, focus, steps, target, follow_new_window, buttons, file_panel, open_path, select, finish_if_verified })
   }
 
   /**

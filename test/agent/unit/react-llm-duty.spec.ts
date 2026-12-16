@@ -3611,6 +3611,68 @@ describe('continuous agent loop', () => {
     }
   )
 
+  it.each(['complete', 'incomplete', 'invalid', 'unchanged', 'truncated', 'mixed', 'collection', 'steering'])(
+    'checks desktop plan completion before releasing a bundled answer (%s)', async (mode) => {
+      const name = 'computer_use__cua__observe'
+      const catalog = createCatalog()
+      const plan = createAgentPlanTool(AGENT_PLAN_TOOL_NAME)
+      const original = structuredClone(plan)
+      catalog.tools.push(plan)
+      catalog.functionsByToolName.set(name, {
+        ...callable, toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe',
+        qualifiedName: 'computer_use.cua.observe'
+      })
+      const observation = JSON.stringify({ status: 'success', data: { output: { result: { result: {
+        pid: 23, window_id: 43, snapshot_id: 'fresh', tree_markdown: 'AXStaticText Ready',
+        element_count: 1, truncated: mode === 'truncated'
+      } } } } })
+      const loop = new DesktopInteractionLoop()
+      const onPlanUpdated = vi.fn()
+      const label = 'Check the status'
+      const second = 'Report the result'
+      const read = (id: string): OpenAIToolCall => toolCall(id, name, { query: 'status' })
+      let decisions = 0
+      let queued = false
+      const result = await runAgentLoop({
+        transcript: [{ role: 'user', content: 'Check the status and report it.' }],
+        catalog, onPlanUpdated, loadAgentSkill: async () => null,
+        initialTrackedSteps: [{ label, status: 'in_progress' }, { label: second, status: 'pending' }],
+        executeFunction: async (fn) => ({ execution: { function: fn.qualifiedName, status: 'success', observation } }),
+        callModel: (messages, tools, options) => loop.next(messages, tools, options, async (_, request, available) => {
+          decisions += 1
+          if (decisions === 1) return { toolCalls: [read('view')] }
+          if (decisions > 2) return { textContent: 'Reassessed.' }
+          expect(request.interactionFocus).toBe('desktop')
+          const schema = available.find((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME)
+          expect(JSON.stringify(schema)).toContain(mode === 'truncated' ? 'steps' : 'final_answer')
+          if (mode === 'truncated') expect(schema).toEqual(original)
+          const steps = mode === 'invalid' ? [] : mode === 'unchanged' ? [{ label, status: 'in_progress' }] : [
+            { label, status: 'completed', ...(mode === 'collection' ? {
+              collection: { scope: 'All', enumeration: 'in_progress', evidence: 'Partial', items: [] }
+            } : {}) },
+            { label: second, status: mode === 'incomplete' ? 'pending' : 'completed' }
+          ]
+          return { toolCalls: [
+            toolCall('finish', AGENT_PLAN_TOOL_NAME, { steps, final_answer: 'Ready.' }),
+            ...(mode === 'mixed' ? [read('again')] : [])
+          ] }
+        }, vi.fn()),
+        onCheckpoint: async () => { if (mode === 'steering' && decisions === 2) queued = true },
+        drainOwnerMessages: async () => {
+          if (!queued) return []
+          queued = false
+          return [{ role: 'user', content: 'Also check the date.' }]
+        }
+      })
+      expect(plan).toEqual(original)
+      expect(decisions).toBe(mode === 'complete' ? 2 : 3)
+      expect(result.answer).toBe(mode === 'complete' ? 'Ready.' : 'Reassessed.')
+      expect(result.transcript.at(-1)?.content).toBe(result.answer)
+      if (['invalid', 'unchanged', 'collection'].includes(mode)) expect(onPlanUpdated).not.toHaveBeenCalled()
+      if (mode === 'incomplete') expect(result.trackedSteps.at(-1)?.status).toBe('pending')
+    }
+  )
+
   it('resets plan reminders on accepted updates but not rejected updates', async () => {
     const steps = [{ label: 'Resolve source items', status: 'in_progress' as const }]
     const reminders: number[] = []
