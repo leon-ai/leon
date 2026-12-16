@@ -386,7 +386,7 @@ export class ComputerUseRuntimeManager {
     Pick<
       ManagedComputerUseRuntime,
       'sessionAwareActions' | 'foregroundCapableActions' | 'zoomCapableActions' |
-      'supportsExplicitClickAction' | 'actionsWithOptionalWait'
+      'supportsExplicitClickAction' | 'actionsWithOptionalWait' | 'revisionActions' | 'supportsCaptureId'
     >
   > {
     const catalog = asRecord(JSON.parse(await driver.listToolsJson()))
@@ -394,6 +394,8 @@ export class ComputerUseRuntimeManager {
     const sessionAwareActions = new Set<string>()
     const foregroundCapableActions = new Set<string>()
     const zoomCapableActions = new Set<string>()
+    const revisionActions = new Set<string>()
+    let supportsCaptureId = false
     let supportsExplicitClickAction = false
     const actionsWithOptionalWait = new Set<string>()
 
@@ -414,7 +416,9 @@ export class ComputerUseRuntimeManager {
       if (properties?.['from_zoom']) {
         zoomCapableActions.add(name)
       }
+      if (properties?.['ui_tree_revision']) revisionActions.add(name)
       if (name === 'click') {
+        supportsCaptureId = Boolean(properties?.['capture_id'])
         supportsExplicitClickAction = Boolean(properties?.['action'])
       }
       const waitModes = asRecord(properties?.[CUA_POST_ACTION_WAIT_PARAMETER])?.['enum']
@@ -425,7 +429,7 @@ export class ComputerUseRuntimeManager {
 
     return {
       sessionAwareActions, foregroundCapableActions, zoomCapableActions,
-      supportsExplicitClickAction, actionsWithOptionalWait
+      supportsExplicitClickAction, actionsWithOptionalWait, revisionActions, supportsCaptureId
     }
   }
 }

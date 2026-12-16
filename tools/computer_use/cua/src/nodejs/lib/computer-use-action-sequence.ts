@@ -116,6 +116,7 @@ function expandFocusedSteps(
     const token = stepParameters['element_token']
     if (step['action'] === 'click' && hasText(token) &&
         (stepParameters['action'] ?? 'press') === 'press' && (stepParameters['button'] ?? 'left') === 'left' &&
+        (stepParameters['count'] ?? 1) === 1 &&
         openOnly?.window === getVisualTransformKey(input, target) &&
         openOnly.tokens.has(token)) {
       throw new Error('This control advertises only open. No input was sent. For navigation prefer invoke_menu with wait_for_title. If opening the control is intended, use {action:"click", parameters:{action:"open", element_token}}.')
@@ -127,12 +128,34 @@ function expandFocusedSteps(
   }
 
   const inputs = expandComputerUseSequenceSteps(
-    expanded, focus, parameters['buttons'], parameters['file_panel'], parameters['open_path']
+    expanded, focus, parameters['buttons'], parameters['file_panel'], parameters['open_path'], parameters['select']
   )
   if (!inputs) {
-    throw new Error('Use buttons, open_path or file_panel (absolute or ~/ path) alone, without focus or steps. No input was sent.')
+    throw new Error('Use select, buttons, open_path or file_panel (absolute or ~/ path) alone, without focus or steps. No input was sent.')
   }
   return inputs
+}
+
+/** Normalize the shared action schema before any part of a batch runs. */
+export function normalizeActionArguments(action: string, args: Record<string, unknown>): void {
+  const click = action === 'click'
+  if (!click && action !== 'press_key') return
+  const field = click ? 'modifier' : 'modifiers'
+  const alias = click ? 'modifiers' : 'modifier'
+  if (args[alias] != null) {
+    if (args[field] != null && JSON.stringify(args[field]) !== JSON.stringify(args[alias])) {
+      throw new Error('Conflicting modifier lists.')
+    }
+    args[field] = args[alias]
+    delete args[alias]
+  }
+  // The driver only honors count on pixels. Its semantic double_click
+  // has no modifier, custom-action or non-left-button equivalent.
+  if (click && (hasSequenceSelector(args) || hasText(args['element_token'])) && (args['count'] ?? 1) !== 1 &&
+      (args['count'] !== 2 || (args['button'] ?? 'left') !== 'left' ||
+        (args['action'] ?? 'press') !== 'press' || (args[field] as unknown[] | undefined)?.length)) {
+    throw new Error('Use a single action or an unmodified left double-click for an element.')
+  }
 }
 
 /** Validate the entire batch before any step can cause a partial edit. */
@@ -169,7 +192,7 @@ export function prepareActionSequence(
     const step = asRecord(value)
     const rawParameters = asRecord(step?.['parameters'])
     const stepParameters = rawParameters
-      ? resolveComputerUseSequenceParameters(rawParameters, batchTarget)
+      ? resolveComputerUseSequenceParameters({ ...rawParameters }, batchTarget)
       : null
     if (typeof step?.['action'] !== 'string' ||
         !COMPUTER_USE_SEQUENCE_ACTIONS.has(step['action']) ||
@@ -178,6 +201,7 @@ export function prepareActionSequence(
     }
 
     try {
+      normalizeActionArguments(step['action'], stepParameters)
       resolveSettleMs(stepParameters['settle_ms'])
       if (stepParameters['automation_id'] != null && !hasText(stepParameters['automation_id'])) {
         throw new Error('Use a nonempty observed automation_id.')

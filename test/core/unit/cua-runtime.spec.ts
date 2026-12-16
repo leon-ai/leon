@@ -2031,3 +2031,116 @@ describe('CuaRuntime', () => {
     }
   )
 })
+
+describe('native input contracts', () => {
+  const target = { kind: 'window', pid: 42, window_id: 7 }
+  const input = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME,
+    conversationSessionId: 'batch', functionName: 'act' }
+
+  it('normalizes modifier keys per action and rejects a conflict before sending the prefix', async () => {
+    const driver = createDriver({ images: [], text: '', structuredJson: '{}', isError: false })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const steps = [
+      { action: 'click', parameters: { element_token: 's00000001:1', modifiers: ['cmd'] } },
+      { action: 'press_key', parameters: { key: 'a', modifier: ['shift'] } }
+    ]
+    const conflict = { action: 'press_key', parameters: { key: 'v', modifiers: ['cmd'], modifier: ['shift'] } }
+    const rejected = await runtime.execute({ ...input, parameters: { target, steps: [...steps, conflict] } })
+    expect(rejected.success).toBe(false)
+    expect(driver.callTool).not.toHaveBeenCalled()
+    const receipt = await runtime.execute({ ...input, parameters: { target, steps, capture_after: false } })
+    expect(receipt.success).toBe(true)
+    const calls = driver.callTool.mock.calls.map(([tool, raw]) => [tool, JSON.parse(raw)])
+    expect(calls).toEqual([
+      ['start_session', expect.anything()],
+      ['click', { target, element_token: 's00000001:1', modifier: ['cmd'], delivery_mode: 'foreground', session: expect.any(String) }],
+      ['press_key', { target, key: 'a', modifiers: ['shift'] }]
+    ])
+  })
+
+  it('routes an explicit semantic double click without passing pixel count or the target wrapper', async () => {
+    const driver = createDriver({ images: [], text: '', structuredJson: '{}', isError: false })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const parameters = { target, count: 2, element_token: 's00000001:1', capture_after: false }
+    await runtime.execute({ ...input, functionName: 'click', parameters })
+    const [name, raw] = driver.callTool.mock.calls.at(-1)!
+    expect(name).toBe('double_click')
+    expect(JSON.parse(raw)).toEqual({ pid: 42, window_id: 7, element_token: parameters.element_token,
+      delivery_mode: 'foreground', session: expect.any(String) })
+  })
+
+  it.runIf(process.platform === 'darwin')('resolves a positive ID in an uncut projection and uses its menu action and revision', async () => {
+    const driver = createDriver({})
+    driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [
+      { name: 'click', inputSchema: { properties: { ui_tree_revision: {}, action: {} } } }
+    ] }))
+    driver.callTool.mockImplementation(async (action) => ({
+      text: '', images: [], isError: false,
+      structuredJson: JSON.stringify(action === 'get_window_state' ? {
+        ...target, snapshot_id: 's00000001', ui_tree_revision: 42, elements_complete: false, truncated: false,
+        total_element_count: 1, returned_element_count: 1,
+        elements: [{ label: 'Options', automation_id: 'more', element_token: 's00000001:1', actions: ['AXShowMenu'] }]
+      } : {})
+    }))
+    const runtime = new CuaRuntime(async () => driver as never)
+    const steps = [{ action: 'click', parameters: { name: 'Options', automation_id: 'more', button: 'right' } }]
+    const receipt = await runtime.execute({ ...input, parameters: { target, steps, capture_after: false } })
+    expect(receipt.success).toBe(true)
+    const [action, raw] = driver.callTool.mock.calls.at(-1)!
+    expect(action).toBe('click')
+    expect(JSON.parse(raw)).toMatchObject({ target, element_token: 's00000001:1', ui_tree_revision: 42, button: 'right' })
+  })
+
+  it.runIf(process.platform === 'darwin')('keeps delivered steps when a native batch stops and never replays the suffix', async () => {
+    const driver = createDriver({ images: [], text: 'Stopped', isError: true, structuredJson: JSON.stringify({
+      ok: false, steps: [{ index: 0, tool: 'press_key', ok: true }, { index: 1, tool: 'press_key', ok: false }]
+    }) })
+    driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [
+      { name: 'run_steps', inputSchema: { properties: { delivery_mode: {} } } }
+    ] }))
+    const runtime = new CuaRuntime(async () => driver as never)
+    const steps = [{ key: 'tab' }, { key: 'tab' }, { key: 'return' }]
+    const result = await runtime.execute({ ...input, parameters: { target, steps } })
+    expect(result.success).toBe(false)
+    expect(result.output).toMatchObject({ completed_action_count: 1, planned_action_count: 3,
+      steps: [{ success: true }, { success: false }] })
+    expect(driver.callTool.mock.calls.map(([name]) => name)).toEqual(['run_steps', 'get_window_state'])
+  })
+
+  it.runIf(process.platform === 'darwin')('selects missing peers only and requires the full selection on readback', async () => {
+    const driver = createDriver({})
+    driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [
+      { name: 'run_steps', inputSchema: { properties: { delivery_mode: {} } } }
+    ] }))
+    let selected = false
+    const sent: unknown[] = []
+    driver.callTool.mockImplementation(async (action, raw) => {
+      const row = (index: number, label: string, active: boolean): Record<string, unknown> => ({
+        role: 'AXRow', element_token: `s00000001:${index}`, element_index: index,
+        parent_index: 0, label, selected: active
+      })
+      let result: Record<string, unknown>
+      if (action === 'list_windows') result = { windows: [{ ...target, is_on_screen: true }] }
+      else if (action === 'get_window_state') {
+        result = { ...target, elements_complete: false, snapshot_id: 's00000001', truncated: false,
+          total_element_count: 3, returned_element_count: 3, elements: [
+            row(1, 'North', true), row(2, 'East', false), row(3, 'West', selected)
+          ] }
+      } else {
+        expect(action).toBe('run_steps')
+        sent.push(JSON.parse(raw).steps)
+        result = { ok: true, steps: [{ index: 0, tool: 'click', ok: true }] }
+      }
+      return { images: [], text: '', structuredJson: JSON.stringify(result), isError: false, degraded: false }
+    })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const request = { ...input, parameters: { target, select: ['North', 'West'], capture_after: false } }
+    const failed = await runtime.execute(request)
+    expect(failed.success).toBe(false)
+    expect(failed.message).toContain('selection did not match')
+    selected = true
+    const verified = await runtime.execute(request)
+    expect(verified.output).toMatchObject({ completed_action_count: 0, verified: true })
+    expect(sent).toEqual([[{ tool: 'click', args: { element_token: 's00000001:3', modifier: ['cmd'] } }]])
+  })
+})

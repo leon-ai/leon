@@ -28,9 +28,10 @@ import {
   isFilePanelPath
 } from './action-contract'
 import {
-  DIALOG_OPENING_ACTIONS, hasSequenceSelector, prepareActionSequence, prepareDialogContinuation,
+  DIALOG_OPENING_ACTIONS, hasSequenceSelector, normalizeActionArguments, prepareActionSequence, prepareDialogContinuation,
   resolveSettleMs, type DialogContinuation, type OpenOnlyControls
 } from './computer-use-action-sequence'
+import { nativeKeys, readBatchReport, resolveRowSelection, supportsSelection } from './native-batch'
 import { ComputerUseApplicationLauncher } from './computer-use-application-launcher'
 import {
   COMPUTER_USE_ACTIONS,
@@ -96,6 +97,7 @@ interface ActionObservationOptions {
   preferAccessibility?: boolean
   followNewWindow?: boolean
   verifyClickInSequence?: boolean
+  verifyValue?: boolean
   nextNamedClick?: boolean
   treePreference?: 'window' | 'editor'
   returnPanel?: Record<string, unknown>
@@ -208,6 +210,7 @@ export type {
 export class CuaRuntime {
   private readonly visualTransforms = new Map<string, ComputerUseImageTransform>()
   private readonly visualStateIds = new Map<string, string>()
+  private readonly revisions = new Map<string, { snapshot: string, revision: number }>()
   private readonly snapshotViews = new Map<string, string>()
   private openOnly?: OpenOnlyControls
   private sheet?: { window: string, savePanel: boolean, fields: Map<string, Record<string, unknown> | null> }
@@ -271,6 +274,7 @@ export class CuaRuntime {
     this.visualTransforms.clear()
     this.visualStateIds.clear()
     this.snapshotViews.clear()
+    this.revisions.clear()
     this.openOnly = undefined
     this.sheet = undefined
     await this.runtimeManager.dispose()
@@ -331,6 +335,7 @@ export class CuaRuntime {
         COMPUTER_USE_CAPTURE_ACTIONS.has(action)
       )
       const driverParameters = { ...parameters }
+      normalizeActionArguments(action, driverParameters)
       const menuTitle = action === 'invoke_menu' ? driverParameters['wait_for_title'] : undefined
       if (action === 'invoke_menu') delete driverParameters['wait_for_title']
       const observeMenuWindow = hasText(menuTitle)
@@ -409,12 +414,14 @@ export class CuaRuntime {
       )
       if (zoomPurpose === ComputerUseZoomPurpose.Read || desktopZoom) {
         const key = getVisualTransformKey(input, driverParameters)
+        const transform = this.visualTransforms.get(key)!
         const crop = await this.artifactStore.createReadingCrop(
-          input, coordinateSafeParameters, this.visualTransforms.get(key)!
+          input, coordinateSafeParameters, transform
         )
         // Reading changes the image, not the target. Keep its exact offset so
         // the next click uses this crop rather than stale full-image pixels.
         this.rememberVisualState(this.visualTransforms, key, {
+          ...(transform.captureId ? { captureId: transform.captureId } : {}),
           source: crop.source, model: { width: crop.width, height: crop.height },
           sourceOffset: crop.sourceOffset
         })
@@ -446,11 +453,17 @@ export class CuaRuntime {
         action,
         coordinateSafeParameters
       )
+      const binding = this.revisions.get(getVisualTransformKey(input, actionParameters))
+      const token = actionParameters['element_token']
+      if (binding && runtime.revisionActions.has(action) &&
+          (hasText(token) ? token.startsWith(binding.snapshot + ':') : actionParameters['x'] != null || action === 'drag')) {
+        actionParameters['ui_tree_revision'] = binding.revision
+      }
       const checkedClick = observationOptions.verifyClickInSequence &&
         (actionParameters['delivery_mode'] !== CUA_FOREGROUND_DELIVERY_MODE || observationOptions.nextNamedClick)
       // Return in Go to Folder is followed by our own wait for the original
       // panel. A generic driver delay cannot verify that specific transition.
-      if ((checkedClick || observationOptions.returnPanel) && runtime.actionsWithOptionalWait.has(action)) {
+      if ((checkedClick || observationOptions.returnPanel || observationOptions.verifyValue) && runtime.actionsWithOptionalWait.has(action)) {
         actionParameters[CUA_POST_ACTION_WAIT_PARAMETER] = CUA_SKIP_POST_ACTION_WAIT
       }
 
@@ -596,7 +609,7 @@ export class CuaRuntime {
         input,
         action,
         actionParameters,
-        persistedImages.transform
+        persistedImages.transform, structuredResult
       )
       this.rememberVisualStateId(
         input,
@@ -1366,6 +1379,73 @@ export class CuaRuntime {
     }
   }
 
+  /** Submit only prevalidated, same-window inputs. A failed batch may have delivered a prefix. */
+  private async executeNativeBatch(
+    input: ToolExecutionContext,
+    runtime: ManagedComputerUseRuntime,
+    target: Record<string, unknown>,
+    captureAfter: boolean,
+    keys?: Record<string, unknown>[],
+    names?: string[]
+  ): Promise<ToolRuntimeResult> {
+    const { pid, window_id } = target
+    const readSelection = async (labels: string[]): Promise<ReturnType<typeof resolveRowSelection>> => resolveRowSelection(
+      await this.readSequenceElements(input, { target }, { fullList: true }), labels
+    )
+    let submitted = false
+    let completed = 0
+    let message: string | undefined
+    let results: Record<string, unknown>[] = []
+    try {
+      const selection = names ? await readSelection(names) : undefined
+      const steps = selection?.pending.map(({ step }) => step) ?? keys ?? []
+      if (selection) await this.checkSequenceWindow(input, target, undefined, false)
+      if (steps.length) {
+        const args = await this.runtimeManager.prepareParameters(runtime, input, 'run_steps', {
+          pid, window_id, steps, foreground_fallback: false
+        })
+        input.signal?.throwIfAborted()
+        submitted = true
+        // Never replay the batch on session expiry or an ambiguous transport failure.
+        const receipt = await runtime.driver.callTool('run_steps', JSON.stringify(args))
+        input.signal?.throwIfAborted()
+        const report = readBatchReport(receipt, steps, selection)
+        results = report.results
+        completed = report.completed
+        message = report.error
+      }
+      if (!message && names && !selection?.verified && !(await readSelection(names)).verified) {
+        throw new Error('The resulting selection did not match the requested rows.')
+      }
+    } catch (error) {
+      message = (error instanceof Error ? error.message : String(error)) || 'Native batch interrupted.'
+    }
+    if (names) {
+      // Keep indices aligned for repetition checks when a subset was already selected.
+      const pending = results
+      results = names.map((name) => pending.find((receipt) => receipt['name'] === name) ??
+        { action: 'click', skipped: true, success: !message })
+    }
+    input.signal?.throwIfAborted()
+    const frame = captureAfter || message
+      ? await this.executeAction(input, 'get_window_state', { pid, window_id }) : undefined
+    return {
+      success: !message,
+      message: message ?? (names ? 'Verified the requested selection.' : 'Completed native keyboard sequence.'),
+      output: this.boundWindowObservation({
+        planned_action_count: names?.length ?? keys?.length,
+        native_batch: true,
+        completed_action_count: completed,
+        ...(message ? { success: false, error_code: submitted ? 'native_batch_failed' : 'sequence_precondition_failed' }
+          : names ? { selected: names, verified: true } : {}),
+        ...(frame?.success ? { post_action_state: frame.output['result'] } : {}),
+        steps: results,
+        ...(frame?.output['artifacts'] ? { artifacts: frame.output['artifacts'] } : {})
+      }),
+      modelFiles: frame?.modelFiles ?? []
+    }
+  }
+
   private async executeActionSequence(
     input: ToolExecutionContext,
     parameters: Record<string, unknown>,
@@ -1387,6 +1467,17 @@ export class CuaRuntime {
     if (followNewWindow && (!captureAfter || batchTarget?.['kind'] !== 'window' || dialog ||
         hasText(finalStep['expect']) || !DIALOG_OPENING_ACTIONS.has(finalStep.action))) {
       return this.failure('follow_new_window requires capture_after and a final click or key action on an exact window without an expect or wait_for_window check. No input was sent.')
+    }
+    const selection = focused && Array.isArray(parameters['select']) ? parameters['select'] : undefined
+    const window = batchTarget?.['kind'] === 'window' ? batchTarget : null
+    const keys = focused && window && !followNewWindow && !dialog && !this.sheet ? nativeKeys(steps) : undefined
+    if (selection || keys) {
+      const runtime = await this.runtimeManager.get(input)
+      if (window && process.platform === 'darwin' && runtime.foregroundCapableActions.has('run_steps') &&
+          !runtime.recordingSessionId && !followNewWindow) {
+        return this.executeNativeBatch(input, runtime, window, captureAfter, keys, selection)
+      }
+      if (selection != null) return this.failure('Selection requires a visible macOS window and native batching.')
     }
     const folderIndex = steps.findIndex((step) => step['wait_for_folder_sheet'] === true)
     // A folder shortcut changes the input target. Reject an unbound
@@ -1490,6 +1581,7 @@ export class CuaRuntime {
         }
         if (step === dialog?.open) {
           const continuation = await this.executeDialogContinuation(input, dialog, captureAfter)
+          continuation.output['planned_action_count'] = steps.length
           if (!stepResults.length) return continuation
           // Keep results aligned with the proposed steps, including partial
           // success when a dialog never appeared or a field changed.
@@ -1690,6 +1782,7 @@ export class CuaRuntime {
           file_panel_stage: SAVE_PANEL_STAGES[stepResults.length - 1],
           retry_hint: 'Inspect the active sheet and its window ID. Reuse verified changes. Do not type blindly or confirm an unverified destination.'
         } : {}),
+        planned_action_count: steps.length,
         completed_action_count: stepResults.length - (failure ? 1 : 0),
         ...(failure?.output['error_code'] ? { error_code: failure.output['error_code'] } : {}),
         ...(recovery ? { recovery } : {}),
@@ -1874,7 +1967,7 @@ export class CuaRuntime {
       // One fresh tree verifies the previous edit and grounds the next one.
       // For multiple fields, read the full dialog so later edits cannot
       // silently invalidate a value we already verified.
-      let elements = await this.readSequenceElements(input, target, title)
+      let elements = await this.readSequenceElements(input, target, { dialogTitle: title })
       for (const [index, edit] of edits.entries()) {
         const field = edit.parameters
         const selector = { ...field, target }
@@ -1894,11 +1987,11 @@ export class CuaRuntime {
           element_token: element['element_token'],
           value: field['value'],
           capture_after: false
-        }, element['role'] === 'AXTextField' ? { namedTextTarget: selector } : {})
+        }, { verifyValue: true, ...(element['role'] === 'AXTextField' ? { namedTextTarget: selector } : {}) })
         const receipt = { action: edit.action, success: false, resolved_target: target, result: delivery.output['result'] }
         results.push(receipt)
         if (!delivery.success) throw new Error(delivery.message)
-        elements = await this.readSequenceElements(input, target, title)
+        elements = await this.readSequenceElements(input, target, { dialogTitle: title })
         for (const previous of edits.slice(0, index + 1)) {
           const verified = this.selectSequenceElement(elements, previous.action, previous.parameters, true)
           if (verified['value'] !== previous.parameters['value']) {
@@ -1949,7 +2042,10 @@ export class CuaRuntime {
   ): Promise<{ parameters: Record<string, unknown>, role: unknown }> {
     // Only an immediately preceding same-window check can supply a snapshot.
     // Any intervening input invalidates its element tokens.
-    const current = elements ?? await this.readSequenceElements(input, parameters)
+    // A filtered search can drop the selectable parent of a matching label.
+    const includeRows = process.platform === 'darwin' && action === 'click' &&
+      (parameters['action'] ?? 'press') === 'press' && (parameters['button'] ?? 'left') === 'left'
+    const current = elements ?? await this.readSequenceElements(input, parameters, { includeRows })
     const element = this.selectSequenceElement(current, action, parameters, false)
     const resolved: Record<string, unknown> = { ...parameters, element_token: element['element_token'] }
     delete resolved['automation_id']
@@ -1962,7 +2058,7 @@ export class CuaRuntime {
   private async readSequenceElements(
     input: ToolExecutionContext,
     parameters: Record<string, unknown>,
-    dialogTitle?: string
+    { dialogTitle, fullList, includeRows }: { dialogTitle?: string, fullList?: boolean, includeRows?: boolean } = {}
   ): Promise<unknown[]> {
     const target = asRecord(parameters['target'])
     const pid = target?.['pid'] ?? parameters['pid']
@@ -1970,7 +2066,7 @@ export class CuaRuntime {
     const runtime = await this.runtimeManager.get(input)
     const args = await this.runtimeManager.prepareParameters(runtime, input, 'get_window_state', {
       ...this.applyObservationDefaults('get_window_state', {}),
-      pid, window_id: windowId, query: parameters['name'],
+      pid, window_id: windowId, query: includeRows || parameters['automation_id'] ? undefined : parameters['name'],
       tree_format: 'elements', include_screenshot: false
     })
     const observed = await this.callAction(runtime.driver, input, 'get_window_state', args)
@@ -1978,16 +2074,16 @@ export class CuaRuntime {
     const state = parseJsonRecord(observed.structuredJson) || parseJsonRecord(observed.rawJson)
     const byId = hasText(parameters['automation_id'])
     // macOS reports elements_complete=false even for an uncut AX walk. In
-    // a verified dialog we only accept positive, exact field matches from
+    // a verified dialog or list we only accept positive, exact matches from
     // the full actionable list. Never use this to infer absence.
-    const dialogRows = process.platform === 'darwin' && dialogTitle !== undefined &&
-      state?.['window_title'] === dialogTitle && hasText(state['snapshot_id']) &&
+    const positiveLookup = process.platform === 'darwin' && state &&
+      (dialogTitle === undefined || state['window_title'] === dialogTitle) && hasText(state['snapshot_id']) &&
       state['truncated'] === false && !state['truncation_reason'] && !state['depth_truncated'] &&
       state['filtered_element_count'] === undefined && Array.isArray(state['elements']) &&
       state['elements'].length === state['total_element_count'] &&
       state['elements'].length === state['returned_element_count']
     if (hasCuaError(observed) || !Array.isArray(state?.['elements']) || state['truncated'] === true ||
-        ((dialogTitle !== undefined || byId) && state['elements_complete'] === false && !dialogRows) ||
+        (!positiveLookup && (fullList || ((dialogTitle !== undefined || byId) && state['elements_complete'] === false))) ||
         ((!parameters['name'] || byId) && (observed.degraded || state['degraded'] || this.resultCompactor.getStructuredFailure(state))) ||
         state['pid'] !== pid || state['window_id'] !== windowId) {
       throw new Error('Fresh window observation failed or was incomplete. Observe the exact window before continuing.')
@@ -2013,12 +2109,20 @@ export class CuaRuntime {
         !matchLabelOnly && element['value'] === parameters['name']) &&
       (!hasText(parameters['role']) || element['role'] === parameters['role']))
     // Structured AX names use AXPress/AXShowMenu; Markdown uses press/show_menu.
-    const requestedAction = String(parameters['action'] ?? 'press').split('_').join('').toLowerCase()
+    const nativeAction = parameters['action'] ?? 'press'
+    const intent = parameters['button'] === 'right' && nativeAction === 'press' ? 'show_menu' : nativeAction
+    const requestedAction = String(intent).split('_').join('').toLowerCase()
     const supportsAction = (element: Record<string, unknown> | null): boolean =>
-      Array.isArray(element?.['actions']) && element['actions'].some((value) => {
-        const name = String(value).split('_').join('').toLowerCase()
-        return name === requestedAction || name === `ax${requestedAction}`
-      })
+      Boolean(element && (
+        (parameters['count'] === 2 && process.platform === 'darwin') ||
+        (requestedAction === 'press' && (parameters['button'] ?? 'left') === 'left' && supportsSelection(elements, element)) ||
+        (Array.isArray(element['custom_actions']) && element['custom_actions'].some((value) =>
+          asRecord(value)?.['name'] === intent || asRecord(value)?.['raw'] === intent)) ||
+        (Array.isArray(element['actions']) && element['actions'].some((value) => {
+          const name = String(value).split('_').join('').toLowerCase()
+          return name === requestedAction || name === `ax${requestedAction}`
+        }))
+      ))
     // Text labels often repeat a control's name. They cannot satisfy a click;
     // ambiguity between multiple actionable controls must still stop the batch.
     const matches = action === 'click' && namedMatches.length > 1
@@ -2159,6 +2263,17 @@ export class CuaRuntime {
       result = await this.callDriverAction(driver, action, parameters, input.signal)
     }
 
+    if (action === 'get_window_state') {
+      const key = getVisualTransformKey(input, parameters)
+      this.revisions.delete(key)
+      const state = parseJsonRecord(result.structuredJson) ?? parseJsonRecord(result.rawJson)
+      if (!hasCuaError(result) && state && state['pid'] === parameters['pid'] && state['window_id'] === parameters['window_id'] &&
+          hasText(state['snapshot_id']) && Number.isSafeInteger(state['ui_tree_revision'])) {
+        this.rememberVisualState(this.revisions, key, {
+          snapshot: state['snapshot_id'], revision: Number(state['ui_tree_revision'])
+        })
+      }
+    }
     return result
   }
 
@@ -2316,6 +2431,13 @@ export class CuaRuntime {
     signal?: AbortSignal
   ): Promise<CuaToolResult> {
     signal?.throwIfAborted()
+    if (action === 'click' && parameters['count'] === 2 && hasText(parameters['element_token'])) {
+      const { target, ...args } = parameters
+      for (const key of ['button', 'count', 'action', 'modifier']) delete args[key]
+      const window = asRecord(target)
+      if (window) Object.assign(args, { pid: window['pid'], window_id: window['window_id'] })
+      return driver.callTool('double_click', JSON.stringify(args))
+    }
     if (action !== 'type_text') {
       return driver.callTool(action, JSON.stringify(parameters))
     }
@@ -2340,7 +2462,7 @@ export class CuaRuntime {
       const clickResult = await driver.callTool('click', JSON.stringify(targetParameters))
       const clickOutput = parseJsonRecord(clickResult.structuredJson) || parseJsonRecord(clickResult.rawJson)
       if (hasCuaError(clickResult) || this.resultCompactor.getStructuredFailure(clickOutput)) return clickResult
-      for (const key of ['x', 'y', 'element_token', 'from_zoom']) {
+      for (const key of ['x', 'y', 'element_token', 'from_zoom', 'capture_id', 'ui_tree_revision']) {
         delete targetParameters[key]
       }
     }
@@ -2413,6 +2535,10 @@ export class CuaRuntime {
     // Never let model-supplied flags reinterpret a full-window observation.
     delete mappedParameters['from_zoom']
     const hasPixels = fields.some((field) => typeof parameters[field] === 'number')
+    // A capture is consumed atomically on pixel delivery. Keeping its ID
+    // until the next observation lets the driver refuse a repeated stale click.
+    if (hasPixels && (action === 'click' || action === 'type_text') && runtime.supportsCaptureId &&
+        transform.captureId && !transform.fromZoom) mappedParameters['capture_id'] = transform.captureId
     if (transform.fromZoom && hasPixels) {
       const nativeAction = action === 'type_text' ? 'click' : action
       if (!runtime.zoomCapableActions.has(nativeAction)) {
@@ -2448,7 +2574,8 @@ export class CuaRuntime {
     input: ToolExecutionContext,
     action: string,
     parameters: Record<string, unknown>,
-    transform: ComputerUseImageTransform | null
+    transform: ComputerUseImageTransform | null,
+    state: Record<string, unknown> | null
   ): void {
     if (action !== 'get_window_state' && action !== 'get_desktop_state' && action !== 'zoom') return
     if (!transform) {
@@ -2457,6 +2584,7 @@ export class CuaRuntime {
       return
     }
 
+    if (hasText(state?.['capture_id'])) transform.captureId = state['capture_id']
     this.rememberVisualState(
       this.visualTransforms,
       getVisualTransformKey(input, parameters),
@@ -2539,7 +2667,7 @@ export class CuaRuntime {
           if (element?.['role'] === 'AXSheet') sheets.add(element['automation_id'])
           const actions = element?.['actions']
           if (hasText(element?.['element_token']) && Array.isArray(actions) && actions.length === 1 &&
-              (actions[0] === 'AXOpen' || actions[0] === 'open')) {
+              (actions[0] === 'AXOpen' || actions[0] === 'open') && !supportsSelection(state['elements'], element)) {
             tokens.add(element['element_token'])
           }
         }
@@ -2849,7 +2977,7 @@ export class CuaRuntime {
       input,
       captureAction,
       captureParameters,
-      persistedImages.transform
+      persistedImages.transform, structuredResult
     )
     this.rememberVisualStateId(
       input,

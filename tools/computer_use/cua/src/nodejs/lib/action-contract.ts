@@ -106,10 +106,19 @@ export function expandComputerUseSequenceSteps(
   focus?: Record<string, unknown> | null,
   buttons?: unknown,
   filePanel?: unknown,
-  openPath?: unknown
+  openPath?: unknown,
+  select?: unknown
 ): unknown[] | null {
   if (!Array.isArray(steps)) {
     return null
+  }
+
+  if (select != null) {
+    if (focus || steps.length || filePanel != null || openPath != null || buttons != null ||
+        !Array.isArray(select) || !select.length || !select.every(hasText) || new Set(select).size !== select.length) return null
+    return select.map((name, index) => ({
+      action: 'click', parameters: { name, ...(index ? { modifier: ['cmd'] } : {}) }
+    }))
   }
 
   if (filePanel != null || openPath != null) {

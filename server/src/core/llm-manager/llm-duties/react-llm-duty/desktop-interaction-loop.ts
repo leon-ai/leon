@@ -12,7 +12,7 @@ import { isNativeDesktopTurn, projectDesktopAgentContext, projectDesktopHistory,
 import { CUA_TOOL_PREFIX, DESKTOP_OBSERVE, isDesktopAgentToolCall, isIndependentInspectionBatch, projectDesktopTools, withDesktopObservation } from './desktop-tools'
 
 const DESKTOP_REPLY = 'For a verified routine action, confirm the outcome in one short sentence. Skip the steps. Include any requested details, unfinished work and material uncertainty.'
-const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use one act for the longest predictable sequence. Chain known selections, typing and shortcuts. Use exact control names and wait_for or expect for predictable changes. Stop before a choice needs new evidence or permission. Reuse the returned frame.</desktop_context>'
+const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use one act for the longest predictable sequence. Use act(select) for multiple list rows on macOS. Chain known typing and shortcuts. Use exact control names and wait_for or expect for predictable changes. Stop before a choice needs new evidence or permission. Reuse the returned frame.</desktop_context>'
 const BROWSER_FOCUS_INSTRUCTIONS = '<browser_context>Use act(tab_id, steps) with observed refs. Use run for missing capabilities. For research, return source excerpts to the main agent.</browser_context>'
 const FULL_CONTEXT_RECONSIDERATION = 'Reconsidering this proposal with the full conversation.'
 

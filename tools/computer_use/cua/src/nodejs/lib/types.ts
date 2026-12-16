@@ -82,6 +82,8 @@ export interface ManagedComputerUseRuntime {
   sessionAwareActions: Set<string>
   foregroundCapableActions: Set<string>
   zoomCapableActions: Set<string>
+  revisionActions: Set<string>
+  supportsCaptureId: boolean
   supportsExplicitClickAction: boolean
   actionsWithOptionalWait: Set<string>
   initializedSessions: Set<string>
@@ -101,6 +103,7 @@ export interface ComputerUseImageDimensions {
 export interface ComputerUseImageTransform {
   source: ComputerUseImageDimensions
   model: ComputerUseImageDimensions
+  captureId?: string
   artifactPath?: string
   // Local desktop crops map back to the full desktop without native zoom state.
   sourceOffset?: { x: number, y: number }
