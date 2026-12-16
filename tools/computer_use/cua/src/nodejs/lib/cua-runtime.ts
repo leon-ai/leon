@@ -1331,6 +1331,12 @@ export class CuaRuntime {
     if (failureCode === COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE) {
       return 'Post-action capture failed. Input may already have landed; obtain a valid observation and verify the intended effect before retrying.'
     }
+    // Cua can try type-select before refusing to open the menu. The app
+    // may apply that selection after the refusal.
+    if (failureCode === 'background_unavailable' && result['effect'] === 'refused' &&
+        result['reason'] === 'popup_menu_would_raise_window') {
+      return 'The popup menu was blocked, but the selection may have changed. Check the latest window state first. Only if needed and authorized, use bring_to_front on this window. Verify the value before retrying set_value with a fresh token.'
+    }
     const escalation = asRecord(result['escalation'])
     // Unconfirmed background input needs final verification, not a route change.
     if (
@@ -1435,7 +1441,9 @@ export class CuaRuntime {
     const readSelection = async (labels: string[]): Promise<ReturnType<typeof resolveRowSelection>> => resolveRowSelection(
       await this.readSequenceElements(input, { target }, { fullList: true }), labels
     )
-    let submitted = false
+    const startedAt = performance.now()
+    let submitted = 0
+    let driverMs = 0
     let completed = 0
     let message: string | undefined
     let results: Record<string, unknown>[] = []
@@ -1448,9 +1456,12 @@ export class CuaRuntime {
           pid, window_id, steps, foreground_fallback: false
         })
         input.signal?.throwIfAborted()
-        submitted = true
+        submitted = steps.length
         // Never replay the batch on session expiry or an ambiguous transport failure.
-        const receipt = await runtime.driver.callTool('run_steps', JSON.stringify(args))
+        const driverStart = performance.now()
+        const receipt = await runtime.driver.callTool('run_steps', JSON.stringify(args)).finally(() => {
+          driverMs = Math.round(performance.now() - driverStart)
+        })
         input.signal?.throwIfAborted()
         const report = readBatchReport(receipt, steps, selection)
         results = report.results
@@ -1472,6 +1483,13 @@ export class CuaRuntime {
     input.signal?.throwIfAborted()
     const frame = captureAfter || message
       ? await this.executeAction(input, 'get_window_state', { pid, window_id }) : undefined
+    // Keep performance counters out of model context. A submitted step may
+    // never run, and a missing receipt cannot establish non-delivery.
+    LogHelper.debug(`Computer-use run_steps timings (ms): ${JSON.stringify({
+      planned: names?.length ?? keys?.length, submitted, completed,
+      receipts: results.filter((step) => !step['skipped']).length,
+      driver: driverMs, total: Math.round(performance.now() - startedAt), success: !message
+    })}`)
     return {
       success: !message,
       message: message ?? (names ? 'Verified the requested selection.' : 'Completed native keyboard sequence.'),
@@ -2770,13 +2788,18 @@ export class CuaRuntime {
           state['input_hint'] = 'For navigation prefer invoke_menu with the matching path from menu_paths, this pid and window_id, and wait_for_title set to the destination. Check the destination title before reading its contents. Open-only cells do not support press.'
         } else if (roles.has('AXTextArea')) {
           state['input_hint'] = 'For an authorized edit and save in this focused editor, use one act with two steps (type_text then the Save hotkey) if no check is needed between them. Inspect the resulting dialog before further input.'
-        } else if (roles.has('AXButton')) {
-          const display = state['truncated'] === false && !parameters['query'] && !state['tree_diff']
+        } else if (roles.has('AXButton') || roles.has('AXPopUpButton')) {
+          const display = roles.has('AXButton') && state['truncated'] === false && !parameters['query'] && !state['tree_diff']
             ? numericDisplay(state['elements'], state['observations']) : undefined
-          if (display) state['numeric_display'] = display
-          state['input_hint'] = display
-            ? 'Use press_buttons with all labels in order. For a number-only answer, set finish_if_number to the expected result. The device will check it against the changed display.'
-            : 'Use press_buttons for a known sequence of button labels. Include repeated labels in order and verify the final result.'
+          if (display) {
+            state['numeric_display'] = display
+            state['input_hint'] = 'Use press_buttons with all labels in order. For a number-only answer, set finish_if_number to the expected result. The device will check it against the changed display.'
+          } else if (roles.has('AXPopUpButton')) {
+            // A dropdown option may only exist while its menu is open.
+            state['input_hint'] = 'For an AXPopUpButton with a known option, prefer set_value on the popup token with the exact option. Check the returned value.'
+          } else {
+            state['input_hint'] = 'Use press_buttons for a known sequence of button labels. Include repeated labels in order and verify the final result.'
+          }
         }
       }
       // The extra geometry is local evidence. Preserve the compact model view.

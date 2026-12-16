@@ -303,8 +303,11 @@ def _leon_operation(name):
                 record.update({'success': True, 'effect': 'unverifiable' if uncertain else 'observed'})
                 # Batches omit intermediate results. Keep the control-specific
                 # check distinct from a click that only moved focus.
-                if name == 'click' and isinstance(result, dict) and result.get('state_changed') is True:
-                    record['state_changed'] = True
+                if name == 'click' and isinstance(result, dict):
+                    if result.get('state_changed') is True:
+                        record['state_changed'] = True
+                    if result.get('movement_verified') is True:
+                        record['movement_verified'] = True
                 return result
             except BaseException as error:
                 record['error_code'] = getattr(error, 'code', 'outcome_timeout' if isinstance(error, TimeoutError) else 'operation_failed')
@@ -960,7 +963,9 @@ def _leon_validate_steps(steps, timeout):
                 raise ValueError('Use upload alone with ref and paths.')
             return steps
         if step['action'] == 'download':
-            if len(steps) != 1 or set(step) - {'action', 'ref', 'expected_text'}:
+            expected = step.get('expected_text', [])
+            if (len(steps) != 1 or set(step) - {'action', 'ref', 'expected_text'}
+                    or not isinstance(expected, list) or any(not isinstance(text, str) for text in expected)):
                 raise ValueError('Use download alone with ref and optional expected_text.')
             return steps
         fields = {'action', 'ref'} if step['action'] == 'click' else {'action', 'ref', 'value'}

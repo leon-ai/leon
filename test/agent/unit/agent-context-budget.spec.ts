@@ -935,7 +935,7 @@ describe('agent context budget', () => {
     expect(JSON.parse(recovery!.toolCalls![0]!.function.arguments)).toEqual({ ...input, capture_after: false })
   })
 
-  it('reconsiders a toolkit switch batched with desktop input before sending either call', async () => {
+  it.each(['test', 'computer_use'])('reconsiders discovery of %s batched with desktop input before sending either call', async (toolkit) => {
     const view = createComputerUseToolCall('view')
     const transcript: AgentToolTranscriptMessage[] = [
       { role: 'user', content: 'Check the status.' },
@@ -947,7 +947,7 @@ describe('agent context budget', () => {
     ]
     const loader = 'load_toolkit'
     const load = createToolCall('lookup')
-    load.function = { name: loader, arguments: JSON.stringify({ toolkit_id: 'test' }) }
+    load.function = { name: loader, arguments: JSON.stringify({ toolkit_id: toolkit }) }
     const closed: string[] = []
     const result = await new DesktopInteractionLoop().next(transcript, [
       { type: 'function', function: { name: loader, description: loader, parameters: { type: 'object' } } }
@@ -1080,25 +1080,27 @@ describe('agent context budget', () => {
       ]) await check([...view(), ...invalid.slice(1)], false)
     })
 
-    it.each(['verified', 'changed page', 'wrong ref', 'unknown delivery', 'missing count'])(
+    it.each(['verified', 'repeated move', 'changed page', 'wrong ref', 'unknown delivery', 'missing count'])(
       'uses partial browser actions only for same-page recovery (%s)', async (scenario) => {
-        const steps = [{ action: 'click', ref: 'alerts' }, { action: 'click', ref: 'email' }]
+        const repeated = scenario === 'repeated move'
+        const steps = repeated ? [{ action: 'click', ref: 'alerts', move: 'next', repeat: 2 }]
+          : [{ action: 'click', ref: 'alerts' }, { action: 'click', ref: 'email' }]
         const observation = scenario === 'changed page' ? { ...page, url: 'https://example.org/other' } : page
         const partial = view('act', {
           success: false, effect: 'unverifiable', observation,
           result: { completed: 1, remaining: scenario === 'missing count' ? undefined : 1, error_code: 'stale_target' },
           browser_actions: [{ action: 'click', ref: scenario === 'wrong ref' ? 'other' : 'alerts',
             success: true, effect: scenario === 'unknown delivery' ? 'unverifiable' : 'observed',
-            state_changed: true, tab_id: page.tab_id, state_id: page.state_id }]
+            state_changed: !repeated, movement_verified: repeated, tab_id: page.tab_id, state_id: page.state_id }]
         }, { status: 'error' })
         const assistant = partial[1]
         if (assistant?.role !== 'assistant') throw new Error('Missing browser action')
         assistant.toolCalls![0]!.function.arguments = JSON.stringify({ tab_id: page.tab_id, steps })
         const history = [...view(), ...partial.slice(1)]
         await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
-          expect(options.interactionFocus).toBe(scenario === 'verified' ? 'browser' : undefined)
+          expect(options.interactionFocus).toBe(repeated || scenario === 'verified' ? 'browser' : undefined)
           expect(messages).toContain(partial[2])
-          if (scenario === 'verified') {
+          if (repeated || scenario === 'verified') {
             expect(messages.some((message) => message.role === 'user' && message.runtimeContext?.['browser_outcome'])).toBe(true)
           }
           return { textContent: 'The second control disappeared.' }
@@ -1192,6 +1194,11 @@ describe('agent context budget', () => {
       ]) {
         expect(await checkOutcome(history)).toBe(true)
       }
+      const moved = { ...receipt, action: 'click', ref: 'down', movement_verified: true }
+      Object.assign(steps[1]!, { ref: 'down', move: 'next', repeat: 2 })
+      expect(await checkOutcome(edit([selected, moved, moved], 3))).toBe(false)
+      expect(await checkOutcome(edit([selected, moved], 2))).toBe(true)
+      expect(await checkOutcome(edit([selected, moved, { ...moved, movement_verified: false }], 3))).toBe(true)
       // Prior calls are still visible, but do not invalidate a new receipt.
       for (const history of [
         [...view('act', { observation: page, success: false }), ...complete.slice(1)],

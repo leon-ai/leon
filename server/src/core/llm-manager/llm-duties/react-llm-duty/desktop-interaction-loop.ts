@@ -277,10 +277,23 @@ export class DesktopInteractionLoop {
       }
       trace?.(reconcile ? 'desktop plan reconciliation' : refresh ? 'desktop inspection' :
         browser ? 'browser controls' : fresh ? 'desktop continued' : desktop ? 'desktop observation' : 'desktop resumed')
-      const proposal = await callModel(focusedTranscript, {
+      let proposal = await callModel(focusedTranscript, {
         ...options, interactionFocus: browser ? 'browser' : 'desktop',
         deferAnswerStream: Boolean(options.hasUnfinishedPlan && options.deferAnswerStream)
       }, available)
+
+      // A handoff can propose inspecting the other interface and acting on
+      // it together. Keep only the leading read. The normal scope, tab and
+      // permission checks below still apply before any observation is sent.
+      const [first, second] = proposal?.toolCalls ?? []
+      if (first && second && proposal?.toolCalls?.length === 2 && !proposal.compactionContext &&
+          !proposal.isTruncated && !refresh && canRead(first.function.name) &&
+          functions?.get(first.function.name)?.qualifiedName === (browser ? DESKTOP_OBSERVE : BROWSER_INSPECT) &&
+          second.function.name !== AGENT_TOOLKIT_LOADER_NAME &&
+          (browser ? isDesktopAgentToolCall(second) : isBrowserCall(second))) {
+        closeProposal(second.id, 'Waiting for fresh evidence before switching controls.')
+        proposal = { ...proposal, toolCalls: [first] }
+      }
 
       const grounded = (call: OpenAIToolCall): boolean => {
         if (refresh) {
@@ -303,8 +316,9 @@ export class DesktopInteractionLoop {
             return Boolean(args && (args['tab_id'] === undefined || args['tab_id'] === resume.tabId))
           }
         }
+        if (call.function.name === AGENT_TOOLKIT_LOADER_NAME) return false
         return browser
-          ? call.function.name !== AGENT_TOOLKIT_LOADER_NAME && isBrowserCall(call) && available.some((tool) => tool.function.name === call.function.name)
+          ? isBrowserCall(call) && available.some((tool) => tool.function.name === call.function.name)
           : isDesktopAgentToolCall(call)
       }
       // A non-UI read hands the joined evidence back to the main agent.

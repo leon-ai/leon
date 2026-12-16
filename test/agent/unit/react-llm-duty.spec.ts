@@ -2898,7 +2898,8 @@ describe('continuous agent loop', () => {
     expect(calls).toEqual([mode])
   })
 
-  it.each([false, true])('keeps the originating tab inspectable after native history shrinks (redirect %s)', async (redirect) => {
+  it.each(['same', 'redirect', 'mixed'])('keeps the originating tab inspectable after native history shrinks (%s)', async (scenario) => {
+    const redirect = scenario === 'redirect'
     const web = 'browser_use__browser-use__inspect'
     const native = 'computer_use__cua__observe'
     const functions = new Map<string, AgentCallableFunction>()
@@ -2929,12 +2930,17 @@ describe('continuous agent loop', () => {
       add(read, { result: { pid: 3, window_id: 4, snapshot_id: id, elements_complete: true,
         tree_markdown: 'Ready', element_count: 1 } })
     }
+    const closed: string[] = []
     const inspected = await loop.next(history, tools, { isRecoveryAttempt: false }, async (view, options, available) => {
       expect(options.interactionFocus).toBe('desktop')
       expect(view[4]).not.toBe(history[4])
       expect(available.map((tool) => tool.function.name)).toEqual(['load_toolkit', web, native])
-      return { toolCalls: [toolCall('return', web, {})] }
-    }, () => { throw new Error('Unexpected reconsideration') }, functions)
+      const read = toolCall('return', web, {})
+      const input = toolCall('premature', 'browser_use__browser-use__act', { tab_id: 'source' })
+      return { toolCalls: scenario === 'mixed' ? [read, input] : [read] }
+    }, (id) => closed.push(id), functions)
+    expect(closed).toEqual(scenario === 'mixed' ? ['premature'] : [])
+    expect(inspected?.toolCalls).toHaveLength(1)
     const call = inspected!.toolCalls![0]!
     expect(JSON.parse(call.function.arguments)).toEqual({ tab_id: 'source' })
     add(call, tab(redirect ? 'https://other.example/' : url))

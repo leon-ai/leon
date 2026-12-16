@@ -20,6 +20,14 @@ exec(compile(Path(sys.argv.pop()).read_text(), 'browser-use-runtime.py', 'exec')
 
 
 class FormControlsTest(unittest.TestCase):
+    def test_invalid_batch_stops_before_observation(self):
+        for step in ({'action': 'download', 'ref': 'doc', 'expected_text': 'wrong'},
+                     {'action': 'click', 'ref': 'next', 'repeat': 2},
+                     {'action': 'fill', 'ref': 'name'}):
+            with self.assertRaises(ValueError):
+                runtime._leon_steps([step])
+        runtime.leon_observe.assert_not_called()
+
     def setUp(self):
         runtime._LEON_ACTIONS.clear()
         runtime.cdp = Mock(side_effect=[{'root': {'nodeId': 1}}, {'nodeId': 2}, {}])

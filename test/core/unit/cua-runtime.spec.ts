@@ -800,6 +800,25 @@ describe('CuaRuntime', () => {
     })
   })
 
+  it.each([
+    ['refused', 'popup_menu_would_raise_window', 'Verify the value before retrying'],
+    ['unverifiable', 'popup_menu_would_raise_window', 'input may already have landed'],
+    ['refused', 'other', 'input may already have landed']
+  ])('narrows popup guidance on %s with reason %s without sending more input', async (effect, reason, hint) => {
+    const driver = createDriver({ text: '', images: [], isError: true, structuredJson: JSON.stringify({
+      code: 'background_unavailable', effect, reason, escalation: { recommended: 'foreground' }
+    }) })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const result = await runtime.execute({
+      toolkitId: 'computer_use', toolId: 'cua', functionName: 'set_value',
+      profileName: PROFILE_NAME, conversationSessionId: 'popup',
+      parameters: { pid: 42, window_id: 7, element_token: 's00000001:2', value: 'Compact', capture_after: false }
+    })
+    expect(result.success).toBe(false)
+    expect(result.output['recovery']).toContain(hint)
+    expect(driver.callTool.mock.calls.map(([name]) => name)).toEqual(['set_value'])
+  })
+
   it('owns Cua session parameters instead of asking the model for them', async () => {
     const driver = createDriver({
       text: 'Window captured.',
@@ -1096,6 +1115,26 @@ describe('CuaRuntime', () => {
     for (const path of ['Documents', '~other/Documents', '~/Documents\n']) {
       expect(prepare(path)).toBeNull()
     }
+  })
+
+  it.each([
+    [['AXPopUpButton'], 'set_value'],
+    [['AXWebArea', 'AXButton', 'AXPopUpButton'], 'set_value'],
+    [['AXSheet', 'AXButton', 'AXPopUpButton'], 'frontmost sheet'],
+    [['AXButton'], 'press_buttons']
+  ] as const)('guides %j without activating the window or sending input', async (roles, hint) => {
+    const win = { pid: 42, window_id: 7 }
+    const driver = createDriver({ images: [], text: '', isError: false, structuredJson: JSON.stringify({
+      ...win, snapshot_id: 's00000001', element_count: roles.length, tree_markdown: roles.join('\n'),
+      elements: roles.map((role) => ({ role }))
+    }) })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const view = await runtime.execute({
+      toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'controls',
+      functionName: 'get_window_state', parameters: { ...win, include_screenshot: false }
+    })
+    expect(view.output['result']).toMatchObject({ input_hint: expect.stringContaining(hint) })
+    expect(driver.callTool.mock.calls.map(([name]) => name)).toEqual(['start_session', 'get_window_state'])
   })
 
   it('does not silently press or open a control that only advertises open', async () => {

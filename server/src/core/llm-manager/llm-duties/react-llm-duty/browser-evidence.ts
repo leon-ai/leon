@@ -109,7 +109,7 @@ function readPage(message: AgentToolTranscriptMessage, call: OpenAIToolCall): Br
         failed['error_code'] && runtime['observation']))
   const partial = message.toolName === ACT && result['status'] === 'error' && runtime['success'] === false &&
     Array.isArray(args['steps']) && typeof payload?.['completed'] === 'number' && payload['completed'] > 0 &&
-    payload['completed'] < args['steps'].length && payload['remaining'] === args['steps'].length - payload['completed']
+    typeof payload['remaining'] === 'number' && payload['remaining'] > 0
   if (!partial && !rejected && (result['status'] !== 'success' || result['observed_tool_failure'] || runtime['success'] !== true)) return
   let page = asRecord(runtime['observation'] ?? payload?.['observation'])
   // A batch can print a single structured page for the next decision. Do
@@ -151,10 +151,25 @@ function verifiedControls({ args, page, runtime }: BrowserPage, partial = false)
   const batch = args['steps'] !== undefined
   const steps = batch ? args['steps'] : [args]
   if (!Array.isArray(steps)) return false
+  // The browser reports one receipt per move. Bound the mapping by the
+  // actual receipts even if a restored transcript contains an invalid repeat.
+  const expected: Record<string, unknown>[] = []
+  let predicted = 0
+  for (const value of steps) {
+    const step = asRecord(value)
+    if (!step) return false
+    const count = step['repeat'] === undefined ? 1 : step['repeat']
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) return false
+    if ((step['move'] !== undefined || step['repeat'] !== undefined) &&
+        (step['action'] !== 'click' || (step['move'] !== 'next' && step['move'] !== 'previous'))) return false
+    predicted += count
+    while (expected.length < predicted && expected.length < actions.length) expected.push(step)
+  }
+  const completed = partial ? result['completed'] : predicted
+  if (!Number.isSafeInteger(predicted) || typeof completed !== 'number' || (batch && result['completed'] !== completed) ||
+      (partial && result['remaining'] !== predicted - completed)) return false
   // Resolution can stop before an action record exists. A later refusal
   // must itself match the rejected step and the latest page exactly.
-  const completed = partial ? result['completed'] : steps.length
-  if (typeof completed !== 'number' || (batch && result['completed'] !== completed)) return false
   if (partial && actions.length === completed) {
     if (result['error_code'] !== 'stale_target') return false
   } else if (partial && actions.length === completed + 1) {
@@ -165,7 +180,7 @@ function verifiedControls({ args, page, runtime }: BrowserPage, partial = false)
 
   return actions.every((value, index) => {
     const receipt = asRecord(value)
-    const step = asRecord(steps[index])
+    const step = expected[index]
     if (!receipt || !step ||
         receipt['tab_id'] !== page['tab_id'] || receipt['action'] !== step['action'] ||
         !receipt['state_id'] || (index === actions.length - 1 && receipt['state_id'] !== page['state_id'])) return false
@@ -181,7 +196,8 @@ function verifiedControls({ args, page, runtime }: BrowserPage, partial = false)
       case 'append': return batch
       case 'fill': return batch || result['value_verified'] === true
       case 'select': return batch || result['selection_verified'] === true
-      case 'click': return receipt['state_changed'] === true && (batch || result['state_changed'] === true)
+      case 'click': return step['move'] ? batch && receipt['movement_verified'] === true
+        : receipt['state_changed'] === true && (batch || result['state_changed'] === true)
       default: return false
     }
   })
