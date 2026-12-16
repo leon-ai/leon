@@ -85,6 +85,7 @@ export interface ManagedComputerUseRuntime {
   zoomCapableActions: Set<string>
   revisionActions: Set<string>
   supportsCaptureId: boolean
+  supportsWindowActivation: boolean
   supportsExplicitClickAction: boolean
   actionsWithOptionalWait: Set<string>
   initializedSessions: Set<string>

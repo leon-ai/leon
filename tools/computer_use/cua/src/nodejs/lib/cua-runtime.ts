@@ -266,7 +266,12 @@ export class CuaRuntime {
     // state must still execute serially on a shared physical computer.
     const execution = this.executionTail.then(async () => {
       try {
-        return await this.executeAction(input, action, input.parameters)
+        // Direct window reads and observe must establish the same passive
+        // target. Internal captures must never authorize a later activation.
+        const directWindow = process.platform === 'darwin' && action === 'get_window_state' && !input.signal?.aborted &&
+          isWindowId(input.parameters['pid']) && isWindowId(input.parameters['window_id']) &&
+          (await this.runtimeManager.get(input)).supportsWindowActivation
+        return await this.executeAction(input, directWindow ? 'observe' : action, input.parameters)
       } catch (error) {
         return this.executionFailure(error)
       } finally {
@@ -1293,7 +1298,8 @@ export class CuaRuntime {
       const windows = process.platform === 'darwin'
         ? await this.readWindowInventory(await this.runtimeManager.get(input), input, { on_screen_only: true }).catch(() => [])
         : []
-      return this.observeExactWindow(input, { ...options, pid, window_id: windowId }, undefined,
+      const target = input.functionName === 'get_window_state' ? parameters : { ...options, pid, window_id: windowId }
+      return this.observeExactWindow(input, target, undefined,
         getFrontWindow(windows.filter(isVisibleWindow)))
     }
     const name = hasText(appName) ? appName.trim().toLowerCase() : undefined
@@ -1398,7 +1404,8 @@ export class CuaRuntime {
     front?: Record<string, unknown>
   ): Promise<ToolRuntimeResult> {
     const observation = await this.executeAction({ ...input, parameters }, 'get_window_state', parameters, {
-      preferAccessibility: process.platform === 'darwin' && parameters['include_screenshot'] === undefined &&
+      preferAccessibility: input.functionName !== 'get_window_state' && process.platform === 'darwin' &&
+        parameters['include_screenshot'] === undefined &&
         !parameters['query'] && !parameters['since']
     })
     const state = asRecord(observation.output['result'])

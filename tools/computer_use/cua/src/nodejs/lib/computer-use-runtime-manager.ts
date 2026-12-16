@@ -386,7 +386,7 @@ export class ComputerUseRuntimeManager {
     Pick<
       ManagedComputerUseRuntime,
       'sessionAwareActions' | 'foregroundCapableActions' | 'zoomCapableActions' |
-      'supportsExplicitClickAction' | 'actionsWithOptionalWait' | 'revisionActions' | 'supportsCaptureId'
+      'supportsExplicitClickAction' | 'actionsWithOptionalWait' | 'revisionActions' | 'supportsCaptureId' | 'supportsWindowActivation'
     >
   > {
     const catalog = asRecord(JSON.parse(await driver.listToolsJson()))
@@ -395,6 +395,8 @@ export class ComputerUseRuntimeManager {
     const foregroundCapableActions = new Set<string>()
     const zoomCapableActions = new Set<string>()
     const revisionActions = new Set<string>()
+    let listsWindows = false
+    let activatesWindow = false
     let supportsCaptureId = false
     let supportsExplicitClickAction = false
     const actionsWithOptionalWait = new Set<string>()
@@ -407,6 +409,8 @@ export class ComputerUseRuntimeManager {
       if (typeof name !== 'string') {
         continue
       }
+      if (name === 'list_windows') listsWindows = true
+      if (name === 'bring_to_front') activatesWindow = Boolean(properties?.['window_id'])
       if (properties?.['session']) {
         sessionAwareActions.add(name)
       }
@@ -429,6 +433,7 @@ export class ComputerUseRuntimeManager {
 
     return {
       sessionAwareActions, foregroundCapableActions, zoomCapableActions,
+      supportsWindowActivation: listsWindows && activatesWindow,
       supportsExplicitClickAction, actionsWithOptionalWait, revisionActions, supportsCaptureId
     }
   }
