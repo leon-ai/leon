@@ -61,6 +61,7 @@ import type {
   TrackedPlanStep
 } from './agent-types'
 import { BROWSER_INSPECT, browserActionParameters, browserReviewText, projectBrowserRecoveryTools } from './browser-evidence'
+import { INTERACTION_APPROVAL, interactionApprovalReview } from './desktop-interaction-loop'
 import { isInteractionTurn, isNativeDesktopTurn } from './desktop-focus'
 import {
   CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_WINDOW_FUNCTIONS,
@@ -84,7 +85,8 @@ import {
 } from './agent-constants'
 import {
   getComputerUseConvergence,
-  getComputerUseRetryBlocker
+  getComputerUseRetryBlocker,
+  repeatsInteractionRead
 } from './computer-use-convergence'
 import {
   buildBoundedToolObservation,
@@ -288,6 +290,8 @@ Change only the requested targets. If unspecified, use the clearly active one in
 Act on observed targets. Batch predictable steps until a decision or window change. Use browser controls for pages and native controls for dialogs. Switch interfaces with one inspection before input. Pair inspections only with independent read-only lookups. Switch tools when faster. Load only missing capabilities. Give each call a short ${AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME}.
 Verify the requested outcome from returned evidence. Inspect again only for a specific gap. Never repeat a potentially completed action to check it. Resolve pending work before claiming success.
 </interaction>
+
+${INTERACTION_APPROVAL}
 
 ${AGENT_SAFETY}
 
@@ -1661,6 +1665,15 @@ export async function runAgentLoop(
     let terminalSignal: FinalResponseSignal | undefined = cancellationCall
       ? getCancellationSignal(cancellationCall) || undefined
       : undefined
+    // A question and a proposed input can arrive in either order. Decide
+    // before dispatch so the owner can still decline the action.
+    const awaitingOwner = emittedToolCalls.length > 1 &&
+      emittedToolCalls.some((call) => call.function.name === AGENT_CLARIFICATION_TOOL_NAME) &&
+      toolCalls.some((call) => {
+        const fn = params.catalog.functionsByToolName.get(call.function.name)
+        return fn && UI_TOOLKIT_IDS.some((id) => id === fn.toolkitId) &&
+          !isInteractionInspection(fn) && !fn.functionConfig.read_only
+      })
     let planUpdated = false
     let wasSteered = false
     let repeatedRejection = false
@@ -1713,6 +1726,14 @@ export async function runAgentLoop(
         continue
       }
 
+      if (awaitingOwner && toolCall.function.name !== AGENT_CLARIFICATION_TOOL_NAME) {
+        const content = 'No input sent. Ask the owner separately and wait for the reply before acting.'
+        params.onToolCallSkipped?.(toolCall.id, content)
+        transcript.push({ role: 'tool', toolCallId: toolCall.id, toolName: toolCall.function.name, content })
+        callIndex += 1
+        continue
+      }
+
       // A pause must be chosen after consuming the response's other results.
       // Settle the rejected call so the provider can continue with that evidence.
       if (
@@ -1740,8 +1761,10 @@ export async function runAgentLoop(
       for (const { call: toolCall, result: toolResult, records } of batch) {
         executionHistory.push(...records)
         if (records.some((record) => record.status === 'success') || toolResult.madeProgress) {
-          rejectedCalls.clear()
-          hasWarnedAboutRejections = false
+          if (!rejectedCalls.size || toolResult.madeProgress || !repeatsInteractionRead(executionHistory)) {
+            rejectedCalls.clear()
+            hasWarnedAboutRejections = false
+          }
         } else if (toolResult.rejected || records.some((record) => record.status !== 'success')) {
           // Overlapping reads reuse the same earlier observation even when
           // the model varies the requested range.
@@ -2182,7 +2205,8 @@ async function reviewAgentCompletion(
     ? selectCreativeReviewEvidence(params.catalog, source.slice(lastOwnerMessage + 1), entries)
     : undefined
   const reviewInstructions = intent === 'clarification'
-    ? AGENT_CLARIFICATION_REVIEW_SYSTEM_PROMPT
+    ? [AGENT_CLARIFICATION_REVIEW_SYSTEM_PROMPT, interactionApprovalReview(source, lastOwnerMessage)]
+        .filter(Boolean).join('\n\n')
     : AGENT_COMPLETION_REVIEW_SYSTEM_PROMPT
   const reviewImages = [...(desktopImage ? [desktopImage] : []), ...(creativePreview?.files ?? [])]
   const messages: AgentToolTranscriptMessage[] = [

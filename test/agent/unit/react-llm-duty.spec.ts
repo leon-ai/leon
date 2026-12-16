@@ -23,7 +23,7 @@ import { ConversationSessionManager } from '@/core/session-manager'
 import { ReActLLMDuty } from '@/core/llm-manager/llm-duties/react-llm-duty'
 import Persona from '@/core/llm-manager/persona'
 import { normalizeDesktopAction } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-tools'
-import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
+import { DesktopInteractionLoop, INTERACTION_APPROVAL } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AgentHistoryManager } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-history-manager'
 import { AgentRunBudget, AgentRunDeadlineError } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-run-budget'
 import { AgentSessionState, type AgentConversationState } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-session-state'
@@ -577,6 +577,90 @@ function runAgentLoop(params: AgentLoopParams): ReturnType<typeof runAgentLoopWi
 }
 
 describe('continuous agent loop', () => {
+  it.each([
+    ['computer_use.cua.observe', false],
+    ['browser_use.browser-use.run', false],
+    ['computer_use.cua.observe', true],
+    ['browser_use.browser-use.run', true]
+  ] as const)('bounds repeated refusals across %s reads with changing evidence=%s', async (reader, changed) => {
+    const catalog = createCatalog()
+    const [toolkitId, toolId, functionName] = reader.split('.') as [string, string, string]
+    const readName = [toolkitId, toolId, functionName].join('__')
+    const writeName = [toolkitId, toolId, 'act'].join('__')
+    const base = {
+      ...callable, toolkitId, toolId,
+      functionConfig: { ...callable.functionConfig, deduplicate_calls: false }
+    }
+    catalog.loadedToolkitIds.add(toolkitId)
+    catalog.functionsByToolName.set(readName, { ...base, functionName, qualifiedName: reader })
+    catalog.functionsByToolName.set(writeName, {
+      ...base, functionName: 'act', qualifiedName: [toolkitId, toolId, 'act'].join('.')
+    })
+    let attempts = 0
+    let reads = 0
+    const result = await runAgentLoop({
+      catalog, transcript: [{ role: 'user', content: 'Apply the selected setting.' }],
+      loadAgentSkill: async () => null,
+      callModel: async (_messages, _tools, options) => {
+        if (options.isFinalizationAttempt) return { textContent: 'The setting is still blocked.' }
+        if (attempts === 6) return { textContent: 'Stopped at the fixture limit.' }
+        const read = attempts === reads
+        return { toolCalls: [toolCall(String(attempts + reads), read ? readName : writeName, {
+          query: read ? 'status' : 'apply'
+        })] }
+      },
+      executeFunction: async (fn, requestedToolInput) => {
+        if (fn.functionName === 'act') {
+          attempts++
+          throw new Error('Action refused')
+        }
+        reads++
+        const text = changed ? String(reads) : 'Waiting'
+        const result = functionName === 'run' ? { stdout: text } : {
+          pid: 7, window_id: 8, snapshot_id: String(reads), tree_markdown: text
+        }
+        return { execution: {
+          function: reader, requestedToolInput, status: 'success',
+          observation: JSON.stringify({ data: { output: { result } } })
+        } }
+      }
+    })
+    expect(attempts).toBe(changed ? 6 : 4)
+    expect(result.answer).toContain(changed ? 'fixture limit' : 'still blocked')
+  })
+
+  it('bounds missing window targets even as fresh snapshots replace element handles', async () => {
+    const catalog = createCatalog()
+    const prefix = 'computer_use__cua__'
+    for (const functionName of ['observe', 'click']) {
+      catalog.functionsByToolName.set(prefix + functionName, {
+        toolkitId: 'computer_use', toolId: 'cua', functionName, qualifiedName: 'computer_use.cua.' + functionName,
+        functionConfig: { description: 'Control a window.', deduplicate_calls: false, parameters: { type: 'object' } }
+      })
+    }
+    let reads = 0
+    let calls = 0
+    const result = await runAgentLoop({
+      catalog, transcript: [{ role: 'user', content: 'Pick the active document.' }],
+      loadAgentSkill: async () => null,
+      callModel: async (_messages, _tools, options) => {
+        if (options.isFinalizationAttempt) return { textContent: 'No selection was made.' }
+        if (reads === 6) return { textContent: 'Fixture limit.' }
+        const read = calls++ % 2 === 0
+        return { toolCalls: [toolCall(String(calls), prefix + (read ? 'observe' : 'click'),
+          read ? {} : { element_token: 'snapshot' + reads + ':1' })] }
+      },
+      executeFunction: async (fn, requestedToolInput) => {
+        expect(fn.functionName).toBe('observe')
+        const result = { pid: 7, window_id: 8, snapshot_id: 'snapshot' + ++reads, tree_markdown: '[1] Document' }
+        return { execution: { function: fn.qualifiedName, requestedToolInput, status: 'success',
+          observation: JSON.stringify({ data: { output: { result } } }) } }
+      }
+    })
+    expect(result.answer).toBe('No selection was made.')
+    expect(result.executionHistory.map(({ function: name }) => name)).toEqual(Array(3).fill('computer_use.cua.observe'))
+  })
+
   it('settles repeated rejected reads and synthesizes without replaying completed work', async () => {
     const executeFunction = vi.fn(async () => ({ execution: {
       function: callable.qualifiedName, status: 'success', observation: 'Already inspected.',
@@ -3039,6 +3123,52 @@ describe('continuous agent loop', () => {
     expect(calls).toEqual(['browser'])
   })
 
+  it.each(['browser_use__browser-use__run', 'computer_use__cua__act', CALLABLE_TOOL_NAME])(
+    'scopes approval guidance to UI tools before focus and during recovery (%s)', async (name) => {
+      const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Prepare a draft.' }]
+      const tools: OpenAITool[] = [{ type: 'function', function: { name, parameters: { type: 'object' } } }]
+      const loop = new DesktopInteractionLoop()
+      for (const isRecoveryAttempt of [false, true]) {
+        await loop.next(history, tools, { isRecoveryAttempt }, async (messages, options) => {
+          expect(options.interactionFocus).toBeUndefined()
+          const last = messages.at(-1)
+          expect(last?.role === 'user' && last.runtimeContext?.['interaction_approval'])
+            .toBe(name === CALLABLE_TOOL_NAME ? undefined : INTERACTION_APPROVAL)
+          return { textContent: 'Draft ready.' }
+        }, vi.fn())
+        expect(history).toHaveLength(1)
+      }
+    }
+  )
+
+  it.each([false, true])('retains a standalone owner question and rejects mixed browser input (mixed=%s)', async (mixed) => {
+    const name = 'browser_use__browser-use__inspect'
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Prepare a public announcement.' },
+      { role: 'assistant', content: '', toolCalls: [toolCall('inspect', name, {})] },
+      { role: 'tool', toolName: name, toolCallId: 'inspect', content: JSON.stringify({
+        status: 'success', data: { output: { result: { success: true, observation: {
+          tab_id: 'tab', state_id: 'draft', url: 'https://example.org', items: [{ selector: '#publish' }]
+        } } } }
+      }) }
+    ]
+    const ask = toolCall('ask', AGENT_CLARIFICATION_TOOL_NAME, { question: 'Publish this announcement?', confirmation: true })
+    const send = toolCall('submit', 'browser_use__browser-use__act', { action: 'click', tab_id: 'tab', ref: 'publish' })
+    const tools: OpenAITool[] = [name, ask.function.name, send.function.name].map((tool) => ({
+      type: 'function', function: { name: tool, parameters: { type: 'object' } }
+    }))
+    const decisions: string[] = []
+    const skipped = vi.fn()
+    const result = await new DesktopInteractionLoop().next(history, tools, { isRecoveryAttempt: false },
+      async (_, options) => {
+        decisions.push(options.interactionFocus ?? 'full')
+        return { toolCalls: mixed && options.interactionFocus ? [ask, send] : [ask] }
+      }, skipped)
+    expect(result?.toolCalls).toEqual([ask])
+    expect(decisions).toEqual(mixed ? ['browser', 'full'] : ['browser'])
+    expect(skipped).toHaveBeenCalledTimes(mixed ? 2 : 0)
+  })
+
   it.each(['desktop', 'browser'])('switches from %s with one inspection and no cross-interface input', async (mode) => {
     const native = 'computer_use__cua__observe'
     const web = 'browser_use__browser-use__inspect'
@@ -3306,6 +3436,8 @@ describe('continuous agent loop', () => {
   )
 
   it('keeps shared safety rules and omits the general loop in the focused prompt', () => {
+    expect(AGENT_SYSTEM_PROMPT).not.toContain(INTERACTION_APPROVAL)
+    expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain(INTERACTION_APPROVAL)
     expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('<safety>')
     expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('<response_policy>')
     expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('Ask if ambiguous.')
@@ -4515,12 +4647,36 @@ describe('continuous agent loop', () => {
 
     expect(review.review_intent).toBe('clarification')
     expect(review.review_instructions).toContain('<clarification_review>')
+    expect(review.review_instructions).not.toContain(INTERACTION_APPROVAL)
 
     const answerReviewMessages = callModel.mock.calls[4]![0] as AgentToolTranscriptMessage[]
 
     expect(answerReviewMessages.slice(0, -2).filter((message) => message.role === 'user'))
       .toEqual([ownerMessage])
   })
+
+  it.each(['browser_use__browser-use__run', 'computer_use__cua__act', CALLABLE_TOOL_NAME])(
+    'uses current UI evidence for clarification review after %s', async (name) => {
+      const callModel = vi.fn()
+        .mockResolvedValueOnce({ toolCalls: [toolCall('ask', AGENT_CLARIFICATION_TOOL_NAME, {
+          question: 'Approve the proposed text?', confirmation: true
+        })] })
+        .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Await approval.' }) })
+      await runLongAgentTurn({
+        transcript: [
+          { role: 'user', content: 'Open the draft.' },
+          { role: 'assistant', content: '', toolCalls: [toolCall('open', 'computer_use__cua__act', {})] },
+          { role: 'tool', toolCallId: 'open', toolName: 'computer_use__cua__act', content: 'Opened.' },
+          { role: 'user', content: 'Prepare the message.' },
+          { role: 'assistant', content: '', toolCalls: [toolCall('draft', name, {})] },
+          { role: 'tool', toolCallId: 'draft', toolName: name, content: 'Draft ready.' }
+        ],
+        catalog: createCatalog(), callModel, executeFunction: vi.fn(), loadAgentSkill: async () => null
+      })
+      const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
+      expect(review.review_instructions.includes(INTERACTION_APPROVAL)).toBe(name !== CALLABLE_TOOL_NAME)
+    }
+  )
 
   it.each([false, true])('accepts a reviewed clarification with unfinished work at the iteration limit=%s', async (atLimit) => {
     const callModel = vi.fn()
@@ -4573,6 +4729,27 @@ describe('continuous agent loop', () => {
     expect(result.answer).not.toContain('May I continue?')
     expect(callModel.mock.calls[1]?.[2]).toMatchObject({ isCompletionReview: true })
   })
+
+  it.each(['browser_use.browser-use.run', 'computer_use.cua.act'])(
+    'does not dispatch %s alongside a request for approval', async (qualifiedName) => {
+      const catalog = createCatalog()
+      const name = qualifiedName.replaceAll('.', '__')
+      const [toolkitId, toolId, functionName] = qualifiedName.split('.') as [string, string, string]
+      catalog.functionsByToolName.set(name, { ...callable, qualifiedName, toolkitId, toolId, functionName })
+      const ask = toolCall('ask', AGENT_CLARIFICATION_TOOL_NAME, { question: 'Post this draft?', confirmation: true })
+      const executeFunction = vi.fn()
+      const result = await runAgentLoop({
+        transcript: [{ role: 'user', content: 'Prepare a public announcement.' }],
+        catalog, executeFunction, loadAgentSkill: async () => null,
+        callModel: vi.fn()
+          .mockResolvedValueOnce({ toolCalls: [toolCall('input', name, { query: 'apply' }), ask] })
+          .mockResolvedValueOnce({ toolCalls: [{ ...ask, id: 'alone' }] })
+      })
+      expect(executeFunction).not.toHaveBeenCalled()
+      expect(result.intent).toBe('clarification')
+      expect(result.transcript.filter((message) => message.role === 'tool')).toHaveLength(3)
+    }
+  )
 
   it.each(['before', 'after'])(
     'consumes tool evidence before accepting clarification emitted %s another call',

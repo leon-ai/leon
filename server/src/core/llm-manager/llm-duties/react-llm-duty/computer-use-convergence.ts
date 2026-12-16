@@ -659,6 +659,29 @@ function observationEvidence(record: ExecutionRecord, query: unknown): unknown {
   return [state['pid'], state['window_id'], tree, visual]
 }
 
+/**
+ * A successful refresh between refusals only resets retries if it adds evidence.
+ * Missing or partial evidence cannot establish that an action made no progress.
+ */
+export function repeatsInteractionRead(history: ExecutionRecord[]): boolean {
+  const current = history.at(-1)
+  if (!current || current.status !== 'success' || !UI_OBSERVATIONS.has(current.function)) return false
+
+  for (let offset = 2; offset <= AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT; offset++) {
+    const previous = history.at(-offset)
+    if (!previous || !isInterfaceExecution(previous.function)) return false
+    if (previous.status === 'error') continue
+    if (previous.function !== current.function ||
+        (previous.startedAt !== undefined && Date.now() - previous.startedAt > OBSERVATION_BURST_MS)) return false
+
+    const args = parseJsonRecord(current.requestedToolInput)
+    if (!args || !isDeepStrictEqual(args, parseJsonRecord(previous.requestedToolInput))) return false
+    const evidence = observationEvidence(current, args['query'])
+    return evidence !== undefined && isDeepStrictEqual(evidence, observationEvidence(previous, args['query']))
+  }
+  return false
+}
+
 // A window inventory and an inspection can alternate indefinitely. Only
 // suppress the next read when every leg of the recent cycle stayed identical.
 function repeatsObservation(history: ExecutionRecord[], name: string, input: string): boolean {
@@ -709,9 +732,31 @@ export function getComputerUseRetryBlocker(
   qualifiedName: string,
   requestedToolInput: string
 ): string | null {
+  const last = executionHistory.at(-1)
+  // Give the caller a correction before dispatch. Never bind an element to
+  // the foreground window or silently fill a missing target on its behalf.
+  if (qualifiedName === COMPUTER_USE_DEVICE_TOOL + '.click' && last?.status === 'success' &&
+      last.function.startsWith(COMPUTER_USE_DEVICE_TOOL + '.')) {
+    const input = parseJsonRecord(requestedToolInput)
+    const token = input?.['element_token']
+    if (input && hasText(token) && !input['target'] && input['pid'] === undefined &&
+        input['window_id'] === undefined && input['scope'] !== 'desktop') {
+      const state = desktopState(parseJsonRecord(last.observation) ?? {})
+      const snapshot = state?.['snapshot_id']
+      if (state && !state['degraded'] && state['success'] !== false &&
+          hasText(snapshot) && token.startsWith(snapshot + ':') &&
+          Number.isSafeInteger(state['pid']) && Number(state['pid']) > 0 &&
+          Number.isSafeInteger(state['window_id']) && Number(state['window_id']) > 0) {
+        return JSON.stringify({
+          status: 'error', effect: 'not_sent', error_code: 'missing_window_target',
+          required_target: { kind: 'window', pid: state['pid'], window_id: state['window_id'] },
+          message: 'Supply this target alongside the element_token if the observed window is still intended.'
+        })
+      }
+    }
+  }
   // Changing a page filter cannot resolve a missing tab selection. Allow
   // another implicit read after intervening work or a change outside Leon.
-  const last = executionHistory.at(-1)
   if (qualifiedName === BROWSER_INSPECT && last?.function === BROWSER_INSPECT && last.status === 'error' &&
       (last.startedAt === undefined || Date.now() - last.startedAt <= OBSERVATION_BURST_MS)) {
     const tab = parseJsonRecord(requestedToolInput)?.['tab_id']

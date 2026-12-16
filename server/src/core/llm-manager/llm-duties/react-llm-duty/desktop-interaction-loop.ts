@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { AGENT_CLARIFICATION_TOOL_NAME } from '@/core/aurora/agent-ui-contract'
 import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
 import { COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 
@@ -13,9 +14,33 @@ import { hasUsableAccessibilityTree, nativeWindow, verifiedActionAnswer, verifie
 import { isInteractionTurn, isNativeDesktopTurn, projectDesktopAgentContext, projectDesktopHistory, resumeDesktopContext } from './desktop-focus'
 import { CUA_TOOL_PREFIX, DESKTOP_OBSERVE, isDesktopAgentToolCall, isIndependentInspectionBatch, projectDesktopTools, withDesktopObservation } from './desktop-tools'
 
+export const INTERACTION_APPROVAL = `App and browser permissions:
+- Public posts and consequential external messages require TWO turns. First prepare the draft, then call request_clarification alone with confirmation=true, the destination and final text. An instruction to send is not approval of the preview. Never include submission in the drafting batch or script. Only a later owner reply approving this preview permits sending it once.
+- For interactive authentication, leave the login page open and ask the owner to sign in there and tell you when done. Never ask for passwords or verification codes in chat.`
+
+function isInteractionFunction(name: string): boolean {
+  const toolkit = getToolkitIdFromFunctionName(name)
+  return UI_TOOLKIT_IDS.some((id) => id === toolkit)
+}
+
+/** Follow the latest tool in this owner turn across a handoff, including browser scripts. */
+export function interactionApprovalReview(
+  transcript: AgentToolTranscriptMessage[],
+  lastOwnerMessage: number
+): string | undefined {
+  const last = transcript.findLast((message, index) =>
+    index > lastOwnerMessage && message.role === 'tool' && getToolkitIdFromFunctionName(message.toolName)
+  )
+  if (last?.role !== 'tool' || !isInteractionFunction(last.toolName)) return
+
+  return `${INTERACTION_APPROVAL}
+- continue: the question asks for login secrets (instead request direct sign-in).
+- A request for approval of a public draft is complete unless the owner has already approved that specific preview in a later reply.`
+}
+
 const DESKTOP_REPLY = 'For a verified routine action, confirm the outcome in one short sentence. Skip the steps. Include any requested details, unfinished work and material uncertainty.'
-const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use one act for the longest predictable sequence. Use act(select) for multiple list rows on macOS. For final selections or new dialog edits, set finish_if_verified when a short confirmation suffices. Chain known typing and shortcuts. Use exact control names and wait_for or expect for predictable changes. Stop before a choice needs new evidence or permission. Reuse the returned frame.</desktop_context>'
-const BROWSER_FOCUS_INSTRUCTIONS = '<browser_context>Use act(tab_id, steps) with observed refs. Use run for missing capabilities. For research, return source excerpts to the main agent.</browser_context>'
+const DESKTOP_FOCUS_INSTRUCTIONS = '<desktop_context>Use one act for the longest predictable sequence. Use act(select) for multiple list rows on macOS. For final selections or new dialog edits, set finish_if_verified when a short confirmation suffices. Chain known typing and shortcuts. Pair element_token with its observed pid and window_id. Use wait_for or expect for predictable changes. Stop before a choice needs new evidence or permission. Reuse the returned frame.</desktop_context>'
+const BROWSER_FOCUS_INSTRUCTIONS = '<browser_context>For login, ask the owner to sign in on the page. Keep credentials out of chat. For public posts, stop after drafting and call request_clarification(confirmation=true) for approval of the exact preview. Use act(tab_id, steps) with observed refs. run executes Python only. When a required tool capability is absent, explain the limitation and offer a supported route. Do not search the page for agent tools. For research, return source excerpts to the main agent.</browser_context>'
 const DESKTOP_PLAN_GUIDANCE = 'Keep the owner\'s plan and evidence. One milestone covers repeated controls within a step. Continue from the current frame without logging each click. For a live sequence, record verified progress in step details at milestones. For enumerable collections, record scope, coverage and stable IDs before processing, then verified outcomes by ID. Keep gaps pending. Send only changed steps with stable labels. Pair updates with the next independent action. When the final observation resolves several steps, complete them together in one update_plan with final_answer. Never count input delivery alone as proof.'
 const FULL_CONTEXT_RECONSIDERATION = 'Reconsidering this proposal with the full conversation.'
 
@@ -128,6 +153,14 @@ export class DesktopInteractionLoop {
     functions?: AgentToolCatalog['functionsByToolName'],
     trace?: (reason: string) => void
   ): ReturnType<ModelCall> {
+    // UI tools can act before the first observation or after a handoff. Keep
+    // their permissions local to this request and out of the shared transcript.
+    const callMain = (messages = transcript): ReturnType<ModelCall> => {
+      const interactive = tools.some((tool) => isInteractionFunction(tool.function.name))
+      return callModel(interactive
+        ? [...messages, agentRuntimeMessage({ interaction_approval: INTERACTION_APPROVAL })]
+        : messages, options, tools)
+    }
     const pending = this.pending
     this.pending = undefined
     if (options.isReviewRevision || options.isCompletionReview || options.isImageInspection || options.isStallRecoveryAttempt ||
@@ -136,14 +169,14 @@ export class DesktopInteractionLoop {
       trace?.(options.isCompletionReview || options.isReviewRevision ? 'review' :
         options.isFinalizationAttempt ? 'finalization' :
           options.isImageInspection || options.hasPendingImages ? 'image inspection' : 'recovery')
-      return callModel(transcript, options, tools)
+      return callMain()
     }
 
     const active = settledInteraction(pending, transcript)
     if (pending && !active) {
       // A skipped or mismatched result must never revive the previous frame.
       trace?.('interaction interrupted')
-      return callModel(transcript, options, tools)
+      return callMain()
     }
     const evidence = active ? transcript : beforeInteractionDiscovery(transcript)
     const browser = projectBrowserContext(evidence)
@@ -152,7 +185,7 @@ export class DesktopInteractionLoop {
     const page = active?.browserPage
     if (page && active && isBrowserCall(active.call) &&
         (browser?.page?.tabId !== page.tabId || browser.page.url !== page.url)) {
-      return callModel(transcript, options, tools)
+      return callMain()
     }
     const last = evidence.findLast((message) => message.role !== 'user' || !message.runtimeContext)
     // A failed action can guide recovery, but cannot support a plan update.
@@ -167,7 +200,7 @@ export class DesktopInteractionLoop {
         !transcript.slice(transcript.lastIndexOf(active.owner) + 1).some((message) =>
           message.role === 'user' && Object.keys(asRecord(message.runtimeContext?.['reported_plan']) ?? {}).length > 0))) {
       trace?.('plan reconciliation')
-      return callModel(transcript, options, tools)
+      return callMain()
     }
 
     // Keep the handoff only while each native result belongs to the same
@@ -307,6 +340,9 @@ export class DesktopInteractionLoop {
         // Let the normal loader validate a standalone selection once. A non-UI
         // result ends focus before the model can use the newly loaded tools.
         if (proposal?.toolCalls?.length === 1 && available.some((tool) => tool.function.name === call.function.name)) {
+          // Pass the question to the normal clarification checks without
+          // discarding it and asking the full-context model to propose it again.
+          if (call.function.name === AGENT_CLARIFICATION_TOOL_NAME) return true
           if (call.function.name === AGENT_TOOLKIT_LOADER_NAME) return getLoadedToolkitId(call.function.arguments) !== null
           if (canRead(call.function.name)) {
             if (!resume) {
@@ -386,13 +422,12 @@ export class DesktopInteractionLoop {
       trace?.(last?.role === 'tool' ? 'no usable UI state after ' + last.toolName : 'no current tool result')
       if (isNativeDesktopTurn(transcript)) {
         // Keep the regular prompt and every tool when there is no usable frame.
-        // Only the response guidance carries over from desktop focus.
         const view = projectDesktopHistory(transcript)
         appendAgentRuntimeContext(view, { desktop_reply: DESKTOP_REPLY })
-        return callModel(view, options, tools)
+        return callMain(view)
       }
     }
 
-    return callModel(transcript, options, tools)
+    return callMain()
   }
 }

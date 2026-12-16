@@ -63,6 +63,21 @@ describe('repeated successful UI observations', () => {
   const block = (history: ExecutionRecord[], next = history.at(-1)!): string | null =>
     getComputerUseRetryBlocker(history, next.function, next.requestedToolInput!)
 
+  it('requests the exact observed window for a token-only click without retargeting old input', () => {
+    const token = { element_token: 's00000001:12' }
+    const state = read({ snapshot_id: 's00000001' })
+    const retry = (previous: ExecutionRecord, input: object): string | null =>
+      getComputerUseRetryBlocker([previous], CLICK, JSON.stringify(input))
+    const correction = JSON.parse(retry(state, token)!)
+    expect(correction).toMatchObject({
+      effect: 'not_sent', required_target: { kind: 'window', pid: 41, window_id: 12 }
+    })
+    expect(retry(state, { ...token, target: correction.required_target })).toBeNull()
+    expect(retry(state, { ...token, pid: 47 })).toBeNull()
+    expect(retry(read({ snapshot_id: 's00000002' }), token)).toBeNull()
+    expect(retry({ ...state, status: 'error' }, token)).toBeNull()
+  })
+
   it('stops a fourth unchanged read despite fresh capture IDs and reordered arguments', () => {
     const history = [1, 2, 3].map((id) => read({ snapshot_id: id }))
     expect(block(history.slice(0, 2))).toBeNull()
