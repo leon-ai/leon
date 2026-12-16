@@ -280,7 +280,7 @@ describe('computer-use retry guard', () => {
     expect(getComputerUseRetryBlocker([failed, failed], CLICK, JSON.stringify(INPUT)))
       .toContain('foreground_unavailable')
     expect(getComputerUseRetryBlocker([failed, failed], CLICK,
-      JSON.stringify({ ...INPUT, delivery_mode: 'background' }))).toBeNull()
+      JSON.stringify({ ...INPUT, delivery_mode: 'background' }))).toContain('foreground_unavailable')
     expect(getComputerUseRetryBlocker([failed, failed, click('recovered')], CLICK, JSON.stringify(INPUT))).toBeNull()
     const differentFailure = { ...failed, observation: JSON.stringify({ error_code: 'stale_element' }) }
     expect(getComputerUseRetryBlocker([failed, differentFailure], CLICK, JSON.stringify(INPUT))).toBeNull()
@@ -472,9 +472,9 @@ describe('computer-use retry guard', () => {
     }
   )
 
-  it('allows a different delivery route and confirmed effects to end a streak', () => {
+  it('ignores obsolete delivery overrides and ends a retry streak on a confirmed effect', () => {
     const history = [click(), click()]
-    expect(getComputerUseRetryBlocker(history, CLICK, JSON.stringify({ ...INPUT, delivery_mode: 'foreground' }))).toBeNull()
+    expect(getComputerUseRetryBlocker(history, CLICK, JSON.stringify({ ...INPUT, delivery_mode: 'foreground' }))).toContain('retry blocked')
     const confirmed = { ...click(), observation: JSON.stringify({
       result: { effect: 'confirmed' }, post_action_state: { visual_state_id: 'unchanged' }
     }) }
@@ -628,7 +628,6 @@ describe('computer-use convergence hints', () => {
         requestedToolInput: JSON.stringify({
           pid: 42,
           window_id: 7,
-          delivery_mode: 'background',
           x: 100,
           y: 100
         })

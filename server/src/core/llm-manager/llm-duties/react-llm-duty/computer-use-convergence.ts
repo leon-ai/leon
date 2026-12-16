@@ -60,8 +60,9 @@ const UI_OBSERVATIONS = new Set([
 ])
 const UNCHANGED_OBSERVATION_LIMIT = 3
 const OBSERVATION_BURST_MS = 20_000
+// A legacy delivery_mode no longer changes the action or justifies another attempt.
 const TARGET_AND_CAPTURE_FIELDS = new Set([
-  'target', 'pid', 'window_id', 'display_id', 'scope', 'x', 'y', 'capture_after', 'settle_ms', 'tab_id'
+  'target', 'pid', 'window_id', 'display_id', 'scope', 'x', 'y', 'capture_after', 'settle_ms', 'tab_id', 'delivery_mode'
 ])
 const COMPUTER_USE_RETRY_ACTIONS = new Set(
   [...COMPUTER_USE_CAPTURE_ACTIONS, 'browser_act', 'browser_navigate', 'browser_evaluate']

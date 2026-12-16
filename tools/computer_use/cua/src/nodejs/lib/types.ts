@@ -59,20 +59,11 @@ export enum ComputerUseTextInputMethod {
   Paste = 'paste'
 }
 
-export enum ComputerUseInteractionMode {
-  Background = 'background',
-  Visible = 'visible'
-}
-
 export enum ComputerUseSetOfMarkMode {
   Auto = 'auto',
   Always = 'always',
   Never = 'never'
 }
-
-export type ComputerUseInteractionModeResolver = (
-  input: CuaExecutionContext
-) => ComputerUseInteractionMode
 
 export type ComputerUseActivityOverlayResolver = (
   input: CuaExecutionContext

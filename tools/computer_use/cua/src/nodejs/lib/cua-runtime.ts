@@ -1,11 +1,10 @@
-import { ComputerUseInteractionMode, ComputerUseTextInputMethod, ComputerUseTextInputMode, ComputerUseZoomPurpose } from './types'
+import { ComputerUseTextInputMethod, ComputerUseTextInputMode, ComputerUseZoomPurpose } from './types'
 import type { CuaExecutionContext as ToolExecutionContext,
   CapturedComputerUseState,
   ComputerUseDriver,
   ComputerUseDriverFactory,
   ComputerUseImageTransform,
   ComputerUseActivityOverlayResolver,
-  ComputerUseInteractionModeResolver,
   ComputerUseSetOfMarkAnnotation,
   ComputerUseSetOfMarkModeResolver,
   CuaToolResult,
@@ -52,6 +51,7 @@ import {
   COMPUTER_USE_VISUAL_STATE_LIMIT,
   COMPUTER_USE_WINDOW_MAX_ELEMENTS,
   COMPUTER_USE_WINDOW_MAX_DEPTH,
+  CUA_BACKGROUND_DELIVERY_MODE,
   CUA_FOREGROUND_DELIVERY_MODE,
   CUA_POST_ACTION_WAIT_PARAMETER,
   CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE,
@@ -65,7 +65,6 @@ import { ComputerUseRuntimeManager } from './computer-use-runtime-manager'
 import { getComputerUseSetOfMarkKey } from './computer-use-set-of-mark'
 import {
   resolveComputerUseActivityOverlay,
-  resolveComputerUseInteractionMode,
   resolveComputerUseSetOfMarkMode,
   resolvePreferredApplications
 } from './computer-use-settings'
@@ -216,8 +215,6 @@ export class CuaRuntime {
 
   public constructor(
     driverFactory: ComputerUseDriverFactory = createCuaDriverAdapter,
-    private readonly interactionModeResolver: ComputerUseInteractionModeResolver =
-      resolveComputerUseInteractionMode,
     preferredApplicationsResolver: PreferredApplicationsResolver =
       resolvePreferredApplications,
     activityOverlayResolver: ComputerUseActivityOverlayResolver =
@@ -231,7 +228,6 @@ export class CuaRuntime {
     )
     this.runtimeManager = new ComputerUseRuntimeManager(
       driverFactory,
-      interactionModeResolver,
       activityOverlayResolver,
       this.artifactStore
     )
@@ -708,8 +704,7 @@ export class CuaRuntime {
         // Saving or closing a dialog can remove the source window. Return its
         // destination in the same call instead of encouraging a repeated click.
         let destination: CapturedComputerUseState | null = null
-        if (process.platform === 'darwin' && !actionFailed && source?.['kind'] === 'window' &&
-            this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible) {
+        if (process.platform === 'darwin' && !actionFailed && source?.['kind'] === 'window') {
           // Closing a sheet can invalidate its window ID. Prefer the newly
           // exposed parent to desktop pixels only after the source is gone.
           const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true }).catch(() => [])
@@ -926,19 +921,18 @@ export class CuaRuntime {
 
     const launchPath = application['launch_path']
     const registeredIdentity = hasText(bundleId) ? { bundle_id: bundleId } : { name }
-    const visible = this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible
 
     const destination = parameters['menu_destination']
     const newDocument = parameters['new_document'] === true
     if (destination != null || newDocument) {
-      if (process.platform !== 'darwin' || !visible || parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false ||
+      if (process.platform !== 'darwin' || parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false ||
           parameters['wait_for_rows'] === true || (destination != null && (!hasText(destination) || newDocument))) {
-        return this.failure('Use one launch action on visible macOS with capture enabled and without wait_for_rows.')
+        return this.failure('Use one launch action on macOS with capture enabled and without wait_for_rows.')
       }
     }
 
     input.signal?.throwIfAborted()
-    if (visible && hasText(bundleId) && runtime.driver.openRegisteredApplication) {
+    if (hasText(bundleId) && runtime.driver.openRegisteredApplication) {
       await runtime.driver.openRegisteredApplication(bundleId, input.signal)
     } else {
       const action = 'launch_app'
@@ -1262,7 +1256,7 @@ export class CuaRuntime {
     const exactWindow = asRecord(asRecord(result['background_input'])?.['exact_window'])
     if (failureCode === CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE ||
       exactWindow?.['status'] === 'ax_unresolved') {
-      return 'The window image is observation-only; the driver has no reliable window input frame. Do not repeat a pixel action against this window image. If foreground interaction is permitted, bring the intended window forward, inspect a fresh get_desktop_state screenshot, and use its desktop target and pixels with delivery_mode:"foreground". If activation fails, inspect the current desktop and target the visible task dialog before continuing. Never convert the window image coordinates to desktop coordinates.'
+      return 'The window image is observation-only; the driver has no reliable window input frame. Do not repeat a pixel action against this window image. If foreground interaction is permitted, bring the intended window forward, inspect a fresh get_desktop_state screenshot, and use its desktop target and pixels. If activation fails, inspect the current desktop and target the visible task dialog before continuing. Never convert the window image coordinates to desktop coordinates.'
     }
     if (failureCode === 'delivery_failed') {
       return 'Input delivery failed or was partial. Inspect the resulting field before retrying. Target the actual dialog if one is open. For unreliable character entry, use type_text with method=paste and mode=replace on the verified field; do not append another copy or start a shell clipboard helper.'
@@ -1381,8 +1375,7 @@ export class CuaRuntime {
     const buttons = Array.isArray(parameters['buttons'])
     const autoFollow = process.platform === 'darwin' &&
       (finalStep.action === 'hotkey' || (buttons && steps.length === 1)) &&
-      captureAfter && batchTarget?.['kind'] === 'window' && !dialogEdit && !hasText(finalStep['expect']) &&
-      this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible
+      captureAfter && batchTarget?.['kind'] === 'window' && !dialogEdit && !hasText(finalStep['expect'])
     const followNewWindow = focused && (parameters[COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER] ?? autoFollow) === true
     if (followNewWindow && (!captureAfter || batchTarget?.['kind'] !== 'window' || dialogEdit ||
         hasText(finalStep['expect']) || !DIALOG_OPENING_ACTIONS.has(finalStep.action))) {
@@ -1404,7 +1397,7 @@ export class CuaRuntime {
       // Only an explicit folder change may cross a sheet boundary. File
       // confirmation is a separate decision after inspecting the new panel.
       if (process.platform !== 'darwin' || !focused || !captureAfter || followNewWindow || dialogEdit ||
-          batchTarget?.['kind'] !== 'window' || this.interactionModeResolver(input) !== ComputerUseInteractionMode.Visible ||
+          batchTarget?.['kind'] !== 'window' ||
           folderIndex !== steps.length - 2 || finalStep['wait_for_folder_sheet'] === true ||
           shortcut?.action !== 'hotkey' ||
           JSON.stringify(shortcut.parameters['keys']) !== JSON.stringify(MACOS_FOLDER_SHORTCUT) ||
@@ -1414,7 +1407,6 @@ export class CuaRuntime {
           steps.slice(folderIndex - 1).some((step) =>
             step['wait_for'] != null || step['expect'] != null ||
             Object.keys(step.parameters).some((key) => {
-              if (key === 'delivery_mode') return step.parameters[key] !== CUA_FOREGROUND_DELIVERY_MODE
               if (key === 'method' && step === edit) return step.parameters[key] !== ComputerUseTextInputMethod.Type
               return !['target', 'keys', 'text', 'mode', 'key', 'settle_ms'].includes(key)
             }))) {
@@ -1456,8 +1448,7 @@ export class CuaRuntime {
       const next = steps[index + 1]
       const nextNamedClick = process.platform === 'darwin' && focused &&
         batchTarget?.['kind'] === 'window' && stepAction === 'click' && next?.action === 'click' &&
-        hasSequenceSelector(next.parameters) && !hasText(expected) && !settleMs &&
-        this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible
+        hasSequenceSelector(next.parameters) && !hasText(expected) && !settleMs
 
       try {
         if (folderIndex >= 0 && batchTarget && index === folderIndex - 1) {
@@ -1638,7 +1629,7 @@ export class CuaRuntime {
               (next['wait_for'] === expected || (!next['wait_for'] && hasSequenceSelector(next.parameters))) &&
               folderIndex < 0) {
             verifiedElements = check.elements
-            verifyFrontWindow = this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible
+            verifyFrontWindow = true
           }
         } catch (error) {
           failure = this.executionFailure(error)
@@ -2069,8 +2060,7 @@ export class CuaRuntime {
       // the normal Markdown in one driver call, without a second AX walk.
       this.sheet = undefined
       this.openOnly = undefined
-      if (parameters['tree_format'] === 'markdown' && parameters['include_accessibility_tree'] !== false &&
-          this.interactionModeResolver(input) === ComputerUseInteractionMode.Visible) {
+      if (parameters['tree_format'] === 'markdown' && parameters['include_accessibility_tree'] !== false) {
         parameters = { ...parameters, tree_format: 'both' }
       }
     }
@@ -2130,8 +2120,7 @@ export class CuaRuntime {
     const observed = hasText(token) ? sheet?.fields.get(token) : undefined
     if (setter) {
       // set_value also operates on menus. Only intercept observed text fields.
-      if ((!namedTarget && observed === undefined) ||
-          this.interactionModeResolver(input) !== ComputerUseInteractionMode.Visible) return null
+      if (!namedTarget && observed === undefined) return null
     } else if (parameters['delivery_mode'] !== CUA_FOREGROUND_DELIVERY_MODE ||
         (method ?? ComputerUseTextInputMethod.Type) !== ComputerUseTextInputMethod.Type ||
         !Object.values(ComputerUseTextInputMode).includes((mode ?? ComputerUseTextInputMode.Insert) as ComputerUseTextInputMode)) return null
@@ -2216,9 +2205,10 @@ export class CuaRuntime {
       // A failed write can still have changed the sheet. Never retry via keys.
       await direct(pid, focus, value, text, input.signal)
     } else {
+      // Address only the verified field in the visible sheet. Global keys can hit the parent window.
       written = await driver.callTool('type_text', JSON.stringify({
         ...windowTarget, session, text, literal: parameters['literal'], delay_ms: parameters['delay_ms'],
-        delivery_mode: ComputerUseInteractionMode.Background, element_token: field['element_token'],
+        delivery_mode: CUA_BACKGROUND_DELIVERY_MODE, element_token: field['element_token'],
         [CUA_POST_ACTION_WAIT_PARAMETER]: CUA_SKIP_POST_ACTION_WAIT
       }))
       if (hasCuaError(written) || this.resultCompactor.getStructuredFailure(

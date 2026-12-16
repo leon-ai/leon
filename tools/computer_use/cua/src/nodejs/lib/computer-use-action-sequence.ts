@@ -193,8 +193,7 @@ export function prepareActionSequence(
     const hasPixels = typeof parameters['x'] === 'number' && typeof parameters['y'] === 'number'
     const sameWindow = focusedField &&
       getVisualTransformKey(input, parameters) === getVisualTransformKey(input, focusedField) &&
-      asRecord(parameters['target'])?.['display_id'] === asRecord(focusedField['target'])?.['display_id'] &&
-      parameters['delivery_mode'] === focusedField['delivery_mode']
+      asRecord(parameters['target'])?.['display_id'] === asRecord(focusedField['target'])?.['display_id']
     const sameField = sameWindow && focusedField && parameters['x'] === focusedField['x'] &&
       parameters['y'] === focusedField['y'] &&
       parameters['element_token'] == null

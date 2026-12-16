@@ -14,11 +14,7 @@ import {
 import { expandComputerUseSequenceSteps } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 import { createComputerUseSetOfMarkPlan } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-set-of-mark'
 import CuaTool from '@@/tools/computer_use/cua/src/nodejs/cua-tool'
-import {
-  ComputerUseInteractionMode,
-  ComputerUseSetOfMarkMode
-} from '@@/tools/computer_use/cua/src/nodejs/lib/types'
-import { resolveComputerUseInteractionMode } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-settings'
+import { ComputerUseSetOfMarkMode } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
 
 const PROFILE_NAME = 'computer-use-test'
 const PORTABLE_INPUT_SCHEMA_UNSUPPORTED_KEYWORDS = new Set([
@@ -159,17 +155,10 @@ function findPortableInputSchemaIssues(
 }
 
 describe('CuaRuntime', () => {
-  it.each([
-    [{}, 'visible'],
-    [{ interaction_mode: 'visible' }, 'visible'],
-    [{ interaction_mode: 'background' }, 'background']
-  ])('resolves interaction settings %j to %s', (settings, expected) => {
-    expect(resolveComputerUseInteractionMode({
-      toolkitId: 'computer_use', toolId: 'cua', functionName: 'click', parameters: {},
-      profileName: PROFILE_NAME,
-      conversationSessionId: 'interaction-settings',
-      getSettings: () => settings as Record<string, unknown>
-    })).toBe(expected)
+  it('keeps delivery mode out of all direct and batched input schemas', () => {
+    for (const { parameters } of Object.values(readComputerUseManifest().functions)) {
+      expect(JSON.stringify(parameters)).not.toContain('delivery_mode')
+    }
   })
 
   it('requires a model-facing target for keyboard actions', () => {
@@ -453,7 +442,7 @@ describe('CuaRuntime', () => {
       if (action === 'type_text' && scenario !== 'unchanged value') value = args.text
       return { structuredJson: JSON.stringify(state), text: '', images: [], isError: false, degraded: false }
     })
-    const runtime = new CuaRuntime(async () => driver as never, () => ComputerUseInteractionMode.Visible)
+    const runtime = new CuaRuntime(async () => driver as never)
     const input = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'retry' }
     const observation = await runtime.execute({ ...input, functionName: 'get_window_state',
       parameters: { ...win, include_screenshot: false } })
@@ -632,7 +621,6 @@ describe('CuaRuntime', () => {
     })
     const provider = new CuaRuntime(
       async () => driver as never,
-      () => ComputerUseInteractionMode.Background,
       () => ({ music: 'Spotify', coding: 'Codex' })
     )
 
@@ -693,7 +681,6 @@ describe('CuaRuntime', () => {
     })
     const provider = new CuaRuntime(
       async () => driver as never,
-      () => ComputerUseInteractionMode.Background,
       () => ({ browser: 'Brave' })
     )
 
@@ -1099,7 +1086,7 @@ describe('CuaRuntime', () => {
       } : { success: true }
       return { structuredJson: JSON.stringify(state), text: '', images: [], isError: false, degraded: false }
     })
-    const runtime = new CuaRuntime(async () => driver as never, () => ComputerUseInteractionMode.Visible)
+    const runtime = new CuaRuntime(async () => driver as never)
     const input = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'navigation' }
     const view = await runtime.execute({ ...input, functionName: 'get_window_state',
       parameters: { ...win, include_screenshot: false } })
@@ -1169,7 +1156,7 @@ describe('CuaRuntime', () => {
       return { text: '', structuredJson: JSON.stringify(state), isError: false, degraded: false,
         images: capture && clicked ? [{ dataBase64: 'aW1hZ2U=', mimeType: 'image/png' }] : [] }
     })
-    const runtime = new CuaRuntime(async () => driver as never, () => ComputerUseInteractionMode.Visible)
+    const runtime = new CuaRuntime(async () => driver as never)
     const result = await runtime.execute({ toolkitId: 'computer_use', toolId: 'cua',
       profileName: PROFILE_NAME, conversationSessionId: 'editor', functionName: 'press_buttons',
       parameters: { ...win, buttons: ['New'] } })
@@ -1202,7 +1189,7 @@ describe('CuaRuntime', () => {
           structuredJson: JSON.stringify({ ...parent, window_title: scenario === 'renamed' ? 'Other' : parent.title,
             screenshot_frame_valid: true, screenshot_width: 1, screenshot_height: 1 }) }
       })
-      const runtime = new CuaRuntime(async () => driver as never, () => ComputerUseInteractionMode.Visible)
+      const runtime = new CuaRuntime(async () => driver as never)
       const result = await runtime.execute({ toolkitId: 'computer_use', toolId: 'cua',
         profileName: PROFILE_NAME, conversationSessionId: 'document', functionName: 'click',
         parameters: { target: { kind: 'window', ...sheet }, element_token: 's00000001:1' } })
@@ -1242,7 +1229,7 @@ describe('CuaRuntime', () => {
         elements: [{ role: 'AXOutline' }, { role: 'AXCell', label: 'Folder', actions: ['AXOpen'], element_token: 'view:1' }]
       })
     }))
-    const runtime = new CuaRuntime(async () => driver as never, () => ComputerUseInteractionMode.Visible)
+    const runtime = new CuaRuntime(async () => driver as never)
     const result = await runtime.execute({
       toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe', profileName: PROFILE_NAME,
       conversationSessionId: 'parallel-read', parameters: { ...win, include_screenshot: true }
@@ -1252,18 +1239,20 @@ describe('CuaRuntime', () => {
     expect(result.output['result']).toMatchObject({ menu_paths: [['Go', 'Folder']] })
   })
 
-  it('uses the complete postcondition snapshot for the next named step in the same window', async () => {
+  it.each([true, false])('reuses a verified snapshot only while the window stays in front (front=%s)', async (front) => {
     const driver = createDriver({})
     const target = { kind: 'window', pid: 42, window_id: 7 }
     driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [] }))
     driver.callTool.mockImplementation(async (name) => {
-      const state = name === 'get_window_state' ? {
+      const state = name === 'list_windows' ? {
+        windows: [{ ...target, window_id: front ? target.window_id : 8, is_on_screen: true }]
+      } : name === 'get_window_state' ? {
         ...target, snapshot_id: 'view', elements_complete: true,
         elements: [{ role: 'AXButton', label: 'Continue', enabled: true, actions: ['AXPress'], element_token: 'view:1' }]
       } : { success: true, effect: 'confirmed' }
       return { structuredJson: JSON.stringify(state), text: '', images: [], isError: false, degraded: false }
     })
-    const runtime = new CuaRuntime(async () => driver as never, () => ComputerUseInteractionMode.Background)
+    const runtime = new CuaRuntime(async () => driver as never)
     const result = await runtime.execute({
       toolkitId: 'computer_use', toolId: 'cua', functionName: 'act', profileName: PROFILE_NAME,
       conversationSessionId: 'checked-sequence',
@@ -1272,9 +1261,15 @@ describe('CuaRuntime', () => {
         { action: 'click', parameters: { name: 'Continue' } }
       ] }
     })
-    expect(result.success, result.message).toBe(true)
-    expect(driver.callTool.mock.calls.filter(([name]) => name === 'get_window_state')).toHaveLength(1)
-    expect(driver.callTool.mock.calls.find(([name]) => name === 'click')?.[1]).toContain('view:1')
+    expect(result.success, result.message).toBe(front)
+    const click = driver.callTool.mock.calls.find(([name]) => name === 'click')
+    if (front) {
+      expect(driver.callTool.mock.calls.filter(([name]) => name === 'get_window_state')).toHaveLength(1)
+      expect(click?.[1]).toContain('view:1')
+    } else {
+      expect(click).toBeUndefined()
+      expect(result.message).toContain('lost foreground')
+    }
   })
 
   it('runs a mechanical sequence with one final capture by default', async () => {
@@ -1424,10 +1419,7 @@ describe('CuaRuntime', () => {
       structuredJson: '{"effect":"unverifiable"}',
       isError: false
     }))
-    const runtime = new CuaRuntime(
-      async () => driver as never,
-      () => ComputerUseInteractionMode.Background
-    )
+    const runtime = new CuaRuntime(async () => driver as never)
     const result = await runtime.execute({
       toolkitId: 'computer_use',
       toolId: 'cua',
@@ -1448,6 +1440,7 @@ describe('CuaRuntime', () => {
     expect(clicks.map(([, argumentsJson]) => JSON.parse(argumentsJson)))
       .toEqual(parameters.steps.map((step) => ({
         ...step.parameters,
+        delivery_mode: 'foreground',
         session: expect.any(String)
       })))
 
@@ -1637,10 +1630,7 @@ describe('CuaRuntime', () => {
         } : {})
       })
     }))
-    const provider = new CuaRuntime(
-      async () => driver as never,
-      () => ComputerUseInteractionMode.Background
-    )
+    const provider = new CuaRuntime(async () => driver as never)
     const result = await provider.execute({
       toolkitId: 'computer_use', toolId: 'cua', functionName: 'perform_actions',
       profileName: PROFILE_NAME,
@@ -1912,7 +1902,7 @@ describe('CuaRuntime', () => {
     }
   })
 
-  it.each(['foreground', 'background', 'activation_failed'])('preserves context-menu focus without escalating background input (%s)', async (mode) => {
+  it.each(['foreground', 'activation_failed'])('activates the exact window before a context-menu click (%s)', async (mode) => {
     const driver = createDriver({ images: [], text: '', structuredJson: '{}', isError: false })
     const nativeCall = driver.callTool.getMockImplementation()!
     driver.callTool.mockImplementation(async (action: string, args: string) => {
@@ -1925,27 +1915,39 @@ describe('CuaRuntime', () => {
       }
       return nativeCall(action, args)
     })
-    const provider = new CuaRuntime(
-      async () => driver as never,
-      () => ComputerUseInteractionMode.Background
-    )
+    const provider = new CuaRuntime(async () => driver as never)
     try {
       const result = await provider.execute({
         toolkitId: 'computer_use', toolId: 'cua', functionName: 'click',
         parameters: { target: { kind: 'window', pid: 42, window_id: 7 }, element_token: 'element-1',
-          button: 'right', delivery_mode: mode === 'background' ? mode : 'foreground' },
+          button: 'right' },
         profileName: PROFILE_NAME, conversationSessionId: 'menu-focus'
       })
       const actions = driver.callTool.mock.calls.map(([action]) => action).filter((action) => action !== 'start_session')
-      expect(actions).toEqual(mode === 'background' ? ['click', 'get_desktop_state']
-        : mode === 'activation_failed' ? ['bring_to_front'] : ['bring_to_front', 'click', 'get_desktop_state'])
+      expect(actions).toEqual(mode === 'activation_failed'
+        ? ['bring_to_front'] : ['bring_to_front', 'click', 'get_desktop_state'])
       expect(result.success).toBe(mode !== 'activation_failed')
     } finally {
       await provider.dispose()
     }
   })
 
-  it.each([true, false])('respects foreground delivery with activity overlay enabled=%s', async (enabled) => {
+  it('omits legacy delivery overrides for actions without a delivery selector', async () => {
+    const driver = createDriver({ text: '', images: [], structuredJson: '{}', isError: false })
+    driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [{ name: 'click', inputSchema: { properties: {} } }] }))
+    const runtime = new CuaRuntime(async () => driver as never)
+    const result = await runtime.execute({
+      toolkitId: 'computer_use', toolId: 'cua', functionName: 'click',
+      parameters: { pid: 42, window_id: 7, element_token: 'element-1', delivery_mode: 'background', capture_after: false },
+      profileName: PROFILE_NAME, conversationSessionId: 'legacy-delivery'
+    })
+    expect(result.success, result.message).toBe(true)
+    const click = driver.callTool.mock.calls.find(([name]) => name === 'click')!
+    expect(JSON.parse(click[1])).not.toHaveProperty('delivery_mode')
+    await runtime.dispose()
+  })
+
+  it.each([true, false])('ignores legacy background settings and respects overlay enabled=%s', async (enabled) => {
     const driver = createDriver({
       text: 'Clicked.',
       images: [],
@@ -1954,18 +1956,14 @@ describe('CuaRuntime', () => {
       isError: false,
       degraded: false
     })
-    const provider = new CuaRuntime(
-      async () => driver as never,
-      () => ComputerUseInteractionMode.Visible,
-      () => ({}),
-      () => enabled
-    )
+    const provider = new CuaRuntime(async () => driver as never)
 
     await provider.execute({
       toolkitId: 'computer_use',
       toolId: 'cua',
       functionName: 'click',
       parameters: { pid: 42, window_id: 7, element_token: 'element-1', delivery_mode: 'background' },
+      getSettings: () => ({ interaction_mode: 'background', activity_overlay: { enabled } }),
       profileName: PROFILE_NAME,
       conversationSessionId: 'session-1'
     })

@@ -1,8 +1,6 @@
 import { type CuaExecutionContext as ToolExecutionContext,
-  ComputerUseInteractionMode,
   ComputerUseSetOfMarkMode,
   type ComputerUseActivityOverlayResolver,
-  type ComputerUseInteractionModeResolver,
   type ComputerUseSetOfMarkModeResolver,
   type PreferredApplicationsResolver
 } from './types'
@@ -10,7 +8,6 @@ import { ToolkitConfig } from '@sdk/toolkit-config'
 
 import {
   COMPUTER_USE_ACTIVITY_OVERLAY_SETTING,
-  COMPUTER_USE_INTERACTION_MODE_SETTING,
   COMPUTER_USE_PREFERRED_APPS_SETTING,
   COMPUTER_USE_SET_OF_MARK_SETTING
 } from './constants'
@@ -20,13 +17,6 @@ function readComputerUseSettings(input: ToolExecutionContext): Record<string, un
   if (input.getSettings) return input.getSettings()
   return ToolkitConfig.loadToolSettings(input.toolkitId, input.toolId, {}, true, input.profileName)
 }
-
-export const resolveComputerUseInteractionMode: ComputerUseInteractionModeResolver =
-  (input) =>
-    readComputerUseSettings(input)[COMPUTER_USE_INTERACTION_MODE_SETTING] ===
-    ComputerUseInteractionMode.Background
-      ? ComputerUseInteractionMode.Background
-      : ComputerUseInteractionMode.Visible
 
 export const resolveComputerUseActivityOverlay: ComputerUseActivityOverlayResolver =
   (input) =>

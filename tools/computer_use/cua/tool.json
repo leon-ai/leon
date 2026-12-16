@@ -6,7 +6,7 @@
   "version": "1.5.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
-  "progressive_guidance": "Extract exact text in this order: accessibility text, the source app's Copy action with copy_text, then OCR only if neither works. After locating the source, inspect accessibility or its context menu before transcribing links. Empty accessibility is not a failed Copy attempt; zoom can help target Copy but is not the first text-extraction step.\nUse current observations: window images establish window pixels; desktop/menu images establish desktop pixels. Pass attached-image pixels directly, including zoom crops; Leon maps them. Use only element_token from the latest matching window snapshot; a newer read replaces its tokens. Application menu-bar entries may appear in a window tree but are outside that window; use invoke_menu with an exact observed menu path rather than clicking their window tokens.\nRespect the configured interaction mode. Visible mode forces foreground input; background support depends on the target. Remember background_unavailable and retry foreground only when permitted. Input returns a final observation by default: reuse it, and inspect uncertain delivery before retrying. Dispatch success is not proof of the intended effect. Resolve a modal using its own target before returning to the parent.\nResolve item identity before changing a collection; do not add/remove candidates merely to inspect them. Preserve verified outcomes and update the existing plan at verified milestones. Identify field meaning before editing and verify resulting values; ask about unresolved choices and preserve no-submit constraints. Playback controls must be verified against actual playback state, not a title or stationary progress position.\nUse act for predictable inputs on one observed target and verify its final state. Put the only pixel click in focus; steps use semantic controls or keys. Every input shares the explicit target: kind=window with pid/window_id or kind=desktop with display_id. A new pixel target needs a new call grounded in the returned observation.",
+  "progressive_guidance": "Extract exact text in this order: accessibility text, the source app's Copy action with copy_text, then OCR only if neither works. After locating the source, inspect accessibility or its context menu before transcribing links. Empty accessibility is not a failed Copy attempt; zoom can help target Copy but is not the first text-extraction step.\nUse current observations: window images establish window pixels; desktop/menu images establish desktop pixels. Pass attached-image pixels directly, including zoom crops; Leon maps them. Use only element_token from the latest matching window snapshot; a newer read replaces its tokens. Application menu-bar entries may appear in a window tree but are outside that window; use invoke_menu with an exact observed menu path rather than clicking their window tokens.\nNative interaction is visible and can move the pointer or change focus. Input returns a final observation by default: reuse it, and inspect uncertain delivery before retrying. Dispatch success is not proof of the intended effect. Resolve a modal using its own target before returning to the parent.\nResolve item identity before changing a collection; do not add/remove candidates merely to inspect them. Preserve verified outcomes and update the existing plan at verified milestones. Identify field meaning before editing and verify resulting values; ask about unresolved choices and preserve no-submit constraints. Playback controls must be verified against actual playback state, not a title or stationary progress position.\nUse act for predictable inputs on one observed target and verify its final state. Put the only pixel click in focus; steps use semantic controls or keys. Every input shares the explicit target: kind=window with pid/window_id or kind=desktop with display_id. A new pixel target needs a new call grounded in the returned observation.",
   "icon_name": "cursor-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -82,8 +82,8 @@
       }
     },
     "open_app": {
-      "description": "Open an app and inspect its window. On visible macOS include menu_destination for a named folder or new_document=true to start a document in the same call. Verify the returned view.",
-      "progressive_guidance": "When asked to open, switch to, or start work in a named app, call this directly with its name. This also makes observe and act available, so omit a separate toolkit load. On macOS, visible mode activates the existing instance or opens it if closed. Reuse capture_target for input. Set capture_after=false when the request only asks to open the app.",
+      "description": "Open an app and inspect its window. On macOS include menu_destination for a named folder or new_document=true to start a document in the same call. Verify the returned view.",
+      "progressive_guidance": "When asked to open, switch to, or start work in a named app, call this directly with its name. This also makes observe and act available, so omit a separate toolkit load. On macOS, this activates the existing instance or opens it if closed. Reuse capture_target for input. Set capture_after=false when the request only asks to open the app.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -1055,14 +1055,6 @@
             "maximum": 3,
             "type": "integer"
           },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
-          },
           "element_token": {
             "description": "Element handle from the latest get_window_state for the same target.",
             "type": "string",
@@ -1286,7 +1278,7 @@
     },
     "drag": {
       "description": "Drag between two screenshot coordinates in one target window.",
-      "progressive_guidance": "On macOS, window-scoped drag requires foreground delivery and an exact window_id; it moves the physical pointer. Background delivery returns background_unavailable without sending input. Respect the configured interaction mode.",
+      "progressive_guidance": "On macOS, dragging a window target requires its exact window_id and moves the physical pointer.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -1301,14 +1293,6 @@
               "left",
               "right",
               "middle"
-            ],
-            "type": "string"
-          },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
             ],
             "type": "string"
           },
@@ -1572,14 +1556,6 @@
             ],
             "type": "string"
           },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
-          },
           "direction": {
             "enum": [
               "up",
@@ -1822,14 +1798,6 @@
           "capture_after": {
             "description": "Return a fresh observation after input (default true). For a batch, capture only after its final action.",
             "type": "boolean"
-          },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
           },
           "element_token": {
             "description": "Element handle from the latest get_window_state for the same target.",
@@ -2079,14 +2047,6 @@
             "description": "Return a fresh observation after input (default true). For a batch, capture only after its final action.",
             "type": "boolean"
           },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
-          },
           "element_token": {
             "description": "Element handle from the latest get_window_state for the same target.",
             "type": "string",
@@ -2324,14 +2284,6 @@
             "description": "Return a fresh observation after input (default true). For a batch, capture only after its final action.",
             "type": "boolean"
           },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
-          },
           "element_token": {
             "description": "Element handle from the latest get_window_state for the same target.",
             "type": "string",
@@ -2385,7 +2337,7 @@
             "type": "integer"
           },
           "x": {
-            "description": "Screenshot-pixel X \u2014 the element px action form: pixel-click there to focus, then send the combo (so e.g. Ctrl+V pastes into that field). Pass with y. Use for Chromium/Electron surfaces the background combo can't reach.",
+            "description": "Screenshot-pixel X \u2014 the element px action form: pixel-click there to focus, then send the combo (so e.g. Ctrl+V pastes into that field). Pass with y. Use for Chromium/Electron surfaces that need focus.",
             "type": "number"
           },
           "y": {
@@ -2613,14 +2565,6 @@
                       "minimum": 1,
                       "maximum": 3,
                       "type": "integer"
-                    },
-                    "delivery_mode": {
-                      "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-                      "enum": [
-                        "background",
-                        "foreground"
-                      ],
-                      "type": "string"
                     },
                     "direction": {
                       "enum": [
@@ -2946,14 +2890,6 @@
                       "minimum": 1,
                       "maximum": 3,
                       "type": "integer"
-                    },
-                    "delivery_mode": {
-                      "description": "Visible forces foreground. Background permits explicit foreground. Omit to use configured mode.",
-                      "enum": [
-                        "background",
-                        "foreground"
-                      ],
-                      "type": "string"
                     },
                     "direction": {
                       "enum": [

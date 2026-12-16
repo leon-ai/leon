@@ -208,7 +208,6 @@ export default class CuaTool extends Tool {
     capture_after?: unknown,
     button?: unknown,
     count?: unknown,
-    delivery_mode?: unknown,
     element_token?: unknown,
     modifier?: unknown,
     pid?: unknown,
@@ -225,7 +224,6 @@ export default class CuaTool extends Tool {
       capture_after,
       button,
       count,
-      delivery_mode,
       element_token,
       modifier,
       pid,
@@ -244,7 +242,6 @@ export default class CuaTool extends Tool {
   public async drag(
     capture_after?: unknown,
     button?: unknown,
-    delivery_mode?: unknown,
     duration_ms?: unknown,
     from_x?: unknown,
     from_y?: unknown,
@@ -261,7 +258,6 @@ export default class CuaTool extends Tool {
     return this.invoke('drag', {
       capture_after,
       button,
-      delivery_mode,
       duration_ms,
       from_x,
       from_y,
@@ -284,7 +280,6 @@ export default class CuaTool extends Tool {
     capture_after?: unknown,
     amount?: unknown,
     by?: unknown,
-    delivery_mode?: unknown,
     direction?: unknown,
     element_token?: unknown,
     pid?: unknown,
@@ -299,7 +294,6 @@ export default class CuaTool extends Tool {
       capture_after,
       amount,
       by,
-      delivery_mode,
       direction,
       element_token,
       pid,
@@ -317,7 +311,6 @@ export default class CuaTool extends Tool {
    */
   public async type_text(
     capture_after?: unknown,
-    delivery_mode?: unknown,
     element_token?: unknown,
     pid?: unknown,
     scope?: unknown,
@@ -334,7 +327,6 @@ export default class CuaTool extends Tool {
   ): Promise<Record<string, unknown>> {
     return this.invoke('type_text', {
       capture_after,
-      delivery_mode,
       element_token,
       pid,
       scope,
@@ -356,7 +348,6 @@ export default class CuaTool extends Tool {
    */
   public async press_key(
     capture_after?: unknown,
-    delivery_mode?: unknown,
     element_token?: unknown,
     key?: unknown,
     modifiers?: unknown,
@@ -370,7 +361,6 @@ export default class CuaTool extends Tool {
   ): Promise<Record<string, unknown>> {
     return this.invoke('press_key', {
       capture_after,
-      delivery_mode,
       element_token,
       key,
       modifiers,
@@ -389,7 +379,6 @@ export default class CuaTool extends Tool {
    */
   public async hotkey(
     capture_after?: unknown,
-    delivery_mode?: unknown,
     element_token?: unknown,
     keys?: unknown,
     pid?: unknown,
@@ -402,7 +391,6 @@ export default class CuaTool extends Tool {
   ): Promise<Record<string, unknown>> {
     return this.invoke('hotkey', {
       capture_after,
-      delivery_mode,
       element_token,
       keys,
       pid,

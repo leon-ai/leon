@@ -1,9 +1,7 @@
 import { type CuaExecutionContext as ToolExecutionContext,
-  ComputerUseInteractionMode,
   type ComputerUseActivityOverlayResolver,
   type ComputerUseDriver,
   type ComputerUseDriverFactory,
-  type ComputerUseInteractionModeResolver,
   type ManagedComputerUseRuntime
 } from './types'
 import { createHash, randomUUID } from 'node:crypto'
@@ -34,7 +32,6 @@ export class ComputerUseRuntimeManager {
 
   public constructor(
     private readonly driverFactory: ComputerUseDriverFactory,
-    private readonly interactionModeResolver: ComputerUseInteractionModeResolver,
     private readonly activityOverlayResolver: ComputerUseActivityOverlayResolver,
     private readonly artifactStore: ComputerUseArtifactStore
   ) {}
@@ -273,13 +270,11 @@ export class ComputerUseRuntimeManager {
     if (action === 'list_windows' && managedParameters['pid'] === 0) {
       delete managedParameters['pid']
     }
-    const interactionMode = this.interactionModeResolver(input)
-    if (
-      interactionMode === ComputerUseInteractionMode.Visible &&
-      runtime.foregroundCapableActions.has(action)
-    ) {
-      // Cua owns activation, exact-window validation and focus restoration.
+    // Delivery is host-owned, even for calls retained from older profiles.
+    if (runtime.foregroundCapableActions.has(action)) {
       managedParameters['delivery_mode'] = CUA_FOREGROUND_DELIVERY_MODE
+    } else {
+      delete managedParameters['delivery_mode']
     }
 
     if (action === 'start_recording') {
