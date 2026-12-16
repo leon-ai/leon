@@ -3285,6 +3285,30 @@ describe('managed llama.cpp memory budgets', () => {
     expect(run.mock.calls[4]?.[1]).toContain('1639')
   })
 
+  it('keeps full context without vision before trying a shorter window with vision', async () => {
+    const minimums: number[] = []
+
+    vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+      if (flags.includes('--fit-print')) {
+        const self = flags.includes('131072') ? 14_500 : host.self
+
+        return estimate([{ ...host, self }])
+      }
+      const minimum = Number(flags[flags.indexOf('--fit-ctx') + 1])
+
+      minimums.push(minimum)
+      return `-c ${minimum} -ngl 0`
+    })
+
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, undefined, {
+      projectorSizeBytes: 600 * 1_024 ** 2
+    })
+
+    expect(plan.contextTokens).toBe(131_072)
+    expect(plan.projectorOnGPU).toBeUndefined()
+    expect(minimums).toEqual([131_072, 131_072])
+  })
+
   it('accounts for occupied RAM when the native CPU fitter uses total host memory', async () => {
     vi.spyOn(SystemHelper, 'getTotalRAM').mockReturnValue(16)
     vi.spyOn(SystemHelper, 'getFreeRAMInBytes').mockReturnValue(8 * 1_024 ** 3)
@@ -3331,16 +3355,50 @@ describe('managed llama.cpp memory budgets', () => {
     expect(run.mock.calls[3]![1]).toContain('131072')
   })
 
-  it('honors an explicit reserve and refuses a minimum context that exceeds available memory', async () => {
+  it('fits a shorter window when the preferred context exceeds shared memory on Apple silicon', async () => {
+    vi.spyOn(SystemHelper, 'isMacOS').mockReturnValue(true)
+    vi.spyOn(SystemHelper, 'getInformation').mockReturnValue({
+      cpuArchitecture: CPUArchitectures.ARM64
+    } as ReturnType<typeof SystemHelper.getInformation>)
+    vi.spyOn(SystemHelper, 'getTotalRAM').mockReturnValue(16)
+    vi.spyOn(SystemHelper, 'getFreeRAMInBytes').mockReturnValue(10 * 1_024 ** 3)
+    const metal = { ...device, name: 'Metal', self: 7_500 }
+    const minimums: number[] = []
+
+    vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+      if (flags.includes('--fit-print')) {
+        const self = flags.includes('49152') ? 5_800 : metal.self
+
+        return estimate([{ ...metal, self }, host])
+      }
+      const minimum = Number(flags[flags.indexOf('--fit-ctx') + 1])
+
+      minimums.push(minimum)
+      return `-c ${Math.max(minimum, 49_152)} -ngl -1`
+    })
+
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, undefined, {
+      requireGPU: true
+    })
+
+    expect(minimums).toEqual([131_072, 32_768])
+    expect(plan.contextTokens).toBe(49_152)
+    expect(plan.hostEstimatedMiB).toBeLessThanOrEqual(plan.hostBudgetMiB)
+  })
+
+  it('retains the explicit memory reserve even at the smallest automatic context', async () => {
     const run = vi.spyOn(RuntimeHelper, 'runBinary')
       .mockResolvedValueOnce(estimate([device, host]))
       .mockResolvedValueOnce('-c 131072 -ngl 0')
+      .mockResolvedValueOnce(estimate([{ ...host, self: 20_000 }]))
+      .mockResolvedValueOnce(estimate([device, host]))
+      .mockResolvedValueOnce('-c 32768 -ngl 0')
       .mockResolvedValueOnce(estimate([{ ...host, self: 20_000 }]))
 
     await expect(resolveLlamaCPPContextPlan(server, modelArguments, 4_096))
       .rejects.toThrow('cannot fit')
     expect(run.mock.calls[1]![1]).toContain('4096')
-    expect(run).toHaveBeenCalledTimes(3)
+    expect(run.mock.calls[4]![1]).toContain('4096')
   })
 
   it('refuses automatic allocation when available RAM cannot preserve headroom', async () => {
@@ -3379,19 +3437,17 @@ describe('managed llama.cpp memory budgets', () => {
       .mockResolvedValueOnce('-c 262144 -ngl 12')
       .mockResolvedValueOnce(estimate([device, { ...host, self: 16_000 }]))
 
-    await expect(resolveLlamaCPPContextPlan(server, modelArguments, undefined, 262_144,
-      { preserveContext: true })).rejects.toThrow('cannot fit')
+    await expect(resolveLlamaCPPContextPlan(server, modelArguments, undefined, 262_144)).rejects.toThrow('cannot fit')
     expect(run).toHaveBeenCalledTimes(3)
   })
 
   it('rejects automatic fits below the context needed for agent work', async () => {
-    const run = vi.spyOn(RuntimeHelper, 'runBinary')
-      .mockResolvedValueOnce(estimate([device, host]))
-      .mockResolvedValueOnce('-c 65536 -ngl -1')
+    vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+      return flags.includes('--fit-print') ? estimate([device, host]) : '-c 16384 -ngl -1'
+    })
 
     await expect(resolveLlamaCPPContextPlan(server, modelArguments))
-      .rejects.toThrow('required 131,072-token context')
-    expect(run).toHaveBeenCalledTimes(2)
+      .rejects.toThrow('required 32,768-token context')
   })
 
   it('allows a smaller explicit owner capacity while retaining the memory checks', async () => {
@@ -3400,8 +3456,7 @@ describe('managed llama.cpp memory budgets', () => {
       .mockResolvedValueOnce('-c 65536 -ngl -1')
       .mockResolvedValueOnce(estimate([device, host]))
 
-    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, 65_536,
-      { preserveContext: true })
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, 65_536)
     expect(plan.contextTokens).toBe(65_536)
     expect(plan.devices[0]!.estimatedMiB).toBeLessThan(plan.devices[0]!.budgetMiB)
   })

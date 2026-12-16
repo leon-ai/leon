@@ -5,7 +5,7 @@ import {
   LLAMACPP_BUILD_PATH, LLAMACPP_BUILD_MANIFEST_PATH,
   LLAMACPP_PATH, LLAMACPP_ROOT_MANIFEST_PATH,
   LLAMACPP_SOURCE_BUILD_PATH, LLAMACPP_SOURCE_PATH, LLAMACPP_SOURCE_MANIFEST_PATH,
-  MINIMUM_LOCAL_CONTEXT_TOKENS, LLAMACPP_DEFAULT_KV_CACHE_TYPE
+  PREFERRED_LOCAL_CONTEXT_TOKENS, MINIMUM_LOCAL_CONTEXT_TOKENS, LLAMACPP_DEFAULT_KV_CACHE_TYPE
 } from '@/constants'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'
@@ -347,6 +347,29 @@ function parseFitArguments(output: string): string[] {
 }
 
 /**
+ * Exhaust the full model search in setup, or all placements at startup, before
+ * accepting shorter context. A fixed minimum limits a caller to one pass.
+ */
+export async function withLlamaCPPContextFallback<T>(
+  fit: (minimumContextTokens: number) => Promise<T>,
+  fixedMinimum?: number
+): Promise<T> {
+  if (fixedMinimum !== undefined) {
+    return fit(fixedMinimum)
+  }
+
+  try {
+    return await fit(PREFERRED_LOCAL_CONTEXT_TOKENS)
+  } catch (error) {
+    if (!(error instanceof LlamaCPPCapacityError)) {
+      throw error
+    }
+
+    return fit(MINIMUM_LOCAL_CONTEXT_TOKENS)
+  }
+}
+
+/**
  * Uses the managed runtime's own GGUF estimates and fitter before allocating
  * weights. CPU, discrete GPU and unified-memory machines retain host headroom;
  * cache storage is budgeted separately from the active model and context.
@@ -355,10 +378,10 @@ export async function resolveLlamaCPPContextPlan(
   serverBinary: string,
   modelArguments: string[],
   reserveMiB?: number,
-  maximumContextTokens?: number,
+  fixedContextTokens?: number,
   options: {
     requireGPU?: boolean
-    preserveContext?: boolean
+    minimumContextTokens?: number
     projectorSizeBytes?: number
     gguf?: GGUFModelArchitecture
   } = {}
@@ -376,38 +399,42 @@ export async function resolveLlamaCPPContextPlan(
     ? Math.ceil(options.projectorSizeBytes / BYTES_PER_MIB) + PROJECTOR_WORKSPACE_MIB
     : 0
   const fit = (
+    minimumContextTokens: number,
     projectorOnGPU?: boolean,
     tuning?: {
-      contextTokens: number
       expertCacheMiB?: number
       prefillBatchTokens?: number
       useDraft?: boolean
     }
   ): Promise<LlamaCPPContextPlan> => {
-    const contextTokens = tuning?.contextTokens ?? maximumContextTokens
+    const contextTokens = tuning ? minimumContextTokens : fixedContextTokens
 
     return fitLlamaCPPContext(serverBinary, modelArguments, reserveMiB, contextTokens, {
-      ...options, isQwen4, useDraft,
-      ...(tuning ? { ...tuning, preserveContext: true } : {}),
+      ...options, minimumContextTokens, isQwen4, useDraft,
+      ...tuning,
       ...(projectorOnGPU === undefined ? {} : { projectorMiB, projectorOnGPU })
     })
   }
 
-  let plan: LlamaCPPContextPlan | undefined
-  if (projectorMiB) {
-    if (options.requireGPU) {
-      plan = await fit(true).catch(allowCapacityFallback)
-    }
+  const plan = await withLlamaCPPContextFallback(async (minimumContextTokens) => {
+    let placement: LlamaCPPContextPlan | undefined
+    if (projectorMiB) {
+      if (options.requireGPU) {
+        placement = await fit(minimumContextTokens, true).catch(allowCapacityFallback)
+      }
 
-    // Moving only the projector to CPU can keep language decoding on the GPU.
-    if (plan?.executionMode !== LlamaCPPExecutionMode.GPU) {
-      const cpuPlan = await fit(false).catch(allowCapacityFallback)
-      if (cpuPlan && (!plan || cpuPlan.cpuOffloadedModelRatio < plan.cpuOffloadedModelRatio)) {
-        plan = cpuPlan
+      // Moving only the projector to CPU can keep language decoding on the GPU.
+      if (placement?.executionMode !== LlamaCPPExecutionMode.GPU) {
+        const cpuPlan = await fit(minimumContextTokens, false).catch(allowCapacityFallback)
+        if (cpuPlan && (!placement || cpuPlan.cpuOffloadedModelRatio < placement.cpuOffloadedModelRatio)) {
+          placement = cpuPlan
+        }
       }
     }
-  }
-  plan ??= await fit()
+
+    return placement ?? fit(minimumContextTokens)
+  }, fixedContextTokens ?? options.minimumContextTokens)
+
   const singleCUDA = !plan.unifiedMemory && plan.devices.length === 1 &&
     plan.devices[0]!.name.startsWith('CUDA')
 
@@ -420,7 +447,7 @@ export async function resolveLlamaCPPContextPlan(
       : [wide]
 
     for (const candidate of candidates) {
-      const tuned = await fit(plan.projectorOnGPU, { ...candidate, contextTokens: plan.contextTokens })
+      const tuned = await fit(plan.contextTokens, plan.projectorOnGPU, candidate)
         .catch(allowCapacityFallback)
       if (tuned?.executionMode === LlamaCPPExecutionMode.GPU && tuned.contextTokens === plan.contextTokens) {
         return tuned
@@ -451,8 +478,7 @@ export async function resolveLlamaCPPContextPlan(
   for (const size of new Set([cacheMiB, MINIMUM_EXPERT_CACHE_MIB, 0])) {
     // The uncached plan already covers the native default batch.
     for (const batch of size ? [...largerBatches, undefined] : largerBatches) {
-      const candidate = await fit(plan.projectorOnGPU, {
-        contextTokens: plan.contextTokens,
+      const candidate = await fit(plan.contextTokens, plan.projectorOnGPU, {
         expertCacheMiB: size,
         ...(batch ? { prefillBatchTokens: batch } : {})
       }).catch(allowCapacityFallback)
@@ -499,10 +525,10 @@ async function fitLlamaCPPContext(
   serverBinary: string,
   modelArguments: string[],
   reserveMiB: number | undefined,
-  maximumContextTokens: number | undefined,
+  fixedContextTokens: number | undefined,
   options: {
     requireGPU?: boolean
-    preserveContext?: boolean
+    minimumContextTokens: number
     projectorMiB?: number
     projectorOnGPU?: boolean
     useDraft: boolean
@@ -552,9 +578,10 @@ async function fitLlamaCPPContext(
         : 0))
     // Native CPU fitting uses total RAM, so include memory already in use.
     : [totalMiB - hostBudgetMiB]
+  const { minimumContextTokens } = options
   const fitArguments = ['--fit-target', margins.join(','),
-    '--fit-ctx', String(MINIMUM_LOCAL_CONTEXT_TOKENS)]
-  let contextLimit = maximumContextTokens
+    '--fit-ctx', String(minimumContextTokens)]
+  let contextLimit = fixedContextTokens
 
   while (true) {
     let output: string
@@ -577,11 +604,10 @@ async function fitLlamaCPPContext(
       ? [...fitted, '--override-tensor', QWEN4_ENGRAM_OVERRIDE]
       : fitted
     const contextTokens = Number(fitted[fitted.indexOf('-c') + 1])
-    // A memory fit must still leave enough context for the agent's instructions,
-    // tools and ongoing work. Explicit owner capacities can opt out of this floor.
-    if (!(options.preserveContext && maximumContextTokens !== undefined) &&
-        contextTokens < MINIMUM_LOCAL_CONTEXT_TOKENS) {
-      throw new LlamaCPPCapacityError(`The local model cannot retain the required ${MINIMUM_LOCAL_CONTEXT_TOKENS.toLocaleString('en-US')}-token context within the available memory budgets.`)
+    // A native fit can be limited by the model's trained context. Enforce the
+    // current pass even when the fitter returns a smaller window.
+    if (contextTokens < minimumContextTokens) {
+      throw new LlamaCPPCapacityError(`The local model cannot retain the required ${minimumContextTokens.toLocaleString('en-US')}-token context within the available memory budgets.`)
     }
 
     const rows = await estimateMemory(binary, [...fitModelArguments, ...allocationArguments])
@@ -661,11 +687,10 @@ async function fitLlamaCPPContext(
 
     // Device fitting can spill weights into host RAM. Recheck the complete
     // placement and reduce context if either memory budget is still exceeded.
-    if ((options.preserveContext && maximumContextTokens !== undefined) ||
-        contextTokens <= MINIMUM_LOCAL_CONTEXT_TOKENS) {
+    if (fixedContextTokens !== undefined || contextTokens <= minimumContextTokens) {
       throw new LlamaCPPCapacityError('The local model cannot fit in available memory while retaining the memory reserve.')
     }
-    contextLimit = Math.max(MINIMUM_LOCAL_CONTEXT_TOKENS,
+    contextLimit = Math.max(minimumContextTokens,
       Math.floor(contextTokens / 2 / CONTEXT_ALIGNMENT) * CONTEXT_ALIGNMENT)
   }
 }
