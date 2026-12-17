@@ -135,12 +135,21 @@ export class BrowserUseTool extends Tool {
    * Navigate once to a web URL and return an observation of the destination.
    */
   public navigate(url: string, tab_id?: string): Promise<Record<string, unknown>> {
+    return this.openUrl('navigate', url, { tab_id })
+  }
+
+  /** Print a web page without navigating an existing tab. */
+  public export_pdf(url: string, path: string): Promise<Record<string, unknown>> {
+    return this.openUrl('export_pdf', url, { path })
+  }
+
+  private openUrl(action: 'navigate' | 'export_pdf', url: string, options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const endpoint = URL.parse(url)
     if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
       return Promise.resolve({ success: false, error: 'Use an HTTP or HTTPS URL without credentials.', effect: 'not_sent' })
     }
 
-    return this.invoke('navigate', { url: endpoint.href, tab_id })
+    return this.invoke(action, { url: endpoint.href, ...options })
   }
 
   /**
@@ -309,8 +318,8 @@ export class BrowserUseTool extends Tool {
     // Download overrides must be isolated even for the one-step form.
     const download = parameters['action'] === 'download' ||
       (Array.isArray(parameters['steps']) && parameters['steps'].some((step) => step?.action === 'download'))
-    const structured = functionName === 'inspect' || functionName === 'navigate' ||
-      (functionName === 'act' && !download)
+    const returnsResult = functionName === 'act' || functionName === 'export_pdf'
+    const structured = functionName === 'inspect' || functionName === 'navigate' || (returnsResult && !download)
     const recording = functionName === 'record'
     if ((recording || functionName === 'run') &&
       (typeof parameters['code'] !== 'string' || !parameters['code'].trim())) {
@@ -411,13 +420,13 @@ export class BrowserUseTool extends Tool {
       observation = (JSON.parse(result.stdout) as Record<string, unknown> | null) ?? undefined
       result.stdout = screenshot
     }
-    if (functionName === 'act' || (!success && !recording && functionName !== 'run')) {
+    if (returnsResult || (!success && !recording && functionName !== 'run')) {
       try {
         const response = JSON.parse(result.stdout) as Record<string, unknown>
         if (!success && response['error_code'] === BROWSER_TAB_UNAVAILABLE && typeof response['message'] === 'string') {
           tabError = response['message']
           observation = response['observation'] as Record<string, unknown> | undefined
-        } else if (functionName === 'act') {
+        } else if (returnsResult) {
           actionResult = response
         }
       } catch {

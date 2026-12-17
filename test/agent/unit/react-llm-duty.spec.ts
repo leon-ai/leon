@@ -6380,7 +6380,7 @@ describe('continuous agent loop', () => {
     expect(catalog.functionsByToolName.get(name)?.functionConfig.parameters).toEqual(parameters)
   })
 
-  it('offers native activation and passive reads without loading either toolkit', async () => {
+  it('offers local app activation, reads and direct PDF export without loading either toolkit', async () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'computer_use', toolkitName: 'Computer Use', toolId: 'cua', toolName: 'Cua' },
       { toolkitId: 'browser_use', toolkitName: 'Browser Use', toolId: 'browser-use', toolName: 'Browser' }
@@ -6388,7 +6388,7 @@ describe('continuous agent loop', () => {
     const config = { description: 'Use a tool.', parameters: { type: 'object', properties: {} } }
     coreMocks.getToolFunctions.mockImplementation((id: string) => id === 'computer_use'
       ? { observe: config, open_app: config, act: config }
-      : { inspect: config, act: config, navigate: config, run: config })
+      : { inspect: config, export_pdf: config, act: config, navigate: config, run: config })
     const catalog = buildAgentToolCatalog()
     coreMocks.getToolDeviceSelection.mockReturnValue(undefined)
     offerInteractionTools(catalog)
@@ -6400,7 +6400,8 @@ describe('continuous agent loop', () => {
 
     offerInteractionTools(catalog)
     const inspect = 'browser_use__browser-use__inspect'
-    expect([...catalog.functionsByToolName.keys()]).toEqual(['computer_use__cua__observe', 'computer_use__cua__open_app', inspect])
+    const exportPdf = 'browser_use__browser-use__export_pdf'
+    expect([...catalog.functionsByToolName.keys()]).toEqual(['computer_use__cua__observe', 'computer_use__cua__open_app', inspect, exportPdf])
     expect(catalog.loadedToolkitIds.size).toBe(0)
     expect(catalog.loadedToolNames.size).toBe(0)
     expect(catalog.loadedProgressiveGuidance.size).toBe(0)
@@ -6421,7 +6422,7 @@ describe('continuous agent loop', () => {
     expect(loadToolkitContext).toHaveBeenCalledOnce()
     expect([...catalog.loadedToolkitIds]).toEqual(['browser_use'])
     expect([...catalog.functionsByToolName.keys()].sort()).toEqual([
-      'browser_use__browser-use__act', inspect, 'browser_use__browser-use__navigate', 'computer_use__cua__observe', 'computer_use__cua__open_app'
+      'browser_use__browser-use__act', exportPdf, inspect, 'browser_use__browser-use__navigate', 'computer_use__cua__observe', 'computer_use__cua__open_app'
     ])
     expect(catalog.tools.some((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)).toBe(true)
   })

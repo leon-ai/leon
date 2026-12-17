@@ -232,7 +232,7 @@ const TOOL_SELECTION = `- Use only the provided tools.
 - If service availability or account status is unknown, use ${CATALOG_SEARCH_TOOL_NAME} when available before claiming support or access. Distinguish not added, disabled, needs connection and ready. Offer the trusted setup card. Never install or enable catalog entries yourself.
 - Give every executable toolkit call a very short, action-specific ${AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME} naming its immediate goal and, when useful, the key target.
 - In each relevant toolkit's first load, select only the functions needed for the workflow, including output and verification. Batch independent toolkit and skill loads. Expand discovery when new evidence requires another capability.
-- Honor the requested method and visible outcome. Choose the shortest reliable path to each requested outcome. Take shortcuts when available. Prefer direct operations that accomplish the goal in fewer steps. Switch strategies when an approach proves ineffective. An app mention alone does not require opening it. Prefer dedicated tools or APIs for saved data, direct browser tools for websites and semantic OS tools for live desktop state. Use bounded shell commands for non-visual work without a dedicated tool. Return to the interface when the result must be shown or checked there. Use screenshots for visual questions, unsupported controls or concrete inspection limits. Observe before acting. Follow toolkit verification rules. Accept low-risk success unless the effect is unverified, a failure is reported or consequences require verification.`
+- Honor the requested method and visible outcome. Choose the shortest reliable path to each requested outcome. Take shortcuts when available. Prefer direct operations that accomplish the goal in fewer steps. Switch strategies when an approach proves ineffective. An app mention alone does not require opening it. Prefer dedicated tools or APIs for saved data, direct browser tools for websites and semantic OS tools for live desktop state. Use bounded shell commands for non-visual work without a dedicated tool. Return to the interface when the result must be shown or checked there. Use screenshots for visual questions, unsupported controls or concrete inspection limits. Ground UI input in observed state. For read-only requests, observe without activating the app. For changes in a named native app, open and observe it in one call. Follow toolkit verification rules. Accept low-risk success unless the effect is unverified, a failure is reported or consequences require verification.`
 
 export const AGENT_SYSTEM_PROMPT = `${AGENT_LOOP_INSTRUCTIONS}
 
@@ -743,7 +743,7 @@ export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkit
           const loader = catalog.tools.find((entry) => entry.function.name === AGENT_TOOLKIT_LOADER_NAME)
           if (loader) {
             const hint = callable.qualifiedName === DESKTOP_OPEN_APP
-              ? `For changes in a named native app, call ${tool.function.name} directly. It loads desktop actions automatically.`
+              ? `For changes in a named native app, call ${tool.function.name} directly. It finds and observes the window automatically. For passive reads, use observe.`
               : `For an open browser page, call ${tool.function.name} directly. It loads browser actions automatically.`
             loader.function.description = `${hint}\n${loader.function.description}`
           }
@@ -755,7 +755,7 @@ export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkit
   }
 
   offer(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, DESKTOP_WINDOW_FUNCTIONS)
-  offer(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID, [BROWSER_INSPECT])
+  offer(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID, [BROWSER_INSPECT, `${BROWSER_USE_DEVICE_TOOL}.export_pdf`])
 }
 
 /**

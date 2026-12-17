@@ -608,6 +608,12 @@ def leon_navigate(url, tab_id=None):
     _leon_select_tab(tab_id)
     if dialog := _leon_dialog_observation():
         return dialog
+    _leon_load_url(url)
+    return _LeonPage(leon_observe(), requested_url=url)
+
+
+def _leon_load_url(url):
+    """Wait for the requested document to commit before reading or printing it."""
     navigation = goto_url(url)
     if navigation.get('errorText') or navigation.get('isDownload'):
         raise BrowserWorkflowError('navigation_failed', navigation.get('errorText') or 'The URL started a download.')
@@ -617,7 +623,39 @@ def leon_navigate(url, tab_id=None):
     else:
         # Same-document navigation, such as a fragment link, keeps its loader.
         leon_wait('location.href === ' + json.dumps(url))
-    return _LeonPage(leon_observe(), requested_url=url)
+
+
+def _leon_export_pdf(url, path):
+    """Print a fresh document and never replace an existing destination."""
+    from base64 import b64decode
+    from pypdfium2 import PdfDocument
+
+    target = Path(path).expanduser()
+    if not target.is_absolute() or target.suffix.lower() != '.pdf' or not target.parent.is_dir():
+        raise ValueError('Choose an absolute .pdf path in an existing directory.')
+    if target.exists():
+        raise FileExistsError(f'Destination already exists: {target}')
+
+    tab = new_tab()
+    try:
+        _leon_load_url(url)
+        leon_wait("document.readyState === 'complete' && document.fonts.status === 'loaded'")
+        frame = cdp('Page.getFrameTree')['frameTree']['frame']
+        status = js("performance.getEntriesByType('navigation')[0]?.responseStatus")
+        if frame.get('unreachableUrl') or not frame['url'].startswith(('https://', 'http://')) or (status and status >= 400):
+            raise BrowserWorkflowError('navigation_failed', f'Cannot print an error page (status {status}).')
+        data = b64decode(cdp('Page.printToPDF', printBackground=True)['data'], validate=True)
+    finally:
+        close_tab(tab)
+
+    with PdfDocument(data) as document:
+        pages = len(document)
+        if not pages:
+            raise RuntimeError('The rendered PDF has no pages.')
+    # The destination may have appeared while Chromium was rendering.
+    with target.open('xb') as output:
+        output.write(data)
+    return dict(url=frame['url'], requested_path=path, path=str(target), size_bytes=len(data), pages=pages)
 
 
 def _leon_wait_for_mutation(delay):
@@ -1269,6 +1307,8 @@ def _leon_command(name, parameters):
         if name == 'inspect':
             _leon_select_tab(parameters.pop('tab_id', None), recover=True)
             return leon_observe(**parameters)
+        if name == 'export_pdf':
+            return _leon_export_pdf(**parameters)
         if name == 'navigate':
             return leon_navigate(**parameters)
         if name == 'act' and parameters.get('action') != 'download':
