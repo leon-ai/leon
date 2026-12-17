@@ -6,7 +6,7 @@
   "version": "1.7.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
-  "progressive_guidance": "Extract exact text in this order: accessibility text, the source app's Copy action with copy_text, then OCR only if neither works. After locating the source, inspect accessibility or its context menu before transcribing links. Empty accessibility is not a failed Copy attempt; zoom can help target Copy but is not the first text-extraction step.\nUse current observations: window images establish window pixels; desktop/menu images establish desktop pixels. Pass attached-image pixels directly, including zoom crops; Leon maps them. Use only element_token from the latest matching window snapshot; a newer read replaces its tokens. Application menu-bar entries may appear in a window tree but are outside that window; use invoke_menu with an exact observed menu path rather than clicking their window tokens.\nNative interaction is visible and can move the pointer or change focus. Input returns a final observation by default: reuse it, and inspect uncertain delivery before retrying. Dispatch success is not proof of the intended effect. Resolve a modal using its own target before returning to the parent.\nResolve item identity before changing a collection; do not add/remove candidates merely to inspect them. Preserve verified outcomes and update the existing plan at verified milestones. Identify field meaning before editing and verify resulting values; ask about unresolved choices and preserve no-submit constraints. Playback controls must be verified against actual playback state, not a title or stationary progress position.\nUse act for predictable inputs on one observed target and verify its final state. Put the only pixel click in focus; steps use semantic controls or keys. Every input shares the explicit target: kind=window with pid/window_id or kind=desktop with display_id. A new pixel target needs a new call grounded in the returned observation.",
+  "progressive_guidance": "For exact text use accessibility, then the source app's Copy via copy_text, then OCR. Inspect the source tree or context menu before transcribing links. Empty trees don't rule out Copy. Zoom helps targeting.\nUse attached pixels directly, including zoom crops. Match window images to windows and desktop/menu images to desktop. Use the latest matching element_token directly without another screenshot. For modified clicks include modifier in the click parameters. Use invoke_menu for observed menu-bar paths, even if listed in a window tree.\nInput is visible and can change focus. Reuse the final observation. Check uncertain effects before retrying. Target modals separately before resuming the parent.\nResolve identities before changing collections. Never add/remove items to investigate. Keep verified work and update plans at milestones. Identify fields before edits, verify values, clarify unresolved choices and honor no-submit limits. Verify actual playback beyond titles or static progress.\nBatch predictable act inputs. Copy the full capture_target, including kind=window with pid/window_id or kind=desktop with display_id. Use {action,parameters} for each non-keyboard step. Put one pixel click in focus and semantic controls or keys in steps. Get a fresh observation for each new pixel target.",
   "icon_name": "cursor-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -33,24 +33,24 @@
   },
   "functions": {
     "observe": {
-      "description": "Read an existing window without bringing it forward. For changes in a named native app, start with open_app. Use observe for read-only work, a specific window or a dialog.",
-      "progressive_guidance": "For website content use the browser inspection tool when available. Observe without changing focus. Use open_app to start interacting with a named native app. Use window_title for a known open document or folder, optionally with app_name. Otherwise use app_name or both observed IDs. Omit selectors for the frontmost window. Check app/title and copy capture_target into every input step. Use query for missing controls, include_screenshot=true for visual work or pixels, and false for accessibility only. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed.",
+      "description": "Read a window or dialog without activation. Start named changes with open_app.",
+      "progressive_guidance": "Use browser inspection for webpages. Select by title, app or both IDs. Omit selectors for frontmost. Check app/title and reuse capture_target. Use query for missing controls and screenshots for visual work or pixels. For persistent visibility use bring_to_front with exact IDs only when authorized.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
           "window_title": {
-            "description": "Exact visible window title. Must be unique within the selected app or across visible apps.",
+            "description": "Exact visible title, unique globally or within app_name.",
             "type": "string",
             "minLength": 1
           },
           "query": {
-            "description": "Case-insensitive substring search for controls or text. Use a|b to match either term.",
+            "description": "Case-insensitive substring. Use a|b for alternatives.",
             "type": "string",
             "minLength": 1
           },
           "app_name": {
-            "description": "Exact application name, case-insensitive. Selects its frontmost visible window. Omit when supplying IDs.",
+            "description": "Exact name ignoring case. Selects frontmost app window. Omit with IDs.",
             "type": "string",
             "minLength": 1
           },
@@ -65,11 +65,11 @@
             "minimum": 1
           },
           "include_screenshot": {
-            "description": "Omit for accessibility first on macOS or a verified tree if Wayland cannot capture the window. Set true to require a screenshot or false for accessibility only.",
+            "description": "True for visual work or pixels, false for accessibility only. Default allows macOS accessibility first or a verified Wayland tree if capture fails.",
             "type": "boolean"
           },
           "since": {
-            "description": "For a repeat read, supply the prior snapshot_id or latest. Returns tree_diff or a full tree if the view changed or expired. Use the new snapshot_id for current rows.",
+            "description": "Prior snapshot_id or latest for a diff or full refresh. Use the returned snapshot_id.",
             "type": "string",
             "minLength": 1
           }
@@ -82,24 +82,24 @@
       }
     },
     "open_app": {
-      "description": "Start here to interact with a named native app, even if already running. Open and inspect it. Include shortcut for a known first navigation step, such as opening settings or search. For read-only inspection use observe.",
-      "progressive_guidance": "Call directly for authorized work in a named native app. Reuse capture_target with act. No separate toolkit load or observation is needed. On macOS use menu_destination for a named folder or new_document to start a document. Set capture_after=false when the request only asks to open the app.",
+      "description": "Start here to interact with a named native app, even if running. Open and inspect it. Include shortcut only for a known first navigation step. For read-only inspection use observe.",
+      "progressive_guidance": "Opens and observes directly. Reuse capture_target with act. On macOS use menu_destination for folders or new_document for a new document.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
-          "app_name": { "type": "string", "description": "Exact application name. macOS also matches running and bundle display names. Supply this or bundle_id." },
+          "app_name": { "type": "string", "description": "Exact name or macOS display name. Omit with bundle_id." },
           "bundle_id": { "type": "string", "description": "Use only an observed bundle ID. Otherwise supply app_name." },
           "shortcut": {
             "type": "array",
             "minItems": 2,
             "items": { "type": "string", "minLength": 1 },
-            "description": "Use a standard navigation shortcut when known, e.g. [\"cmd\",\",\"] for macOS app settings or [\"ctrl\",\"f\"] for Find on Windows/Linux. Runs once on the verified front window. Never use this to change data or submit."
+            "description": "Navigate once in the verified front window, e.g. [\"cmd\",\",\"] for macOS settings or [\"ctrl\",\"f\"] for Windows/Linux Find. Never edit or submit."
           },
           "menu_destination": { "type": "string", "minLength": 1, "description": "Exact folder title. Navigate only if the window and an enabled menu command both show it." },
           "new_document": { "type": "boolean", "description": "Choose New Document only in the native open panel. Existing documents are left alone." },
-          "wait_for_rows": { "type": "boolean", "description": "Wait for a live table and capture its sort order on macOS. Leave unset unless reading sorted rows in the initial view." },
-          "capture_after": { "type": "boolean", "description": "Defaults to true. Set false to return the open receipt immediately." }
+          "wait_for_rows": { "type": "boolean", "description": "macOS only. Wait for rows and capture initial sort order if needed." },
+          "capture_after": { "type": "boolean", "description": "False for open-only requests. Defaults to true." }
         },
         "type": "object"
       },
@@ -847,8 +847,8 @@
       }
     },
     "invoke_menu": {
-      "description": "First choice for macOS navigation when the destination has a menu command. Use the observed menu path. Omit wait_for_title for dialogs.",
-      "progressive_guidance": "Use an exact observed application-menu path, including menu-bar entries exposed by get_window_state. On macOS, three periods (...) also match the native ellipsis (\u2026). Those entries are application controls outside the window and cannot be clicked with window tokens. The driver handles activation and restoration; a separate bring_to_front is unnecessary. Inspect the result rather than treating delivery as completion.",
+      "description": "Prefer for macOS navigation via an exact observed menu path. Omit wait_for_title for dialogs.",
+      "progressive_guidance": "Includes menu-bar entries. On macOS three dots match an ellipsis. Activation and restoration are automatic. Check the result.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -857,7 +857,7 @@
           "wait_for_title": {
             "type": "string",
             "minLength": 1,
-            "description": "Wait for an exact title after navigation. A matching newly frontmost window from the same app can supply the observation."
+            "description": "Exact destination title. Can follow a new front window of the same app."
           },
           "path": {
             "items": {
@@ -1541,7 +1541,7 @@
       }
     },
     "drag_elements": {
-      "description": "Drag one numbered item onto another in the same window. Use both element tokens (snapshot_id:N for row [N]) from the latest window screenshot. Verify the returned state. For unnumbered targets load drag instead.",
+      "description": "Drag one observed item onto another in the same window using both current element tokens (snapshot_id:N for row [N]). Verify the returned state. Load drag for unnumbered targets.",
       "deduplicate_calls": false,
       "parameters": {
         "type": "object",
@@ -2797,7 +2797,7 @@
       }
     },
     "press_buttons": {
-      "description": "Press one or more uniquely labeled buttons in an observed window, in order. Prefer one call for a predictable sequence. Each button is checked live. Returns the final view.",
+      "description": "Press uniquely labeled buttons in order. Batch predictable clicks. Checks each live and returns the final view.",
       "deduplicate_calls": false,
       "parameters": {
         "type": "object",
@@ -2805,8 +2805,8 @@
         "properties": {
           "pid": { "type": "integer", "minimum": 1 },
           "window_id": { "type": "integer", "minimum": 1 },
-          "finish_if_number": { "type": "number", "description": "Expected final value of numeric_display. Set when the verified number alone fully answers the request. Omit for any additional work or explanation." },
-          "finish_if_saved": { "type": "boolean", "description": "Set true only for a final authorized Save after prepare_save when returning just the verified file path fully answers the request." },
+          "finish_if_number": { "type": "number", "description": "Expected numeric_display if the verified number alone fully answers the request." },
+          "finish_if_saved": { "type": "boolean", "description": "Only for authorized final Save after prepare_save when the verified path alone suffices." },
           "buttons": {
             "description": "Exact visible labels, including repeats. Stop before a dialog or decision.",
             "type": "array",
@@ -2820,7 +2820,7 @@
       "output_schema": { "type": "object", "additionalProperties": true }
     },
     "prepare_save": {
-      "description": "Use the observed macOS Save or Export sheet window ID. Focus its filename field, set the name and navigate to the requested folder without submitting. Verify both before confirming an authorized Save with press_buttons. Set finish_if_saved=true only when the verified path alone answers the request.",
+      "description": "Set filename and folder on the observed macOS Save or Export sheet without submitting. Verify both before authorized Save via press_buttons.",
       "deduplicate_calls": false,
       "parameters": {
         "type": "object",
@@ -2829,15 +2829,15 @@
           "pid": { "type": "integer", "minimum": 1 },
           "window_id": { "type": "integer", "minimum": 1 },
           "filename": { "type": "string", "minLength": 1 },
-          "directory": { "type": "string", "minLength": 1, "description": "Existing destination to navigate to, absolute or beginning with ~/. The folder need not be selected." }
+          "directory": { "type": "string", "minLength": 1, "description": "Existing folder, absolute or starting with ~/." }
         },
         "required": ["pid", "window_id", "filename", "directory"]
       },
       "output_schema": { "type": "object", "additionalProperties": true }
     },
     "act": {
-      "description": "Up to eight inputs on one target. For one pixel click use focus={x,y}, never steps.",
-      "progressive_guidance": "For macOS navigation use invoke_menu with wait_for_title. Use press_buttons for labeled buttons. On macOS use prepare_save for a filename and destination. Batch typing and the next known shortcut together when no decision intervenes. Reuse the returned capture_target and frame. A name or check refreshes tokens. Use wait_for or expect for text. Guard a step after navigation with wait_for_title. For a known new dialog, use a semantic left-click or key, then set_value for each field with the same wait_for_window, field name, role and value. Stop before submission.",
+      "description": "Up to eight inputs on one target. Put the only pixel click in focus={x,y}.",
+      "progressive_guidance": "Use press_buttons for labeled buttons. On macOS prefer invoke_menu for navigation and prepare_save for Save sheets. Batch typing with known shortcuts. Names and checks refresh tokens. Use wait_for or expect for text and wait_for_title after navigation. For new dialogs, left-click a semantic control or use a key, then set_value with the same wait_for_window and each field’s name, role and value. Stop before submission.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -2852,10 +2852,10 @@
           },
           "finish_if_verified": {
             "type": "boolean",
-            "description": "Only for final row selection or new dialog fill when a short English confirmation suffices. Omit for submission, more work or uncertainty."
+            "description": "Only for final row selection or dialog fill needing just a short English confirmation. Never for submission or uncertainty."
           },
           "select": {
-            "description": "Prefer this for multiple visible macOS rows by unique full names in one list. Use alone with target. Verifies without opening.",
+            "description": "Select without opening. Use alone with target and unique full names of visible rows in one macOS list.",
             "type": "array",
             "minItems": 1,
             "maxItems": 8,
@@ -3069,7 +3069,7 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "Shared window (pid, window_id) or desktop (display_id) target.",
+            "description": "Copy capture_target including kind, pid and window_id or kind and display_id.",
             "properties": {
               "display_id": {
                 "type": "string"
