@@ -155,6 +155,51 @@ test('sends and stops a turn with an attachment and reopens the conversation', a
   })
 })
 
+test('uses an already running local server on the first turn without a sign-in or pairing', async () => {
+  await withDesktop(test.info(), { managed: false, fixture: { requireLogin: false, devices: true, localDesktop: true } },
+    async ({ page, backend }) => {
+      const composer = page.getByRole('textbox', { name: 'Message Leon' })
+      await composer.fill('Use Computer Use to inspect this desktop.')
+      await composer.press('Enter')
+      await expect(page.getByText('Hello from the fixture.')).toBeVisible()
+      expect(backend.deviceTurns).toEqual(['$core'])
+      expect(backend.grants.size).toBe(0)
+      await expect(page.getByRole('button', { name: 'Enable computer use' })).toHaveCount(0)
+    })
+})
+
+test('uses the local desktop and browser without pairing, and respects revocation', async () => {
+  await withDesktop(test.info(), { managed: false, fixture: { devices: true, localDesktop: true } },
+    async ({ application, page, backend }) => {
+      const menu = (label) => application.evaluate(({ Menu }, item) => {
+        const devices = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Devices')
+        devices.submenu.items.find((entry) => entry.label === item).click()
+      }, label)
+      const access = page.getByRole('checkbox', { name: /allow computer use on this computer/i })
+      await expect(page.getByLabel('Profile token')).toBeVisible()
+      await expect(access).toHaveCount(0)
+      await signIn(page)
+      const composer = page.getByRole('textbox', { name: 'Message Leon' })
+      const submit = async (message, count) => {
+        await composer.fill(message)
+        await composer.press('Enter')
+        await expect(page.getByText('Hello from the fixture.', { exact: true })).toHaveCount(count)
+      }
+      const inspect = 'Use Computer Use to inspect this desktop.'
+      await submit(inspect, 1)
+      await submit('Use Browser Use to inspect the configured browser.', 2)
+      expect(backend.deviceTurns).toEqual(['$core', '$core'])
+      await menu('Revoke this computer')
+      await submit(inspect, 3)
+      expect(backend.deviceTurns).toEqual(['$core', '$core', null])
+      await expect(page.getByRole('button', { name: 'Enable computer use' })).toHaveCount(0)
+      await menu('Use this computer…')
+      await submit(inspect, 4)
+      expect(backend.deviceTurns).toEqual(['$core', '$core', null, '$core'])
+      expect(backend.grants.size).toBe(0)
+    })
+})
+
 for (const managed of [true, false]) {
   test(`selects the local device automatically after ${managed ? 'managed' : 'remote'} server setup`, async () => {
     await withDesktop(test.info(), { managed, fixture: { devices: true } }, async ({ application, page, backend }) => {

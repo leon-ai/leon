@@ -31,9 +31,11 @@ Desktop requires a server release in its supported range with the same desktop p
 
 ## Device tools
 
-Device tools default to the computer running Leon Desktop. Desktop starts its local Satellite automatically for the server it manages. For an external server, **Allow computer use on this computer** appears below the server address at sign-in. Owners who skip it can choose **Enable computer use** in chat when a task needs it, then confirm in the native dialog. Desktop remembers access for that server and profile. **Devices → Use this computer** can adjust the grant, including optional access to the configured signed-in browser. **Revoke this computer** disconnects the device and disables automatic enrollment. If Desktop quits or the selected device goes offline, active tool work is canceled. Start a new conversation to direct device actions to a different computer.
+Leon Desktop and the web app can use Cua and Browser Use directly when connected to the Leon server on localhost. This works even if the server was already running. On Linux the server needs a graphical session. Explicit tool routes, saved device grants and a chat’s paired computer take precedence. On a fresh profile, Leon can help you choose a browser and approve access before the first browser action.
 
-When you open the web app directly on localhost, Cua and Browser Use run on the Leon server's computer without pairing. On Linux the server needs a graphical session. Explicit profile routes and a chat's paired computer take precedence. On a fresh profile, Leon can help you choose a browser and approve access before the first browser action.
+In Desktop, **Devices → Revoke this computer** disables automatic access for that server and profile. **Devices → Use this computer** restores it. These controls apply to Desktop, independently of the web app.
+
+Remote servers use Satellite. At sign-in select **Allow computer use on this computer**, or choose **Enable computer use** in chat and confirm the native dialog. The Devices menu can also grant access to the configured signed-in browser. If Desktop quits or the paired device goes offline, active Satellite work is canceled. Start a new conversation to direct paired device actions to a different computer.
 
 Set `execution_target` in a tool manifest to `device` or `core` when placement is required. Otherwise, Leon uses profile routing. In the profile’s `satellite.tools` map, assign each tool to a paired device ID or use `$core` to run it on the server host. For example, choose `$core` for a browser whose CDP endpoint runs there.
 

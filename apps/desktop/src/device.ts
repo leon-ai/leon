@@ -7,11 +7,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import type { Session } from 'electron'
 import {
-  BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL, DESKTOP_SATELLITE_ENV, DESKTOP_SATELLITE_READY,
+  BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL, CORE_DEVICE_SELECTION, DEVICE_SELECTION_HEADER,
+  DESKTOP_SATELLITE_ENV, DESKTOP_SATELLITE_READY,
   DESKTOP_SATELLITE_REJECTED, DEVICE_BROWSER_ACCESS_SEGMENT, DEVICE_CREDENTIAL_HEADER, type DeviceGrant
 } from '../../../bridges/runtime/contracts/device-execution'
 import type { DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
-import { readBackendJSON, requestBackend } from './backend.js'
+import { isLoopbackBackend, readBackendJSON, requestBackend } from './backend.js'
 import { desktopSessionEnvironment } from './desktop-session.js'
 import type { DesktopState } from './state.js'
 import type { DesktopDeviceRuntime } from './types.js'
@@ -24,10 +25,11 @@ const DEVICE_ROUTE = '/api/v1/devices'
 
 interface DesktopDevice {
   connect: (tools?: string[]) => Promise<void>
-  setup: () => DesktopComputerUseSetup | null
+  setup: () => Promise<DesktopComputerUseSetup | null>
+  readonly local: boolean
   enable: (confirm: boolean) => Promise<boolean>
   enableBrowserAccess: (deviceId: string) => Promise<void>
-  credential: () => Promise<string | undefined>
+  turnHeaders: () => Promise<Record<string, string>>
   disable: () => Promise<void>
   close: () => Promise<void>
 }
@@ -50,6 +52,9 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
   let pending: Promise<void> | undefined
   let provisioning = false
   let ready = false
+  const loopback = isLoopbackBackend(new URL(backend))
+  let local = false
+  let direct = false
 
   async function ownerHeaders(): Promise<Record<string, string>> {
     const cookies = await session.cookies.get({ url: backend, name: contract.profileCookieName })
@@ -66,6 +71,8 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
       session, headers: await ownerHeaders(), url: new URL('/api/v1/profile-auth', backend)
     })
     const auth = await readBackendJSON(await response)
+    // Older servers and headless hosts still need the paired device transport.
+    local = loopback && auth['local_desktop'] === true
 
     return auth['authenticated'] === true && typeof auth['profile_name'] === 'string'
       ? auth['profile_name'] : undefined
@@ -75,6 +82,7 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
     const current = worker
     worker = undefined
     ready = false
+    direct = false
     if (!current || current.exitCode !== null || current.signalCode !== null) {
       return
     }
@@ -147,6 +155,7 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
     let paired: DeviceGrant | undefined
 
     try {
+      if (!browserDeviceId) direct = false
       const name = await profile()
       signal.throwIfAborted()
       if (!name) {
@@ -165,6 +174,12 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
         throw Object.assign(new Error('Open this conversation in Leon Desktop on the requested device to allow browser access.'), { status: 409 })
       }
       if (!requested && permission === false) {
+        return
+      }
+      // Keep existing device identities for conversations bound to a Satellite.
+      if (local && !saved && !requested) {
+        signal.throwIfAborted()
+        direct = true
         return
       }
       if (ready && saved && (browserDeviceId ? saved.tools.includes(BROWSER_USE_DEVICE_TOOL) :
@@ -277,14 +292,18 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
   return {
     connect,
     enableBrowserAccess: (deviceId) => connect(undefined, deviceId),
-    setup: () => managed() ? null : { server: new URL(backend).origin },
+    get local(): boolean { return local && !grant },
+    async setup(): Promise<DesktopComputerUseSetup | null> {
+      if (loopback && !provisioning) await pending?.catch(() => undefined)
+      return local || managed() ? null : { server: new URL(backend).origin }
+    },
     async enable(confirm): Promise<boolean> {
       const name = await profile()
       if (!name) {
         throw Object.assign(new Error('Sign in before enabling computer use.'), { status: 401 })
       }
       const allowed = await state.readDevicePermission(name)
-      if (confirm && allowed !== true && !managed() &&
+      if (confirm && allowed !== true && !local && !managed() &&
         (allowed === false || !await state.loadDeviceGrant(name)) && !await authorize()) {
         return false
       }
@@ -302,10 +321,10 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
       }
       return true
     },
-    async credential(): Promise<string | undefined> {
+    async turnHeaders(): Promise<Record<string, string>> {
       // Join ordinary local startup briefly without holding chat for remote
       // consent or for a runtime download.
-      if (!ready && pending && (managed() || provisioning)) {
+      if (!ready && pending && (loopback || managed() || provisioning)) {
         const deadline = new AbortController()
         try {
           await Promise.race([pending.catch(() => undefined), delay(TURN_READINESS_WAIT_MS, undefined, { signal: deadline.signal })])
@@ -314,7 +333,8 @@ export function createDesktopDevice({ backend, session, state, runtime, ownerCre
         }
       }
 
-      return ready ? grant?.credential : undefined
+      if (ready && grant) return { [DEVICE_CREDENTIAL_HEADER]: grant.credential }
+      return direct ? { [DEVICE_SELECTION_HEADER]: CORE_DEVICE_SELECTION } : {}
     },
     async disable(): Promise<void> {
       const name = await profile()

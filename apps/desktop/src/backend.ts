@@ -2,6 +2,11 @@ import { net, type Session, type IncomingMessage } from 'electron'
 import { Transform, Writable, type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
+/** Restrict local desktop routing to the same hosts accepted for loopback HTTP. */
+export function isLoopbackBackend(url: URL): boolean {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+}
+
 interface BackendRequest {
   session: Session
   url: string | URL

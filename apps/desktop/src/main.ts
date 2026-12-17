@@ -281,7 +281,6 @@ async function showClient(server: string): Promise<void> {
   gateway = await createGateway({ frontend: bootstrapController ? async (): Promise<string> => await bootstrapController?.frontend() ?? frontend : frontend, backendSession, state,
     backendOrigin: server,
     openOAuthURL: (url) => shell.openExternal(url),
-    deviceCredential: async () => device?.credential(),
     ...(device ? { computerUse: device } : {}),
     ...(bootstrapController ? {
       bootstrap: bootstrapAPI(bootstrapController, { openLogs: async (file) => {
@@ -414,6 +413,10 @@ function installCoreMenu(): void {
     const ownerWindow = window
     const devices = new Menu()
     devices.append(new MenuItem({ label: 'Use this computer…', click: (): void => run(async () => {
+      if (paired.local) {
+        await paired.enable(true)
+        return
+      }
       const result = await dialog.showMessageBox(ownerWindow, {
         type: 'question',
         message: 'Let me use this computer?',

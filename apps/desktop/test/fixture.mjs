@@ -35,7 +35,7 @@ const session = (id, title) => ({ id, title, isTitleGenerated: false, isPinned: 
  * reads owner profiles, uses a provider, or duplicates the browser test suite.
  */
 export async function createFixture({ requireLogin = false, historyTurns = 0, streamTokens, streamDelay = 25,
-  visual = false, connections = false, devices = false } = {}) {
+  visual = false, connections = false, devices = false, localDesktop = false } = {}) {
   const sessions = new Map([['welcome', session('welcome', 'A space for your ideas')]])
   const messages = new Map([['welcome', Array.from({ length: historyTurns }, (_, index) => [
     { messageId: `owner-${index}`, who: 'owner', message: `Archived question ${index}`, sentAt: index * 1_000, isAddedToHistory: true },
@@ -135,7 +135,7 @@ export async function createFixture({ requireLogin = false, historyTurns = 0, st
             { 'set-cookie': PROFILE_COOKIE + '=connected; Path=/; HttpOnly; SameSite=Strict' })
         } else {
           json(response, { authenticated: Boolean(authenticated), profile_name: authenticated ? PROFILE : null,
-            version: contract.sourceVersion, desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION })
+            local_desktop: localDesktop, version: contract.sourceVersion, desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION })
         }
         return
       }
@@ -300,10 +300,12 @@ export async function createFixture({ requireLogin = false, historyTurns = 0, st
           send(id, responseId, 'owner_message', { message: record })
           send(id, responseId, 'turn_status', { status: 'accepted' })
           const selected = grants.get(request.headers['x-leon-device-credential'])
+          const local = localDesktop && request.headers['x-leon-device-id'] === '$core' &&
+            request.headers.origin === 'http://' + request.headers.host
           if (devices) {
-            deviceTurns.push(selected?.online ? selected.id : null)
+            deviceTurns.push(local ? '$core' : selected?.online ? selected.id : null)
           }
-          if (devices && !selected?.online && command.query === 'Use Computer Use to inspect this desktop.') {
+          if (devices && !local && !selected?.online && command.query === 'Use Computer Use to inspect this desktop.') {
             const widget = { widget: 'ComputerUsePermission', responseId, fallbackText: 'I need permission to use this computer.' }
             const widgetId = `computer-use-permission-${responseId}`
             messages.get(id).push({ who: 'leon', messageId: widgetId, message: widget.fallbackText,
