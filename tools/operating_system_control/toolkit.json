@@ -2,7 +2,7 @@
   "$schema": "../../schemas/toolkit-schemas/toolkit.json",
   "name": "Operating System Control",
   "description": "Run shell commands and manage command sessions on the operating system.",
-  "progressive_guidance": "Prefer dedicated tools over shell commands when they cover the task. Use file_system.file for file reads and edits and file_system.ripgrep for file discovery and content search. Read occupied destinations; patch updates without changing unrelated content. A requested output path does not authorize discarding its contents: save an exact, unique recoverable copy before full replacement, including shell writes. Resolve ordinary collisions without owner confirmation. Verify the new output and preserved bytes before completion; retain and briefly report the saved copy. If evidence is missing, verify or recover with tools.",
+  "progressive_guidance": "Prefer dedicated tools over shell commands when they cover the task. Use file_system.file for file reads and edits and file_system.ripgrep for file discovery and content search. Read occupied destinations and patch updates without changing unrelated content. Before full replacement, including shell writes, save an exact, unique recoverable copy. Verify the replacement and preserved bytes, retain and briefly report the copy. Resolve ordinary collisions without owner confirmation. For a routine save or export to a new file, check success, path, nonzero size and expected format in the producing call. If the intended source and output are confirmed, return the file link immediately. Skip content extraction, previews and further checks unless requested or needed to resolve specific evidence of failure.",
   "icon_name": "terminal-line",
   "context_files": [
     "LEON.md",
