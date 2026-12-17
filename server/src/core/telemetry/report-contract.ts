@@ -7,7 +7,7 @@ import { Value } from '@sinclair/typebox/value'
 import { TurnClientOS, TurnClientType } from '../../../../bridges/runtime/contracts/turn-client'
 
 import { getLLMModelCatalogEntries } from '../llm-manager/llm-model-catalog'
-import { LOCAL_LLM_MODELS, LOCAL_LLM_PRECISIONS } from '../llm-manager/local-model-catalog'
+import { getLocalLLMWeightFiles, LOCAL_LLM_MODELS, LOCAL_LLM_PRECISIONS } from '../llm-manager/local-model-catalog'
 import { LLMProviders } from '../llm-manager/types'
 import {
   INFERENCE_FAILURE_CODES, OWNER_FAILURE_PHASES, OWNER_TURN_FAILURE_CODES, TURN_DIAGNOSTIC_CODES, TurnPhase, TurnStage
@@ -436,12 +436,20 @@ export type PublicModelLabel = Pick<DailyReport['models'][number], 'provider' | 
 const localPublicNames = new Map<string, string>(LOCAL_LLM_MODELS.flatMap(({ id, name }) => [
   [id, name], [name, name]
 ]))
-const localGGUFLabels = new Map<string, Pick<PublicModelLabel, 'model' | 'quantization'>>(
-  LOCAL_LLM_MODELS.flatMap(({ name, precisions }) => precisions.map(({ name: quantization }) => [
-    `${name}-${quantization}.gguf`.toLowerCase(), { model: name, quantization }
-  ]))
-)
+const localGGUFLabels = new Map<string, Pick<PublicModelLabel, 'model' | 'quantization'>>()
 const MANAGED_GGUF_CHECKSUM = /-[a-f0-9]{64}(?=\.gguf$)/i
+
+for (const model of LOCAL_LLM_MODELS) {
+  for (const { name: quantization } of model.precisions) {
+    const label = { model: model.name, quantization }
+
+    // Keep the canonical label and accept only exact catalog filenames for split weights.
+    localGGUFLabels.set(`${model.name}-${quantization}.gguf`.toLowerCase(), label)
+    for (const { fileName } of getLocalLLMWeightFiles(model, quantization)) {
+      localGGUFLabels.set(fileName.toLowerCase(), label)
+    }
+  }
+}
 
 /**
  * Only canonical catalog names leave the server. Private model aliases share one bucket.
