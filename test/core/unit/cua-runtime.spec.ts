@@ -1274,6 +1274,65 @@ describe('CuaRuntime', () => {
     }
   )
 
+  it.skipIf(process.platform !== 'darwin').each([
+    'hosted', 'ordinary', 'wrong host', 'wrong app', 'ambiguous', 'focus lost', 'stale token',
+    'outside popover', 'multiple popovers', 'keyboard', 'pixel', 'failed probe'
+  ])('keeps foreground checks for a hosted popover (%s)', async (scenario) => {
+    const parent = { pid: 42, window_id: 7, is_on_screen: true, z_index: 1 }
+    const popup = { ...parent, pid: scenario === 'wrong app' ? 43 : 42, window_id: 8, z_index: scenario === 'ambiguous' ? 1 : 2 }
+    const token = 's00000001:3'
+    const elements = [
+      { role: 'AXPopover', element_index: 1 },
+      { role: 'AXGroup', element_index: 2, parent_index: 1 },
+      { role: 'AXButton', element_index: 3, parent_index: scenario === 'outside popover' ? 0 : 2,
+        element_token: token, actions: ['AXPress'] }
+    ]
+    if (scenario === 'multiple popovers') elements.push({ role: 'AXPopover', element_index: 4 })
+    const driver = Object.assign(createDriver({}), { readSheetFocus: async () => null })
+    driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [
+      { name: 'click', inputSchema: { properties: { ui_tree_revision: {}, delivery_mode: {} } } }
+    ] }))
+    let observed = false
+    let probes = 0
+    driver.callTool.mockImplementation(async (name, raw) => {
+      const result = { text: '', images: [], isError: false, degraded: false }
+      if (name === 'list_windows') {
+        const windows = observed && scenario !== 'ordinary' ? [parent, popup] : [parent]
+        if (probes && scenario === 'focus lost') windows.push({ ...parent, pid: 55, z_index: 3 })
+        return { ...result, structuredJson: JSON.stringify({ windows }) }
+      }
+      if (name === 'get_window_state') {
+        if (JSON.parse(raw).window_id === popup.window_id) {
+          probes++
+          expect(JSON.parse(raw).include_screenshot).toBe(false)
+          return { ...result, degraded: true, isError: scenario === 'failed probe',
+            structuredJson: JSON.stringify({ ...popup, ax_host_window_id: scenario === 'wrong host' ? 9 : 7 }) }
+        }
+        observed = true
+        return { ...result, structuredJson: JSON.stringify({ ...parent, elements, tree_markdown: 'AXPopover',
+          returned_element_count: elements.length, snapshot_id: 's00000001', ui_tree_revision: 12 }) }
+      }
+      return { ...result, structuredJson: '{"success":true}' }
+    })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const context = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'popup' }
+    const target = { kind: 'window', pid: parent.pid, window_id: parent.window_id }
+    const read = await runtime.execute({ ...context, functionName: 'observe',
+      parameters: { pid: target.pid, window_id: target.window_id, include_screenshot: false } })
+    expect(read.success, read.message).toBe(true)
+    const action = scenario === 'keyboard' ? 'press_key' : 'click'
+    const parameters = scenario === 'keyboard' ? { key: 'escape' } : scenario === 'pixel' ? { x: 20, y: 30 }
+      : { element_token: scenario === 'stale token' ? 's00000000:3' : token }
+    const result = await runtime.execute({ ...context, functionName: action, parameters: { ...parameters, target, capture_after: false } })
+    const allowed = scenario === 'hosted' || scenario === 'ordinary'
+    expect(result.success, result.message).toBe(allowed)
+    expect(probes).toBe(['hosted', 'wrong host', 'focus lost', 'failed probe'].includes(scenario) ? 1 : 0)
+    const sent = driver.callTool.mock.calls.filter(([name]) => ['click', 'press_key', 'bring_to_front'].includes(name))
+    expect(sent).toHaveLength(allowed ? 1 : 0)
+    if (allowed) expect(JSON.parse(sent[0]![1])).toMatchObject({ target, element_token: token, ui_tree_revision: 12 })
+    await runtime.dispose()
+  })
+
   it.skipIf(process.platform !== 'darwin').each(['front', 'ambiguous', 'background'])(
     'follows only an unambiguous front window after a single menu dispatch (%s)', async (scenario) => {
       const parent = { pid: 42, window_id: 7, is_on_screen: true, z_index: 1 }
