@@ -887,9 +887,22 @@ describe('continuous agent loop', () => {
     ].map((step) => ({
       target: { kind: 'window', pid: 42, window_id: 7 }, step, expected: { focus: { x: 20, y: 10 } }
     })),
+    ...[
+      { element_token: 's00000002:48' },
+      { element_token: 's00000002:48', modifier: ['cmd'] },
+      { name: 'Roadmap.pdf', count: 2 }
+    ].map((parameters) => ({
+      target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'click', ...parameters },
+      expected: { steps: [{ action: 'click', parameters }] }
+    })),
     { target: { kind: 'window', pid: 42, window_id: 7 },
-      step: { action: 'click', element_token: 's00000002:48' },
-      expected: { steps: [{ action: 'click', parameters: { element_token: 's00000002:48' } }] } },
+      step: [{ key: 'return', modifiers: ['shift'] }, { text: 'Friday', settle_ms: 300 }, { key: 'tab' }],
+      expected: { steps: [
+        { action: 'press_key', parameters: { key: 'return', modifiers: ['shift'] } },
+        { action: 'type_text', parameters: { text: 'Friday', settle_ms: 300 } },
+        { key: 'tab' }
+      ] } },
     { target: { kind: 'window', pid: 42, window_id: 7 },
       step: { action: 'set_value', name: 'Appearance', role: 'AXPopUpButton', value: 'Light' },
       expected: { steps: [
@@ -958,6 +971,17 @@ describe('continuous agent loop', () => {
     })
   })
 
+  it('preserves the verification request when wrapping inline field arguments', () => {
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const parameters = { name: 'Color', role: 'AXPopUpButton', value: 'Light' }
+    const call = toolCall('field', 'computer_use__cua__act', {
+      target, finish_if_verified: true, steps: [{ action: 'set_value', ...parameters }]
+    })
+    expect(JSON.parse(normalizeDesktopAction(call).function.arguments)).toEqual({
+      target, finish_if_verified: true, steps: [{ action: 'set_value', parameters }]
+    })
+  })
+
   it('maps only explicit screenshot requests for exact window activation', () => {
     const name = 'computer_use__cua__bring_to_front'
     const window = { pid: 42, window_id: 7, [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Activate' }
@@ -982,6 +1006,9 @@ describe('continuous agent loop', () => {
     for (const input of [
       { steps: [click] },
       { target, steps: [{ action: 'click', element_token: 's00000002:48' }] },
+      { target: window, steps: [{ action: 'click', name: 'Next', count: 2, modifier: ['cmd'] }] },
+      { target: window, steps: [{ action: 'click', name: 'Next', modifier: 'cmd' }] },
+      { target: window, steps: [{ key: 'f', modifiers: ['cmd'], text: 'different' }, { key: 'tab' }] },
       { target: window, steps: [{ action: 'click', name: 'Next', element_token: 's00000002:48' }] },
       { target: window, steps: [{ action: 'click', element_token: 's00000002:48', expect: 'Done' }] },
       { target: window, steps: [{ action: 'click', element_token: 's00000002:48', ...point }] },

@@ -25,7 +25,7 @@ const PRESS_BUTTONS = CUA_TOOL_PREFIX + COMPUTER_USE_BUTTONS_NAME
 const OPEN_APP = CUA_TOOL_PREFIX + COMPUTER_USE_OPEN_APP_NAME
 const BRING_TO_FRONT = CUA_TOOL_PREFIX + 'bring_to_front'
 const ACT_ARGUMENT_FIELDS = new Set([
-  'target', 'steps', COMPUTER_USE_CAPTURE_AFTER_PARAMETER, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME
+  'target', 'steps', 'finish_if_verified', COMPUTER_USE_CAPTURE_AFTER_PARAMETER, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME
 ])
 const DESKTOP_INPUTS = new Set([
   ...COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME
@@ -201,7 +201,7 @@ export function normalizeDesktopAction(call: OpenAIToolCall): OpenAIToolCall {
     // pixel click into focus could reorder the inputs.
     const normalized = steps.map((value: unknown) => {
       const step = asRecord(value)
-      if (!step || !('action' in step) || 'parameters' in step) return value
+      if (!step || 'parameters' in step) return value
       if (step['action'] === 'click' && 'x' in step) return value
       return normalizeInputStep(step) ?? value
     })
@@ -249,17 +249,22 @@ function normalizeInputStep(step: Record<string, unknown>): SequenceStep | null 
   const named = hasText(fields['name'])
   if (!nested && (named || hasText(fields['element_token']))) {
     const selectorFields = named && hasText(fields['role']) ? 2 : 1
-    const count = Object.keys(fields).length
-    if ((action === 'click' && count === selectorFields) ||
-        (action === 'set_value' && count === selectorFields + 1 && typeof fields['value'] === 'string')) {
+    if (action === 'click') {
+      // A double-click must be unmodified. Never drop a modifier to make it fit.
+      const { count = 1, modifier, ...selector } = fields
+      if (Object.keys(selector).length !== selectorFields || (count !== 1 && count !== 2)) return null
+      if (modifier !== undefined && (count !== 1 || !Array.isArray(modifier) || !modifier.every(hasText))) return null
+      return { action, parameters: input }
+    }
+    if (action === 'set_value' && Object.keys(fields).length === selectorFields + 1 && typeof fields['value'] === 'string') {
       return { action, parameters: input }
     }
   }
 
   // Already valid compact steps and guarded steps keep their original form.
   if (nested && outerDelay === undefined) return null
-  if (action === undefined && (nested || delay === undefined)) return null
   const { modifiers, ...keyFields } = fields
+  if (action === undefined && (nested || (delay === undefined && modifiers === undefined))) return null
   if (Object.keys(keyFields).length !== 1) return null
   const keyboard = expandKeyboardStep(keyFields)
   if (!keyboard || keyboard === keyFields || !hasText(keyboard['action']) ||
