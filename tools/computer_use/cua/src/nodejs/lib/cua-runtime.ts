@@ -3003,9 +3003,15 @@ export class CuaRuntime {
         const roles = new Set<unknown>()
         const tokens = new Set<string>()
         const sheets = new Set<unknown>()
+        const dropdowns: string[] = []
         for (const item of state['elements']) {
           const element = asRecord(item)
           roles.add(element?.['role'])
+          // AX lists press, but the driver also accepts an exact option on the parent.
+          if (element?.['role'] === 'AXPopUpButton' && element['enabled'] !== false &&
+              hasText(element['element_token'])) {
+            dropdowns.push(element['element_token'])
+          }
           if (element?.['role'] === 'AXSheet') sheets.add(element['automation_id'])
           const actions = element?.['actions']
           if (hasText(element?.['element_token']) && Array.isArray(actions) && actions.length === 1 &&
@@ -3050,8 +3056,8 @@ export class CuaRuntime {
             state['numeric_display'] = display
             state['input_hint'] = 'Use press_buttons with all labels in order. For a number-only answer, set finish_if_number to the expected result. The device will check it against the changed display.'
           } else if (roles.has('AXPopUpButton')) {
-            // A dropdown option may only exist while its menu is open.
-            state['input_hint'] = 'For an AXPopUpButton with a known option, prefer set_value on the popup token with the exact option. Check the returned value.'
+            const target = dropdowns.length === 1 ? dropdowns[0] : 'the matching AXPopUpButton token'
+            state['input_hint'] = `For a known dropdown option, use act with set_value on ${target} directly, even when only press is listed. Open the menu only to discover unknown options. A matching returned value confirms the change.`
           } else {
             state['input_hint'] = 'Use press_buttons for a known sequence of button labels. Include repeated labels in order and verify the final result.'
           }

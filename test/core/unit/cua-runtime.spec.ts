@@ -1118,7 +1118,8 @@ describe('CuaRuntime', () => {
   })
 
   it.each([
-    [['AXPopUpButton'], 'set_value'],
+    [['AXPopUpButton'], 'set_value on s00000001:0'],
+    [['AXPopUpButton', 'AXPopUpButton'], 'matching AXPopUpButton token'],
     [['AXWebArea', 'AXButton', 'AXPopUpButton'], 'set_value'],
     [['AXSheet', 'AXButton', 'AXPopUpButton'], 'frontmost sheet'],
     [['AXButton'], 'press_buttons']
@@ -1126,7 +1127,7 @@ describe('CuaRuntime', () => {
     const win = { pid: 42, window_id: 7 }
     const driver = createDriver({ images: [], text: '', isError: false, structuredJson: JSON.stringify({
       ...win, snapshot_id: 's00000001', element_count: roles.length, tree_markdown: roles.join('\n'),
-      elements: roles.map((role) => ({ role }))
+      elements: roles.map((role, index) => ({ role, element_token: `s00000001:${index}` }))
     }) })
     const runtime = new CuaRuntime(async () => driver as never)
     const view = await runtime.execute({
