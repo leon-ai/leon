@@ -34,6 +34,11 @@
     "inspect": {
       "description": "Return a bounded disk-usage tree for explicit absolute paths.",
       "deduplicate_calls": false,
+      "background": true,
+      "timeout": {
+        "idleMs": 15000,
+        "totalMs": 30000
+      },
       "parameters": {
         "type": "object",
         "properties": {

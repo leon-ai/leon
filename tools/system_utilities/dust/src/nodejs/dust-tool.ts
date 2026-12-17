@@ -12,6 +12,7 @@ const SCAN_BUDGET_MS = 8_000
 const FULL_SCAN_MS = 2_500
 const PROBE_MS = 1_000
 const MAX_PROBES = 64
+const PROGRESS_INTERVAL_MS = 500
 const MAX_OUTPUT_BYTES = 1_024 * 1_024
 const MAX_PATHS = 5
 const MAX_ENTRIES = 100
@@ -178,6 +179,7 @@ export default class DustTool extends Tool {
         }
       }
 
+      this.emitProgress('The full scan reached its time limit. Checking individual paths.')
       // Interleave samples so the first slow directory cannot consume every slot.
       const limit = Math.floor(MAX_PROBES / paths.length)
       const groups = await Promise.all(paths.map((root) =>
@@ -195,6 +197,8 @@ export default class DustTool extends Tool {
       }
       const measured: UsageNode[] = []
       const unmeasured: string[] = []
+      let checked = 0
+      let lastProgress = performance.now()
       const pending = candidates.values()
       const worker = async (): Promise<void> => {
         for (const target of pending) {
@@ -210,6 +214,12 @@ export default class DustTool extends Tool {
           })
           if (sample && !sample.warnings) measured.push(sample.tree)
           else unmeasured.push(target)
+
+          checked++
+          if (checked === candidates.length || performance.now() - lastProgress >= PROGRESS_INTERVAL_MS) {
+            this.emitProgress(`Checked ${checked} of ${candidates.length} sampled paths. Measured ${measured.length}.`)
+            lastProgress = performance.now()
+          }
         }
       }
       await Promise.all(Array.from({ length: THREADS }, worker))
