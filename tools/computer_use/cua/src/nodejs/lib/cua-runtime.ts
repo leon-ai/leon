@@ -102,7 +102,7 @@ interface ActionObservationOptions {
   verifyClickInSequence?: boolean
   verifyValue?: boolean
   nextNamedClick?: boolean
-  treePreference?: 'window' | 'editor'
+  treePreference?: 'window' | 'editor' | 'value'
   returnPanel?: Record<string, unknown>
   closingPanel?: boolean
   closingOpenPanel?: boolean
@@ -1911,7 +1911,8 @@ export class CuaRuntime {
           followNewWindow: isLastStep && followNewWindow,
           nextNamedClick,
           namedTextTarget,
-          treePreference: isLastStep && focused ? treePreference : undefined,
+          treePreference: isLastStep && focused && !openPanel && stepAction === 'set_value'
+            ? 'value' : isLastStep && focused ? treePreference : undefined,
           verifyClickInSequence: focused && batchTarget?.['kind'] === 'window' &&
             stepAction === 'click' && hasText(stepParameters['element_token']) &&
             (stepParameters['button'] === undefined || stepParameters['button'] === 'left') &&
@@ -2859,7 +2860,7 @@ export class CuaRuntime {
       const destination = hasText(to) && points?.get(to)
       if (!source || !destination || from === to || Object.keys(extra).length ||
           !runtime.revisionActions.has(action) || !transform || transform.fromZoom || transform.sourceOffset) {
-        throw new Error('Use two distinct current element tokens in one full window screenshot with pid and window_id. No drag was sent.')
+        throw new Error('No drag was sent. Observe this exact window with include_screenshot=true and no query. Use two distinct tokens from that full capture.')
       }
       // The normal dispatch path attaches this snapshot's UI revision.
       return { pid, window_id, from_x: source.x, from_y: source.y, to_x: destination.x, to_y: destination.y }
@@ -3309,9 +3310,20 @@ export class CuaRuntime {
     const compactedResult = structuredResult
       ? this.resultCompactor.compact(input, captureAction, structuredResult)
       : null
-    // Keep the original frame and hash. For menu navigation, only skip the
-    // model image when the captured window itself confirms the destination.
-    const preferTree = editor || (treePreference === 'window' &&
+    // Keep the full frame for recovery. Only omit the model copy when
+    // the fresh tree itself shows the value and no menu or sheet covers it.
+    const value = actionParameters['value']
+    const matchingValue = treePreference === 'value' && !verifyWindow && hasText(value) &&
+      hasText(compactedResult?.result['tree_markdown']) && compactedResult.result['tree_markdown'].includes(value) &&
+      Array.isArray(elements) && !elements.some((item) => {
+        const role = asRecord(item)?.['role']
+        return role === 'AXSheet' || role === 'AXMenu'
+      }) && elements.filter((item) => {
+        const field = asRecord(item)
+        return (field?.['role'] === 'AXPopUpButton' || field?.['role'] === 'AXTextField') &&
+          field['value'] === value && field['enabled'] !== false && field['visible'] !== false
+      }).length === 1
+    const preferTree = editor || matchingValue || (treePreference === 'window' &&
       (!verifyWindow || (expectedTitle !== undefined && structuredResult?.['window_title'] === expectedTitle)))
     const treeOnly = preferTree && !isDesktop && !captureResult.degraded &&
       structuredResult?.['screenshot_frame_valid'] === true && structuredResult['truncated'] === false &&
