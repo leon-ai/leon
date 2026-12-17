@@ -1,7 +1,7 @@
 {
   "$schema": "../../schemas/toolkit-schemas/toolkit.json",
   "name": "System Utilities",
-  "description": "Utilities for system maintenance, runtime diagnostics, and managing tool executions.",
+  "description": "Check disk capacity and rank files and directories by disk usage with dust.inspect. Diagnose runtime issues and manage running tools.",
   "icon_name": "tools-line",
   "context_files": [
     "STORAGE.md"

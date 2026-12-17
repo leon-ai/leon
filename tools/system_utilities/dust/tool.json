@@ -29,10 +29,10 @@
       "id": "86842425233936384"
     }
   },
-  "progressive_guidance": "Read STORAGE.md for general disk capacity first. Scan explicit directories only. Disk usage includes hidden entries, stays on each input filesystem and does not dereference symlinks. A bounded tree is a ranked preview, not a full inventory. Errors invalidate completeness; this tool never deletes files.",
+  "progressive_guidance": "For capacity alone use STORAGE.md. Start with the relevant user or project directory for both filesystem capacity and ranked sizes. Avoid whole-volume scans unless requested. Depth and entries limit display only. For an overview, explain the largest measured items and gaps. If needed, inspect an unmeasured directory to sample its children. Avoid repeating slow paths in batches or parallel shell scans. Keep filesystem diagnosis nonvisual unless the owner requests a GUI or needs information unique to it. Hidden entries count. Scans stay on each input filesystem and do not follow symlinks.",
   "functions": {
     "inspect": {
-      "description": "Return a bounded disk-usage tree for explicit absolute paths.",
+      "description": "Rank disk usage for absolute paths. Slow scans return a partial sample with measured and unmeasured paths.",
       "deduplicate_calls": false,
       "background": true,
       "timeout": {
