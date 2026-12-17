@@ -10,7 +10,7 @@ import { queryClient } from '@/query-client'
 import { useToast } from '@/components/toast'
 
 import { requestAPI } from './api'
-import { enableDesktopComputerUse, getDesktopComputerUseSetup } from './desktop-computer-use'
+import { desktopComputerUseSetup, enableDesktopComputerUse } from './desktop-computer-use'
 import { isDesktopClient } from './turn-client'
 import type { ProfileAuthentication } from '../../../../server/src/core/http-server/profile-auth-contract'
 import { PROFILE_AUTH_QUERY_KEY, profileAuthQueryOptions } from './profile-query'
@@ -70,9 +70,7 @@ function ProfileSignIn() {
   const { showToast } = useToast()
   const [token, setToken] = useState('')
   const [allowComputerUse, setAllowComputerUse] = useState(false)
-  const setup = useQuery({ queryKey: ['desktop-computer-use-setup'],
-    queryFn: ({ signal }) => getDesktopComputerUseSetup(signal), enabled: isDesktopClient(),
-    retry: false, staleTime: Infinity, meta: { errorToast: false } })
+  const setup = useQuery({ ...desktopComputerUseSetup, enabled: isDesktopClient() })
   const login = useMutation({
     meta: { errorTitle: 'Could not sign in' },
     mutationFn: async () => {

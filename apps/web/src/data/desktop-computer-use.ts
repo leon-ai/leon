@@ -1,3 +1,4 @@
+import { queryOptions } from '@tanstack/react-query'
 import {
   DESKTOP_BROWSER_USE_PATH,
   DESKTOP_COMPUTER_USE_PATH,
@@ -8,11 +9,17 @@ import {
 /**
  * Reads the remote server address from the local Desktop host before sign-in.
  */
-export async function getDesktopComputerUseSetup(signal: AbortSignal): Promise<DesktopComputerUseSetup | null> {
+async function getDesktopComputerUseSetup(signal: AbortSignal): Promise<DesktopComputerUseSetup | null> {
   const response = await fetch(DESKTOP_COMPUTER_USE_PATH, { signal })
 
   return response.ok ? await response.json() as DesktopComputerUseSetup | null : null
 }
+
+export const desktopComputerUseSetup = queryOptions({
+  queryKey: ['desktop-computer-use-setup'],
+  queryFn: ({ signal }) => getDesktopComputerUseSetup(signal),
+  retry: false, staleTime: Infinity, meta: { errorToast: false }
+})
 
 /** Grants Browser Use to the exact desktop named on the permission card. */
 export async function enableDesktopBrowserUse(deviceId: string): Promise<void> {

@@ -131,6 +131,27 @@ it.each([
   }
 )
 
+it('advertises local desktop support only on a direct loopback connection with a display', async () => {
+  const url = '/api/v1/profile-auth'
+  const headers = { host: 'localhost:5366' }
+  vi.stubEnv('DISPLAY', ':1')
+  try {
+    const local = await app.inject({ url, headers, remoteAddress: '127.0.0.1' })
+    expect(local.json().local_desktop).toBe(true)
+    const remote = await app.inject({ url, headers, remoteAddress: '192.0.2.1' })
+    expect(remote.json().local_desktop).toBe(false)
+    const proxy = await app.inject({ url, headers: { ...headers, 'x-forwarded-host': 'localhost' }, remoteAddress: '127.0.0.1' })
+    expect(proxy.json().local_desktop).toBe(false)
+    if (process.platform === 'linux') {
+      vi.stubEnv('DISPLAY', '')
+      vi.stubEnv('WAYLAND_DISPLAY', '')
+      expect((await app.inject({ url, headers, remoteAddress: '127.0.0.1' })).json().local_desktop).toBe(false)
+    }
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+
 it('does not reuse one profile document for another profile or conditional requests', async () => {
   await app.inject({ url: '/web-app/', headers: { cookie: cookie('alice') } })
   const response = await app.inject({

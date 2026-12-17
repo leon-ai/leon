@@ -10,7 +10,7 @@ import { getConversationDevice } from './device-context'
 import { readPairedDevice } from './device-pairing'
 import { SATELLITE_REGISTRY } from './satellite-registry'
 
-export const COMPUTER_USE_PERMISSION_REQUIRED = 'The owner can click Enable computer use in Leon Desktop and confirm the native dialog. Desktop will use this computer automatically on the next request.'
+export const COMPUTER_USE_PERMISSION_REQUIRED = 'The owner can restore access in Leon Desktop under Devices → Use this computer. If a permission card is visible, they can also enable access there.'
 export const BROWSER_USE_PERMISSION_REQUIRED = 'The selected device needs Browser Use permission. The owner can use the browser access card to continue.'
 
 /**

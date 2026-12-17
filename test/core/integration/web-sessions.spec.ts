@@ -45,7 +45,7 @@ import {
   TURN_CLIENT_TYPE_HEADER, type TurnAppearance
 } from '../../../bridges/runtime/contracts/turn-client'
 import { getSelectedDevice } from '@/core/satellite/device-context'
-import { CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
+import { CORE_DEVICE_SELECTION, DEVICE_SELECTION_HEADER } from '@@/bridges/runtime/contracts/device-execution'
 import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 
 interface FixtureAnswer {
@@ -941,12 +941,19 @@ describe('web conversation runtime', () => {
     expect(fixture.executions).toHaveLength(0)
   })
 
-  it('uses the server desktop only for web commands from its own direct local origin', async () => {
+  it('limits web and Desktop execution to the same direct local origin', async () => {
     vi.stubEnv('DISPLAY', ':1')
     const headers = { 'x-test-profile': profile, [TURN_CLIENT_TYPE_HEADER]: 'web',
       host: 'localhost:5366', origin: 'http://localhost:5366' }
+    const desktop = { ...headers, [TURN_CLIENT_TYPE_HEADER]: 'desktop', [DEVICE_SELECTION_HEADER]: CORE_DEVICE_SELECTION }
     const cases = [
       { remoteAddress: '127.0.0.1', headers, expected: CORE_DEVICE_SELECTION },
+      { remoteAddress: '127.0.0.1', headers: desktop, expected: CORE_DEVICE_SELECTION },
+      { remoteAddress: '::1', headers: { ...desktop, host: '[::1]:5366', origin: 'http://[::1]:5366' }, expected: CORE_DEVICE_SELECTION },
+      { remoteAddress: '127.0.0.1', headers: { ...desktop, forwarded: 'for=192.0.2.1' } },
+      { remoteAddress: '127.0.0.1', headers: { ...desktop, origin: 'http://localhost:8444' } },
+      { remoteAddress: '127.0.0.1', headers: { ...desktop, host: 'example.org', origin: 'http://example.org' } },
+      { remoteAddress: '192.0.2.1', headers: desktop },
       { remoteAddress: '127.0.0.1', headers: { ...headers, 'x-forwarded-for': '192.0.2.1' } },
       { remoteAddress: '127.0.0.1', headers: { ...headers, origin: 'http://localhost:8444' } },
       { remoteAddress: '192.0.2.1', headers },
