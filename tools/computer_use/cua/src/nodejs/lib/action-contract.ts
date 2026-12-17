@@ -11,6 +11,7 @@ export const COMPUTER_USE_FOCUSED_SEQUENCE_NAME = 'act'
 export const COMPUTER_USE_BUTTONS_NAME = 'press_buttons'
 export const COMPUTER_USE_SAVE_PANEL_NAME = 'prepare_save'
 export const COMPUTER_USE_WINDOW_BATCHES = [COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_SAVE_PANEL_NAME]
+export const COMPUTER_USE_DRAG_ELEMENTS_NAME = 'drag_elements'
 export const COMPUTER_USE_OPEN_APP_NAME = 'open_app'
 
 /**
@@ -22,6 +23,7 @@ export const COMPUTER_USE_CAPTURE_ACTIONS = new Set([
   'invoke_menu',
   'click',
   'drag',
+  COMPUTER_USE_DRAG_ELEMENTS_NAME,
   'scroll',
   'type_text',
   'set_value',
