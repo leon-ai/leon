@@ -21,6 +21,7 @@ import { panelOutputPath, watchPanelOutput } from './file-panel-output'
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
 import {
   COMPUTER_USE_BUTTONS_NAME,
+  COMPUTER_USE_DRAG_ELEMENTS_NAME,
   COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
   COMPUTER_USE_OPEN_APP_NAME,
   MACOS_FOLDER_SHORTCUT,
@@ -225,7 +226,11 @@ export type {
 export class CuaRuntime {
   private readonly visualTransforms = new Map<string, ComputerUseImageTransform>()
   private readonly visualStateIds = new Map<string, string>()
-  private readonly revisions = new Map<string, { snapshot: string, revision: number }>()
+  private readonly revisions = new Map<string, {
+    snapshot: string
+    revision: number
+    dragPoints?: Map<string, { x: number, y: number }>
+  }>()
   private readonly snapshotViews = new Map<string, string>()
   private readonly interactionWindows = new Map<string, {
     pid: number
@@ -277,7 +282,8 @@ export class CuaRuntime {
         const directWindow = process.platform === 'darwin' && action === 'get_window_state' && !input.signal?.aborted &&
           isWindowId(input.parameters['pid']) && isWindowId(input.parameters['window_id']) &&
           (await this.runtimeManager.get(input)).supportsWindowActivation
-        return await this.executeAction(input, directWindow ? 'observe' : action, input.parameters)
+        const operation = action === COMPUTER_USE_DRAG_ELEMENTS_NAME ? 'drag' : action
+        return await this.executeAction(input, directWindow ? 'observe' : operation, input.parameters)
       } catch (error) {
         return this.executionFailure(error)
       } finally {
@@ -488,6 +494,10 @@ export class CuaRuntime {
       if (binding && runtime.revisionActions.has(action) &&
           (hasText(token) ? token.startsWith(binding.snapshot + ':') : actionParameters['x'] != null || action === 'drag')) {
         actionParameters['ui_tree_revision'] = binding.revision
+      }
+      // Any input may move the observed rows, even without a follow-up capture.
+      if (binding && COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
+        delete binding.dragPoints
       }
       const checkedClick = observationOptions.verifyClickInSequence &&
         (actionParameters['delivery_mode'] !== CUA_FOREGROUND_DELIVERY_MODE || observationOptions.nextNamedClick)
@@ -2523,7 +2533,8 @@ export class CuaRuntime {
       if (!hasCuaError(result) && state && state['pid'] === parameters['pid'] && state['window_id'] === parameters['window_id'] &&
           hasText(state['snapshot_id']) && Number.isSafeInteger(state['ui_tree_revision'])) {
         this.rememberVisualState(this.revisions, key, {
-          snapshot: state['snapshot_id'], revision: Number(state['ui_tree_revision'])
+          snapshot: state['snapshot_id'], revision: Number(state['ui_tree_revision']),
+          dragPoints: this.getDragPoints(state)
         })
       }
     }
@@ -2762,6 +2773,35 @@ export class CuaRuntime {
     )
   }
 
+  // Driver frames already use full-resolution window pixels. Keeping only
+  // their centers avoids retaining the accessibility tree between calls.
+  private getDragPoints(state: Record<string, unknown>): Map<string, { x: number, y: number }> | undefined {
+    const elements = state['elements']
+    const width = state['screenshot_width']
+    const height = state['screenshot_height']
+    if (state['screenshot_frame_valid'] !== true || state['degraded'] || !Array.isArray(elements) ||
+        typeof width !== 'number' || typeof height !== 'number') {
+      return undefined
+    }
+
+    const points = new Map<string, { x: number, y: number }>()
+    for (const item of elements) {
+      const element = asRecord(item)
+      const token = element?.['element_token']
+      const frame = asRecord(element?.['screenshot_frame'])
+      if (!hasText(token) || !frame || element?.['enabled'] === false) {
+        continue
+      }
+      const { x, y, w, h } = frame
+      if (typeof x !== 'number' || typeof y !== 'number' || typeof w !== 'number' || typeof h !== 'number' ||
+          !(w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= width && y + h <= height)) {
+        continue
+      }
+      points.set(token, { x: Math.floor(x + w / 2), y: Math.floor(y + h / 2) })
+    }
+    return points
+  }
+
   private mapCoordinatesToSource(
     input: ToolExecutionContext,
     action: string,
@@ -2773,9 +2813,20 @@ export class CuaRuntime {
       return parameters
     }
 
-    const transform = this.visualTransforms.get(
-      getVisualTransformKey(input, parameters)
-    )
+    const key = getVisualTransformKey(input, parameters)
+    const transform = this.visualTransforms.get(key)
+    if (input.functionName === COMPUTER_USE_DRAG_ELEMENTS_NAME && action === 'drag') {
+      const { pid, window_id, from_element_token: from, to_element_token: to, ...extra } = parameters
+      const points = this.revisions.get(key)?.dragPoints
+      const source = hasText(from) && points?.get(from)
+      const destination = hasText(to) && points?.get(to)
+      if (!source || !destination || from === to || Object.keys(extra).length ||
+          !runtime.revisionActions.has(action) || !transform || transform.fromZoom || transform.sourceOffset) {
+        throw new Error('Use two distinct current element tokens in one full window screenshot with pid and window_id. No drag was sent.')
+      }
+      // The normal dispatch path attaches this snapshot's UI revision.
+      return { pid, window_id, from_x: source.x, from_y: source.y, to_x: destination.x, to_y: destination.y }
+    }
     if (!transform) {
       if (fields.some((field) => typeof parameters[field] === 'number')) {
         throw new Error('These window coordinates have no matching screenshot. If you observed a desktop image, locate the control in that image and use its desktop pixels with target={kind:"desktop",display_id:"primary"}, without pid/window_id. Otherwise capture the window or use a current element token. A failed window capture does not prevent copying through the visible desktop; do not convert desktop pixels into guessed window coordinates.')

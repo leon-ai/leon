@@ -1,4 +1,4 @@
-import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES } from './action-contract'
+import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_DRAG_ELEMENTS_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES } from './action-contract'
 
 export const COMPUTER_USE_PROVIDER_ID = 'computer_use'
 export const COMPUTER_USE_ARTIFACT_DIRECTORY = 'computer-use'
@@ -77,6 +77,7 @@ export const COMPUTER_USE_ACTION_NAMES = [
   'invoke_menu',
   'click',
   'drag',
+  COMPUTER_USE_DRAG_ELEMENTS_NAME,
   'scroll',
   'type_text',
   'press_key',

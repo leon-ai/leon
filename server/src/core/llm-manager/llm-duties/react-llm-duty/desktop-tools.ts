@@ -2,7 +2,7 @@ import { ToolConcurrency } from '@/types'
 import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall } from '@/core/llm-manager/types'
 import { COMPUTER_USE_DEVICE_TOOL, COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
-  COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES,
+  COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_DRAG_ELEMENTS_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES,
   expandKeyboardStep
 } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 import type { SequenceStep } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-action-sequence'
@@ -36,7 +36,7 @@ export const DESKTOP_WINDOW_FUNCTIONS = [`${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER
 export const DESKTOP_ENTRY_FUNCTIONS = [
   ...DESKTOP_WINDOW_FUNCTIONS,
   ...COMPUTER_USE_WINDOW_BATCHES.map((name) => `${COMPUTER_USE_DEVICE_TOOL}.${name}`),
-  DESKTOP_ACT, DESKTOP_MENU
+  DESKTOP_ACT, DESKTOP_MENU, `${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER_USE_DRAG_ELEMENTS_NAME}`
 ]
 
 /** Only these UI calls can share a decision with unrelated reads. */

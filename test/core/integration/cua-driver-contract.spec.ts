@@ -5,7 +5,7 @@ import { expect, it } from 'vitest'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { createCuaDriverAdapter } from '@@/tools/computer_use/cua/src/nodejs/lib/cua/cua-driver-adapter'
 import { CuaDesktopSetupState } from '@@/tools/computer_use/cua/src/nodejs/lib/cua/cua-desktop-setup'
-import { COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
+import { COMPUTER_USE_DRAG_ELEMENTS_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 
 it('keeps native Cua action arguments compatible with the installed driver', async () => {
   const manifest = JSON.parse(
@@ -41,7 +41,7 @@ it('keeps native Cua action arguments compatible with the installed driver', asy
       hotkey: ['capture_after', 'settle_ms']
     }
     for (const name of Object.keys(manifest.functions)) {
-      if (COMPUTER_USE_WINDOW_BATCHES.includes(name) || name === 'perform_actions' || name === 'act' || name === 'copy_text' || name === 'observe' || name === COMPUTER_USE_OPEN_APP_NAME) {
+      if (name === COMPUTER_USE_DRAG_ELEMENTS_NAME || COMPUTER_USE_WINDOW_BATCHES.includes(name) || name === 'perform_actions' || name === 'act' || name === 'copy_text' || name === 'observe' || name === COMPUTER_USE_OPEN_APP_NAME) {
         continue
       }
 

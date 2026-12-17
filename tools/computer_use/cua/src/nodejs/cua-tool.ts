@@ -273,6 +273,16 @@ export default class CuaTool extends Tool {
     })
   }
 
+  /** Drag between two controls from the same observed window. */
+  public async drag_elements(
+    pid: number,
+    window_id: number,
+    from_element_token: string,
+    to_element_token: string
+  ): Promise<Record<string, unknown>> {
+    return this.invoke('drag_elements', { pid, window_id, from_element_token, to_element_token })
+  }
+
   /**
    * Execute scroll through the retained Cua runtime.
    */
