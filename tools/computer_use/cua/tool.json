@@ -82,7 +82,7 @@
       }
     },
     "open_app": {
-      "description": "Start here to interact with a named native app, even if already running. Bring it forward or open it and inspect its window in one call. For read-only inspection use observe.",
+      "description": "Start here to interact with a named native app, even if already running. Open and inspect it. Include shortcut for a known first navigation step, such as opening settings or search. For read-only inspection use observe.",
       "progressive_guidance": "Call directly for authorized work in a named native app. Reuse capture_target with act. No separate toolkit load or observation is needed. On macOS use menu_destination for a named folder or new_document to start a document. Set capture_after=false when the request only asks to open the app.",
       "deduplicate_calls": false,
       "parameters": {
@@ -90,6 +90,12 @@
         "properties": {
           "app_name": { "type": "string", "description": "Exact application name. macOS also matches running and bundle display names. Supply this or bundle_id." },
           "bundle_id": { "type": "string", "description": "Use only an observed bundle ID. Otherwise supply app_name." },
+          "shortcut": {
+            "type": "array",
+            "minItems": 2,
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Use a standard navigation shortcut when known, e.g. [\"cmd\",\",\"] for macOS app settings or [\"ctrl\",\"f\"] for Find on Windows/Linux. Runs once on the verified front window. Never use this to change data or submit."
+          },
           "menu_destination": { "type": "string", "minLength": 1, "description": "Exact folder title. Navigate only if the window and an enabled menu command both show it." },
           "new_document": { "type": "boolean", "description": "Choose New Document only in the native open panel. Existing documents are left alone." },
           "wait_for_rows": { "type": "boolean", "description": "Wait for a live table and capture its sort order on macOS. Leave unset unless reading sorted rows in the initial view." },

@@ -25,6 +25,7 @@ import {
   COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
   COMPUTER_USE_OPEN_APP_NAME,
   MACOS_FOLDER_SHORTCUT,
+  expandKeyboardStep,
   getComputerUseWindowBatch,
   isComputerUseEffectUncertain,
   isFilePanelPath
@@ -1058,11 +1059,17 @@ export class CuaRuntime {
 
     const destination = parameters['menu_destination']
     const newDocument = parameters['new_document'] === true
-    if (destination != null || newDocument) {
-      if (!mac || parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false ||
-          parameters['wait_for_rows'] === true || (destination != null && (!hasText(destination) || newDocument))) {
-        return this.failure('Use one launch action on macOS with capture enabled and without wait_for_rows.')
-      }
+    const shortcut = parameters['shortcut']
+    const macAction = destination != null || newDocument
+    const launchAction = macAction || shortcut != null
+    if (macAction && (!mac || shortcut != null || (destination != null && (!hasText(destination) || newDocument)))) {
+      return this.failure('Use a folder destination or new document alone on macOS.')
+    }
+    if (launchAction && (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false || parameters['wait_for_rows'] === true)) {
+      return this.failure('Launch actions require capture and cannot wait for rows.')
+    }
+    if (shortcut != null && expandKeyboardStep({ keys: shortcut })?.['action'] !== 'hotkey') {
+      return this.failure('Supply one shortcut as an array of modifiers and a key.')
     }
 
     input.signal?.throwIfAborted()
@@ -1167,15 +1174,16 @@ export class CuaRuntime {
           if (existing && !observation.success) return observation
           if (observation.success && (observation.modelFiles?.length ||
               hasWindowTree(asRecord(observation.output['result']), target))) {
-            if (newDocument || hasText(destination)) {
+            if (launchAction) {
               const state = asRecord(observation.output['result'])
               if (state && hasWindowTree(state, target) && !state['truncated'] && isWindowId(target.pid)) {
                 const result = await this.tryLaunchAction(runtime, input, { ...target, pid: target.pid },
-                  state, hasText(destination) ? destination : undefined)
+                  state, hasText(destination) ? destination : undefined, shortcut)
                 if (result) return result
               }
               input.signal?.throwIfAborted()
-              return { ...observation, message: `Opened ${name}. No follow-up input sent. Check the current window.` }
+              const message = `Opened ${name}. No follow-up input sent. Check the current window.`
+              return { ...observation, message, output: { ...observation.output, next_step: message } }
             }
             return {
               ...observation,
@@ -1225,11 +1233,17 @@ export class CuaRuntime {
     input: ToolExecutionContext,
     target: { pid: number, window_id: unknown },
     state: Record<string, unknown>,
-    destination?: string
+    destination?: string,
+    shortcut?: unknown
   ): Promise<ToolRuntimeResult | null> {
     let action: string
     let args: Record<string, unknown>
-    if (destination) {
+    if (shortcut != null) {
+      // Reuse act's target checks and post-action capture. Never send a second
+      // input based on the window that existed before the shortcut.
+      action = COMPUTER_USE_FOCUSED_SEQUENCE_NAME
+      args = { target: { kind: 'window', ...target }, steps: [{ keys: shortcut }] }
+    } else if (destination) {
       const paths = state['menu_paths']
       if (!Array.isArray(paths) || !paths.length) return null
       // A translation is only a lookup key. Never invent a menu path or
@@ -1258,6 +1272,8 @@ export class CuaRuntime {
     const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true }).catch(() => [])
     const front = getFrontWindow(windows.filter(isVisibleWindow))
     if (front?.['pid'] !== target.pid || front['window_id'] !== target.window_id) return null
+    if (shortcut != null && (front['focused'] === false || front['role'] === 'AXSheet' ||
+        front['subrole'] === 'AXDialog' || this.sheet?.window === getVisualTransformKey(input, target))) return null
     return this.executeAction({ ...input, parameters: args }, action, args)
   }
 
