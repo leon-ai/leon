@@ -32,11 +32,15 @@ const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' })
 const DESKTOP_MENU = `${COMPUTER_USE_DEVICE_TOOL}.invoke_menu`
 const DESKTOP_ACT = `${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER_USE_FOCUSED_SEQUENCE_NAME}`
 export const DESKTOP_OBSERVE = `${COMPUTER_USE_DEVICE_TOOL}.observe`
-export const DESKTOP_WINDOW_FUNCTIONS = [`${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER_USE_OPEN_APP_NAME}`, DESKTOP_OBSERVE]
+export const DESKTOP_OPEN_APP = `${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER_USE_OPEN_APP_NAME}`
+export const DESKTOP_WINDOW_FUNCTIONS = [DESKTOP_OPEN_APP, DESKTOP_OBSERVE]
+// Advertise the core actions first. Window interaction also loads the
+// specialized shortcuts without requiring another discovery round.
+export const DESKTOP_PRIMARY_FUNCTIONS = [...DESKTOP_WINDOW_FUNCTIONS, DESKTOP_ACT, DESKTOP_MENU]
 export const DESKTOP_ENTRY_FUNCTIONS = [
-  ...DESKTOP_WINDOW_FUNCTIONS,
+  ...DESKTOP_PRIMARY_FUNCTIONS,
   ...COMPUTER_USE_WINDOW_BATCHES.map((name) => `${COMPUTER_USE_DEVICE_TOOL}.${name}`),
-  DESKTOP_ACT, DESKTOP_MENU, `${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER_USE_DRAG_ELEMENTS_NAME}`
+  `${COMPUTER_USE_DEVICE_TOOL}.${COMPUTER_USE_DRAG_ELEMENTS_NAME}`
 ]
 
 /** Only these UI calls can share a decision with unrelated reads. */
@@ -166,11 +170,12 @@ export function normalizeDesktopAction(call: OpenAIToolCall): OpenAIToolCall {
 
   if (steps.length > 1) {
     if (!window) return call
-    // Keep the batch intact for Cua's all-step validation. Only explicit
-    // inline keyboard inputs need repair. Never move a click into focus.
+    // Keep the batch intact for Cua's all-step validation. Moving a
+    // pixel click into focus could reorder the inputs.
     const normalized = steps.map((value: unknown) => {
       const step = asRecord(value)
-      if (!step || !('action' in step) || 'parameters' in step || step['action'] === 'click') return value
+      if (!step || !('action' in step) || 'parameters' in step) return value
+      if (step['action'] === 'click' && 'x' in step) return value
       return normalizeInputStep(step) ?? value
     })
     if (normalized.every((step, index) => step === steps[index])) return call
@@ -180,7 +185,7 @@ export function normalizeDesktopAction(call: OpenAIToolCall): OpenAIToolCall {
     if (!step) return call
     const normalized = normalizeInputStep(step)
     if (!normalized) return call
-    if (normalized.action === 'click') {
+    if (normalized.action === 'click' && 'x' in normalized.parameters) {
       // Cua checks the screenshot and maps pixels within the original target.
       args['focus'] = normalized.parameters
       delete args['steps']
@@ -210,6 +215,18 @@ function normalizeInputStep(step: Record<string, unknown>): SequenceStep | null 
       Number.isFinite(fields['x']) && Number(fields['x']) >= 0 &&
       Number.isFinite(fields['y']) && Number(fields['y']) >= 0) {
     return { action, parameters: input }
+  }
+
+  // Rewrap only one explicit selector and its value. Extra fields can
+  // carry a condition or target override and must stay with the step.
+  const named = hasText(fields['name'])
+  if (!nested && (named || hasText(fields['element_token']))) {
+    const selectorFields = named && hasText(fields['role']) ? 2 : 1
+    const count = Object.keys(fields).length
+    if ((action === 'click' && count === selectorFields) ||
+        (action === 'set_value' && count === selectorFields + 1 && typeof fields['value'] === 'string')) {
+      return { action, parameters: input }
+    }
   }
 
   // Already valid compact steps and guarded steps keep their original form.

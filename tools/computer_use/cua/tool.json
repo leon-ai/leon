@@ -2841,15 +2841,15 @@
             "type": "boolean"
           },
           "follow_new_window": {
-            "description": "Observe a unique new same-process window after the final click or key. Defaults on for macOS hotkeys, single named buttons and clicks during a visible app interaction. Requires capture_after without expect or wait_for_window.",
+            "description": "Observe one new same-process window after a click or key. Requires capture without expect or wait_for_window. Default for visible macOS hotkeys and single clicks or buttons.",
             "type": "boolean"
           },
           "finish_if_verified": {
             "type": "boolean",
-            "description": "Set true for a final exact row selection or filling a new dialog when a short English confirmation fully answers the request. Omit for more work, submission, requested details or uncertainty."
+            "description": "Only for final row selection or new dialog fill when a short English confirmation suffices. Omit for submission, more work or uncertainty."
           },
           "select": {
-            "description": "macOS only. Select exactly these visible rows in one list by unique full names. Use alone with target. Verifies the selection without opening items.",
+            "description": "Select visible macOS rows by unique full names in one list. Use alone with target. Verifies without opening.",
             "type": "array",
             "minItems": 1,
             "maxItems": 8,
@@ -2865,7 +2865,7 @@
           "open_path": {
             "type": "string",
             "minLength": 1,
-            "description": "On an observed macOS Open panel or its parent, navigate to an exact absolute or ~/ file path. Use only target and open_path. Check the selection before confirming Open separately."
+            "description": "macOS Open panel or parent: use with target alone and an absolute or ~/ path. Check selection before confirming Open separately."
           },
           "file_panel": {
             "description": "Supply filename and directory (absolute or starting with ~/) on an observed visible macOS Save sheet with the filename focused. Stops before Save. Omit buttons, steps, focus and follow_new_window.",
@@ -2877,7 +2877,7 @@
             }
           },
           "steps": {
-            "description": "Keyboard steps use one field, e.g. [{\"keys\":[\"cmd\",\"a\"]},{\"text\":\"Draft\"},{\"key\":\"tab\"}]. Otherwise use {action,parameters}. Put settle_ms inside parameters. For a dropdown use set_value with its element_token and value.",
+            "description": "One keyboard field per step: {\"keys\":[\"cmd\",\"a\"]}, {\"text\":\"Draft\"} or {\"key\":\"tab\"}. Otherwise nest arguments, e.g. {\"action\":\"set_value\",\"parameters\":{\"name\":\"Color\",\"value\":\"Blue\"}}.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -2898,7 +2898,7 @@
                 "parameters": {
                   "additionalProperties": false,
                   "type": "object",
-                  "description": "Required with action. Put its arguments here. Use action=open inside this object only for a click on an observed open control. Target is inherited. No x/y.",
+                  "description": "Required with action. Inherits target. No x/y. Put settle_ms here.",
                   "properties": {
                     "amount": {
                       "maximum": 50,
@@ -2906,7 +2906,7 @@
                       "type": "integer"
                     },
                     "button": {
-                      "description": "Mouse button: left by default. Native Wayland supports left only; right/middle fail.",
+                      "description": "Default left. Native Wayland supports left only.",
                       "enum": [
                         "left",
                         "right",
@@ -2922,7 +2922,7 @@
                       "type": "string"
                     },
                     "count": {
-                      "description": "Element clicks support 1 or an unmodified left double-click. Pixels support 1 to 3.",
+                      "description": "Single or unmodified left double-click for elements.",
                       "minimum": 1,
                       "maximum": 3,
                       "type": "integer"
@@ -2946,7 +2946,7 @@
                       "type": "string"
                     },
                     "keys": {
-                      "description": "Lowercase modifiers plus one key, e.g. [\"ctrl\",\"c\"]. Use return for Enter.",
+                      "description": "Lowercase modifiers and key. Enter is return.",
                       "items": {
                         "type": "string"
                       },
@@ -2959,7 +2959,7 @@
                         "type",
                         "paste"
                       ],
-                      "description": "Omit for direct typing. Use paste only when necessary and authorized to overwrite the clipboard."
+                      "description": "Omit for direct typing. Paste only when necessary and authorized to overwrite the clipboard."
                     },
                     "mode": {
                       "type": "string",
@@ -2968,10 +2968,10 @@
                         "replace"
                       ],
                       "default": "insert",
-                      "description": "Insert at caret or replace all in the targeted or focused field."
+                      "description": "Insert at caret or replace the whole field."
                     },
                     "modifier": {
-                      "description": "Modifier keys held during the action: cmd, shift, option/alt, ctrl.",
+                      "description": "Click modifiers: cmd, shift, option/alt, ctrl.",
                       "items": {
                         "type": "string"
                       },
@@ -2988,71 +2988,71 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 2000,
-                      "description": "Delay after input unless expect or the next wait_for handles readiness."
+                      "description": "Delay after input unless expect or the next wait_for handles it."
                     },
                     "text": {
                       "type": "string"
                     },
                     "value": {
                       "type": "string",
-                      "description": "Exact dropdown option or native value for set_value; use type_text for free text."
+                      "description": "Exact set_value option or value. Use type_text for free text."
                     },
                     "name": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Exact live label or value. Missing, ambiguous, disabled or truncated matches stop input. Omit element_token."
+                      "description": "Exact live label or value. Must be unique and enabled. Omit element_token."
                     },
                     "automation_id": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Exact observed native ID. Resolve in the same window, optionally with name and role. Omit tokens and pixels."
+                      "description": "Exact native ID in this window. May include name and role. Omit tokens and pixels."
                     },
                     "role": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Optional exact native role with name or automation_id."
+                      "description": "Exact role with name or automation_id."
                     },
                     "action": {
                       "type": "string",
-                      "description": "For click: observed native action; default press, open for an element advertising open."
+                      "description": "Click defaults to press. Use open only when advertised."
                     },
                     "delay_ms": {
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 200,
-                      "description": "Typing delay per character. Omit unless rapid typing drops input. Ignored for paste."
+                      "description": "Per-character delay for dropped keystrokes. Ignored for paste."
                     },
                     "literal": {
                       "type": "boolean",
-                      "description": "Preserve trailing closing tags when typing markup or code. Paste is already literal."
+                      "description": "Preserve closing tags. Paste is always literal."
                     }
                   }
                 },
                 "wait_for_folder_sheet": {
                   "type": "boolean",
-                  "description": "On macOS after Cmd+Shift+G, bind this type_text and the final Return to the newly focused folder sheet. Requires an absolute or ~/ directory. No Save."
+                  "description": "macOS after Cmd+Shift+G: send an absolute or ~/ directory and final Return to the new folder sheet. No Save."
                 },
                 "wait_for_title": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 256,
-                  "description": "Before this step, require the exact title on the same front window after navigation. Use keys or live names, never old tokens or pixels."
+                  "description": "Require this exact title on the same front window after navigation. Use keys or live names, never old tokens or pixels."
                 },
                 "wait_for_window": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 256,
-                  "description": "Exact title of one new same-process dialog after an opening click or key. Repeat it on every set_value step with exact name and role. No submit, existing dialog, pixels or target override."
+                  "description": "Exact title of one new same-process dialog opened by click or key. Repeat for each set_value with exact name and role. No submit, pixels or target override."
                 },
                 "wait_for": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "Expected interface text before input. Bounded native wait; unmet condition stops without sending this step."
+                  "description": "Require this interface text before input. Stop if absent."
                 },
                 "expect": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "Expected interface text after input. Bounded native check; failure stops and returns current state. Never replay solely because a check failed."
+                  "description": "Require this text after input. On failure stop and return state. Never replay just to check."
                 }
               },
               "type": "object"
@@ -3088,7 +3088,7 @@
           },
           "focus": {
             "type": "object",
-            "description": "Single left click at x and y from the matching screenshot. Omit for semantic inputs.",
+            "description": "One left click in matching screenshot pixels. Omit for semantic inputs.",
             "properties": {
               "x": {
                 "type": "number"
@@ -3099,13 +3099,13 @@
               "expect": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Known literal accessibility text expected in this exact window after the click. A bounded check stops remaining steps if unmet, returning current evidence without clicking again."
+                "description": "Literal accessibility text required in this window after clicking. On failure stop and return state without retrying."
               },
               "settle_ms": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 2000,
-                "description": "Short wait after this click before checking expect, capturing, or continuing. Use for a known visual transition when accessibility text is unavailable. Omit for immediate actions."
+                "description": "Wait before checks, capture or next input only for delayed visual changes without accessibility text."
               }
             },
             "additionalProperties": false

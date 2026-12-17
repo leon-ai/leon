@@ -64,7 +64,7 @@ import { BROWSER_INSPECT, browserActionParameters, browserReviewText, projectBro
 import { INTERACTION_APPROVAL, interactionApprovalReview } from './desktop-interaction-loop'
 import { isInteractionTurn, isNativeDesktopTurn } from './desktop-focus'
 import {
-  CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_WINDOW_FUNCTIONS,
+  CUA_TOOL_PREFIX, DESKTOP_ENTRY_FUNCTIONS, DESKTOP_OPEN_APP, DESKTOP_PRIMARY_FUNCTIONS, DESKTOP_WINDOW_FUNCTIONS,
   isIndependentInspectionBatch, isInteractionInspection, normalizeDesktopAction, requestsDesktopWindowTools
 } from './desktop-tools'
 import { createAgentPlanTool, isAgentPlanComplete, parseAgentPlan } from './agent-plan'
@@ -737,12 +737,15 @@ export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkit
     for (const tool of candidate.tools.slice(catalog.tools.length)) {
       const callable = candidate.functionsByToolName.get(tool.function.name)
       if (callable && functions.includes(callable.qualifiedName)) {
-        // Inspection activates browser actions in the same turn. Explain this
-        // on the discovery tool itself so the model needn't load them first.
-        if (callable.qualifiedName === BROWSER_INSPECT) {
+        // Explain automatic loading at the point where the model might
+        // otherwise spend a turn discovering actions before opening the app.
+        if (callable.qualifiedName === BROWSER_INSPECT || callable.qualifiedName === DESKTOP_OPEN_APP) {
           const loader = catalog.tools.find((entry) => entry.function.name === AGENT_TOOLKIT_LOADER_NAME)
           if (loader) {
-            loader.function.description = `For an open browser page, call ${tool.function.name} directly. It loads browser actions automatically.\n${loader.function.description}`
+            const hint = callable.qualifiedName === DESKTOP_OPEN_APP
+              ? `For changes in a named native app, call ${tool.function.name} directly. It loads desktop actions automatically.`
+              : `For an open browser page, call ${tool.function.name} directly. It loads browser actions automatically.`
+            loader.function.description = `${hint}\n${loader.function.description}`
           }
         }
         catalog.tools.push(tool)
@@ -3409,14 +3412,17 @@ async function executeAgentToolCall(
   try {
     params.signal?.throwIfAborted()
     const desktopEntry = DESKTOP_WINDOW_FUNCTIONS.includes(callable.qualifiedName)
+    const firstLoad = !params.catalog.loadedToolkitIds.has(callable.toolkitId)
+    // A prior selective load can leave only act available. Opening an app
+    // activates the remaining shortcuts, while explicit reads stay narrow.
     if ((desktopEntry || callable.qualifiedName === BROWSER_INSPECT) && !params.catalog.restricted &&
-        !params.catalog.loadedToolkitIds.has(callable.toolkitId)) {
-      // Selection activates only this surface. Keep discovery available for
-      // other tools and avoid a fresh app inventory before a window read.
+        (firstLoad || callable.qualifiedName === DESKTOP_OPEN_APP)) {
       loadToolkitFunctions(params.catalog, callable.toolkitId, callable.toolId, {
         functionNames: new Set(desktopEntry ? DESKTOP_ENTRY_FUNCTIONS : BROWSER_ENTRY_FUNCTIONS)
       })
-      toolkitContext = params.loadToolkitContext?.(callable.toolkitId, desktopEntry ? 'cached' : undefined).trim()
+      if (firstLoad) {
+        toolkitContext = params.loadToolkitContext?.(callable.toolkitId, desktopEntry ? 'cached' : undefined).trim()
+      }
     }
     const result = await params.executeFunction(
       callable,
@@ -3639,7 +3645,10 @@ function createToolkitLoaderTool(
     toolkit.tools.flatMap((tool) => {
       const names = Object.keys(
         TOOLKIT_REGISTRY.getToolFunctions(toolkit.id, tool.id, { forAgent: true }) || {}
-      ).map((name) => `${tool.id}.${name}`)
+      ).map((name) => `${tool.id}.${name}`).filter((name) =>
+        toolkit.id !== COMPUTER_USE_TOOLKIT_ID || tool.id !== COMPUTER_USE_TOOL_ID ||
+        DESKTOP_PRIMARY_FUNCTIONS.includes(`${toolkit.id}.${name}`)
+      )
       const entry = `${toolkit.id}: ${names.join(', ')}`
 
       if (names.length === 0 || entry.length + 1 > remainingIndexChars) {

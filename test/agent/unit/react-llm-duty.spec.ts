@@ -888,6 +888,20 @@ describe('continuous agent loop', () => {
       target: { kind: 'window', pid: 42, window_id: 7 }, step, expected: { focus: { x: 20, y: 10 } }
     })),
     { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'click', element_token: 's00000002:48' },
+      expected: { steps: [{ action: 'click', parameters: { element_token: 's00000002:48' } }] } },
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'set_value', name: 'Appearance', role: 'AXPopUpButton', value: 'Light' },
+      expected: { steps: [
+        { action: 'set_value', parameters: { name: 'Appearance', role: 'AXPopUpButton', value: 'Light' } }
+      ] } },
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: [{ action: 'set_value', element_token: 's00000003:48', value: 'Light', settle_ms: 100 }, { key: 'tab' }],
+      expected: { steps: [
+        { action: 'set_value', parameters: { element_token: 's00000003:48', value: 'Light', settle_ms: 100 } },
+        { key: 'tab' }
+      ] } },
+    { target: { kind: 'window', pid: 42, window_id: 7 },
       step: { action: 'hotkey', keys: ['cmd', ','] },
       expected: { steps: [{ action: 'hotkey', parameters: { keys: ['cmd', ','] } }] } },
     { target: { kind: 'window', pid: 42, window_id: 7 },
@@ -967,6 +981,11 @@ describe('continuous agent loop', () => {
     const window = { kind: 'window', pid: 42, window_id: 7 }
     for (const input of [
       { steps: [click] },
+      { target, steps: [{ action: 'click', element_token: 's00000002:48' }] },
+      { target: window, steps: [{ action: 'click', name: 'Next', element_token: 's00000002:48' }] },
+      { target: window, steps: [{ action: 'click', element_token: 's00000002:48', expect: 'Done' }] },
+      { target: window, steps: [{ action: 'click', element_token: 's00000002:48', ...point }] },
+      { target: window, steps: [{ action: 'set_value', element_token: 's00000002:48', value: 'Light', target }] },
       { target: { ...window, window_id: 0 }, steps: [click] },
       { target: window, steps: [{ ...click, x: 10, y: 20 }] },
       { target: window, steps: [{ ...click, parameters: { ...point, element_token: 'view:3' } }] },
@@ -6407,8 +6426,8 @@ describe('continuous agent loop', () => {
     expect(catalog.tools.some((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)).toBe(true)
   })
 
-  it.each(['direct', 'broad', 'explicit'])('respects the scope of a %s native selection', async (scope) => {
-    const name = scope === 'direct' ? 'open_app' : 'observe'
+  it.each(['direct', 'broad', 'explicit', 'partial'])('respects the scope of a %s native selection', async (scope) => {
+    const name = scope === 'direct' || scope === 'partial' ? 'open_app' : 'observe'
     coreMocks.getFlattenedTools.mockReturnValue([{
       toolkitId: 'computer_use', toolkitName: 'Computer Use',
       toolkitDescription: 'Work with native applications.',
@@ -6429,8 +6448,12 @@ describe('continuous agent loop', () => {
 
     const catalog = buildAgentToolCatalog()
     const launcher = 'computer_use__cua__open_app'
+    const loader = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
+    expect(loader?.function.description).toContain('cua.open_app')
+    expect(loader?.function.description).not.toContain('cua.prepare_save')
+    expect(loader?.function.description).not.toContain('cua.record')
     expect(catalog.functionsByToolName.size).toBe(0)
-    if (scope === 'direct') {
+    if (scope === 'direct' || scope === 'partial') {
       offerInteractionTools(catalog, 'computer_use')
       offerInteractionTools(catalog, 'computer_use')
       expect([...catalog.functionsByToolName.keys()]).toEqual(expect.arrayContaining([launcher, 'computer_use__cua__observe']))
@@ -6444,7 +6467,9 @@ describe('continuous agent loop', () => {
       catalog,
       callModel: async () => ++turns === 1
         ? { toolCalls: [toolCall('choose', AGENT_TOOLKIT_LOADER_NAME, {
-            toolkit_id: 'computer_use', ...(scope === 'explicit' ? { functions: [`cua.${name}`] } : {})
+            toolkit_id: 'computer_use',
+            ...(scope === 'explicit' ? { functions: [`cua.${name}`] } : {}),
+            ...(scope === 'partial' ? { functions: ['cua.act'] } : {})
           })] }
         : turns === 2
         ? { toolCalls: [toolCall('launch', `computer_use__cua__${name}`, {
@@ -6457,7 +6482,8 @@ describe('continuous agent loop', () => {
       loadToolkitContext,
       loadAgentSkill: async () => null
     })
-    expect(loadToolkitContext).toHaveBeenCalledWith('computer_use', 'cached')
+    expect(loadToolkitContext).toHaveBeenCalledOnce()
+    expect(loadToolkitContext).toHaveBeenCalledWith('computer_use', scope === 'partial' ? undefined : 'cached')
     expect([...catalog.functionsByToolName.keys()].sort()).toEqual(scope === 'explicit' ? ['computer_use__cua__observe'] : [
       'computer_use__cua__act', 'computer_use__cua__observe', launcher,
       'computer_use__cua__prepare_save', 'computer_use__cua__press_buttons'
@@ -7858,8 +7884,14 @@ describe('model response status', () => {
     expect(coreMocks.executeTool).not.toHaveBeenCalled()
     const tools = coreMocks.prompt.mock.calls[0]?.[1].tools
     if (device === CORE_DEVICE_SELECTION) {
+      const loader = discovery.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)!
+      const description = tools.find((tool: OpenAITool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)?.function.description
+      expect(description).toContain('computer_use__cua__open_app')
+      expect(description).toContain(loader.function.description)
       expect(tools).toEqual([
-        ...discovery,
+        ...discovery.map((tool) => tool === loader
+          ? { ...tool, function: { ...tool.function, description } }
+          : tool),
         expect.objectContaining({ function: expect.objectContaining({ name: 'computer_use__cua__observe' }) }),
         expect.objectContaining({ function: expect.objectContaining({ name: 'computer_use__cua__open_app' }) })
       ])
