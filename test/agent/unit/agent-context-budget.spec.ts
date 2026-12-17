@@ -940,6 +940,30 @@ describe('agent context budget', () => {
     ])).toEqual(eager)
   })
 
+  it.each(['linux', 'win32'])('projects actions for a %s worker without changing another device’s catalog', (platform) => {
+    const prefix = 'computer_use__cua__'
+    const steps = { items: { properties: { keys: {}, wait_for_folder_sheet: {} } } }
+    const tools: OpenAITool[] = Object.entries({
+      open_app: { app_name: {}, menu_destination: {}, new_document: {}, wait_for_rows: {} },
+      act: { steps, select: {}, file_panel: {}, open_path: {} },
+      press_buttons: { buttons: {}, finish_if_saved: {}, finish_if_number: {} },
+      prepare_save: { filename: {} }
+    }).map(([name, properties]) => ({
+      type: 'function', function: { name: prefix + name, parameters: { type: 'object', properties } }
+    }))
+    const project = (os: string): OpenAITool[] => projectDesktopTools(tools, [{
+      role: 'tool', toolName: prefix + 'observe', toolCallId: 'ui',
+      content: JSON.stringify({ status: 'success', data: { output: { result: { platform: os } } } })
+    }])
+    const focused = project(platform)
+    expect(focused.map((tool) => tool.function.name)).toEqual(['open_app', 'act', 'press_buttons'].map((name) => prefix + name))
+    expect(focused.map((tool) => tool.function.parameters['properties'])).toEqual([
+      { app_name: {} }, { steps: { items: { properties: { keys: {} } } } }, { buttons: {} }
+    ])
+    expect(project('darwin')).toEqual(tools)
+    expect(steps.items.properties).toHaveProperty('wait_for_folder_sheet')
+  })
+
   it('removes redundant action forms only when both dedicated calls are available', () => {
     const prefix = 'computer_use__cua__'
     const properties = { buttons: {}, file_panel: {}, steps: {} }

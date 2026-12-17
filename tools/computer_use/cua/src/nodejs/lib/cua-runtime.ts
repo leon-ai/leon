@@ -79,7 +79,7 @@ import { assertOpenableBundle, createCuaDriverAdapter } from './cua/cua-driver-a
 import { CuaDesktopSetupPendingError, CuaDesktopSetupState } from './cua/cua-desktop-setup'
 import {
   asRecord, getApplicationIdentity, getApplicationWindows, hasCuaError, hasText,
-  parseJsonRecord
+  parseJsonRecord, readPngDimensions
 } from './utils'
 
 class ClipboardWriteError extends Error {}
@@ -2491,12 +2491,13 @@ export class CuaRuntime {
     parameters: Record<string, unknown>
   ): Promise<CuaToolResult> {
     input.signal?.throwIfAborted()
-    if (action === 'get_window_state' && driver.readSheetFocus) {
-      // A new Cua snapshot invalidates earlier tokens. Get geometry alongside
-      // the normal Markdown in one driver call, without a second AX walk.
+    if (action === 'get_window_state') {
+      // Token drags need geometry on every OS. Fetch it in the same snapshot
+      // as the Markdown so a second tree walk cannot invalidate the tokens.
       this.sheet = undefined
       this.openOnly = undefined
-      if (parameters['tree_format'] === 'markdown' && parameters['include_accessibility_tree'] !== false) {
+      if (parameters['tree_format'] === 'markdown' && parameters['include_accessibility_tree'] !== false &&
+          (driver.readSheetFocus || parameters['include_screenshot'] !== false)) {
         parameters = { ...parameters, tree_format: 'both' }
       }
     }
@@ -2530,11 +2531,31 @@ export class CuaRuntime {
       const key = getVisualTransformKey(input, parameters)
       this.revisions.delete(key)
       const state = parseJsonRecord(result.structuredJson) ?? parseJsonRecord(result.rawJson)
-      if (!hasCuaError(result) && state && state['pid'] === parameters['pid'] && state['window_id'] === parameters['window_id'] &&
-          hasText(state['snapshot_id']) && Number.isSafeInteger(state['ui_tree_revision'])) {
+      if (hasCuaError(result) || !state || state['pid'] !== parameters['pid'] || state['window_id'] !== parameters['window_id']) {
+        return result
+      }
+      // Windows can omit the validity flag. Only trust an exact window with
+      // matching PNG dimensions, never a failed capture or a tree alone.
+      const image = result.images.at(-1)
+      if (process.platform === 'win32' && state['screenshot_frame_valid'] === undefined &&
+          isWindowId(state['pid']) && isWindowId(state['window_id']) && image?.mimeType === 'image/png' &&
+          !result.degraded && !state['degraded'] && !state['screenshot_error'] && state['success'] !== false &&
+          state['status'] !== 'error' && !this.resultCompactor.getStructuredFailure(state)) {
+        try {
+          // Only the first 32 base64 characters are needed for the 24-byte header.
+          const { width, height } = readPngDimensions(Buffer.from(image.dataBase64.slice(0, 32), 'base64'))
+          if (width && height && width === state['screenshot_width'] && height === state['screenshot_height']) {
+            state['screenshot_frame_valid'] = true
+            result.structuredJson = JSON.stringify(state)
+          }
+        } catch {
+          // Leave an unrecognized frame unverified.
+        }
+      }
+      if (hasText(state['snapshot_id']) && Number.isSafeInteger(state['ui_tree_revision'])) {
         this.rememberVisualState(this.revisions, key, {
           snapshot: state['snapshot_id'], revision: Number(state['ui_tree_revision']),
-          dragPoints: this.getDragPoints(state)
+          dragPoints: result.degraded || !image?.dataBase64 ? undefined : this.getDragPoints(state)
         })
       }
     }
@@ -2960,7 +2981,7 @@ export class CuaRuntime {
     const id = state['snapshot_id']
 
     if (Array.isArray(state['elements']) && hasText(state['tree_markdown']) && parameters['tree_format'] === 'markdown') {
-      if (hasWindowTree(state, parameters)) {
+      if (process.platform === 'darwin' && hasWindowTree(state, parameters)) {
         // Surface the matching batch at the point of use, before the long tree.
         // A sheet alone does not establish that saving is intended or authorized.
         const roles = new Set<unknown>()

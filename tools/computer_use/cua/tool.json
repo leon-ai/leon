@@ -2830,8 +2830,8 @@
       "output_schema": { "type": "object", "additionalProperties": true }
     },
     "act": {
-      "description": "Up to eight inputs on one target. For one pixel click use focus={x,y}, never steps. For macOS Open panels use open_path alone. Use prepare_save for Save sheets.",
-      "progressive_guidance": "For macOS navigation use invoke_menu with wait_for_title. Use press_buttons for labeled buttons and prepare_save for a filename and destination. Batch typing and the next known shortcut together when no decision intervenes. Reuse the returned capture_target and frame. A name or check refreshes tokens. Use wait_for or expect for text. Guard a step after navigation with wait_for_title. For a known new dialog, use a semantic left-click or key, then set_value for each field with the same wait_for_window, field name, role and value. Stop before submission.",
+      "description": "Up to eight inputs on one target. For one pixel click use focus={x,y}, never steps.",
+      "progressive_guidance": "For macOS navigation use invoke_menu with wait_for_title. Use press_buttons for labeled buttons. On macOS use prepare_save for a filename and destination. Batch typing and the next known shortcut together when no decision intervenes. Reuse the returned capture_target and frame. A name or check refreshes tokens. Use wait_for or expect for text. Guard a step after navigation with wait_for_title. For a known new dialog, use a semantic left-click or key, then set_value for each field with the same wait_for_window, field name, role and value. Stop before submission.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -2849,7 +2849,7 @@
             "description": "Only for final row selection or new dialog fill when a short English confirmation suffices. Omit for submission, more work or uncertainty."
           },
           "select": {
-            "description": "Select visible macOS rows by unique full names in one list. Use alone with target. Verifies without opening.",
+            "description": "Prefer this for multiple visible macOS rows by unique full names in one list. Use alone with target. Verifies without opening.",
             "type": "array",
             "minItems": 1,
             "maxItems": 8,
@@ -2865,7 +2865,7 @@
           "open_path": {
             "type": "string",
             "minLength": 1,
-            "description": "macOS Open panel or parent: use with target alone and an absolute or ~/ path. Check selection before confirming Open separately."
+            "description": "For a macOS Open panel or parent, use with target alone and an absolute or ~/ path. Check selection before confirming Open separately."
           },
           "file_panel": {
             "description": "Supply filename and directory (absolute or starting with ~/) on an observed visible macOS Save sheet with the filename focused. Stops before Save. Omit buttons, steps, focus and follow_new_window.",
@@ -2877,7 +2877,7 @@
             }
           },
           "steps": {
-            "description": "One keyboard field per step: {\"keys\":[\"cmd\",\"a\"]}, {\"text\":\"Draft\"} or {\"key\":\"tab\"}. Otherwise nest arguments, e.g. {\"action\":\"set_value\",\"parameters\":{\"name\":\"Color\",\"value\":\"Blue\"}}.",
+            "description": "Use ctrl for standard Windows/Linux shortcuts and cmd on macOS. One keyboard field per step: {\"keys\":[\"shift\",\"tab\"]}, {\"text\":\"Draft\"} or {\"key\":\"tab\"}. Otherwise nest arguments, e.g. {\"action\":\"set_value\",\"parameters\":{\"name\":\"Color\",\"value\":\"Blue\"}}.",
             "items": {
               "additionalProperties": false,
               "properties": {

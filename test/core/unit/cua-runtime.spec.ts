@@ -866,7 +866,7 @@ describe('CuaRuntime', () => {
       JSON.stringify({
         max_elements: 500,
         max_depth: 32,
-        tree_format: 'markdown',
+        tree_format: 'both',
         include_screenshot: true,
         pid: 42,
         window_id: 7,

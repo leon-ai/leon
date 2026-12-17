@@ -47,7 +47,8 @@ export default class CuaTool extends Tool {
       onProgress: (progress) => this.log(progress.message)
     })
     this.attachModelFiles(result.modelFiles ?? [])
-    return { ...result.output, success: result.success,
+    // The executing device can have a different OS from the Leon server.
+    return { ...result.output, platform: process.platform, success: result.success,
       ...(result.success ? {} : { error: result.message }) }
   }
 

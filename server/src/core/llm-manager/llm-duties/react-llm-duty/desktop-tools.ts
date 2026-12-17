@@ -3,7 +3,7 @@ import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall } from '@/c
 import { COMPUTER_USE_DEVICE_TOOL, COMPUTER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import {
   COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_DRAG_ELEMENTS_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES,
-  expandKeyboardStep
+  COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_SAVE_PANEL_NAME, expandKeyboardStep
 } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 import type { SequenceStep } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-action-sequence'
 import { hasText, parseJsonRecord } from '@@/tools/computer_use/cua/src/nodejs/lib/utils'
@@ -20,6 +20,9 @@ import { BROWSER_INSPECT } from './browser-evidence'
 
 export const CUA_TOOL_PREFIX = `${COMPUTER_USE_TOOLKIT_ID}__${COMPUTER_USE_TOOL_ID}__`
 const FOCUSED_ACT = CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME
+const PREPARE_SAVE = CUA_TOOL_PREFIX + COMPUTER_USE_SAVE_PANEL_NAME
+const PRESS_BUTTONS = CUA_TOOL_PREFIX + COMPUTER_USE_BUTTONS_NAME
+const OPEN_APP = CUA_TOOL_PREFIX + COMPUTER_USE_OPEN_APP_NAME
 const BRING_TO_FRONT = CUA_TOOL_PREFIX + 'bring_to_front'
 const ACT_ARGUMENT_FIELDS = new Set([
   'target', 'steps', COMPUTER_USE_CAPTURE_AFTER_PARAMETER, AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME
@@ -119,14 +122,38 @@ export function isDesktopAgentToolCall(call: OpenAIToolCall): boolean {
 
 // Cua captures the final step by default. An input receipt alone would
 // force another model decision just to request the missing window state.
-function projectDesktopAction(tool: OpenAITool, dedicated: boolean): OpenAITool {
-  if (!DESKTOP_INPUTS.has(tool.function.name)) return tool
+function projectDesktopAction(tool: OpenAITool, dedicated: boolean, omitMac: boolean): OpenAITool {
+  const name = tool.function.name
+  const input = DESKTOP_INPUTS.has(name)
+  if (!input && !(omitMac && (name === OPEN_APP || name === PRESS_BUTTONS))) return tool
   const parameters = tool.function.parameters
   const properties = asRecord(parameters?.['properties'])
   if (!properties) return tool
   const compact = { ...properties }
-  delete compact[COMPUTER_USE_CAPTURE_AFTER_PARAMETER]
-  if (dedicated && tool.function.name === FOCUSED_ACT) {
+  if (input) delete compact[COMPUTER_USE_CAPTURE_AFTER_PARAMETER]
+  if (omitMac && name === OPEN_APP) {
+    delete compact['menu_destination']
+    delete compact['new_document']
+    delete compact['wait_for_rows']
+  }
+  if (omitMac && name === PRESS_BUTTONS) {
+    delete compact['finish_if_saved']
+    delete compact['finish_if_number']
+  }
+  if (omitMac && name === FOCUSED_ACT) {
+    delete compact['select']
+    delete compact['open_path']
+    delete compact['file_panel']
+    const steps = asRecord(compact['steps'])
+    const items = asRecord(steps?.['items'])
+    const fields = asRecord(items?.['properties'])
+    if (fields?.['wait_for_folder_sheet']) {
+      const portable = { ...fields }
+      delete portable['wait_for_folder_sheet']
+      compact['steps'] = { ...steps, items: { ...items, properties: portable } }
+    }
+  }
+  if (dedicated && name === FOCUSED_ACT) {
     delete compact['buttons']
     delete compact['file_panel']
   }
@@ -263,10 +290,18 @@ export function projectDesktopTools(
   if (latest?.role !== 'tool') return tools
   const active = getToolkitIdFromFunctionName(latest.toolName)
   if (!UI_TOOLKIT_IDS.some((id) => id === active)) return tools
+  // Only narrow the model view when the executing worker identified its OS.
+  // Older Satellites and saved transcripts may have no platform metadata.
+  const data = active === COMPUTER_USE_TOOLKIT_ID ? asRecord(parseJsonRecord(latest.content)?.['data']) : null
+  const output = asRecord(data?.['output'])
+  const platform = asRecord(output?.['result'])?.['platform'] ?? output?.['platform']
+  const omitMac = platform === 'win32' || platform === 'linux'
+  if (omitMac) tools = tools.filter((tool) => tool.function.name !== PREPARE_SAVE)
+
   // Eager and forced catalogs cannot rediscover hidden tools.
   const loader = tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
   if (!loader) {
-    return active === COMPUTER_USE_TOOLKIT_ID ? tools.map((tool) => projectDesktopAction(tool, false)) : tools
+    return active === COMPUTER_USE_TOOLKIT_ID ? tools.map((tool) => projectDesktopAction(tool, false, omitMac)) : tools
   }
   // Keep a direct switch to the other interface. Budget unrelated reads
   // against the space freed by shortening discovery.
@@ -286,6 +321,7 @@ export function projectDesktopTools(
   // Keep only one spelling for a batch when dedicated calls are available.
   // The execution schema and eager or restricted catalogs remain unchanged.
   const dedicated = COMPUTER_USE_WINDOW_BATCHES.every((name) =>
+    (omitMac && name === COMPUTER_USE_SAVE_PANEL_NAME) ||
     focused.some((tool) => tool.function.name === CUA_TOOL_PREFIX + name))
 
   return focused.map((tool) => {
@@ -295,6 +331,6 @@ export function projectDesktopTools(
         (tool.function.description?.length ?? 0) > FOCUSED_DISCOVERY.length) {
       return { ...tool, function: { ...tool.function, description: FOCUSED_DISCOVERY } }
     }
-    return active === COMPUTER_USE_TOOLKIT_ID ? projectDesktopAction(tool, dedicated) : tool
+    return active === COMPUTER_USE_TOOLKIT_ID ? projectDesktopAction(tool, dedicated, omitMac) : tool
   })
 }
