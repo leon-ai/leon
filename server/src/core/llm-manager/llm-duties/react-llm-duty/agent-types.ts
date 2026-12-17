@@ -146,7 +146,7 @@ export interface LLMCaller {
   readonly agentSkillContext?: AgentSkillContext | null
   readonly agentSkillCatalog: string
   setAgentSkillContext(context: AgentSkillContext): void
-  getContextFileContent(filename: string): string | null
+  getContextFileContent(filename: string, mode?: 'cached'): string | null
   getContextManifest(): string
   getSelfModelSnapshot(): string
   getPreviousToolArtifacts?(): Promise<string>

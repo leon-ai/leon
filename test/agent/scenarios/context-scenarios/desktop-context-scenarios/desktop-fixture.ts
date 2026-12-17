@@ -38,7 +38,12 @@ export async function withDesktopDevice<T>(
   })
 
   try {
-    return await runWithSelectedDevice(device, run)
+    return await runWithSelectedDevice(device, () => {
+      // An explicit profile binding takes precedence over the fixture device.
+      assert.equal(TOOLKIT_REGISTRY.getToolDeviceSelection('computer_use', 'cua'), device,
+        'The desktop scenario requires its isolated device. Use a profile without a computer_use.cua binding.')
+      return run()
+    })
   } finally {
     SATELLITE_REGISTRY.unregister(profile, device)
     TOOLKIT_REGISTRY.removeSatelliteTools(device)

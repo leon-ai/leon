@@ -26,7 +26,9 @@ import { isCatalogInstalled } from '@/core/catalog/activation'
 import { CatalogDistribution, CatalogMaintenance } from '@/schemas/catalog-metadata-schemas'
 import type { CapabilityUsage } from '@/core/telemetry/report-contract'
 import type { LogoMaskMode, MaskedPackageLogo } from '@@/aurora/src/contracts/package-logo'
-import { COMPUTER_USE_DEVICE_TOOL, CORE_DEVICE_SELECTION, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
+import {
+  BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL, CORE_DEVICE_SELECTION, ToolExecutionTarget
+} from '@@/bridges/runtime/contracts/device-execution'
 import { getConversationDevice, getSelectedDevice, isSatelliteWorker } from '@/core/satellite/device-context'
 
 const HOSTED_SEARCH_TOOLKIT_ID = 'search_web'
@@ -648,13 +650,16 @@ export default class ToolkitRegistry {
         return configured || selected
       }
 
-      // The conversation pins the target. Only a local web command can supply
-      // implicit host access, and only for Cua.
+      // A paired conversation keeps its target even when opened on localhost.
       const bound = getConversationDevice()
       if (bound && bound !== CORE_DEVICE_SELECTION) {
         return bound
       }
-      return qualifiedId === COMPUTER_USE_DEVICE_TOOL ? selected : undefined
+
+      // A saved server binding alone cannot authorize a later remote request.
+      return qualifiedId === COMPUTER_USE_DEVICE_TOOL || qualifiedId === BROWSER_USE_DEVICE_TOOL
+        ? selected
+        : undefined
     }
 
     return configured || this.satelliteToolTargets.get(qualifiedId)

@@ -42,6 +42,7 @@ import type {
 } from '@/core/llm-manager/llm-provider/llm-provider-types'
 import {
   LLMProviders,
+  LLMDuties,
   CompletionFailureKind,
   ProviderRetryReason,
   type CompletionParams,
@@ -73,6 +74,8 @@ const STREAM_OUTPUT_EVENTS = new Set([
   'source'
 ])
 
+// A diagnostic only. Slow generation can still produce a valid action.
+const LOW_EFFORT_REASONING_NOTICE_MS = 15_000
 const REMOTE_STREAM_IDLE_TIMEOUT_MS = 30_000
 const REMOTE_REASONING_CONTINUATION_TIMEOUT_MS = 90_000
 const REMOTE_REQUEST_ACCEPTANCE_TIMEOUT_MS = 12_000
@@ -126,6 +129,7 @@ export async function runCompletionAttempt(
   let reasoningWaitStartedAt: number | undefined
   let longestReasoningWait: CompletionAttemptTiming['longestReasoningWait']
   let hasNonReasoningOutput = false
+  let prolongedReasoningMs: number | undefined
   let isCompacting = false
   let isAwaitingContinuation = false
   const pendingHostedTools = new Set<string>()
@@ -217,6 +221,7 @@ export async function runCompletionAttempt(
       inferenceTimeoutMs: completionParams.timeout,
       streamIdleTimeoutMs,
       ...(longestReasoningWait ? { longestReasoningWait } : {}),
+      ...(prolongedReasoningMs === undefined ? {} : { prolongedReasoningMs }),
       generationStartMs: generationStartedAt === null
         ? undefined
         : generationStartedAt - completionStartedAt,
@@ -372,10 +377,23 @@ export async function runCompletionAttempt(
     if (reasoningChunk.length > 0) {
       finishReasoningWait('reasoning-delta')
       isAwaitingReasoningContinuation = false
-      firstReasoningTokenAt ??= Date.now()
+      const now = Date.now()
+      firstReasoningTokenAt ??= now
+      // Streaming reasoning keeps the idle timer alive. Measure from the
+      // first reasoning token so network setup and ordinary tool work are excluded.
+      if (!hasNonReasoningOutput && now - firstReasoningTokenAt >= LOW_EFFORT_REASONING_NOTICE_MS &&
+          providerName === LLMProviders.DeepSeek && completionParams.dutyType === LLMDuties.ReAct &&
+          completionParams.reasoningEffort === 'low') {
+        if (prolongedReasoningMs === undefined) {
+          LogHelper.warning(
+            `DeepSeek reasoning without actionable output | attempt=${attemptId} | phase=${completionParams.promptCachePhase ?? 'agent'} | elapsedMs=${now - firstReasoningTokenAt}`
+          )
+        }
+        prolongedReasoningMs = now - firstReasoningTokenAt
+      }
       activity.outputStarted()
       recordActivity('reasoning-delta')
-      lastOutputAt = Date.now()
+      lastOutputAt = now
       markStreamStarted()
       // Reasoning can include silent computation between visible summaries.
       resetStreamStallTimeout(completionParams.timeout)

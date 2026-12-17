@@ -3,10 +3,10 @@
   "tool_id": "cua",
   "toolkit_id": "computer_use",
   "name": "Cua Driver",
-  "version": "1.4.0",
+  "version": "1.6.1",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
-  "progressive_guidance": "Extract exact text in this order: accessibility text, the source app's Copy action with copy_text, then OCR only if neither works. After locating the source, inspect accessibility or its context menu before transcribing links. Empty accessibility is not a failed Copy attempt; zoom can help target Copy but is not the first text-extraction step.\nUse current observations: window images establish window pixels; desktop/menu images establish desktop pixels. Pass attached-image pixels directly, including zoom crops; Leon maps them. Use only element_token from the latest matching window snapshot; a newer read replaces its tokens. Application menu-bar entries may appear in a window tree but are outside that window; use invoke_menu with an exact observed menu path rather than clicking their window tokens.\nRespect the configured interaction mode. Visible mode forces foreground input; background support depends on the target. Remember background_unavailable and retry foreground only when permitted. Input returns a final observation by default: reuse it, and inspect uncertain delivery before retrying. Dispatch success is not proof of the intended effect. Resolve a modal using its own target before returning to the parent.\nResolve item identity before changing a collection; do not add/remove candidates merely to inspect them. Preserve verified outcomes and update the existing plan at verified milestones. Identify field meaning before editing and verify resulting values; ask about unresolved choices and preserve no-submit constraints. Playback controls must be verified against actual playback state, not a title or stationary progress position.\nUse act for predictable inputs on one observed target and verify its final state. Put the only pixel click in focus; steps use semantic controls or keys. Every input shares the explicit target: kind=window with pid/window_id or kind=desktop with display_id. A new pixel target needs a new call grounded in the returned observation.",
+  "progressive_guidance": "Extract exact text in this order: accessibility text, the source app's Copy action with copy_text, then OCR only if neither works. After locating the source, inspect accessibility or its context menu before transcribing links. Empty accessibility is not a failed Copy attempt; zoom can help target Copy but is not the first text-extraction step.\nUse current observations: window images establish window pixels; desktop/menu images establish desktop pixels. Pass attached-image pixels directly, including zoom crops; Leon maps them. Use only element_token from the latest matching window snapshot; a newer read replaces its tokens. Application menu-bar entries may appear in a window tree but are outside that window; use invoke_menu with an exact observed menu path rather than clicking their window tokens.\nNative interaction is visible and can move the pointer or change focus. Input returns a final observation by default: reuse it, and inspect uncertain delivery before retrying. Dispatch success is not proof of the intended effect. Resolve a modal using its own target before returning to the parent.\nResolve item identity before changing a collection; do not add/remove candidates merely to inspect them. Preserve verified outcomes and update the existing plan at verified milestones. Identify field meaning before editing and verify resulting values; ask about unresolved choices and preserve no-submit constraints. Playback controls must be verified against actual playback state, not a title or stationary progress position.\nUse act for predictable inputs on one observed target and verify its final state. Put the only pixel click in focus; steps use semantic controls or keys. Every input shares the explicit target: kind=window with pid/window_id or kind=desktop with display_id. A new pixel target needs a new call grounded in the returned observation.",
   "icon_name": "cursor-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -33,12 +33,17 @@
   },
   "functions": {
     "observe": {
-      "description": "Inspect a named app's visible window, an exact window, or the frontmost window without switching apps.",
-      "progressive_guidance": "Use app_name when the app is known and pid plus window_id when the window is known. Omit both for the frontmost window. Check app/title and copy capture_target into every input step. Use query for missing controls and include_screenshot=false for accessibility-only work. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed.",
+      "description": "Read an existing window without bringing it forward. For changes in a named native app, start with open_app. Use observe for read-only work, a specific window or a dialog.",
+      "progressive_guidance": "For website content use the browser inspection tool when available. Observe without changing focus. Use open_app to start interacting with a named native app. Use window_title for a known open document or folder, optionally with app_name. Otherwise use app_name or both observed IDs. Omit selectors for the frontmost window. Check app/title and copy capture_target into every input step. Use query for missing controls, include_screenshot=true for visual work or pixels, and false for accessibility only. Use bring_to_front with exact IDs when persistent foreground visibility is necessary and allowed.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "window_title": {
+            "description": "Exact visible window title. Must be unique within the selected app or across visible apps.",
+            "type": "string",
+            "minLength": 1
+          },
           "query": {
             "description": "Case-insensitive substring search for controls or text. Use a|b to match either term.",
             "type": "string",
@@ -60,7 +65,7 @@
             "minimum": 1
           },
           "include_screenshot": {
-            "description": "Omit to accept a verified accessibility tree if Wayland cannot capture the window. Set true to require a screenshot or false for accessibility only.",
+            "description": "Omit for accessibility first on macOS or a verified tree if Wayland cannot capture the window. Set true to require a screenshot or false for accessibility only.",
             "type": "boolean"
           },
           "since": {
@@ -77,14 +82,17 @@
       }
     },
     "open_app": {
-      "description": "Open a registered desktop application using the configured interaction mode and return its first window snapshot.",
-      "progressive_guidance": "When asked to open, switch to, or start work in a named app, call this directly with its name. On macOS, visible mode activates the existing instance or opens it if closed. Reuse capture_target for input. Set capture_after=false when the request only asks to open the app.",
+      "description": "Start here to interact with a named native app, even if already running. Bring it forward or open it and inspect its window in one call. For read-only inspection use observe.",
+      "progressive_guidance": "Call directly for authorized work in a named native app. Reuse capture_target with act. No separate toolkit load or observation is needed. On macOS use menu_destination for a named folder or new_document to start a document. Set capture_after=false when the request only asks to open the app.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
-          "app_name": { "type": "string", "description": "Exact installed app name. Supply this or bundle_id." },
-          "bundle_id": { "type": "string", "description": "Exact registered application ID when known." },
+          "app_name": { "type": "string", "description": "Exact application name. macOS also matches running and bundle display names. Supply this or bundle_id." },
+          "bundle_id": { "type": "string", "description": "Use only an observed bundle ID. Otherwise supply app_name." },
+          "menu_destination": { "type": "string", "minLength": 1, "description": "Exact folder title. Navigate only if the window and an enabled menu command both show it." },
+          "new_document": { "type": "boolean", "description": "Choose New Document only in the native open panel. Existing documents are left alone." },
+          "wait_for_rows": { "type": "boolean", "description": "Wait for a live table and capture its sort order on macOS. Leave unset unless reading sorted rows in the initial view." },
           "capture_after": { "type": "boolean", "description": "Defaults to true. Set false to return the open receipt immediately." }
         },
         "type": "object"
@@ -238,7 +246,7 @@
         "additionalProperties": false,
         "properties": {
           "include_screenshot": {
-            "description": "Omit to accept a verified accessibility tree if Wayland cannot capture the window. Set true to require a screenshot or false for accessibility only.",
+            "description": "Omit for accessibility first on macOS or a verified tree if Wayland cannot capture the window. Set true to require a screenshot or false for accessibility only.",
             "type": "boolean"
           },
           "max_depth": {
@@ -777,7 +785,7 @@
             "type": "array"
           },
           "bundle_id": {
-            "description": "macOS or Windows application identifier. On Linux use open_app to resolve a desktop ID.",
+            "description": "Observed macOS or Windows application identifier. For names or Linux desktop IDs use open_app.",
             "type": "string"
           },
           "launch_path": {
@@ -833,13 +841,18 @@
       }
     },
     "invoke_menu": {
-      "description": "Invoke an observed native application-menu path in one call.",
+      "description": "First choice for macOS navigation when the destination has a menu command. Use the observed menu path. Omit wait_for_title for dialogs.",
       "progressive_guidance": "Use an exact observed application-menu path, including menu-bar entries exposed by get_window_state. On macOS, three periods (...) also match the native ellipsis (\u2026). Those entries are application controls outside the window and cannot be clicked with window tokens. The driver handles activation and restoration; a separate bring_to_front is unnecessary. Inspect the result rather than treating delivery as completion.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "description": "Exact, immediate-child application menu path to resolve and invoke through\nthe operating system's accessibility API. Path labels are matched after\ntrimming surrounding whitespace and otherwise remain case-sensitive. On\nmacOS, three periods in a label also match the ellipsis character that\nnative menu titles use (`Save As...` finds `Save As\u2026`).",
         "properties": {
+          "wait_for_title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Wait for an exact title after navigation. A matching newly frontmost window from the same app can supply the observation."
+          },
           "path": {
             "items": {
               "maxLength": 200,
@@ -1038,17 +1051,10 @@
             "type": "string"
           },
           "count": {
+            "description": "Element clicks support 1 or an unmodified left double-click. Pixels support 1 to 3.",
             "minimum": 1,
             "maximum": 3,
             "type": "integer"
-          },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
           },
           "element_token": {
             "description": "Element handle from the latest get_window_state for the same target.",
@@ -1273,7 +1279,7 @@
     },
     "drag": {
       "description": "Drag between two screenshot coordinates in one target window.",
-      "progressive_guidance": "On macOS, window-scoped drag requires foreground delivery and an exact window_id; it moves the physical pointer. Background delivery returns background_unavailable without sending input. Respect the configured interaction mode.",
+      "progressive_guidance": "On macOS, dragging a window target requires its exact window_id and moves the physical pointer.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -1288,14 +1294,6 @@
               "left",
               "right",
               "middle"
-            ],
-            "type": "string"
-          },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
             ],
             "type": "string"
           },
@@ -1559,14 +1557,6 @@
             ],
             "type": "string"
           },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
-          },
           "direction": {
             "enum": [
               "up",
@@ -1793,7 +1783,7 @@
     },
     "type_text": {
       "description": "Type into a field; use mode=replace to focus once, select all and replace its value. Inspect the returned observation to verify the result.",
-      "progressive_guidance": "For exact, multilingual or multiline field values, prefer method=paste using Cua's clipboard; it replaces clipboard text. Use mode=replace to focus once and replace the field value. Verify the returned observation before continuing. If input is partial or unchanged, inspect focus before retrying; do not append another copy or create shell clipboard helpers.",
+      "progressive_guidance": "Use direct typing by default. Reserve method=paste for an authorized clipboard replacement when typing cannot preserve the value. Use mode=replace to focus once and replace the field value. Verify the returned observation before continuing. If input is partial or unchanged, inspect focus before retrying; do not append another copy or create shell clipboard helpers.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -1809,14 +1799,6 @@
           "capture_after": {
             "description": "Return a fresh observation after input (default true). For a batch, capture only after its final action.",
             "type": "boolean"
-          },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
           },
           "element_token": {
             "description": "Element handle from the latest get_window_state for the same target.",
@@ -2066,14 +2048,6 @@
             "description": "Return a fresh observation after input (default true). For a batch, capture only after its final action.",
             "type": "boolean"
           },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
-          },
           "element_token": {
             "description": "Element handle from the latest get_window_state for the same target.",
             "type": "string",
@@ -2311,14 +2285,6 @@
             "description": "Return a fresh observation after input (default true). For a batch, capture only after its final action.",
             "type": "boolean"
           },
-          "delivery_mode": {
-            "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-            "enum": [
-              "background",
-              "foreground"
-            ],
-            "type": "string"
-          },
           "element_token": {
             "description": "Element handle from the latest get_window_state for the same target.",
             "type": "string",
@@ -2372,7 +2338,7 @@
             "type": "integer"
           },
           "x": {
-            "description": "Screenshot-pixel X \u2014 the element px action form: pixel-click there to focus, then send the combo (so e.g. Ctrl+V pastes into that field). Pass with y. Use for Chromium/Electron surfaces the background combo can't reach.",
+            "description": "Screenshot-pixel X \u2014 the element px action form: pixel-click there to focus, then send the combo (so e.g. Ctrl+V pastes into that field). Pass with y. Use for Chromium/Electron surfaces that need focus.",
             "type": "number"
           },
           "y": {
@@ -2597,17 +2563,10 @@
                       "type": "string"
                     },
                     "count": {
+                      "description": "Element clicks support 1 or an unmodified left double-click. Pixels support 1 to 3.",
                       "minimum": 1,
                       "maximum": 3,
                       "type": "integer"
-                    },
-                    "delivery_mode": {
-                      "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-                      "enum": [
-                        "background",
-                        "foreground"
-                      ],
-                      "type": "string"
                     },
                     "direction": {
                       "enum": [
@@ -2660,6 +2619,7 @@
                       "type": "array"
                     },
                     "modifiers": {
+                      "description": "For press_key. Use modifier for click.",
                       "items": {
                         "type": "string"
                       },
@@ -2680,7 +2640,7 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 2000,
-                      "description": "Optional bounded wait after this step. Intermediate steps wait before the next input; the final step waits before observation. Omit for immediate input."
+                      "description": "Optional delay after this step. An expect on this step or wait_for on the next step waits for that condition instead."
                     },
                     "target": {
                       "additionalProperties": false,
@@ -2729,10 +2689,15 @@
                       "minLength": 1,
                       "description": "Exact live element label/value. Fresh lookup before this step; zero, multiple, disabled or truncated matches stop the batch. Do not combine with element_token or pixels."
                     },
+                    "automation_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Exact observed native ID. Resolve in the same window, optionally with name and role. Omit tokens and pixels."
+                    },
                     "role": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Optional exact native role from an observation, used with name."
+                      "description": "Optional exact native role with name or automation_id."
                     },
                     "action": {
                       "type": "string",
@@ -2809,26 +2774,100 @@
         "type": "object"
       }
     },
+    "press_buttons": {
+      "description": "Press one or more uniquely labeled buttons in an observed window, in order. Prefer one call for a predictable sequence. Each button is checked live. Returns the final view.",
+      "deduplicate_calls": false,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pid": { "type": "integer", "minimum": 1 },
+          "window_id": { "type": "integer", "minimum": 1 },
+          "finish_if_number": { "type": "number", "description": "Expected final value of numeric_display. Set when the verified number alone fully answers the request. Omit for any additional work or explanation." },
+          "finish_if_saved": { "type": "boolean", "description": "Set true only for a final authorized Save after prepare_save when returning just the verified file path fully answers the request." },
+          "buttons": {
+            "description": "Exact visible labels, including repeats. Stop before a dialog or decision.",
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": ["pid", "window_id", "buttons"]
+      },
+      "output_schema": { "type": "object", "additionalProperties": true }
+    },
+    "prepare_save": {
+      "description": "Use the observed macOS Save or Export sheet window ID. Focus its filename field, set the name and navigate to the requested folder without submitting. Verify both before confirming an authorized Save with press_buttons. Set finish_if_saved=true only when the verified path alone answers the request.",
+      "deduplicate_calls": false,
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pid": { "type": "integer", "minimum": 1 },
+          "window_id": { "type": "integer", "minimum": 1 },
+          "filename": { "type": "string", "minLength": 1 },
+          "directory": { "type": "string", "minLength": 1, "description": "Existing destination to navigate to, absolute or beginning with ~/. The folder need not be selected." }
+        },
+        "required": ["pid", "window_id", "filename", "directory"]
+      },
+      "output_schema": { "type": "object", "additionalProperties": true }
+    },
     "act": {
-      "description": "One exact target, optional single pixel focus, then semantic/keyboard steps; one final observation. Use for both single inputs and predictable batches.",
-      "progressive_guidance": "Put pixels only in focus. Batch predictable inputs, stopping at decisions. For a known same-window transition, put a wait_for on the next named control or an expect on the input that starts it. Use settle_ms when only visual readiness can be checked. For a click or key that should open a separate dialog, set follow_new_window and use the returned capture_target. Reuse the returned frame and never repeat input just to verify. Steps share a target and use keys, text, current element_token or exact name. Use set_value with the full exact dropdown option and type_text for free text. Exact names resolve fresh state and stop if missing/ambiguous; after a name/check use names or focused keys. Click requires its listed action (default press); focus other fields with pixels or attach their token to keyboard input. wait_for/expect check literal text. To edit a known new dialog, use exactly two steps on the parent: a semantic left-click or key, then set_value with wait_for_window (exact dialog title), field name, role and value. The dialog must become uniquely frontmost. The tool verifies the field and stops there.",
+      "description": "Up to eight inputs on one target. For one pixel click use focus={x,y}, never steps. For macOS Open panels use open_path alone. Use prepare_save for Save sheets.",
+      "progressive_guidance": "For macOS navigation use invoke_menu with wait_for_title. Use press_buttons for labeled buttons and prepare_save for a filename and destination. Batch typing and the next known shortcut together when no decision intervenes. Reuse the returned capture_target and frame. A name or check refreshes tokens. Use wait_for or expect for text. Guard a step after navigation with wait_for_title. For a known new dialog, use a semantic left-click or key, then set_value for each field with the same wait_for_window, field name, role and value. Stop before submission.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
           "capture_after": {
-            "description": "Return a fresh observation after input (default true). For a batch, capture only after its final action.",
+            "description": "Return the final observation (default true).",
             "type": "boolean"
           },
           "follow_new_window": {
-            "description": "With capture_after, observe a single new visible window in the same process after the final click or key. With no unique new window, observe the original target. Omit for same-window controls or a step using expect or wait_for_window.",
+            "description": "Observe a unique new same-process window after the final click or key. Defaults on for macOS hotkeys, single named buttons and clicks during a visible app interaction. Requires capture_after without expect or wait_for_window.",
             "type": "boolean"
           },
+          "finish_if_verified": {
+            "type": "boolean",
+            "description": "Set true for a final exact row selection or filling a new dialog when a short English confirmation fully answers the request. Omit for more work, submission, requested details or uncertainty."
+          },
+          "select": {
+            "description": "macOS only. Select exactly these visible rows in one list by unique full names. Use alone with target. Verifies the selection without opening items.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "buttons": {
+            "description": "Exact unique button names in click order, including repeats. Use alone without steps or focus.",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array"
+          },
+          "open_path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "On an observed macOS Open panel or its parent, navigate to an exact absolute or ~/ file path. Use only target and open_path. Check the selection before confirming Open separately."
+          },
+          "file_panel": {
+            "description": "Supply filename and directory (absolute or starting with ~/) on an observed visible macOS Save sheet with the filename focused. Stops before Save. Omit buttons, steps, focus and follow_new_window.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "filename": { "type": "string", "minLength": 1 },
+              "directory": { "type": "string", "minLength": 1 }
+            }
+          },
           "steps": {
-            "description": "Each step requires action and parameters. Use up to seven semantic or keyboard steps on the shared target. Put pixels only in focus.",
+            "description": "Keyboard steps use one field, e.g. [{\"keys\":[\"cmd\",\"a\"]},{\"text\":\"Draft\"},{\"key\":\"tab\"}]. Otherwise use {action,parameters}. Put settle_ms inside parameters. For a dropdown use set_value with its element_token and value.",
             "items": {
               "additionalProperties": false,
               "properties": {
+                "key": { "type": "string", "minLength": 1, "description": "One key, e.g. return." },
+                "keys": { "type": "array", "minItems": 2, "items": { "type": "string", "minLength": 1 }, "description": "Modifiers and a key pressed together." },
+                "text": { "type": "string", "minLength": 1, "description": "Type directly at the current focus." },
                 "action": {
                   "enum": [
                     "click",
@@ -2843,7 +2882,7 @@
                 "parameters": {
                   "additionalProperties": false,
                   "type": "object",
-                  "description": "Use keys/text, a current element_token or an exact name. Target is inherited. No x/y or step targeting fields.",
+                  "description": "Required with action. Put its arguments here. Use action=open inside this object only for a click on an observed open control. Target is inherited. No x/y.",
                   "properties": {
                     "amount": {
                       "maximum": 50,
@@ -2867,17 +2906,10 @@
                       "type": "string"
                     },
                     "count": {
+                      "description": "Element clicks support 1 or an unmodified left double-click. Pixels support 1 to 3.",
                       "minimum": 1,
                       "maximum": 3,
                       "type": "integer"
-                    },
-                    "delivery_mode": {
-                      "description": "Omit to follow the configured interaction mode: visible forces foreground; background uses background unless foreground is explicitly requested. Follow returned diagnostics.",
-                      "enum": [
-                        "background",
-                        "foreground"
-                      ],
-                      "type": "string"
                     },
                     "direction": {
                       "enum": [
@@ -2889,16 +2921,16 @@
                       "type": "string"
                     },
                     "element_token": {
-                      "description": "Current semantic element handle from the matching window snapshot. Put it directly in parameters, with pid/window_id or an exact window target.",
+                      "description": "Handle from the latest matching window snapshot.",
                       "type": "string",
                       "pattern": "^s[0-9a-f]{8}:[0-9]+$"
                     },
                     "key": {
-                      "description": "Canonical lowercase CUA key, e.g. tab, escape, space, up/down, home/end. Use return to commit, never enter.",
+                      "description": "Lowercase CUA key. Use return to commit.",
                       "type": "string"
                     },
                     "keys": {
-                      "description": "Canonical lowercase CUA names for modifier(s) plus one non-modifier key, e.g. [\"ctrl\",\"c\"]. Use `return` rather than `enter`.",
+                      "description": "Lowercase modifiers plus one key, e.g. [\"ctrl\",\"c\"]. Use return for Enter.",
                       "items": {
                         "type": "string"
                       },
@@ -2911,7 +2943,7 @@
                         "type",
                         "paste"
                       ],
-                      "description": "type (default) uses driver typing; paste writes clipboard text and pastes once into the target. Paste replaces the current clipboard contents."
+                      "description": "Omit for direct typing. Use paste only when necessary and authorized to overwrite the clipboard."
                     },
                     "mode": {
                       "type": "string",
@@ -2920,7 +2952,7 @@
                         "replace"
                       ],
                       "default": "insert",
-                      "description": "insert types at the caret. replace selects all in the established field before typing; x/y or a current element handle focuses it once. Without a field selector, uses the already focused field."
+                      "description": "Insert at caret or replace all in the targeted or focused field."
                     },
                     "modifier": {
                       "description": "Modifier keys held during the action: cmd, shift, option/alt, ctrl.",
@@ -2930,6 +2962,7 @@
                       "type": "array"
                     },
                     "modifiers": {
+                      "description": "For press_key. Use modifier for click.",
                       "items": {
                         "type": "string"
                       },
@@ -2939,7 +2972,7 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 2000,
-                      "description": "Optional bounded wait after this step. Intermediate steps wait before the next input; the final step waits before observation. Omit for immediate input."
+                      "description": "Delay after input unless expect or the next wait_for handles readiness."
                     },
                     "text": {
                       "type": "string"
@@ -2951,12 +2984,17 @@
                     "name": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Exact live element label/value. Fresh lookup before this step; zero, multiple, disabled or truncated matches stop the batch. Do not combine with element_token or pixels."
+                      "description": "Exact live label or value. Missing, ambiguous, disabled or truncated matches stop input. Omit element_token."
+                    },
+                    "automation_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Exact observed native ID. Resolve in the same window, optionally with name and role. Omit tokens and pixels."
                     },
                     "role": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Optional exact native role from an observation, used with name."
+                      "description": "Optional exact native role with name or automation_id."
                     },
                     "action": {
                       "type": "string",
@@ -2966,19 +3004,29 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 200,
-                      "description": "Typing pace in milliseconds per character for type_text with method=type. Omit or use 0 for batched typing; use a positive value only when the app drops rapid input or needs paced updates. Ignored for method=paste."
+                      "description": "Typing delay per character. Omit unless rapid typing drops input. Ignored for paste."
                     },
                     "literal": {
                       "type": "boolean",
-                      "description": "For type_text with method=type, preserve trailing closing tags exactly as supplied. Use for literal markup or source code. Clipboard paste already preserves the full text."
+                      "description": "Preserve trailing closing tags when typing markup or code. Paste is already literal."
                     }
                   }
+                },
+                "wait_for_folder_sheet": {
+                  "type": "boolean",
+                  "description": "On macOS after Cmd+Shift+G, bind this type_text and the final Return to the newly focused folder sheet. Requires an absolute or ~/ directory. No Save."
+                },
+                "wait_for_title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "Before this step, require the exact title on the same front window after navigation. Use keys or live names, never old tokens or pixels."
                 },
                 "wait_for_window": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 256,
-                  "description": "Exact title of a newly opened dialog in the same process. Use only on the final set_value step of a two-step sequence, with exact field name and role. No existing dialog, pixels, or target override."
+                  "description": "Exact title of one new same-process dialog after an opening click or key. Repeat it on every set_value step with exact name and role. No submit, existing dialog, pixels or target override."
                 },
                 "wait_for": {
                   "type": "string",
@@ -2993,13 +3041,13 @@
               },
               "type": "object"
             },
-            "maxItems": 7,
+            "maxItems": 8,
             "minItems": 0,
             "type": "array"
           },
           "target": {
             "additionalProperties": false,
-            "description": "Use kind=window with pid and window_id or kind=desktop with display_id. Every step inherits this target.",
+            "description": "Shared window (pid, window_id) or desktop (display_id) target.",
             "properties": {
               "display_id": {
                 "type": "string"
@@ -3024,7 +3072,7 @@
           },
           "focus": {
             "type": "object",
-            "description": "For a single left click, supply both x and y from the latest matching screenshot. Omit for semantic or keyboard input.",
+            "description": "Single left click at x and y from the matching screenshot. Omit for semantic inputs.",
             "properties": {
               "x": {
                 "type": "number"

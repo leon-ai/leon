@@ -41,6 +41,7 @@ export const API_VERSION = 'v1'
 export const TOOL_EXECUTION_WAIT_MS = 10_000
 // Keep bounded retained-result pages readable without retaining their preview again.
 export const TOOL_RESULT_INLINE_MAX_CHARS = 30_000
+export const OLDER_UI_OBSERVATION_MAX_CHARS = 1_500
 export const TOOL_EXECUTION_MAX_WAIT_MS = 30_000
 export const WEB_APP_DEV_SERVER_PORT = 5_173
 export const REMIX_ICON_NAME_PATTERN = '^(?!.*-fill$).+$'

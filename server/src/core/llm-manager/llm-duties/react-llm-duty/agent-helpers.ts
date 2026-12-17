@@ -94,11 +94,16 @@ export function appendAgentRuntimeContext(
   }
 
   if (Object.keys(changes).length > 0) {
-    transcript.push({
-      role: 'user',
-      content: `<agent_runtime_context>\n${JSON.stringify(changes)}\n</agent_runtime_context>`,
-      runtimeContext: structuredClone(changes)
-    })
+    transcript.push(agentRuntimeMessage(structuredClone(changes)))
+  }
+}
+
+/** Keep the model-facing text and structured host context in sync. */
+export function agentRuntimeMessage(context: Record<string, unknown>): AgentToolTranscriptMessage {
+  return {
+    role: 'user',
+    content: `<agent_runtime_context>\n${JSON.stringify(context)}\n</agent_runtime_context>`,
+    runtimeContext: context
   }
 }
 
@@ -281,16 +286,18 @@ function extractContextSummary(content: string, maxChars: number): string | null
     : normalized
 }
 
+/** Summarize toolkit context, optionally limited to current snapshots. */
 export function buildToolkitContextSection(
   caller: LLMCaller,
-  toolkitId: string
+  toolkitId: string,
+  mode?: 'cached'
 ): string {
   const injectedContextFiles = [
     ...new Set(TOOLKIT_REGISTRY.getToolkitContextFiles(toolkitId))
   ]
   const summaryLines = injectedContextFiles
     .map((filename) => {
-      const content = caller.getContextFileContent(filename)?.trim() || ''
+      const content = caller.getContextFileContent(filename, mode)?.trim() || ''
       if (!content) {
         return null
       }

@@ -190,7 +190,7 @@ export class ComputerUseResultCompactor {
     const query = String(input.parameters['query'] || '').trim().toLowerCase()
     const matchesQuery = (element: Record<string, unknown>): boolean =>
       Boolean(query) &&
-      `${element['label'] || ''} ${element['value'] || ''}`
+      `${element['label'] || ''} ${element['value'] || ''} ${element['automation_id'] || ''}`
         .toLowerCase()
         .includes(query)
     const windowFrame = asRecord(allElements.find(
@@ -199,7 +199,7 @@ export class ComputerUseResultCompactor {
     // Preserve the driver's reading order, with explicit query matches first.
     // Budget the complete model result in the provider, after coordinate mapping.
     const candidates = allElements.filter((element) =>
-      hasText(element['label']) || hasText(element['value']) ||
+      hasText(element['label']) || hasText(element['value']) || hasText(element['automation_id']) ||
       element['enabled'] === true || element['focused'] === true || element['selected'] === true
     ).sort(
       (a, b) => Number(matchesQuery(b)) - Number(matchesQuery(a))
@@ -211,7 +211,7 @@ export class ComputerUseResultCompactor {
           if (key === 'value') return value !== element['label']
           if (key === 'enabled') return value === false
           if (key === 'selected' || key === 'focused') return value === true
-          return ['element_token', 'role', 'label'].includes(key)
+          return ['element_token', 'role', 'label', 'automation_id'].includes(key)
         })
       )
       // macOS AX frames are screen points, not screenshot pixels. Retain them
@@ -231,7 +231,7 @@ export class ComputerUseResultCompactor {
           'screenshot_height', 'screenshot_scale', 'screenshot_frame_valid', 'screenshot_error',
           'elements_complete', 'total_element_count', 'background_input',
           'capture_coverage', 'degraded', 'degraded_reason', 'ax_host_window_id', 'effect', 'escalation', 'off_space',
-          'since', 'since_status', 'diff_counts', 'focused_element',
+          'input_hint', 'numeric_display', 'save_panel_filename', 'file_panel_closed', 'menu_paths', 'since', 'since_status', 'diff_counts', 'focused_element',
           'truncated', 'truncation_reason', 'nodes_visited', 'nodes_pending',
           'bounds_complete', 'walk_elapsed_ms', 'timeout_ms'].includes(key)
       )

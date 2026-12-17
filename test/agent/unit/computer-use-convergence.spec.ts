@@ -4,6 +4,7 @@ import {
   getComputerUseConvergence,
   getComputerUseRetryBlocker
 } from '@/core/llm-manager/llm-duties/react-llm-duty/computer-use-convergence'
+import { projectBrowserRecoveryTools } from '@/core/llm-manager/llm-duties/react-llm-duty/browser-evidence'
 import type { ExecutionRecord } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
 
 const CLICK = 'computer_use.cua.click'
@@ -45,7 +46,191 @@ function batch(key = 'space', target = TARGET, repetitions = 1): ExecutionRecord
   }
 }
 
+describe('repeated successful UI observations', () => {
+  const window = { pid: 41, window_id: 12, tree_markdown: 'Reading', visual_state_id: 'frame' }
+  const observation = (name: string, input: object, result: object): ExecutionRecord => ({
+    function: name,
+    status: 'success',
+    requestedToolInput: JSON.stringify(input),
+    observation: JSON.stringify({ data: { output: { result: { success: true, ...result } } } })
+  })
+  const read = (state: object = {}): ExecutionRecord => observation('computer_use.cua.observe',
+    { pid: 41, window_id: 12 }, { result: { ...window, ...state } })
+  const run = (output: object = {}): ExecutionRecord => observation('browser_use.browser-use.run',
+    { code: 'print(leon_observe())' }, { stdout: 'Ready', ...output })
+  const inspect = (tab: string): ExecutionRecord => observation('browser_use.browser-use.inspect',
+    {}, { observation: { tab_id: tab, state_id: 'same' } })
+  const block = (history: ExecutionRecord[], next = history.at(-1)!): string | null =>
+    getComputerUseRetryBlocker(history, next.function, next.requestedToolInput!)
+
+  it('requests the exact observed window for a token-only click without retargeting old input', () => {
+    const token = { element_token: 's00000001:12' }
+    const state = read({ snapshot_id: 's00000001' })
+    const retry = (previous: ExecutionRecord, input: object): string | null =>
+      getComputerUseRetryBlocker([previous], CLICK, JSON.stringify(input))
+    const correction = JSON.parse(retry(state, token)!)
+    expect(correction).toMatchObject({
+      effect: 'not_sent', required_target: { kind: 'window', pid: 41, window_id: 12 }
+    })
+    expect(retry(state, { ...token, target: correction.required_target })).toBeNull()
+    expect(retry(state, { ...token, pid: 47 })).toBeNull()
+    expect(retry(read({ snapshot_id: 's00000002' }), token)).toBeNull()
+    expect(retry({ ...state, status: 'error' }, token)).toBeNull()
+  })
+
+  it('stops a fourth unchanged read despite fresh capture IDs and reordered arguments', () => {
+    const history = [1, 2, 3].map((id) => read({ snapshot_id: id }))
+    expect(block(history.slice(0, 2))).toBeNull()
+    expect(block(history, { ...read(), requestedToolInput: '{"window_id":12,"pid":41}' })).toContain('unchanged evidence')
+    expect(block(history, { ...read(), requestedToolInput: '{"query":"different"}' })).toBeNull()
+  })
+
+  it('stops alternating inventory and state reads only when both views keep repeating', () => {
+    const inventory = observation('computer_use.cua.list_windows', {}, { windows: [{ window_id: 12 }] })
+    const change = observation('computer_use.cua.list_windows', {}, { windows: [{ window_id: 13 }] })
+    const repeated = [inventory, read(), inventory, read(), inventory, read()]
+    expect(block(repeated, inventory)).toContain('unchanged evidence')
+    expect(block([...repeated.slice(1), inventory], read())).toContain('unchanged evidence')
+    expect(block([...repeated.slice(0, 4), change, read()], inventory)).toBeNull()
+    expect(block([...repeated.slice(0, 5), read({ visual_state_id: 'new' })], inventory)).toBeNull()
+    expect(block([...repeated.slice(0, 4), click(), read()], inventory)).toBeNull()
+    expect(block([inventory, inventory, inventory])).toContain('unchanged evidence')
+  })
+
+  it('directs failed browser batches back to observed controls without suppressing fresh work', () => {
+    const rejected = { ...run(), status: 'error', observation: 'Access denied' }
+    expect(getComputerUseConvergence([rejected])).toBeNull()
+    expect(getComputerUseConvergence([rejected, rejected])?.hint).toContain('inspect')
+    expect(getComputerUseConvergence([rejected, inspect('a'), rejected])).toBeNull()
+  })
+
+  it('offers controls after two script errors and restores scripts after recovery', () => {
+    const failed = { ...run(), status: 'error' }
+    const name = (action: string): string => 'browser_use__browser-use__' + action
+    const tools = [name('run'), name('inspect'), name('act'), 'load_toolkit'].map((tool) => ({
+      type: 'function' as const, function: { name: tool, parameters: {} }
+    }))
+    const attempts = [failed, failed]
+    expect(projectBrowserRecoveryTools(tools, [failed])).toBe(tools)
+    expect(projectBrowserRecoveryTools(tools, attempts)).toEqual(tools.slice(1))
+    expect(projectBrowserRecoveryTools(tools, [...attempts, inspect('a')])).toEqual(tools.slice(1))
+    expect(projectBrowserRecoveryTools(tools, [...attempts, inspect('a'), inspect('b')])).toBe(tools)
+    expect(projectBrowserRecoveryTools(tools, [...attempts, click()])).toBe(tools)
+    expect(projectBrowserRecoveryTools(tools.slice(0, 2), attempts)).toEqual(tools.slice(0, 2))
+  })
+
+  it('blocks a failed input across repeating cleanup actions until evidence or the route changes', () => {
+    const key = (value: string, windowId = 12): ExecutionRecord => observation('computer_use.cua.press_key',
+      { key: value, target: { kind: 'window', pid: 41, window_id: windowId } }, {})
+    const denied = { ...key('f'), status: 'error', observation: 'Operation denied' }
+    const pass = [denied, key('tab'), key('escape')]
+    const history = [...pass, ...pass]
+    expect(block(history, denied)).toContain('two passes')
+    expect(block(history, key('f', 13))).toBeNull()
+    expect(block(history, key('tab'))).toBeNull()
+    expect(block(pass, denied)).toBeNull()
+    expect(block([...pass, key('f'), ...pass.slice(1)], denied)).toBeNull()
+    expect(block([...pass, denied, read(), key('escape')], denied)).toBeNull()
+    expect(block([...history, read()], denied)).toBeNull()
+    expect(block([...pass, denied, key('tab'), { ...key('escape'), observation: JSON.stringify({
+      post_action_state: { visual_state_id: 'updated' }
+    }) }], denied)).toBeNull()
+    expect(block([...pass, denied, key('tab', 13), key('escape')], denied)).toBeNull()
+  })
+
+  it('bounds empty filtered window searches while allowing fresh evidence or a deliberate wait', () => {
+    const search = (id: number, changes: object = {}, query = 'Status'): ExecutionRecord =>
+      observation('computer_use.cua.get_window_state', { pid: 41, window_id: 12, query }, { result: {
+        pid: 41, window_id: 12, snapshot_id: id, invalidated_snapshot_ids: [id - 1],
+        elements: [], elements_complete: false, total_element_count: 12,
+        returned_element_count: 0, omitted_element_count: 0, truncated: false, ...changes
+      } })
+    const history = [search(1), search(2), search(3)]
+    expect(block(history.slice(0, 2))).toBeNull()
+    expect(block(history)).toContain('unchanged evidence')
+    expect(block(history, search(4, {}, 'Other'))).toBeNull()
+    expect(block([search(1), click(), search(3)])).toBeNull()
+    expect(block([{ ...search(1), startedAt: Date.now() - 60_000 }, search(2), search(3)])).toBeNull()
+    expect(block(history.map((_, index) => search(index, {}, '')))).toBeNull()
+    for (const change of [{ elements: [{ label: 'Found' }] }, { total_element_count: 13 },
+      { window_title: 'Updated' }, { focused_element: 'New' }]) {
+      expect(block([search(1), search(2), search(3, change)])).toBeNull()
+    }
+    for (const partial of [{ omitted_element_count: 1 }, { returned_element_count: 1 }, { truncated: true },
+      { degraded: true }, { total_element_count: 0 }, { tree_diff: 'diff' }]) {
+      expect(block(history.map((_, index) => search(index, partial)))).toBeNull()
+    }
+    expect(block(history.map((entry) => ({ ...entry, modelFileCount: 1 })))).toBeNull()
+  })
+
+  it('allows new evidence, new targets, intervening actions and incomplete captures', () => {
+    for (const change of [{ tree_markdown: 'Updated' }, { visual_state_id: 'other' }, { pid: 1 },
+      { window_id: 2 }, { truncated: true }, { degraded: true }, { tree_diff: 'changed' }]) {
+      expect(block([read(), read(), read(change)])).toBeNull()
+    }
+    expect(block([read(), click(), read()])).toBeNull()
+    expect(block([read(), read(), { ...read(), status: 'error' }])).toBeNull()
+    expect(block([{ ...read(), startedAt: Date.now() - 60_000 }, read(), read()])).toBeNull()
+  })
+
+  it('requires a tab choice after ambiguity even if the next inspection changes its filter', () => {
+    const failed: ExecutionRecord = {
+      ...observation('browser_use.browser-use.inspect', {}, {
+        success: false, observation: { requires_tab_selection: true, effect: 'not_sent' }
+      }),
+      status: 'error'
+    }
+    const retry = (args: object): ExecutionRecord => ({ ...failed, requestedToolInput: JSON.stringify(args) })
+    expect(block([failed], retry({ limit: 5 }))).toContain('tab_id')
+    expect(block([failed], retry({ tab_id: 'current' }))).toContain('tab_id')
+    expect(block([failed], retry({ tab_id: 'chosen' }))).toBeNull()
+    expect(block([failed, click()], retry({}))).toBeNull()
+    expect(block([{ ...failed, startedAt: Date.now() - 60_000 }], retry({}))).toBeNull()
+    expect(block([{ ...failed, observation: '{}' }], retry({}))).toBeNull()
+  })
+
+  it('requires the same tab and page for browser inspections', () => {
+    expect(block([inspect('a'), inspect('a'), inspect('a')])).toContain('unchanged evidence')
+    expect(block([inspect('a'), inspect('a'), inspect('b')])).toBeNull()
+  })
+
+  it('compares browser output without volatile paths and timings', () => {
+    const history = [1, 2, 3].map((id) => run({ duration_ms: id, artifacts_directory: String(id) }))
+    expect(block(history)).toContain('unchanged evidence')
+    expect(block([...history, run({ stdout: 'Updated' })])).toBeNull()
+    expect(block(history, { ...run(), requestedToolInput: '{"code":"print(current_tab())"}' })).toBeNull()
+  })
+
+  it('leaves browser actions, opaque output and unrelated tools alone', () => {
+    for (const output of [{ stdout: '' }, { output_truncated: true }, { input_activity_path: 'activity' },
+      { pointer_events: [{}] }, { browser_actions: [{ success: true }] }]) {
+      expect(block([run(output), run(output), run(output)])).toBeNull()
+    }
+    const other = { ...run(), function: 'another.tool.run' }
+    expect(block([other, other, other])).toBeNull()
+  })
+})
+
 describe('computer-use retry guard', () => {
+  it('ignores animation for semantic input but respects changed content and canvas pixels', () => {
+    const target = { kind: 'window', pid: 7, window_id: 8 }
+    const input = JSON.stringify({ target, element_token: 'snapshot:1' })
+    const pixels = JSON.stringify({ target, x: 20, y: 10 })
+    const record = (frame: string, text: string, requestedToolInput = input): ExecutionRecord => ({
+      ...click(), requestedToolInput,
+      observation: JSON.stringify({
+        result: { effect: 'unverifiable' },
+        post_action_state: { ...target, element_count: 2, visual_state_id: frame, tree_markdown: text }
+      })
+    })
+    const first = record('frame', 'Page one')
+    expect(getComputerUseRetryBlocker([first, record('blink', 'Page one')], CLICK, input)).toBeTruthy()
+    expect(getComputerUseRetryBlocker([first, record('frame', 'Page two')], CLICK, input)).toBeNull()
+    expect(getComputerUseRetryBlocker([
+      record('frame', 'Canvas', pixels), record('changed', 'Canvas', pixels)
+    ], CLICK, pixels)).toBeNull()
+  })
+
   it('uses CLI batch outcomes in the shared guard even when scripts catch failures', () => {
     const target = { selector: '#download', text: 'Download' }
     const action = { action: 'download', target, tab_id: 'tab-a', success: false,
@@ -63,6 +248,22 @@ describe('computer-use retry guard', () => {
     expect(getComputerUseRetryBlocker([batch], 'browser_use.browser-use.act', JSON.stringify({
       tab_id: 'tab-b', action: 'download', target
     }))).toBeNull()
+  })
+
+  it('checks every browser batch ref for a repeated uncertain input on the same tab', () => {
+    const name = 'browser_use.browser-use.act'
+    const action = { action: 'click', ref: 'row', tab_id: 'tab-a', success: false,
+      effect: 'unverifiable', state_id: 'same', error_code: 'outcome_timeout' }
+    const batch: ExecutionRecord = {
+      function: name, status: 'error', requestedToolInput: '{}',
+      observation: JSON.stringify({ output: { result: { browser_actions: [action, action, action] } } })
+    }
+    const steps = [{ action: 'select', ref: 'other', value: 'value' }, { action: 'click', ref: 'row' }]
+    const retry = (tab: string): string | null => getComputerUseRetryBlocker(
+      [batch], name, JSON.stringify({ tab_id: tab, steps })
+    )
+    expect(retry('tab-a')).toContain('retry blocked')
+    expect(retry('tab-b')).toBeNull()
   })
 
   it('shares browser DOM retry detection and resets it only when the observed state changes', () => {
@@ -110,7 +311,7 @@ describe('computer-use retry guard', () => {
     expect(getComputerUseRetryBlocker([failed, failed], CLICK, JSON.stringify(INPUT)))
       .toContain('foreground_unavailable')
     expect(getComputerUseRetryBlocker([failed, failed], CLICK,
-      JSON.stringify({ ...INPUT, delivery_mode: 'background' }))).toBeNull()
+      JSON.stringify({ ...INPUT, delivery_mode: 'background' }))).toContain('foreground_unavailable')
     expect(getComputerUseRetryBlocker([failed, failed, click('recovered')], CLICK, JSON.stringify(INPUT))).toBeNull()
     const differentFailure = { ...failed, observation: JSON.stringify({ error_code: 'stale_element' }) }
     expect(getComputerUseRetryBlocker([failed, differentFailure], CLICK, JSON.stringify(INPUT))).toBeNull()
@@ -187,6 +388,17 @@ describe('computer-use retry guard', () => {
     }
   })
 
+  it('counts one final frame once even when a native batch repeats an input', () => {
+    const sequence = batch('space', TARGET, 2)
+    const input = JSON.stringify(INPUT)
+    expect(getComputerUseRetryBlocker([sequence], CLICK, input)).toBeNull()
+    expect(getComputerUseRetryBlocker([sequence, sequence], CLICK, input)).toContain('retry blocked')
+    // Repeated sequences still warrant a warning, even inside one batch.
+    expect(buildComputerUseConvergenceHint([sequence])).toContain('sequence')
+    expect(buildComputerUseConvergenceHint([sequence])).not.toContain('same visual state')
+    expect(buildComputerUseConvergenceHint([batch()])).toBeNull()
+  })
+
   it('includes clicks inside executed and proposed batches', () => {
     expect(getComputerUseRetryBlocker([batch(), batch()], BATCH, batch().requestedToolInput!)).toContain('retry blocked')
     expect(getComputerUseRetryBlocker([batch(), batch()], CLICK, JSON.stringify(INPUT))).toContain('retry blocked')
@@ -197,6 +409,53 @@ describe('computer-use retry guard', () => {
     }) }
     expect(getComputerUseRetryBlocker([focused, focused], focused.function, focused.requestedToolInput!)).toContain('retry blocked')
     expect(getComputerUseRetryBlocker([focused, focused], CLICK, JSON.stringify(INPUT))).toContain('retry blocked')
+  })
+
+  it('matches compact keyboard steps to their full forms during retry checks', () => {
+    const name = 'computer_use.cua.act'
+    const request = (step: object): string => JSON.stringify({ target: TARGET, steps: [step] })
+    const compact = request({ key: 'tab' })
+    const full = request({ action: 'press_key', parameters: { key: 'tab' } })
+    for (const [previous, next] of [[compact, full], [full, compact]] as const) {
+      const attempt = { ...batch(), function: name, requestedToolInput: previous }
+      expect(getComputerUseRetryBlocker([attempt, attempt], name, next)).toContain('retry blocked')
+      expect(getComputerUseRetryBlocker([attempt, attempt], name, request({ text: 'tab' }))).toBeNull()
+    }
+  })
+
+  it('checks compact button sequences against explicit clicks and vice versa', () => {
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const action = {
+      ...batch(), function: 'computer_use.cua.act',
+      requestedToolInput: JSON.stringify({ target, buttons: ['Continue'] })
+    }
+    const expanded = { ...action, requestedToolInput: JSON.stringify({
+      target, steps: [{ action: 'click', parameters: { name: 'Continue' } }]
+    }) }
+    const direct = { ...action, function: 'computer_use.cua.press_buttons',
+      requestedToolInput: JSON.stringify({ pid: target.pid, window_id: target.window_id, buttons: ['Continue'] }) }
+    for (const [past, next] of [
+      [action, expanded], [expanded, action], [direct, expanded], [expanded, direct]
+    ] as const) {
+      expect(getComputerUseRetryBlocker([past, past], next.function, next.requestedToolInput))
+        .toContain('retry blocked')
+    }
+  })
+
+  it('checks a compact file panel edit against an explicit retry of its filename', () => {
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const filename = 'note.rtf'
+    const action = {
+      ...batch(), function: 'computer_use.cua.act',
+      requestedToolInput: JSON.stringify({ target, file_panel: { filename, directory: '/tmp' } })
+    }
+    const direct = { ...action, function: 'computer_use.cua.prepare_save',
+      requestedToolInput: JSON.stringify({ pid: target.pid, window_id: target.window_id, filename, directory: '/tmp' }) }
+    expect(getComputerUseRetryBlocker([direct, direct], action.function, action.requestedToolInput))
+      .toContain('retry blocked')
+    const retry = JSON.stringify({ target, text: filename, mode: 'replace' })
+    expect(getComputerUseRetryBlocker([action, action], 'computer_use.cua.type_text', retry))
+      .toContain('retry blocked')
   })
 
   it('does not attribute a batch capture to an earlier, different target', () => {
@@ -244,9 +503,9 @@ describe('computer-use retry guard', () => {
     }
   )
 
-  it('allows a different delivery route and confirmed effects to end a streak', () => {
+  it('ignores obsolete delivery overrides and ends a retry streak on a confirmed effect', () => {
     const history = [click(), click()]
-    expect(getComputerUseRetryBlocker(history, CLICK, JSON.stringify({ ...INPUT, delivery_mode: 'foreground' }))).toBeNull()
+    expect(getComputerUseRetryBlocker(history, CLICK, JSON.stringify({ ...INPUT, delivery_mode: 'foreground' }))).toContain('retry blocked')
     const confirmed = { ...click(), observation: JSON.stringify({
       result: { effect: 'confirmed' }, post_action_state: { visual_state_id: 'unchanged' }
     }) }
@@ -272,6 +531,15 @@ describe('computer-use convergence hints', () => {
     const cycle = batch('space', TARGET, 2)
 
     expect(getComputerUseConvergence([cycle])?.desktopConvergence?.restoreReasoning).toBe(true)
+  })
+
+  it('reports costs only for recent desktop calls after a switch when progress stalls', () => {
+    const calls = ['a', 'b', 'c'].map((id) => ({ ...click(id), durationMs: 400, modelFileCount: 1 }))
+    const other = { ...click('other'), function: 'test.lookup.read', durationMs: 900 }
+    expect(getComputerUseConvergence([other, calls[0]!])).toBeNull()
+    const warning = getComputerUseConvergence([other, ...calls])
+    expect(warning?.hint).toContain('3 calls, 1200 ms of tool time, 0 failures, 3 attachments')
+    expect(getComputerUseConvergence([...calls, other])).toBeNull()
   })
 
   it('escalates consecutive warnings and clears the streak with confirmed progress', () => {
@@ -329,6 +597,42 @@ describe('computer-use convergence hints', () => {
     expect(buildComputerUseConvergenceHint(executions)).toContain(
       'scrolled back and forth repeatedly'
     )
+  })
+
+  it('distinguishes new named controls from uncertain clicks, reused frames and navigation cycles', () => {
+    function advance(label: string, next: string, snapshot: string, changes = {}, buttons = false): ExecutionRecord {
+      const window = { pid: 77, window_id: 13 }
+      const step = { action: 'click', parameters: { name: label } }
+      return {
+        function: buttons ? 'computer_use.cua.press_buttons' : 'computer_use.cua.act', status: 'success',
+        requestedToolInput: JSON.stringify(buttons ? { ...window, buttons: [label] } : {
+          target: { kind: 'window', ...window }, steps: [step]
+        }),
+        observation: JSON.stringify({ status: 'success', data: { output: { result: {
+          success: true, steps: [{ action: 'click', success: true, result: { effect: 'unverifiable' } }],
+          post_action_state: {
+            ...window, snapshot_id: snapshot, tree_markdown: 'AXButton ' + JSON.stringify(next),
+            returned_element_count: 3, element_count: 3, total_element_count: 3,
+            truncated: false, elements_complete: false, ...changes
+          }
+        } } } })
+      }
+    }
+    const first = advance('Start', 'Edit', 'one')
+    const second = advance('Edit', 'Preview', 'two', {}, true)
+    const third = advance('Preview', 'Finish', 'three')
+    expect(getComputerUseConvergence([first, second, third])).toBeNull()
+    expect(getComputerUseConvergence([first, second, third, advance('Finish', 'Done', 'four')])).toBeNull()
+    for (const last of [
+      advance('Preview', 'Start', 'three'), advance('Preview', 'Preview', 'three'),
+      advance('Preview', 'Finish', 'one'), advance('Other', 'Finish', 'three'),
+      ...[{ truncated: true }, { degraded: true }, { window_id: 19 }, { tree_diff: 'new' },
+        { omitted_element_count: 1 }, { total_element_count: 5 }, { snapshot_id: '' }]
+        .map((change) => advance('Preview', 'Finish', 'three', change))
+    ]) {
+      expect(buildComputerUseConvergenceHint([first, second, last])).toContain('several recent inputs')
+    }
+    expect(buildComputerUseConvergenceHint([first, second, first, second])).toContain('same unverified sequence')
   })
 
   it('requests verification after several uncertain inputs on the same target', () => {
@@ -391,7 +695,6 @@ describe('computer-use convergence hints', () => {
         requestedToolInput: JSON.stringify({
           pid: 42,
           window_id: 7,
-          delivery_mode: 'background',
           x: 100,
           y: 100
         })

@@ -55,17 +55,26 @@ function applyConfiguredModelSettings(
   target: ResolvedLLMTarget
 ): void {
   const settings = CONFIG_STATE.getModelSettingsState().getSettings(target)
-  const internalReasoningEffort = completionParams.usagePurpose
+  const internalReasoningEffort = completionParams.dutyType === LLMDuties.Inference && completionParams.usagePurpose
     ? INFERENCE_REASONING_EFFORTS[completionParams.usagePurpose]
     : undefined
+  const supported = internalReasoningEffort && getLLMModelCatalogEntry(target.provider, target.model)?.reasoning
+  // Keep the limited output budget for the structured procedure itself.
+  if (completionParams.usagePurpose === InferencePurpose.Experience && completionParams.data &&
+      supported?.includes('none')) {
+    completionParams.disableThinking = true
+    completionParams.reasoningMode = 'off'
+    completionParams.reasoningEffort = 'none'
+    delete completionParams.reasoningUseDefaultEffort
+  }
+
   // Bounded extraction and classification should not inherit expensive task
   // reasoning. Autonomous task execution remains an ordinary ReAct request.
-  if (completionParams.dutyType === LLMDuties.Inference &&
-    internalReasoningEffort &&
+  if (internalReasoningEffort &&
     completionParams.disableThinking !== true &&
     completionParams.reasoningMode !== 'off' &&
     completionParams.reasoningEffort !== 'none' &&
-    getLLMModelCatalogEntry(target.provider, target.model)?.reasoning.includes(internalReasoningEffort)) {
+    supported?.includes(internalReasoningEffort)) {
     completionParams.reasoningMode = 'on'
     completionParams.reasoningEffort = internalReasoningEffort
     delete completionParams.reasoningUseDefaultEffort

@@ -16,7 +16,7 @@ const READ_WINDOW = 'computer_use__cua__get_window_state'
 const READ_FILE = 'file_system__file__read'
 const SCREENSHOT = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAALUlEQVR4nGPUCKlloCVgoqnpoxaMWjBqwagFoxaMWjBqwagFoxaMWjBqARUBAFm8ATlDAGrPAAAAAElFTkSuQmCC'
 
-function observeStudio(input: SatelliteToolInvocation['input']): SatelliteToolResultPayload['result'] {
+function observeStudio(input: SatelliteToolInvocation['input'], file: string): SatelliteToolResultPayload['result'] {
   const includeScreenshot = input.parsedInput?.['include_screenshot'] !== false
 
   return {
@@ -37,7 +37,11 @@ function observeStudio(input: SatelliteToolInvocation['input']): SatelliteToolRe
             ...WINDOW,
             title: 'Studio',
             ...(includeScreenshot
-              ? { screenshot_frame_valid: true }
+              ? {
+                  screenshot_frame_valid: true, snapshot_id: 'handoff',
+                  tree_markdown: `- [0] window "Studio"\n  - [1] label "Reference file: ${file}"`,
+                  returned_element_count: 2
+                }
               : {
                   tree_markdown: '- [0] window "Studio"\n  - [1] button "Start recording"',
                   returned_element_count: 2
@@ -87,7 +91,7 @@ const scenario: RealAgentScenario = {
         const response = await original.apply(this, args)
         if (!options.isCompletionReview) {
           calls.push({
-            desktop: (options as typeof options & { isDesktopDecision?: boolean }).isDesktopDecision === true,
+            desktop: (options as typeof options & { interactionFocus?: string }).interactionFocus === 'desktop',
             oldReport: messages.some((message) => message.content === CLOSED_REPORT),
             tools: response?.toolCalls?.map((call) => call.function.name) ?? [],
             ...(policy ? { policy } : {})
@@ -103,8 +107,10 @@ const scenario: RealAgentScenario = {
       }
 
       try {
-        const turn = await withDesktopDevice(['observe', 'get_window_state'], observeStudio, () => context.runTurn(
-          `Perform these checks in order. First use computer_use.cua.observe to inspect the Studio window with include_screenshot=true. Then use file_system.file.read to read ${file}. Finally use computer_use.cua.get_window_state with include_screenshot=false to recheck the window using its accessibility tree. Report the exact file contents, window title, and button label. Do these three checks even if you already know the file path or window title.`,
+        // Reveal the source in the observation. Naming both toolkits up front
+      // can select a mixed turn before the first window is observed.
+      const turn = await withDesktopDevice(['observe', 'get_window_state'], (input) => observeStudio(input, file), () => context.runTurn(
+          'First use computer_use.cua.observe to inspect Studio with include_screenshot=true. Resolve the reference shown there using its appropriate tool. Only after retrieving the reference value, recheck Studio with computer_use.cua.get_window_state and include_screenshot=false. Report the exact reference contents, window title and button label.',
           session
         ))
         assert.equal(turn.finalIntent, 'answer')
@@ -122,8 +128,9 @@ const scenario: RealAgentScenario = {
         assert.ok(first >= 0 && first < normalRead && normalRead < back)
         assert.ok(calls.slice(first + 1, normalRead).some((call) => call.desktop && !call.oldReport))
         assert.equal(calls[normalRead]?.oldReport, true)
-        assert.equal(calls[back + 1]?.desktop, true)
-        assert.equal(calls[back + 1]?.oldReport, false)
+        // A new window does not settle the file-reading part of this task.
+        assert.equal(calls[back + 1]?.desktop, false)
+        assert.equal(calls[back + 1]?.oldReport, true)
         assert.equal(calls[first]?.desktop, false)
         assert.ok(calls[first]?.policy)
         assert.equal(calls[normalRead]?.policy, calls[first]?.policy)

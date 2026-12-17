@@ -1,9 +1,7 @@
 import { type CuaExecutionContext as ToolExecutionContext,
-  ComputerUseInteractionMode,
   type ComputerUseActivityOverlayResolver,
   type ComputerUseDriver,
   type ComputerUseDriverFactory,
-  type ComputerUseInteractionModeResolver,
   type ManagedComputerUseRuntime
 } from './types'
 import { createHash, randomUUID } from 'node:crypto'
@@ -34,7 +32,6 @@ export class ComputerUseRuntimeManager {
 
   public constructor(
     private readonly driverFactory: ComputerUseDriverFactory,
-    private readonly interactionModeResolver: ComputerUseInteractionModeResolver,
     private readonly activityOverlayResolver: ComputerUseActivityOverlayResolver,
     private readonly artifactStore: ComputerUseArtifactStore
   ) {}
@@ -273,13 +270,11 @@ export class ComputerUseRuntimeManager {
     if (action === 'list_windows' && managedParameters['pid'] === 0) {
       delete managedParameters['pid']
     }
-    const interactionMode = this.interactionModeResolver(input)
-    if (
-      interactionMode === ComputerUseInteractionMode.Visible &&
-      runtime.foregroundCapableActions.has(action)
-    ) {
-      // Cua owns activation, exact-window validation and focus restoration.
+    // Delivery is host-owned, even for calls retained from older profiles.
+    if (runtime.foregroundCapableActions.has(action)) {
       managedParameters['delivery_mode'] = CUA_FOREGROUND_DELIVERY_MODE
+    } else {
+      delete managedParameters['delivery_mode']
     }
 
     if (action === 'start_recording') {
@@ -299,6 +294,21 @@ export class ComputerUseRuntimeManager {
       return managedParameters
     }
 
+    const session = await this.ensureSession(runtime, input)
+    await this.configureActivityOverlay(runtime, input, session, action)
+
+    return { ...managedParameters, session }
+  }
+
+  /**
+   * Prepare the conversation's driver session without activating any window
+   * or changing the activity overlay before the target is known.
+   */
+  public async ensureSession(
+    runtime: ManagedComputerUseRuntime,
+    input: ToolExecutionContext
+  ): Promise<string> {
+    input.signal?.throwIfAborted()
     // One stable hidden label resumes Cua state throughout the conversation.
     const sessionSource =
       input.conversationSessionId || `${input.profileName}:unscoped`
@@ -321,9 +331,7 @@ export class ComputerUseRuntimeManager {
       runtime.initializedSessions.add(session)
     }
 
-    await this.configureActivityOverlay(runtime, input, session, action)
-
-    return { ...managedParameters, session }
+    return session
   }
 
   private async configureActivityOverlay(
@@ -378,7 +386,7 @@ export class ComputerUseRuntimeManager {
     Pick<
       ManagedComputerUseRuntime,
       'sessionAwareActions' | 'foregroundCapableActions' | 'zoomCapableActions' |
-      'supportsExplicitClickAction' | 'supportsClickWithoutPostActionWait'
+      'supportsExplicitClickAction' | 'actionsWithOptionalWait' | 'revisionActions' | 'supportsCaptureId' | 'supportsWindowActivation'
     >
   > {
     const catalog = asRecord(JSON.parse(await driver.listToolsJson()))
@@ -386,8 +394,12 @@ export class ComputerUseRuntimeManager {
     const sessionAwareActions = new Set<string>()
     const foregroundCapableActions = new Set<string>()
     const zoomCapableActions = new Set<string>()
+    const revisionActions = new Set<string>()
+    let listsWindows = false
+    let activatesWindow = false
+    let supportsCaptureId = false
     let supportsExplicitClickAction = false
-    let supportsClickWithoutPostActionWait = false
+    const actionsWithOptionalWait = new Set<string>()
 
     for (const tool of tools) {
       const toolRecord = asRecord(tool)
@@ -397,6 +409,8 @@ export class ComputerUseRuntimeManager {
       if (typeof name !== 'string') {
         continue
       }
+      if (name === 'list_windows') listsWindows = true
+      if (name === 'bring_to_front') activatesWindow = Boolean(properties?.['window_id'])
       if (properties?.['session']) {
         sessionAwareActions.add(name)
       }
@@ -406,16 +420,21 @@ export class ComputerUseRuntimeManager {
       if (properties?.['from_zoom']) {
         zoomCapableActions.add(name)
       }
+      if (properties?.['ui_tree_revision']) revisionActions.add(name)
       if (name === 'click') {
+        supportsCaptureId = Boolean(properties?.['capture_id'])
         supportsExplicitClickAction = Boolean(properties?.['action'])
-        const waitModes = asRecord(properties?.[CUA_POST_ACTION_WAIT_PARAMETER])?.['enum']
-        supportsClickWithoutPostActionWait = Array.isArray(waitModes) && waitModes.includes(CUA_SKIP_POST_ACTION_WAIT)
+      }
+      const waitModes = asRecord(properties?.[CUA_POST_ACTION_WAIT_PARAMETER])?.['enum']
+      if (Array.isArray(waitModes) && waitModes.includes(CUA_SKIP_POST_ACTION_WAIT)) {
+        actionsWithOptionalWait.add(name)
       }
     }
 
     return {
       sessionAwareActions, foregroundCapableActions, zoomCapableActions,
-      supportsExplicitClickAction, supportsClickWithoutPostActionWait
+      supportsWindowActivation: listsWindows && activatesWindow,
+      supportsExplicitClickAction, actionsWithOptionalWait, revisionActions, supportsCaptureId
     }
   }
 }

@@ -1127,6 +1127,7 @@ describe('AISDKRemoteLLMProvider', () => {
       })
     } else {
       expect(String(fetch.mock.calls[0]![0])).toBe(`${baseURL}/chat/completions`)
+      expect(body).not.toHaveProperty('max_tokens')
       expect(body.reasoning_split).toBe(true)
       expect(new Headers(fetch.mock.calls[0]![1].headers).get('authorization')).toBe('Bearer minimax-account-key')
       expect(content).toContainEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } })
@@ -2306,6 +2307,7 @@ describe('AISDKRemoteLLMProvider', () => {
       ...createCompletionParams(null),
       shouldStream: true,
       tools: [TOOL],
+      promptCachePhase: AgentPromptPhase.Acting,
       onStreamEvent,
       onToken,
       onToolCall
@@ -2318,6 +2320,161 @@ describe('AISDKRemoteLLMProvider', () => {
       expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ id: 'call_interrupted' }))
     }
   })
+
+  it.each([
+    [LLMProviders.DeepSeek, 'deepseek-flash', DeepSeekLLMProvider],
+    [LLMProviders.Anthropic, 'claude-sonnet-5-5', AnthropicLLMProvider],
+    [LLMProviders.OpenRouter, 'anthropic/claude-sonnet-5.5', OpenRouterLLMProvider],
+    [LLMProviders.MiniMax, 'MiniMax-M4', MiniMaxLLMProvider]
+  ] as const)('finishes %s Messages before transport EOF', async (name, model, Adapter) => {
+    const provider = new Adapter({ ...TARGET, provider: name, model,
+      ...(name === LLMProviders.MiniMax ? { accountCredentials: {
+        api_key: 'fixture-key', base_url: 'https://api.minimax.io/anthropic/v1'
+      } } : {}) })
+    try {
+      for (const phase of [AgentPromptPhase.Desktop, AgentPromptPhase.Browser, AgentPromptPhase.Acting]) {
+        for (const reason of ['tool_use', 'end_turn']) {
+          await checkMessage(provider, model, phase, reason)
+        }
+      }
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  function messageEvents(model: string, reason: string): object[] {
+    const tool = reason === 'tool_use'
+    return [
+      { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model,
+        content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 0 } } },
+      { type: 'content_block_start', index: 0, content_block: tool
+        ? { type: 'tool_use', id: 'call', name: TOOL.function.name, input: {} }
+        : { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: tool
+        ? { type: 'input_json_delta', partial_json: '{"path":"README.md"}' }
+        : { type: 'text_delta', text: 'Verified.' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: reason, stop_sequence: null }, usage: { output_tokens: 20 } },
+      { type: 'message_stop' }
+    ]
+  }
+
+  it.each([
+    [LLMProviders.DeepSeek, 'deepseek-flash', DeepSeekLLMProvider, 'disabled'],
+    [LLMProviders.MiniMax, 'MiniMax-M4', MiniMaxLLMProvider, 'adaptive']
+  ] as const)('keeps %s Messages output limits independent of recovery phase and reasoning mode', async (name, model, Adapter, thinking) => {
+    const provider = new Adapter({ ...TARGET, provider: name, model,
+      ...(name === LLMProviders.MiniMax ? { accountCredentials: {
+        api_key: 'fixture-key', base_url: 'https://api.minimax.io/anthropic/v1'
+      } } : {}) })
+    const fetch = vi.fn().mockImplementation(async () => Response.json({
+      id: 'msg', type: 'message', role: 'assistant', model, stop_reason: 'end_turn',
+      content: [{ type: 'text', text: 'Ready.' }], usage: { input_tokens: 24, output_tokens: 2 }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const params = {
+        ...PARAMS, promptCachePhase: AgentPromptPhase.Desktop, reasoningMode: 'off' as const
+      }
+      await provider.runChatCompletion('Check.', { ...params, isOutputRecoveryAttempt: true })
+      await provider.runChatCompletion('Check.', { ...params, promptCachePhase: AgentPromptPhase.Recovery })
+      await provider.runChatCompletion('Check.', { ...params, isOutputRecoveryAttempt: true, maxTokens: 2_048 })
+      await provider.runChatCompletion('Check.', { ...params, maxTokens: 32_768 })
+      const bodies = fetch.mock.calls.map(([, request]) => JSON.parse(request.body))
+      expect(bodies.map((body) => body.max_tokens)).toEqual([16_384, 8_192, 2_048, 32_768])
+      expect(bodies.map((body) => body.thinking.type)).toEqual(Array(4).fill(thinking))
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  it.each([
+    [AgentPromptPhase.Acting, 'pause_turn', true],
+    [AgentPromptPhase.Desktop, 'max_tokens', true],
+    [AgentPromptPhase.Browser, 'end_turn', false],
+    [AgentPromptPhase.Review, 'end_turn', true]
+  ] as const)('keeps later errors visible for %s %s with initial usage %s', async (phase, reason, includeStart) => {
+    const model = 'claude-sonnet-5-5'
+    const provider = new AnthropicLLMProvider({ ...TARGET, provider: LLMProviders.Anthropic, model })
+    const events = messageEvents(model, reason)
+    if (!includeStart) events.shift()
+    const error = { type: 'error', error: { type: 'api_error', message: 'Provider failed' } }
+    const body = [...events, error].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {
+      headers: { 'content-type': 'text/event-stream' }
+    })))
+    try {
+      await expect(provider.runChatCompletion('Check.', {
+        ...PARAMS, shouldStream: true, promptCachePhase: phase
+      })).rejects.toThrow('Provider failed')
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  it('honors cancellation while processing a successful Messages finish', async () => {
+    const model = 'claude-sonnet-5-5'
+    const provider = new AnthropicLLMProvider({ ...TARGET, provider: LLMProviders.Anthropic, model })
+    const body = messageEvents(model, 'tool_use').map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {
+      headers: { 'content-type': 'text/event-stream' }
+    })))
+    const controller = new AbortController()
+    try {
+      await expect(provider.runChatCompletion('Check.', {
+        ...PARAMS, shouldStream: true, promptCachePhase: AgentPromptPhase.Desktop,
+        signal: controller.signal,
+        onStreamEvent(event): void {
+          if (event.type === 'finish') controller.abort(new Error('Canceled'))
+        }
+      })).rejects.toThrow('Canceled')
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  async function checkMessage(
+    provider: AISDKRemoteLLMProvider, model: string, phase: AgentPromptPhase, reason: string
+  ): Promise<void> {
+    const events = messageEvents(model, reason)
+    const cancel = vi.fn()
+    let body!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller): void {
+        body = controller
+        body.enqueue(new TextEncoder().encode(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')))
+      },
+      cancel
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, {
+      headers: { 'content-type': 'text/event-stream' }
+    })))
+    const onStreamEvent = vi.fn()
+    try {
+      const result = provider.runChatCompletion('Check.', {
+        ...PARAMS, shouldStream: true, promptCachePhase: phase, onStreamEvent
+      })
+      const resolved = vi.fn()
+      void result.then(resolved, resolved)
+      await vi.waitFor(() => expect(resolved).toHaveBeenCalledTimes(1))
+      const response = await result
+      expect(response.data.usage).toMatchObject({ prompt_tokens: 100, completion_tokens: 20 })
+      const message = response.data.choices[0].message
+      if (reason === 'tool_use') {
+        expect(message.tool_calls[0].function).toEqual({ name: TOOL.function.name, arguments: '{"path":"README.md"}' })
+      } else {
+        expect(message.content).toBe('Verified.')
+      }
+      const count = onStreamEvent.mock.calls.length
+      body.enqueue(new TextEncoder().encode(': heartbeat\n\n'))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(onStreamEvent).toHaveBeenCalledTimes(count)
+      expect(cancel).not.toHaveBeenCalled()
+      expect(onStreamEvent.mock.calls.filter(([event]) => event.type === 'finish')).toHaveLength(1)
+    } finally {
+      if (!cancel.mock.calls.length) body.close()
+    }
+  }
 
   it('finishes an incomplete websocket response even when the adapter leaves it open', async () => {
     const response = {
@@ -3042,6 +3199,8 @@ describe('AISDKRemoteLLMProvider', () => {
       data: { done: { type: 'boolean' } }
     })
     expect(fetch.mock.calls[1]![0]).toMatch(/\/responses$/)
+    expect(JSON.parse(fetch.mock.calls[0]![1].body)).not.toHaveProperty('max_tokens')
+    expect(JSON.parse(fetch.mock.calls[1]![1].body)).not.toHaveProperty('max_output_tokens')
     expect(JSON.parse(fetch.mock.calls[1]![1].body).text.format.type).toBe('json_schema')
     expect(onStreamEvent.mock.calls.filter(([event]) => event.type === 'prompt-cache')).toHaveLength(2)
     expect(JSON.parse(fetch.mock.calls[0]![1].body)).not.toHaveProperty('prompt_cache_key')

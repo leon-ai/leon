@@ -1232,8 +1232,14 @@ process.stdout.write(JSON.stringify(results.filter(Boolean)), () => {
   }
 
   private probeStorageUnix(): StorageSnapshot {
+    // On macOS -P overrides -h and silently switches to unlabeled 512-byte blocks.
+    const useKiB = SystemHelper.isMacOS()
+    const flags = useKiB ? '-Pk' : '-hP'
+    const size = (value?: string): string =>
+      useKiB ? this.formatGiB(Number(value) * 1_024) : value || 'unknown'
+
     try {
-      const rawOutput = this.runCommand('df', ['-hP']) || ''
+      const rawOutput = this.runCommand('df', [flags]) || ''
 
       const rows = rawOutput
         .split('\n')
@@ -1244,9 +1250,9 @@ process.stdout.write(JSON.stringify(results.filter(Boolean)), () => {
         .filter((parts) => parts.length >= 6)
         .map((parts) => ({
           filesystem: parts[0] || 'unknown',
-          size: parts[1] || 'unknown',
-          used: parts[2] || 'unknown',
-          available: parts[3] || 'unknown',
+          size: size(parts[1]),
+          used: size(parts[2]),
+          available: size(parts[3]),
           usedPct: parts[4] || 'unknown',
           mountPoint: parts.slice(5).join(' ') || 'unknown'
         }))
@@ -1262,13 +1268,13 @@ process.stdout.write(JSON.stringify(results.filter(Boolean)), () => {
         : 'Storage snapshot unavailable.'
 
       return {
-        source: 'df -hP',
+        source: `df ${flags}`,
         summary,
         entries: rows.slice(0, 12)
       }
     } catch {
       return {
-        source: 'df -hP (failed)',
+        source: `df ${flags} (failed)`,
         summary: 'Storage snapshot unavailable.',
         entries: []
       }

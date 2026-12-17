@@ -1,6 +1,6 @@
 > Routing and tool execution, client and profile runtimes, Satellite and computer use, agent loop, context, memory, and reliability. Leon-native skills are layered as Skills -> Actions -> Tools -> Functions (-> Binaries).
 # ARCHITECTURE
-- Generated at: 2026-12-15T00:29:33+08:00
+- Generated at: 2026-12-17T00:23:24+08:00
 - Leon-native layer model: `Skills -> Actions -> Tools -> Functions (-> Binaries)`.
 - Routing model: agent mode is the default and runs the continuous agent loop, optionally following selected agent skills; smart mode auto-selects the best path; controlled mode runs deterministic Leon-native skills/actions.
 - Server runtime: `core/brain/brain.ts`, `llm-duties/react-llm-duty.ts`, `tool-manager/toolkit-registry.ts`, `tool-manager/tool-executor.ts`.
@@ -32,10 +32,17 @@
 ## Browser & Computer Use
 - The browser_use toolkit uses Browser Use CLI for direct browser inspection and actions in the configured browser session. Cua handles graphical application control locally or through Leon Satellite, retaining its session and cleaning up native resources through the worker host.
 - Computer use respects owner app preferences and permissions, adapts to platform capabilities, and uses observed results to verify actions and recover from ineffective attempts.
-## Desktop Interaction Focus
-- After a successful Cua exchange with a usable screenshot or accessibility tree, the agent sends lightweight context dedicated to the next desktop decision. It keeps the current turn, earlier user messages and the latest prior reply. The agent uses the lowest enabled reasoning effort unless the owner disabled reasoning. Repeated desktop warnings or a repeated sequence of unverified actions restore configured reasoning within the focused context.
-- The same loop keeps the full transcript and execution history. A proposal involving a non-desktop tool is reconsidered with full context and configured reasoning effort before any call runs.
-- Cua batches predictable inputs with on-device checks and can raise and capture a window in one call. It keeps original captures and can send compact previews. Completion review can use a screenshot from the latest Cua result.
+## Interaction Focus
+- The desktop interaction loop makes successive native and browser decisions with a shorter prompt and focused tools. The main agent loop dispatches each call and records its result in the shared transcript and execution history. It uses the lowest enabled reasoning effort unless reasoning is off. Repeated warnings or unverified actions can restore the configured effort.
+- The agent can load another toolkit from focus. With the full history visible, it can also use an available read-only tool directly. It reconsiders mixed batches and other operations outside focus with the full conversation and configured reasoning effort.
+### Desktop Interaction Focus
+- A usable screenshot or accessibility tree can guide the next native action. After a successful input without a usable frame, the interaction loop can inspect the window before sending more input. The focused view keeps the current turn, earlier user messages and the latest prior reply. After a tool switch or failure, a fresh window observation can restore focus while preserving earlier instructions and results.
+- Cua can batch predictable inputs with on-device checks and send compact previews while retaining original captures. The acting model verifies the outcome and reports uncertainty. Desktop answers skip separate completion review even after a failed action or partial observation. Permissions and action checks still apply.
+- A Save can return a path directly when the device confirms the document is clean and the path, contents, window and sheet match the request. A direct numeric reply requires a changed value on the same display matching the expected result of the full button sequence.
+### Browser Interaction Focus
+- Browser focus requires a tab ID, page state ID, URL and usable controls. A screenshot or rejected action can retain focus with fresh controls from the same tab and URL if no input was sent. The focused view omits duplicate page data from identical inspections. A dialog, incomplete result or missing controls sends the next decision back to the full agent.
+- The acting model checks the outcome against device and page evidence. A weak control receipt prompts it to verify the effect or report uncertainty. Focused answers skip separate completion review across both interfaces. Unfinished plans and handoffs to the general agent keep normal review.
+- One authorized window or page inspection can run alongside independent read-only lookups requested together. Calls that share the interface stay ordered. The executor records results in request order before the next decision.
 ## Agent Loop
 - Owner-agent turns enter `core/turn-lifecycle/`: pre-turn preparation, the existing agent loop, foreground persistence/delivery, then shared asynchronous post-turn maintenance. Execution-time inferences stay inside the loop; transport adapters do not independently select maintenance tasks.
 - Session title inference starts alongside the first owner-agent turn without blocking it; in-flight generation is coalesced and manual renames or deletion take precedence over late results.
@@ -61,7 +68,7 @@
 - FYI footers run independently after final-answer delivery with separate usage accounting. Profile-local conversation storage persists each footer and atomically rotates mindset lines; durable events update the originating answer without reopening the turn or adding footer text to model context.
 - Clarification pauses preserve the transcript, plan and execution state so the owner reply can resume the same task.
 - Profiles can limit agent iterations or run time; callers can supply a fixed deadline. Model calls, retries, tools and review share the deadline and reserve time for required writes, checks and the answer. Exhaustion preserves progress and reports incomplete work without renewed approval.
-- Before requesting an answer, the agent checks whether this turn has executed at least 10 tool functions or lasted more than 17 seconds. If either applies, a reviewer checks the proposed answer against the request and evidence before delivery. Clarification requests have their own review.
+- General work triggers answer review after at least 10 tool executions or more than 17 seconds. Desktop focus and native-only turns skip this review. Clarification requests have their own review.
 - Model failures use bounded recovery before reporting an unresolved blocker.
 - Leon has a living personality and a changing mood that influence its tone and behavior.
 - A bounded private self-model/diary is updated after turns, promotes repeated habits into stable behavioral principles, and injects only a compact snapshot into the first agent request.

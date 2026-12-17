@@ -116,6 +116,7 @@ export interface TurnTiming {
   provider?: string
   model?: string
   firstOutputMs?: number
+  prolongedReasoningMs?: number
   firstCompactionMs?: number
   compactionCount?: number
   compactionDurationMs?: number

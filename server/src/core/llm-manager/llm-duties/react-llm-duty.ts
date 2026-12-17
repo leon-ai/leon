@@ -15,9 +15,10 @@ import { randomUUID } from 'node:crypto'
 import { presentAurora, finishAuroraAnswer } from '@/core/aurora/answer-presentation'
 import { AsyncResource } from 'node:async_hooks'
 import { ModelResponseState, type ModelResponseStatus } from '@/core/leon-interface/types'
+import { getSelectedDevice } from '@/core/satellite/device-context'
 import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 import type { AgentSkillSnapshot } from '@/core/llm-manager/agent-progress-contract'
-import { BROWSER_USE_TOOL_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID  } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
 
 import {
   DEFAULT_INIT_PARAMS,
@@ -32,6 +33,7 @@ import {
   LLM_PROVIDER,
   PERSONA,
   TOOLKIT_REGISTRY,
+  TOOL_WORKER_MANAGER,
   CONTEXT_MANAGER,
   SELF_MODEL_MANAGER,
   EXPERIENCE_MANAGER,
@@ -64,6 +66,7 @@ import {
   getLowestSupportedReasoningEffort
 } from '@/core/llm-manager/llm-model-catalog'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
+import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { getConnectionRequirements } from '@/core/connections/connection-catalog'
 import { CONNECTION_SETUP_TOOL_NAME } from '@/core/connections/connection-tool'
@@ -142,11 +145,13 @@ import {
   AGENT_CANCELLATION_TOOL_NAME,
   AGENT_LIMIT_FINALIZATION_INSTRUCTIONS,
   AGENT_SYSTEM_PROMPT,
+  AGENT_INTERACTION_SYSTEM_PROMPT,
   AgentModelProviderError,
   AgentModelResponseTimeoutError,
   buildAgentConnectionGuidance,
   buildAgentToolCatalog,
   buildAgentToolkitPreload,
+  offerInteractionTools,
   buildAgentTranscriptHistory,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
@@ -163,10 +168,6 @@ import {
 import { getActiveInferencePurpose } from '../llm-usage/usage-context'
 import { isToolPreparationPhase } from '../../turn-lifecycle/observability/timing-contract'
 import { CATALOG_SEARCH_TOOL_NAME } from '@/core/tool-manager/catalog/agent-catalog'
-import {
-  COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
-  COMPUTER_USE_OPEN_APP_NAME
-} from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 import { AURORA_LOADER_NAME, AURORA_PREVIEW_NAME, AURORA_PRESENT_NAME } from '@/core/aurora/agent-ui-contract'
 import {
   type AccumulatedLLMMetricsState,
@@ -192,10 +193,12 @@ import {
   estimateAgentInputTokens,
   resolveAgentMaxOutputTokens
 } from './react-llm-duty/agent-context-budget'
+import { browserInspection, DesktopInteractionLoop } from './react-llm-duty/desktop-interaction-loop'
+import { isBrowserCall } from './react-llm-duty/browser-evidence'
 import {
-  callWithDesktopFocus,
+  DESKTOP_ENTRY_FUNCTIONS,
   isDesktopAgentToolCall
-} from './react-llm-duty/desktop-focus'
+} from './react-llm-duty/desktop-tools'
 import { AgentHistoryManager } from './react-llm-duty/agent-history-manager'
 
 const LOOKUP_SYSTEM_PROMPT = [
@@ -542,26 +545,35 @@ export class ReActLLMDuty extends LLMDuty {
           : undefined,
         this.backgroundTools
       ))
-      const matchedSelection =
+      if (this.activeForcedToolName) {
+        // Explicit selection has no discovery step to start the worker.
+        for (const toolkitId of catalog.loadedToolkitIds) {
+          this.prepareInteractionWorker(toolkitId)
+        }
+      }
+      const canPreload =
         !this.backgroundTools &&
         !continuation &&
         !this.activeForcedToolName &&
         !caller.agentSkillContext &&
         progressiveToolkitLoading
-          ? findHighConfidenceAgentToolSelection(originalInput, catalog.availableToolkitsById)
-          : null
+      const matchedSelection = canPreload
+        ? findHighConfidenceAgentToolSelection(originalInput, catalog.availableToolkitsById)
+        : null
 
       let preloadedToolkitContext = ''
       let lookupToolName: string | undefined
       if (matchedSelection && !catalog.loadedToolkitIds.has(matchedSelection.toolkitId)) {
         const { toolkitId: matchedToolkitId, toolIds } = matchedSelection
+        // Start the local bridge while building the catalog and first prompt.
+        // No window, tab or screen is read until a validated call is dispatched.
+        this.prepareInteractionWorker(matchedToolkitId)
         // A tool label selects that tool's contract, never its toolkit siblings.
         // Oversized selections fall back to ordinary progressive discovery.
         const selectedFunctions = matchedToolkitId === COMPUTER_USE_TOOLKIT_ID
           // Cua's observation and action entry points cover routine work. The
           // complete native contract is too large to load on the first request.
-          ? ['observe', COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME].map((name) =>
-              `${COMPUTER_USE_TOOLKIT_ID}.${COMPUTER_USE_TOOL_ID}.${name}`)
+          ? DESKTOP_ENTRY_FUNCTIONS
           : toolIds?.flatMap((toolId) =>
               Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId, { forAgent: true }) || {})
                 .map((name) => `${matchedToolkitId}.${toolId}.${name}`))
@@ -576,7 +588,9 @@ export class ReActLLMDuty extends LLMDuty {
         const candidateToolkitContext = [
           `<preloaded_toolkit toolkit_id="${matchedToolkitId}">`,
           'Use available function schemas directly. Call load_toolkit to discover and select additional functions before constructing calls.',
-          buildToolkitContextSection(caller, matchedToolkitId),
+          buildToolkitContextSection(
+            caller, matchedToolkitId, matchedToolkitId === COMPUTER_USE_TOOLKIT_ID ? 'cached' : undefined
+          ),
           '</preloaded_toolkit>'
         ].join('\n')
         const cost = evaluateAgentToolkitPreloadCost(
@@ -613,6 +627,13 @@ export class ReActLLMDuty extends LLMDuty {
         }
       }
 
+      // Offer local window entry points without probing the desktop. Preserve
+      // ordinary discovery for unbound requests and explicit non-UI selections.
+      if (canPreload && !conversationState &&
+          (matchedSelection || getSelectedDevice() === CORE_DEVICE_SELECTION)) {
+        offerInteractionTools(catalog, matchedSelection?.toolkitId)
+      }
+
       if (catalog.tools.length === 0) {
         return finalize(
           `The tool "${this.activeForcedToolName}" is not available.`,
@@ -627,17 +648,16 @@ export class ReActLLMDuty extends LLMDuty {
         }
       }
 
-      const agentSystemPrompt = this.appendAdditionalInstructions(
-        PERSONA.getCompactDutySystemPrompt(
-          AGENT_SYSTEM_PROMPT,
-          {
-            includePersonality: true,
-            includeMood: true,
-            includeRuntimeContext: false,
-            cacheFriendly: true
-          }
-        )
+      const withPersona = (prompt: string): string => this.appendAdditionalInstructions(
+        PERSONA.getCompactDutySystemPrompt(prompt, {
+          includePersonality: true,
+          includeMood: true,
+          includeRuntimeContext: false,
+          cacheFriendly: true
+        })
       )
+      const agentSystemPrompt = withPersona(AGENT_SYSTEM_PROMPT)
+      let interactionSystemPrompt: string | undefined
       this.systemPrompt = agentSystemPrompt
 
       const transcript = continuation
@@ -739,6 +759,19 @@ export class ReActLLMDuty extends LLMDuty {
       const native = target.isLocal ? undefined : await LLM_PROVIDER.getAgentNativeModelCapabilities()
       this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
+      // Only an explicit Browser Use command on the owner's selected device
+      // can begin with a read. An installed tool or a warm worker is insufficient.
+      const selectedDevice = getSelectedDevice()
+      const inspectBrowserOnEntry = this.activeForcedToolName === BROWSER_USE_TOOL_ID && selectedDevice &&
+        !this.backgroundTools && !loadedState && !caller.agentSkillContext && !this.additionalInstructions &&
+        !this.files?.length && transcript.length === 1 &&
+        TOOLKIT_REGISTRY.getToolDeviceSelection(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID) === selectedDevice &&
+        TOOLKIT_REGISTRY.getToolAvailability(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID).available
+      const interactionLoop = new DesktopInteractionLoop(() => {
+        const device = TOOLKIT_REGISTRY.getToolDeviceSelection(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID)
+        return device && device === TOOLKIT_REGISTRY.getToolDeviceSelection(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID)
+          ? device : undefined
+      })
       const result = await runAgentLoop({
         ...(native?.videoInspectionTool ? { videoInspectionTool: native.videoInspectionTool } : {}),
         turnStartedAt: this.executionStartedAt,
@@ -793,6 +826,12 @@ export class ReActLLMDuty extends LLMDuty {
             return this.callAgentModel(
               messages, this.appendAdditionalInstructions(reviewPrompt), [], options
             )
+          }
+
+          if (inspectBrowserOnEntry && !this.hasOwnerMessages && messages.length === 1 && !options.isRecoveryAttempt &&
+              !options.isFinalizationAttempt && (options.remainingIterations ?? Infinity) > 1) {
+            const inspect = browserInspection(tools, catalog.functionsByToolName)
+            if (inspect) return { toolCalls: [inspect] }
           }
 
           // Loaded guidance and skills must survive compaction and pauses.
@@ -891,13 +930,20 @@ export class ReActLLMDuty extends LLMDuty {
             activeSkillId: caller.agentSkillContext?.id ?? null
           }
 
-          return callWithDesktopFocus(
+          return interactionLoop.next(
             messages,
+            tools,
             options,
-            (transcript, requestOptions) => this.callAgentModel(
-              transcript, agentSystemPrompt, tools, requestOptions, checkpoint, catalog.functionsByToolName
+            (transcript, requestOptions, availableTools) => this.callAgentModel(
+              transcript,
+              requestOptions.interactionFocus
+                ? interactionSystemPrompt ??= withPersona(AGENT_INTERACTION_SYSTEM_PROMPT)
+                : agentSystemPrompt,
+              availableTools, requestOptions, checkpoint, catalog.functionsByToolName
             ),
-            (id, message) => this.closeStreamedToolCall(id, message)
+            (id, message) => this.closeStreamedToolCall(id, message),
+            catalog.functionsByToolName,
+            (reason) => LogHelper.debug('Interaction focus decision: ' + reason)
           )
         },
         executeFunction: async (callable, toolInput, toolCallTitle, toolCallId) => {
@@ -953,8 +999,10 @@ export class ReActLLMDuty extends LLMDuty {
         onToolCallSkipped: (toolCallId, reason) => {
           this.closeStreamedToolCall(toolCallId, reason)
         },
-        loadToolkitContext: (toolkitId) =>
-          buildToolkitContextSection(caller, toolkitId),
+        loadToolkitContext: (toolkitId, mode) => {
+          this.prepareInteractionWorker(toolkitId)
+          return buildToolkitContextSection(caller, toolkitId, mode)
+        },
         searchExperiences: (query) => EXPERIENCE_MANAGER.search(query),
         loadAgentSkill: async (id) => id.startsWith(EXPERIENCE_PREFIX)
           ? EXPERIENCE_MANAGER.load(id, this.experienceTaskId)
@@ -1080,6 +1128,16 @@ export class ReActLLMDuty extends LLMDuty {
       // Drain snapshots before the caller persists the final answer, including aborts.
       await this.persistResponseTrace?.()
       this.persistResponseTrace = null
+    }
+  }
+
+  /** Start only the local IPC bridge once a desktop tool has been selected. */
+  private prepareInteractionWorker(toolkitId: string): void {
+    const toolId = toolkitId === COMPUTER_USE_TOOLKIT_ID ? COMPUTER_USE_TOOL_ID :
+      toolkitId === BROWSER_USE_TOOLKIT_ID ? BROWSER_USE_TOOL_ID : undefined
+    if (toolId && !this.backgroundTools &&
+        TOOLKIT_REGISTRY.getToolDeviceSelection(toolkitId, toolId) === CORE_DEVICE_SELECTION) {
+      TOOL_WORKER_MANAGER.prewarm({ toolkitId, toolId, profileName: getActiveProfileName() })
     }
   }
 
@@ -1411,7 +1469,7 @@ export class ReActLLMDuty extends LLMDuty {
     transcript: AgentToolTranscriptMessage[],
     systemPrompt: string,
     tools: OpenAITool[],
-    options: AgentModelCallOptions & { isDesktopDecision?: boolean },
+    options: AgentModelCallOptions & { interactionFocus?: 'desktop' | 'browser' },
     checkpointInput?: AgentContinuityCheckpointInput,
     functionsByToolName?: ReadonlyMap<string, AgentCallableFunction>
   ): Promise<{
@@ -1478,8 +1536,8 @@ export class ReActLLMDuty extends LLMDuty {
 
     if (options.isCompletionReview) {
       promptCachePhase = AgentPromptPhase.Review
-    } else if (options.isDesktopDecision) {
-      promptCachePhase = AgentPromptPhase.Desktop
+    } else if (options.interactionFocus) {
+      promptCachePhase = options.interactionFocus === 'browser' ? AgentPromptPhase.Browser : AgentPromptPhase.Desktop
     } else if (options.isFinalizationAttempt) {
       promptCachePhase = AgentPromptPhase.Finalization
     } else if (
@@ -1690,16 +1748,16 @@ export class ReActLLMDuty extends LLMDuty {
     }
     // Keep the focused transcript during recovery, but let the configured
     // reasoning policy take over until the desktop warnings clear.
-    const desktopReasoning = options.isDesktopDecision && modelSettings.reasoning !== 'none' &&
+    const interactionReasoning = options.interactionFocus && modelSettings.reasoning !== 'none' &&
       !checkpointInput?.executionHistory.at(-1)?.desktopConvergence?.restoreReasoning
       ? getLowestEnabledReasoning(reasoningEffortLevels ?? modelCapabilities?.reasoning)
       : undefined
     // Private calls choose effort for this request. Continued work still uses
     // the task's configured settings and provider-specific defaults.
     const privateReasoning = inspectionReasoning ?? reviewReasoning
-    const configuredReasoning = privateReasoning ?? desktopReasoning ?? modelSettings.reasoning
+    const configuredReasoning = privateReasoning ?? interactionReasoning ?? modelSettings.reasoning
     const defaultReasoning = getLLMModelDefaultReasoning(agentTarget.provider, agentTarget.model)
-    const reasoningEffortBaseline = (privateReasoning !== undefined || desktopReasoning !== undefined) &&
+    const reasoningEffortBaseline = (privateReasoning !== undefined || interactionReasoning !== undefined) &&
       modelCapabilities?.supportsPerMessageReasoning &&
       modelSettings.reasoning !== 'none'
       ? modelSettings.reasoning === 'auto'
@@ -1731,7 +1789,7 @@ export class ReActLLMDuty extends LLMDuty {
         : configuredReasoning === 'on' ? undefined : configuredReasoning
     let reasoningEffortSource: AgentInferencePolicy['reasoningEffortSource'] = privateReasoning !== undefined
       ? options.isImageInspection ? 'inspection' : 'review'
-      : desktopReasoning !== undefined ? 'desktop'
+      : interactionReasoning !== undefined && options.interactionFocus ? options.interactionFocus
         : configuredReasoning === 'auto' ? defaultReasoning.source : 'owner'
     // Auto may recover from reasoning-only exhaustion with less effort.
     // Never disable mandatory reasoning or override an explicit owner choice.
@@ -1754,7 +1812,7 @@ export class ReActLLMDuty extends LLMDuty {
       : resolveAgentMaxOutputTokens(providerName, preparedContext.estimatedInputTokens)
     if (options.isOutputRecoveryAttempt) {
       LogHelper.info(
-        `Retrying truncated agent output with max_tokens=${maxOutputTokens ?? 'provider default'}; reasoning effort=${reasoningEffort ?? 'provider default'}`
+        `Retrying truncated agent output with max_tokens=${maxOutputTokens ?? 'provider policy'}; reasoning effort=${reasoningEffort ?? 'provider default'}`
       )
     }
     const shouldEmitReasoning =
@@ -2001,6 +2059,7 @@ export class ReActLLMDuty extends LLMDuty {
           )
         },
         maxTokens: maxOutputTokens,
+        ...(options.isOutputRecoveryAttempt ? { isOutputRecoveryAttempt: true } : {}),
         estimatedInputTokens: preparedContext.estimatedInputTokens,
         portableCompactionThresholdTokens: providerManagesContext
           ? undefined
@@ -2133,7 +2192,8 @@ export class ReActLLMDuty extends LLMDuty {
                 refreshWaitDiagnostics()
                 clearModelStatus()
                 const callable = functionsByToolName?.get(call.function.name)
-                if (!callable || (options.isDesktopDecision && !isDesktopAgentToolCall(call))) {
+                if (!callable || (options.interactionFocus === 'desktop' && !isDesktopAgentToolCall(call)) ||
+                    (options.interactionFocus === 'browser' && !isBrowserCall(call))) {
                   return
                 }
 
@@ -2146,6 +2206,9 @@ export class ReActLLMDuty extends LLMDuty {
                   return
                 }
 
+                // The provider can announce the launcher before its arguments arrive.
+                // Authorization and native setup still wait for a validated call.
+                this.prepareInteractionWorker(callable.toolkitId)
                 const groupId = `agent_${StringHelper.random(12)}`
                 this.streamedToolCalls.set(call.id, { callable, groupId, input })
                 this.firstOutputAt ??= Date.now()

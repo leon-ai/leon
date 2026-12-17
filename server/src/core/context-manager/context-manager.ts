@@ -259,7 +259,8 @@ export default class ContextManager {
     return content ? { [this.runtime.filename]: content } : {}
   }
 
-  public getContextFileContent(filename: string): string | null {
+  /** Optional summaries can use fresh snapshots without starting host discovery. */
+  public getContextFileContent(filename: string, mode?: 'cached'): string | null {
     if (!this._isLoaded) {
       return null
     }
@@ -272,8 +273,8 @@ export default class ContextManager {
     this.synchronizeDeviceContext()
 
     const filePath = this.getContextFilePath(definition.filename)
-    const isStale = this.isContextFileStale(definition)
-    if (isStale) {
+    if (this.isContextFileStale(definition)) {
+      if (mode === 'cached') return null
       if (fs.existsSync(filePath)) {
         this.queueRefresh('read', [definition])
       } else {

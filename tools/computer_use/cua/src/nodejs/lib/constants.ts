@@ -1,4 +1,4 @@
-import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME } from './action-contract'
+import { COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_OPEN_APP_NAME, COMPUTER_USE_WINDOW_BATCHES } from './action-contract'
 
 export const COMPUTER_USE_PROVIDER_ID = 'computer_use'
 export const COMPUTER_USE_ARTIFACT_DIRECTORY = 'computer-use'
@@ -23,12 +23,14 @@ export const COMPUTER_USE_SET_OF_MARK_LIMIT = 40
 export const COMPUTER_USE_SET_OF_MARK_COLOR = 'yellow'
 export const COMPUTER_USE_SET_OF_MARK_FONT_SIZE = 16
 export const COMPUTER_USE_SET_OF_MARK_BADGE_HEIGHT = 20
+// Each named press rechecks the live control. Mixed steps retain their shorter limit.
+export const COMPUTER_USE_BUTTON_SEQUENCE_LIMIT = 16
 export const COMPUTER_USE_ACTION_SEQUENCE_LIMIT = 8
 export const COMPUTER_USE_ACTION_SEQUENCE_PIXEL_CLICK_LIMIT = 1
 export const COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS = 2_000
 export const COMPUTER_USE_DIALOG_POLL_INTERVAL_MS = 50
 export const COMPUTER_USE_OPEN_APP_WAIT_MS = 8_000
-export const COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS = 250
+export const COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS = 100
 export const COMPUTER_USE_LAUNCH_WINDOW_RETRY_DELAYS_MS = [
   250,
   500,
@@ -39,11 +41,11 @@ export const CUA_TELEMETRY_ENABLED_ENV = 'CUA_TELEMETRY_ENABLED'
 export const CUA_DISABLE_A11Y_ADVERTISE_ENV = 'CUA_DRIVER_RS_DISABLE_A11Y_ADVERTISE'
 export const CUA_X11_UINPUT_SAFETY_ENV = 'KDE_FULL_SESSION'
 export const CUA_WINDOW_CHANGE_TIMEOUT_ENV = 'CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS'
-export const COMPUTER_USE_INTERACTION_MODE_SETTING = 'interaction_mode'
 export const COMPUTER_USE_ACTIVITY_OVERLAY_SETTING = 'activity_overlay'
 export const COMPUTER_USE_SET_OF_MARK_SETTING = 'set_of_mark'
 export const COMPUTER_USE_PREFERRED_APPS_SETTING = 'preferred_apps'
 export const CUA_FOREGROUND_DELIVERY_MODE = 'foreground'
+export const CUA_BACKGROUND_DELIVERY_MODE = 'background'
 export const CUA_SESSION_ENDED_ERROR_CODE = 'session_ended'
 export const CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE = 'screenshot_context_missing'
 export const CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE = 'window_capture_occluded'
@@ -80,6 +82,7 @@ export const COMPUTER_USE_ACTION_NAMES = [
   'press_key',
   'hotkey',
   COMPUTER_USE_ACTION_SEQUENCE_NAME,
+  ...COMPUTER_USE_WINDOW_BATCHES,
   COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
   'set_value',
   'copy_text',

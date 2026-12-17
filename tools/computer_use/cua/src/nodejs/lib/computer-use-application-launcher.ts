@@ -13,6 +13,41 @@ export interface ComputerUseLaunchResolution {
 }
 
 /**
+ * A live application name can differ from its registered name. Join only
+ * through a unique process owner, never a document title or partial match.
+ */
+export async function matchRegisteredApplications(
+  driver: ComputerUseDriver,
+  apps: Record<string, unknown>[],
+  windows: Record<string, unknown>[],
+  selector: 'name' | 'bundle_id',
+  requested: string,
+  signal?: AbortSignal
+): Promise<Record<string, unknown>[]> {
+  const normalized = requested.trim().toLowerCase()
+  const matches = apps.filter((app) => String(app[selector] ?? '').toLowerCase() === normalized)
+  if (selector === 'bundle_id') return matches
+
+  const owners = new Set(windows.filter((window) =>
+    hasText(window['app_name']) && window['app_name'].trim().toLowerCase() === normalized
+  ).map((window) => window['pid']))
+  for (const pid of owners) {
+    const registrations = apps.filter((app) => app['pid'] === pid && app['running'] !== false)
+    if (!Number.isSafeInteger(pid) || Number(pid) <= 0 || registrations.length !== 1) {
+      throw new Error('The running application has no unique registration. Inspect list_apps and list_windows before choosing a target.')
+    }
+    const owner = registrations[0]!
+    if (!matches.includes(owner)) matches.push(owner)
+  }
+  if (matches.length || !driver.findApplicationPaths) return matches
+
+  // A closed app has no PID. Only accept paths from the current registry.
+  const paths = apps.map((app) => app['launch_path']).filter(hasText)
+  const found = await driver.findApplicationPaths(normalized, paths, signal)
+  return apps.filter((app) => hasText(app['launch_path']) && found.includes(app['launch_path']))
+}
+
+/**
  * Waits for a launched desktop application to expose a usable window.
  */
 export class ComputerUseApplicationLauncher {

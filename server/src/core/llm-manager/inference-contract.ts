@@ -29,6 +29,7 @@ export enum AgentPromptPhase {
   Acting = 'agent',
   Lookup = 'lookup',
   Desktop = 'desktop-decision',
+  Browser = 'browser-decision',
   Review = 'review',
   Recovery = 'recovery',
   Finalization = 'finalization'
