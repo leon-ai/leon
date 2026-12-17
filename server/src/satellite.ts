@@ -29,6 +29,7 @@ import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { runWithConversationSession } from '@/core/session-manager/session-context'
 import { LEON_PROFILE_NAME } from '@/leon-roots'
 import { LogHelper } from '@/helpers/log-helper'
+import { NetworkHelper } from '@/helpers/network-helper'
 import type { ToolExecutionResult } from '@/core/tool-manager/tool-executor'
 import { buildSatelliteProcessTitle } from '@/core/satellite/satellite-process-title'
 import { collectSatelliteArtifacts, getSatelliteArtifactRoot } from '@/core/satellite/satellite-artifacts'
@@ -129,8 +130,14 @@ async function startSatellite(): Promise<void> {
       ? TOOLKIT_REGISTRY.getPairedDeviceManifest(grant?.tools)
       : TOOLKIT_REGISTRY.getSatelliteManifest())
   )
+  const hostname = grant && new URL(remoteURL).hostname
+  const localDesktop = hostname && (
+    hostname === 'localhost' || hostname === '[::1]' || NetworkHelper.isLoopbackAddress(hostname)
+  )
   const socket = io(remoteURL, {
     auth: deviceCredential ? {} : { token: credential.value },
+    // Fastify forwards upgrades from secondary loopback listeners, but not Socket.IO polling.
+    ...(localDesktop ? { transports: ['websocket', 'polling'], tryAllTransports: true } : {}),
     reconnection: true
   })
 
