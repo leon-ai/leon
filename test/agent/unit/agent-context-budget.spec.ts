@@ -618,7 +618,12 @@ describe('agent context budget', () => {
     expect(history.slice(0, original.length)).toEqual(original)
   })
 
-  it.each(['recent.png', 'other.png'])('only replaces a logged screenshot with a matching new capture (%s)', async (recent) => {
+  it.each([
+    ['recent.png', false, [undefined, 1, 1]],
+    ['other.png', false, [1, 1, 1]],
+    ['recent.png', true, [undefined, undefined, 1]],
+    ['other.png', true, [undefined, 1, 1]]
+  ] as const)('replaces only logged frames with matching images (%s, full latest %s)', async (recent, full, expected) => {
     const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Update the selection.' }]
     for (const id of ['old', 'recent', 'current']) {
       const call = createComputerUseToolCall(id, 'observe')
@@ -630,6 +635,9 @@ describe('agent context budget', () => {
           status: 'success', output_log_path: id, computer_use_convergence: id === 'old' ? 'Check previous input' : undefined,
           data: { output: { result: {
             pid: 42, window_id: 7, snapshot_id: id, tree_markdown: 'Selection'.repeat(1_000),
+            ...(full && id === 'current' ? {
+              screenshot_frame_valid: true, returned_element_count: 3, total_element_count: 3
+            } : {}),
             element_count: 3, elements_complete: false, truncated: false, artifacts: [{ path: '/tmp/' + id + '.jpg', mime_type: 'image/jpeg' }]
           } } }
         })
@@ -638,9 +646,10 @@ describe('agent context budget', () => {
     const original = structuredClone(history)
     await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view) => {
       const frames = view.filter((message) => message.role === 'tool')
-      expect(frames.map((message) => message.files?.length)).toEqual([recent === 'recent.png' ? undefined : 1, 1, 1])
+      expect(frames.map((message) => message.files?.length)).toEqual(expected)
       expect(frames[0]!.content).toContain('Check previous input')
-      expect(frames[0]!.content.length).toBeLessThan(frames[1]!.content.length)
+      expect(frames[0]!.content.length).toBeLessThan(frames[full ? 2 : 1]!.content.length)
+      if (full) expect(frames[1]!.content.length).toBeLessThan(frames[2]!.content.length)
       return { textContent: 'Updated.' }
     }, () => {})
     expect(history).toEqual(original)

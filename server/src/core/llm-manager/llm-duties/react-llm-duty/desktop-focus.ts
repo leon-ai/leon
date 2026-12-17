@@ -58,7 +58,8 @@ function projectWindowHistory(
   messages: AgentToolTranscriptMessage[],
   current?: WindowEvidence,
   keepPartialTrees = false,
-  latest?: WindowEvidence
+  latest?: WindowEvidence,
+  latestMessage?: AgentToolTranscriptMessage
 ): AgentToolTranscriptMessage[] {
   // A sheet can take focus after several observations of its parent. Keep
   // each window's latest full view, including when it is no longer in front.
@@ -68,7 +69,15 @@ function projectWindowHistory(
   // Some drivers never mark a walk complete. Matching counts can retire
   // earlier partial trees, but never a complete baseline or a diff source.
   if (latest && hasFullElementCount(latest.state) && hasUsableAccessibilityTree(latest.result)) {
-    partialViews.add(`${latest.pid}:${latest.windowId}`)
+    const key = `${latest.pid}:${latest.windowId}`
+    partialViews.add(key)
+    // A fresh full-window image can retire the preceding model copy too.
+    // Keep text, the persisted capture and any baseline needed by a diff.
+    if (latest.state['screenshot_frame_valid'] === true && latestMessage?.role === 'tool' &&
+        latestMessage.files?.some((file) => file.mediaType.startsWith('image/') && !file.inspectionPending &&
+          file.dataBase64 && hasCapture(latest.result, file.filename))) {
+      recentImages.add(key)
+    }
   }
   if (current) replaced.add(`${current.pid}:${current.windowId}`)
   // Reuse short text prefixes in pairs. A superseded tree or screenshot
@@ -169,7 +178,7 @@ export function projectDesktopHistory(
   const prior = transcript.slice(0, owner)
   return [
     ...(current && isNativeDesktopTurn(transcript) ? desktopPrefix(prior) : prior),
-    ...projectWindowHistory(transcript.slice(owner, latest.startIndex), independent, hasDiff, frame),
+    ...projectWindowHistory(transcript.slice(owner, latest.startIndex), independent, hasDiff, frame, latest.toolMessages[0]),
     ...transcript.slice(latest.startIndex)
   ]
 }
