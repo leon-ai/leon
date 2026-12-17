@@ -1,34 +1,38 @@
 import { expect, it } from 'vitest'
 
+import { getLocalLLMWeightFiles, LOCAL_LLM_MODELS, LOCAL_LLM_PRECISIONS } from '@/core/llm-manager/local-model-catalog'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { getPublicModel, isPublicModelLabel } from '@/core/telemetry/report-contract'
 
-it('reports public local model names and quantization without sending GGUF filenames or directories', () => {
-  const provider = LLMProviders.LlamaCPP
-  const model = 'Inkling-2-Mini'
-  const checksum = 'a'.repeat(64)
+const PROVIDER = LLMProviders.LlamaCPP
+const CHECKSUM = 'a'.repeat(64)
+const OTHER = { provider: PROVIDER, model: 'other' }
 
-  expect(getPublicModel(provider, '/home/owner/models/Inkling-2-Mini-UD-Q4_K_XL.gguf')).toEqual({
-    provider, model, quantization: 'UD-Q4_K_XL'
+it.each(LOCAL_LLM_MODELS)('reports $name weights without exposing paths or filenames', (model) => {
+  const quantization = model.precisions[0]!.name
+  const label = { provider: PROVIDER, model: model.name, quantization }
+
+  for (const { fileName } of getLocalLLMWeightFiles(model, quantization)) {
+    const stem = fileName.slice(0, -'.gguf'.length)
+
+    expect(getPublicModel(PROVIDER, `/home/owner/models/${fileName}`)).toEqual(label)
+    expect(getPublicModel(PROVIDER, `C:\\Users\\owner\\models\\${stem}-${CHECKSUM}.gguf`)).toEqual(label)
+    expect(getPublicModel(PROVIDER, `${stem}-owner.gguf`)).toEqual(OTHER)
+    expect(getPublicModel(PROVIDER, `${fileName}.bak`)).toEqual(OTHER)
+    expect(isPublicModelLabel({ provider: PROVIDER, model: fileName })).toBe(false)
+  }
+
+  expect(getPublicModel(LLMProviders.SGLang, model.id)).toEqual({
+    provider: LLMProviders.SGLang, model: model.name
   })
-  expect(getPublicModel(provider, `C:\\Users\\owner\\models\\Inkling-2-Mini-UD-Q8_K_XL-${checksum}.gguf`)).toEqual({
-    provider, model, quantization: 'UD-Q8_K_XL'
-  })
-  expect(getPublicModel(LLMProviders.SGLang, 'thinkingmachines/Inkling-2-Mini')).toEqual({
-    provider: LLMProviders.SGLang, model
-  })
-  expect(isPublicModelLabel({ provider, model, quantization: 'UD-Q8_K_XL' })).toBe(true)
-  expect(isPublicModelLabel({ provider, model, quantization: 'BF16' })).toBe(false)
-  expect(isPublicModelLabel({ provider, model: 'Inkling-2-Mini-UD-Q4_K_XL.gguf' })).toBe(false)
+  for (const { name } of LOCAL_LLM_PRECISIONS) {
+    expect(isPublicModelLabel({ ...label, quantization: name }))
+      .toBe(model.precisions.some((precision) => precision.name === name))
+  }
+  expect(isPublicModelLabel({ ...label, provider: LLMProviders.SGLang })).toBe(false)
 })
 
-it('keeps private files and aliases out of model labels', () => {
-  const provider = LLMProviders.LlamaCPP
-  const other = { provider, model: 'other' }
-
-  expect(getPublicModel(provider, 'C:\\Users\\owner\\My Private Model-Q4_K_M.gguf')).toEqual(other)
-  expect(getPublicModel(provider, 'Inkling-2-Mini-UD-Q4_K_XL-owner.gguf')).toEqual(other)
-  expect(getPublicModel(provider, 'Inkling-2-Mini-UD-Q4_K_XL.gguf.bak')).toEqual(other)
-  expect(isPublicModelLabel({ provider, model: 'other', quantization: 'Q4_K_M' })).toBe(false)
-  expect(isPublicModelLabel({ provider: LLMProviders.SGLang, model: 'Inkling-2-Mini', quantization: 'UD-Q4_K_XL' })).toBe(false)
+it('keeps private models and their quantization out of telemetry', () => {
+  expect(getPublicModel(PROVIDER, 'C:\\Users\\owner\\My Private Model-Q4_K_M.gguf')).toEqual(OTHER)
+  expect(isPublicModelLabel({ ...OTHER, quantization: 'Q4_K_M' })).toBe(false)
 })

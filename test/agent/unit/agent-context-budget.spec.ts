@@ -1581,7 +1581,8 @@ describe('agent context budget', () => {
       { role: 'tool', toolCallId: 'c', toolName: 'first', content: 'Read me.' }
     ]
 
-    expect(reuseToolContext(transcript)).toEqual(transcript)
+    const original = structuredClone(transcript)
+    expect(reuseToolContext(transcript)).toEqual(original)
   })
 
   it('references repeated pages and independently keeps the current nested instructions', () => {
@@ -1650,7 +1651,8 @@ describe('agent context budget', () => {
     appendImage('one')
     appendImage('two')
     appendImage('three')
-    expect(retainRecentToolImages(transcript)).toEqual(transcript)
+    const original = structuredClone(transcript)
+    expect(retainRecentToolImages(transcript)).toEqual(original)
 
     appendImage('four')
     const removed = retainRecentToolImages(transcript)
@@ -1661,7 +1663,7 @@ describe('agent context budget', () => {
 
     appendImage('five')
     expect(retainRecentToolImages(transcript).slice(0, removed.length)).toEqual(removed)
-    expect(transcript[1]).toHaveProperty('files')
+    expect(transcript.slice(0, original.length)).toEqual(original)
   })
 
   it.each([5, 7])('withholds oversized previews while preserving queued inspections (%s MiB)', (size) => {
@@ -1905,6 +1907,7 @@ describe('agent context budget', () => {
       )
     }
 
+    const original = structuredClone(transcript)
     const context = prepareAgentModelContext({
       transcript,
       systemPrompt: 'Use tools.',
@@ -1913,7 +1916,7 @@ describe('agent context budget', () => {
     })
 
     expect(context.wasCompacted).toBe(false)
-    expect(context.transcript).toEqual(transcript)
+    expect(context.transcript).toEqual(original)
   })
 
   it('exposes pressure to semantic continuity without clipping evidence on recovery', () => {
@@ -1930,13 +1933,15 @@ describe('agent context budget', () => {
         } }
       }))
     }
+
+    const original = structuredClone(transcript)
     const context = prepareAgentModelContext({
       transcript, systemPrompt: 'Use tools.', tools: [],
       compactionTriggerTokens: 2_000,
       forceCompaction: true
     })
     expect(context.estimatedInputTokens).toBeGreaterThan(2_000)
-    expect(context.transcript).toEqual(transcript)
+    expect(context.transcript).toEqual(original)
   })
 
   it('scales the 90% compaction ceiling to local and remote context limits', () => {
@@ -2001,6 +2006,7 @@ describe('agent context budget', () => {
       { role: 'user', content: 'large request '.repeat(1_000) }
     ]
 
+    const original = structuredClone(transcript)
     const context = prepareAgentModelContext({
       transcript,
       systemPrompt: 'Use tools.',
@@ -2009,7 +2015,7 @@ describe('agent context budget', () => {
     })
 
     expect(context.estimatedInputTokens).toBeGreaterThan(100)
-    expect(context.transcript).toEqual(transcript)
+    expect(context.transcript).toEqual(original)
   })
 })
 

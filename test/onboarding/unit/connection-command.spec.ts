@@ -14,8 +14,9 @@ import {
   runWithConversationSession
 } from '@/core/session-manager/session-context'
 
+const RELOAD_CHECK_INTERVAL_MS = 1
 const runtime = vi.hoisted(() => ({
-  signIn: vi.fn(), providerInit: vi.fn(), managerInit: vi.fn(),
+  signIn: vi.fn(), providerInit: vi.fn(), managerInit: vi.fn(), pulseStart: vi.fn(),
   list: vi.fn(), tools: vi.fn(), credentials: vi.fn(), save: vi.fn(), use: vi.fn()
 }))
 
@@ -38,7 +39,8 @@ beforeEach(() => {
 })
 vi.mock('@/core', () => ({
   LLM_PROVIDER: { init: runtime.providerInit },
-  LLM_MANAGER: { init: runtime.managerInit }
+  LLM_MANAGER: { init: runtime.managerInit },
+  PULSE_MANAGER: { start: runtime.pulseStart }
 }))
 
 async function executeAICommand(
@@ -51,15 +53,20 @@ async function executeAICommand(
 }
 
 describe('Connection commands', () => {
-  it('keeps a complete connection command instead of suggesting the root command', () => {
+  it('suggests connection actions and preserves completed arguments', () => {
     const manager = new BuiltInCommandManager([new ConnectionCommand()])
-    const input = '/connection ai use openai.test-account'
+    const { suggestions } = manager.autocomplete('/connection ai')
 
-    expect(manager.autocomplete(input).suggestions).toEqual([])
-    expect(manager.autocomplete('/connection ai').suggestions.map((item) => item.name).sort())
-      .toEqual(['connect', 'disconnect', 'discover', 'use'])
     expect(manager.autocomplete('/connection').suggestions.map((item) => item.value))
       .toContain('/connection')
+    expect(manager.autocomplete('/connection a').suggestions.map((item) => item.value))
+      .toEqual(['/connection ai'])
+    expect(manager.autocomplete('/connection ai ').suggestions).toEqual(suggestions)
+    expect(suggestions.map((item) => item.name).sort())
+      .toEqual(['connect', 'disconnect', 'discover', 'use'])
+    expect(suggestions.find((item) => item.name === 'discover')?.usage).toBe('/connection ai discover')
+    expect(suggestions.find((item) => item.name === 'use')?.usage).toBe('/connection ai use <connection>')
+    expect(manager.autocomplete('/connection ai use openai.test-account').suggestions).toEqual([])
   })
 
   it('lists AI and tool metadata without reading credentials', async () => {
@@ -71,25 +78,9 @@ describe('Connection commands', () => {
     expect(runtime.credentials).not.toHaveBeenCalled()
   })
 
-  it('uses exact autocomplete usage and rejects values for discovery', async () => {
-    const command = new ConnectionCommand()
-    const suggestions = command.getAutocompleteItems({
-      raw_input: '/connection ai', args: ['ai'], ends_with_space: false
-    })
-    expect(suggestions.map((item) => item.name)).toEqual([
-      'discover', 'connect', 'use', 'disconnect'
-    ])
-    expect(command.getAutocompleteItems({
-      raw_input: '/connection ai ', args: ['ai'], ends_with_space: true
-    })).toEqual(suggestions)
-    expect(command.getAutocompleteItems({
-      raw_input: '/connection a', args: ['a'], ends_with_space: false
-    }).map((item) => item.value)).toEqual(['/connection ai'])
-    expect(suggestions.find((item) => item.name === 'discover')?.usage).toBe('/connection ai discover')
-    expect(suggestions.find((item) => item.name === 'use')?.usage).toBe('/connection ai use <connection>')
-    const response = await command.execute({
-      args: ['ai', 'discover', 'unused']
-    } as unknown as BuiltInCommandExecutionContext)
+  it('rejects values for discovery', async () => {
+    const response = await executeAICommand('discover', 'unused')
+
     expect(response.status).toBe('error')
   })
 
@@ -140,17 +131,15 @@ describe('Connection commands', () => {
     { error: new DOMException('Sign-in ended.', 'AbortError'), reported: false },
     { error: new Error('Authorization failed. Use /connection ai connect openai.'), reported: true }
   ])('reports sign-in failures once and ignores cancellation (reported: $reported)', async ({ error, reported }) => {
-    let rejectSignIn!: (error: Error) => void
+    const signIn = Promise.withResolvers<void>()
     runtime.signIn.mockResolvedValue({
       url: 'https://example.invalid/sign-in',
-      complete: new Promise<void>((_resolve, reject) => {
-        rejectSignIn = reject
-      })
+      complete: signIn.promise
     })
 
     const response = await executeAICommand('connect', 'openai')
     expect(response.result.blocks[0]?.items[0]?.href).toBe('https://example.invalid/sign-in')
-    rejectSignIn(error)
+    signIn.reject(error)
     await new Promise<void>((resolve) => setImmediate(resolve))
 
     expect(LogHelper.error).toHaveBeenCalledTimes(reported ? 1 : 0)
@@ -169,8 +158,9 @@ describe('Connection commands', () => {
     runtime.providerInit.mockRejectedValueOnce(new Error('Reload failed.'))
 
     await executeAICommand('connect', 'openai')
-    await vi.waitFor(() => expect(LogHelper.warning).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(LogHelper.warning).toHaveBeenCalledOnce(), { interval: RELOAD_CHECK_INTERVAL_MS })
 
+    expect(runtime.providerInit).toHaveBeenCalledOnce()
     expect(LogHelper.warning).toHaveBeenCalledWith(
       'Your AI account connected, but its runtime reload did not finish. Use /connection ai to check your connection.'
     )
@@ -179,16 +169,19 @@ describe('Connection commands', () => {
   })
 
   it('reloads the original profile after browser sign-in, without the session model override', async () => {
-    let finishSignIn!: () => void
+    const signIn = Promise.withResolvers<void>()
+    let profile: string | undefined
+    let target: string | null | undefined
+
     runtime.signIn.mockResolvedValue({
       url: 'https://example.invalid/sign-in',
-      complete: new Promise<void>((resolve) => {
-        finishSignIn = resolve
-      })
+      complete: signIn.promise
     })
-    runtime.providerInit.mockImplementation(async () => {
-      expect(getActiveProfileName()).toBe('sign-in-owner')
-      expect(getActiveConversationSessionModelTarget()).toBeNull()
+    runtime.providerInit.mockImplementationOnce(async () => {
+      // Assert outside the callback because the command catches reload errors.
+      profile = getActiveProfileName()
+      target = getActiveConversationSessionModelTarget()
+
       return true
     })
 
@@ -201,9 +194,12 @@ describe('Connection commands', () => {
     expect(runtime.providerInit).not.toHaveBeenCalled()
 
     await runWithProfileContext({ profileName: 'another-owner' }, async () => {
-      finishSignIn()
-      await vi.waitFor(() => expect(runtime.managerInit).toHaveBeenCalledOnce())
+      signIn.resolve()
+      await vi.waitFor(() => expect(runtime.pulseStart).toHaveBeenCalledOnce(), { interval: RELOAD_CHECK_INTERVAL_MS })
     })
+    expect(profile).toBe('sign-in-owner')
+    expect(target).toBeNull()
     expect(runtime.providerInit).toHaveBeenCalledOnce()
+    expect(runtime.managerInit).toHaveBeenCalledOnce()
   })
 })
