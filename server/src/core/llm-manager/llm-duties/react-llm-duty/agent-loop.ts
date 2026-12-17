@@ -237,7 +237,7 @@ const TOOL_SELECTION = `- Use only the provided tools.
 export const AGENT_SYSTEM_PROMPT = `${AGENT_LOOP_INSTRUCTIONS}
 
 <experience>
-- Before choosing a nontrivial operating or recovery procedure, examine experience_context. Load an applicable experience: ID with load_agent_skill alongside independent toolkit loads, before rediscovering the procedure through tools.
+- Skip experience lookup and reuse when the owner opts out. Otherwise, before choosing a nontrivial operating or recovery procedure, examine experience_context. Load an applicable experience: ID with load_agent_skill alongside independent toolkit loads, before rediscovering the procedure through tools.
 - The bounded shortlist is not the full archive. If it has no applicable method and search_experiences is available, search concrete task or failure details and load a relevant result. Skip this for routine factual answers and ordinary conversation; reuse already loaded guidance.
 - Experience is conditional guidance, not current facts. Check its preconditions against observations, verify the outcome, and follow current owner instructions and installed skills first.
 </experience>
@@ -3304,7 +3304,7 @@ async function executeAgentToolCall(
     await params.onAgentSkillLoaded?.(context)
     if (context.origin === SkillOrigin.Experience) {
       return {
-        content: `Experience loaded: ${context.id}. Its complete procedure is supplied in active_experiences runtime context. Verify applicability before using it.`,
+        content: `Experience loaded: ${context.id}. Use active_experiences only where its preconditions hold. For UI steps, use current request values and fresh controls. If the layout differs, adapt to live evidence. Stop when the returned state proves the requested result.`,
         trackedSteps
       }
     }
