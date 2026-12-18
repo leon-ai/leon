@@ -146,15 +146,17 @@ export async function publishDistribution({ publicKey } = {}) {
   assert(process.env.LEON_RUNTIME_ASSETS, 'Verified server archives are required')
   const notes = await fs.readFile(path.join(directory, 'release-notes.md'), 'utf8')
   assert(content.title && notes.trim() && Number.isFinite(Date.parse(content.date)), 'Incomplete release notes')
+  const desktop = desktopDirectory ? await import('../../apps/desktop/scripts/publish-release.mjs') : null
+  const builds = desktop
+    ? await desktop.collectDesktopAssets(desktopDirectory, verified, directory, repository, content.title)
+    : null
   const runtimeFiles = await collectRuntimeAssets(process.env.LEON_RUNTIME_ASSETS, verified, directory, {
-    signingKey, publicKey, release: { title: content.title, date: content.date, notes,
+    signingKey, publicKey, desktopUpdates: builds?.desktopUpdates, release: { title: content.title, date: content.date, notes,
       ...(content.requiredUpdateReason && { requiredUpdateReason: content.requiredUpdateReason,
         server: content.server, desktop: content.desktop }) }
   })
-  const desktop = desktopDirectory ? await import('../../apps/desktop/scripts/publish-release.mjs') : null
-  const { assets, feeds, downloads } = desktop
-    ? await desktop.collectDesktopAssets(desktopDirectory, verified, directory, repository, content.title, await read(RUNTIME_RELEASE_ASSET))
-    : { assets: [], feeds: [], downloads: null }
+  const { assets, downloads } = builds ?? { assets: [], downloads: null }
+  const feeds = builds ? await builds.writeFeeds(await read(RUNTIME_RELEASE_ASSET)) : []
   const files = [path.join(directory, RELEASE_ASSET_NAME), evaluationFile, ...runtimeFiles, ...assets]
   const names = files.map((file) => path.basename(file))
   assert.equal(new Set(names).size, files.length, 'Duplicated release asset')

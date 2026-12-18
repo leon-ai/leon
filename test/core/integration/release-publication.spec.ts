@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import YAML from 'yaml'
-import { verifyUpdateFeed } from '../../../scripts/distribution/runtime.js'
+import { verifyDesktopFeed } from '../../../scripts/distribution/runtime.js'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
 import { createDesktopReceipts, createRuntimeReceipts } from '../../fixtures/distribution'
@@ -242,8 +242,11 @@ it.skipIf(process.platform === 'win32')('publishes installers in the product dra
   delete env['INCOMPLETE_UPLOAD']
   await publish()
   const metadata = YAML.parse(await fs.readFile(path.join(output, 'latest.yml'), 'utf8'))
-  const feed = verifyUpdateFeed('https://github.com/fixture/leon', JSON.parse(metadata.leonManifest),
-    keys.publicKey.export({ format: 'pem', type: 'spki' }).toString())
+  const key = keys.publicKey.export({ format: 'pem', type: 'spki' }).toString()
+  const verify = (): ReturnType<typeof verifyDesktopFeed> => verifyDesktopFeed('https://github.com/fixture/leon', metadata, 'win32-x64', key)
+  const feed = verify()
+  metadata.files[0].url += '.changed'
+  expect(verify).toThrow('signed release')
   expect(feed.release).toMatchObject({ desktop: policy.desktop, requiredUpdateReason: policy.requiredUpdateReason })
   const actions = ['create', 'upload', 'upload', 'edit', 'feed']
   const state = JSON.parse(await fs.readFile(statePath, 'utf8'))

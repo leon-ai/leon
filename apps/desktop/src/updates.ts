@@ -4,7 +4,7 @@ import contract from '../runtime/bootstrap-contract.mjs'
 import type { AppUpdater } from 'electron-updater'
 import type { AppUpdaterEvents } from 'electron-updater/out/AppUpdater'
 import { UpdatePhase, type DesktopUpdateSnapshot, type InstalledRelease, type UpdateState } from '../../../bridges/runtime/contracts/updates'
-import { isMainVersion, requiredUpdateReason, verifyUpdateFeed, semver, writeRuntimeJSON, UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS } from '../runtime/bootstrap-runtime.mjs'
+import { isMainVersion, requiredUpdateReason, verifyDesktopFeed, semver, writeRuntimeJSON, UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS } from '../runtime/bootstrap-runtime.mjs'
 import type { HostAPI } from './types.js'
 
 export interface DesktopUpdater {
@@ -50,7 +50,8 @@ const MAXIMUM_RELEASE_NOTES = 100_000
  * Owns native update state independently of the server, exposing only bounded metadata.
  * The packaged updater verifies checksums/signatures and installs its own files.
  */
-export function createDesktopUpdater({ engine, currentVersion, beforeInstall, reason, receiptFile }: {
+export function createDesktopUpdater({ engine, currentVersion, beforeInstall, reason, receiptFile, publicKey }: {
+  publicKey?: string
   receiptFile?: string
   engine?: AppUpdater | undefined
   currentVersion: string
@@ -96,9 +97,15 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
   }
   if (engine) {
     // Electron uses latest*.yml throughout the release cycle. Keep its OS compatibility check.
+    const verify = (info: Parameters<AppUpdater['isUpdateSupported']>[0]): ReturnType<typeof verifyDesktopFeed> =>
+      verifyDesktopFeed(contract.repository, info, undefined, publicKey)
     const supportsUpdate = engine.isUpdateSupported
     engine.isUpdateSupported = (info): boolean | Promise<boolean> => {
-      return isMainVersion(info.version) && supportsUpdate(info)
+      if (!isMainVersion(info.version)) {
+        return false
+      }
+      verify(info)
+      return supportsUpdate(info)
     }
     engine.channel = 'latest'
     engine.allowPrerelease = true
@@ -110,18 +117,11 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
     listen('update-available', (info) => {
       release = undefined
       try {
-        const metadata = info as typeof info & { leonManifest?: string }
-        const signed = metadata.leonManifest === undefined ? undefined :
-          verifyUpdateFeed(contract.repository, JSON.parse(metadata.leonManifest))
-        if (signed && signed.tag !== `v${info.version}`) {
-          throw new Error('My desktop version does not match the signed release.')
-        }
-        const notes = signed?.release.notes ?? (typeof info.releaseNotes === 'string' ? info.releaseNotes :
-          (info.releaseNotes ?? []).map((item) => item.note).join('\n'))
-        release = { version: info.version, title: signed?.release.title ?? info.releaseName ?? 'Release notes',
-          ...(signed && { date: signed.release.date }), highlights: notes.slice(0, MAXIMUM_RELEASE_NOTES) }
+        const signed = verify(info)
+        release = { version: info.version, title: signed.release.title,
+          date: signed.release.date, highlights: signed.release.notes.slice(0, MAXIMUM_RELEASE_NOTES) }
         publish({ phase: 'downloading', version: info.version, releaseNotes: release.highlights,
-          requiredReason: signed && requiredUpdateReason(signed.release, info.version, 'desktop', currentVersion), error: null })
+          requiredReason: requiredUpdateReason(signed.release, info.version, 'desktop', currentVersion), error: null })
       } catch (error) {
         fail(error)
       }

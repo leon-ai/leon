@@ -13,7 +13,7 @@ import { RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, REQUIRED_RUNTIME_PLATFOR
  * isolated startup, actual artifact OTA, profile and live inference checks.
  */
 export async function collectRuntimeAssets(directory, verified, output, {
-  signingKey = process.env.LEON_RUNTIME_SIGNING_KEY, publicKey = RELEASE_PUBLIC_KEY, release = undefined
+  signingKey = process.env.LEON_RUNTIME_SIGNING_KEY, publicKey = RELEASE_PUBLIC_KEY, release = undefined, desktopUpdates = undefined
 } = {}) {
   const assets = []
   const files = []
@@ -63,7 +63,7 @@ export async function collectRuntimeAssets(directory, verified, output, {
   assert(signingKey, 'LEON_RUNTIME_SIGNING_KEY is required to sign the server release')
   const key = createPrivateKey(signingKey)
   assert(key.asymmetricKeyType === 'ed25519', 'Expected an Ed25519 release key')
-  const payload = { schemaVersion: RUNTIME_SCHEMA_VERSION, version: verified.version, release,
+  const payload = { schemaVersion: RUNTIME_SCHEMA_VERSION, version: verified.version, release, desktopUpdates,
     desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, assets: assets.sort((a, b) => a.platform.localeCompare(b.platform)) }
   const signature = sign(null, Buffer.from(JSON.stringify(payload)), key).toString('base64')
   const signed = { ...payload, signature }

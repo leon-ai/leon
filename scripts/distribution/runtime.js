@@ -154,6 +154,32 @@ export function verifyUpdateFeed(repository, payload, publicKey) {
 }
 
 /**
+ * Bind the native updater's complete file selection, including legacy fallback
+ * fields. Web installers with separate packages are not Leon release assets.
+ */
+export function desktopFeedDigest(info) {
+  const { version, files, path, sha512, packages } = info
+  assert(Array.isArray(files) && files.length && packages === undefined, 'Invalid desktop update files.')
+  return createHash('sha256').update(JSON.stringify({ version, files, path, sha512 })).digest('hex')
+}
+
+/**
+ * Verify before Electron selects an installer or starts a background transfer.
+ * @param {string} repository
+ * @param {object} info
+ * @param {string} [platform]
+ * @param {string} [publicKey]
+ */
+export function verifyDesktopFeed(repository, info, platform = runtimePlatform(), publicKey) {
+  assert(typeof info.leonManifest === 'string', 'I need a signed desktop update.')
+  const feed = verifyUpdateFeed(repository, JSON.parse(info.leonManifest), publicKey)
+  assert(feed.manifest.version === info.version &&
+    feed.manifest.desktopUpdates?.[platform] === desktopFeedDigest(info),
+  'My desktop update does not match the signed release.')
+  return feed
+}
+
+/**
  * Pins a release asset to its reviewed platform, version, size and checksum.
  */
 export function selectRuntimeAsset(manifest, version, platform = runtimePlatform(), baseURL) {

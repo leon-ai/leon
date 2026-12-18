@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { desktopFeedDigest, runtimePlatform, RUNTIME_SCHEMA_VERSION } from '../../../scripts/distribution/runtime.js'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -10,6 +12,20 @@ import { installOnLaunch } from '../.generated/src/launch-updates.js'
 import { test } from 'node:test'
 import { createDesktopUpdater, desktopUpdatesAPI } from '../.generated/src/updates.js'
 
+const keys = generateKeyPairSync('ed25519')
+const publicKey = keys.publicKey.export({ format: 'pem', type: 'spki' })
+
+function signedUpdate(version, desktopProtocolVersion = DESKTOP_CORE_PROTOCOL_VERSION) {
+  const info = { version, files: [{ url: 'app.zip', sha512: 'verified' }] }
+  const payload = {
+    version, schemaVersion: RUNTIME_SCHEMA_VERSION, desktopProtocolVersion,
+    release: { title: 'Release notes', date: '2026-12-01', notes: 'Native improvements.' }, assets: [],
+    desktopUpdates: { [runtimePlatform()]: desktopFeedDigest(info) }
+  }
+  const signature = sign(null, Buffer.from(JSON.stringify(payload)), keys.privateKey).toString('base64')
+  return { ...info, leonManifest: JSON.stringify({ ...payload, signature }) }
+}
+
 class Engine extends EventEmitter {
   isUpdateSupported = ({ minimumSystemVersion }) => !minimumSystemVersion
   checks = 0
@@ -17,7 +33,7 @@ class Engine extends EventEmitter {
   async checkForUpdates() {
     this.checks++
     this.emit('checking-for-update')
-    this.emit('update-available', { version: '0.1.1', releaseNotes: 'Native improvements.' })
+    this.emit('update-available', signedUpdate('0.1.1'))
     return { downloadPromise: this.downloadUpdate() }
   }
   async downloadUpdate() {
@@ -32,7 +48,7 @@ class Engine extends EventEmitter {
 test('pins a verified desktop download until an explicit matching restart, independently of the server', async () => {
   const engine = new Engine()
   const stoppedCore = false
-  const updater = createDesktopUpdater({ engine, currentVersion: '0.1.0', beforeInstall: () => {
+  const updater = createDesktopUpdater({ engine, publicKey, currentVersion: '0.1.0', beforeInstall: () => {
     assert.equal(stoppedCore, false)
   } })
   try {
@@ -55,12 +71,16 @@ test('pins a verified desktop download until an explicit matching restart, indep
 
 test('native downloads require both a main release and a supported OS', () => {
   const engine = new Engine()
-  const updater = createDesktopUpdater({ engine, currentVersion: '2.0.0-alpha.0.33' })
+  const updater = createDesktopUpdater({ engine, currentVersion: '2.0.0-alpha.0.33', publicKey })
   try {
     assert.equal(engine.allowDowngrade, false)
-    assert.equal(engine.isUpdateSupported({ version: '2.0.0-alpha.1' }), true)
+    const metadata = signedUpdate('2.0.0-alpha.1')
+    assert.equal(engine.isUpdateSupported(metadata), true)
+    assert.throws(() => engine.isUpdateSupported({ version: metadata.version }), /signed desktop update/)
+    metadata.files[0].sha512 = 'changed'
+    assert.throws(() => engine.isUpdateSupported(metadata), /signed release/)
     assert.equal(engine.isUpdateSupported({ version: '2.0.0-nightly.1' }), false)
-    assert.equal(engine.isUpdateSupported({ version: '2.0.0', minimumSystemVersion: '99' }), false)
+    assert.equal(engine.isUpdateSupported({ ...signedUpdate('2.0.0'), minimumSystemVersion: '99' }), false)
   } finally {
     updater.close()
   }
@@ -72,7 +92,7 @@ test('never installs a failed or mismatched desktop package', async () => {
     engine.emit('error', new Error('Signature verification failed'))
     throw new Error('Signature verification failed')
   }
-  const updater = createDesktopUpdater({ engine, currentVersion: '0.1.0' })
+  const updater = createDesktopUpdater({ engine, currentVersion: '0.1.0', publicKey })
   try {
     await updater.check()
     await new Promise((resolve) => setImmediate(resolve))
@@ -122,7 +142,7 @@ test('restores only a cached, reverified package and reports notes only after in
   t.after(() => rm(directory, { recursive: true, force: true }))
   const receiptFile = path.join(directory, 'receipt.json')
   const launch = (currentVersion, engine = new Engine()) => {
-    const updater = createDesktopUpdater({ engine, currentVersion, receiptFile })
+    const updater = createDesktopUpdater({ engine, currentVersion, receiptFile, publicKey })
     t.after(() => updater.close())
     return updater
   }

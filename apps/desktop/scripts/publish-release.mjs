@@ -6,6 +6,7 @@ import semver from 'semver'
 import YAML from 'yaml'
 
 import { REQUIRED_RUNTIME_PLATFORMS, UPDATE_FEED_TAG, releaseDownloadURL } from '../../../bridges/runtime/contracts/distribution.js'
+import { desktopFeedDigest } from '../../../scripts/distribution/runtime.js'
 import { fileDigest } from './file-digest.mjs'
 
 const INSTALLERS = {
@@ -15,6 +16,13 @@ const INSTALLERS = {
   'linux-arm64': ['.AppImage', '.deb']
 }
 const MAXIMUM_NOTES_LENGTH = 100_000
+
+/**
+ * The macOS disk image is only used for the initial installation.
+ */
+export function desktopUpdateFormats(platform) {
+  return INSTALLERS[platform].filter((extension) => extension !== '.dmg')
+}
 
 /**
  * Match the metadata filename Electron requests for each platform.
@@ -34,7 +42,7 @@ export function desktopMetadataName(platform) {
  * Validate every native receipt before creating the product draft. Feed files
  * point at immutable product assets and are kept out of the versioned release.
  */
-export async function collectDesktopAssets(directory, verified, output, repository, title, signedManifest) {
+export async function collectDesktopAssets(directory, verified, output, repository, title) {
   const { version, tag } = verified
   assert(semver.valid(version) && tag === `v${version}`, 'Invalid desktop release version')
   const repositoryURL = `https://github.com/${repository}`
@@ -42,7 +50,8 @@ export async function collectDesktopAssets(directory, verified, output, reposito
   const base = releaseDownloadURL(repositoryURL, tag)
   const notes = await readFile(path.join(output, 'release-notes.md'), 'utf8')
   const assets = []
-  const feeds = []
+  const feeds = new Map()
+  const desktopUpdates = {}
   const downloads = new Map()
   const names = new Set()
 
@@ -99,17 +108,24 @@ export async function collectDesktopAssets(directory, verified, output, reposito
       assert.equal(item.size ?? payload.bytes, payload.bytes)
       item.url = new URL(item.url, base).href
     }
-    assert(metadata.files.some(({ url }) => url.endsWith(INSTALLERS[platform][0])), 'Missing desktop update payload')
-    // Preserve the exact signed JSON field order across YAML serializers.
-    if (signedManifest) {
-      metadata.leonManifest = JSON.stringify(signedManifest)
+    for (const extension of desktopUpdateFormats(platform)) {
+      assert(metadata.files.some(({ url }) => url.endsWith(extension)), 'Missing desktop update payload')
     }
+    desktopUpdates[platform] = desktopFeedDigest(metadata)
     metadata.releaseName = title
     metadata.releaseNotes = notes.slice(0, MAXIMUM_NOTES_LENGTH)
     const feed = path.join(output, metadataName)
-    await writeFile(feed, YAML.stringify(metadata))
-    feeds.push(feed)
+    feeds.set(feed, metadata)
   }
   assert(downloads.size === REQUIRED_RUNTIME_PLATFORMS.length, 'All desktop platform checks are required')
-  return { assets, feeds, downloads }
+  // Finish the feeds only after every platform digest is part of the signed manifest.
+  async function writeFeeds(manifest) {
+    for (const [filename, metadata] of feeds) {
+      metadata.leonManifest = JSON.stringify(manifest)
+      await writeFile(filename, YAML.stringify(metadata))
+    }
+    return [...feeds.keys()]
+  }
+
+  return { assets, desktopUpdates, downloads, writeFeeds }
 }

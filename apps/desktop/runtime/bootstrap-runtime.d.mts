@@ -47,7 +47,7 @@ export const semver: {
  * Reads bounded release metadata before selecting an immutable platform asset.
  */
 export function readRuntimeMetadata(url: string | URL, options?: { signal?: AbortSignal }): Promise<unknown>
-export { verifyUpdateFeed } from '../../../scripts/distribution/runtime.js'
+export { verifyDesktopFeed } from '../../../scripts/distribution/runtime.js'
 export { isMainVersion, requiredUpdateReason } from '../../../scripts/distribution/release-version.js'
 export { listRuntimeReleases } from '../../../scripts/distribution/runtime.js'
 /**
