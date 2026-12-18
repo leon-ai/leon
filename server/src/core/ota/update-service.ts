@@ -13,7 +13,8 @@ import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { serverBusy } from '@/core/server-lifecycle'
 import { isMainVersion, requiredUpdateReason } from '@@/scripts/distribution/release-version.js'
-import { currentRuntime, readRuntimeFeed, selectRuntimeAsset, installRuntimeArchive } from '@@/scripts/distribution/runtime.js'
+import { currentRuntime, readRuntimeFeed, selectRuntimeAsset, installRuntimeArchive, runtimeEnvironment } from '@@/scripts/distribution/runtime.js'
+import { runSetupProcess } from '@@/scripts/update/setup-process.js'
 import { getUpdateStatePath } from '@@/scripts/update/paths.js'
 import { parseReleaseNotes } from './release-notes'
 import { createReleaseSource } from './release-source'
@@ -314,6 +315,15 @@ export class UpdateService {
           let lastProgress = 0
           let writing = Promise.resolve()
           let writeError: unknown
+          // Progress callbacks cannot await disk writes. Persist their snapshots
+          // in order so a late progress event cannot overwrite the ready state.
+          const queueProgress = (): void => {
+            const snapshot = structuredClone(job)
+            writing = writing.then(() => FileHelper.writeAtomicJSON(this.statePath, snapshot)).catch((error: unknown) => {
+              writeError = error
+            })
+          }
+
           try {
             const runtime = await installRuntimeArchive({ installation, asset,
               download: FileDownloader.downloadFile.bind(FileDownloader),
@@ -328,11 +338,21 @@ export class UpdateService {
                 }
                 lastProgress = Date.now()
                 recordUpdateProgress(job, 'downloading', progress)
-                const snapshot = structuredClone(job)
-                writing = writing.then(() => FileHelper.writeAtomicJSON(this.statePath, snapshot)).catch((error: unknown) => {
-                  writeError = error
-                })
+                queueProgress()
               }
+            })
+            await writing
+            if (writeError) {
+              throw writeError
+            }
+            // Resolve version-local packages before offering a restart. Profile
+            // settings, owner extensions and migrations wait for the server to stop.
+            const environment = runtimeEnvironment(runtime, installation, { ...process.env, LEON_PROFILE: job.profile })
+            recordUpdateProgress(job, 'preparing')
+            await FileHelper.writeAtomicJSON(this.statePath, job)
+            await runSetupProcess(runtime, runtime.dependencies, environment, (detail: string) => {
+              recordUpdateProgress(job, 'preparing', { detail })
+              queueProgress()
             })
             await writing
             if (writeError) {

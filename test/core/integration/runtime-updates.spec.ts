@@ -191,10 +191,13 @@ it('rejects dependency links outside a runtime without replacing profile data', 
   await expect(fs.stat(path.join(installation, 'active.json'))).rejects.toThrow()
 })
 
-it('stages a prebuilt release in the background and waits for explicit restart', async () => {
+it.each([
+  { scenario: 'waits for explicit restart after preparing dependencies', dependencyFailure: false },
+  { scenario: 'keeps the active server running if dependency installation fails', dependencyFailure: true }
+])('$scenario', async ({ dependencyFailure }) => {
   const initial = await install()
   await activateRuntime(installation, versions[0])
-  archive = await createRuntimeArchive(home, versions[1])
+  archive = await createRuntimeArchive(home, versions[1], { dependencyFailure })
   const release = { tag_name: `v${versions[1]}`, name: 'A new server', published_at: new Date().toISOString(),
     policy: { server: { minimumSupportedVersion: versions[1] }, requiredUpdateReason: 'I need a server fix.' },
     body: 'Ready to use.', html_url: `${origin}/release`, draft: false, prerelease: true }
@@ -217,10 +220,21 @@ it('stages a prebuilt release in the background and waits for explicit restart',
     gate.resolve()
     await app.close()
   }
+  if (dependencyFailure) {
+    await expect(service.waitUntilPrepared()).rejects.toThrow('could not prepare')
+    const failed = (await service.snapshot()).state!
+    expect(failed.phase).toBe(UpdatePhase.Failed)
+    expect((await currentRuntime(installation)).root).toBe(initial.root)
+    await expect(service.schedule(release.tag_name, failed.id)).rejects.toThrow()
+    return
+  }
   await service.waitUntilPrepared()
   const ready = (await service.snapshot()).state!
   expect(ready.phase).toBe(UpdatePhase.Ready)
   expect(ready.readyAt).toBeGreaterThan(0)
+  const staged = path.join(installation, 'versions', ready.version)
+  expect(await fs.readFile(path.join(staged, 'dependencies-ready'), 'utf8')).toBeTruthy()
+  expect((await currentRuntime(installation)).root).toBe(initial.root)
   expect(ready.desktopProtocolVersion).toBe(DESKTOP_CORE_PROTOCOL_VERSION)
   expect(ready.requiredReason).toBe(release.policy.requiredUpdateReason)
   await service.downloadAvailable(check)

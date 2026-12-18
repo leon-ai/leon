@@ -57,6 +57,7 @@ export function runtimePaths(root, platform = process.platform) {
     uv: executable('uv'),
     jq: executable('jq'),
     setup: path.join(root, 'server', 'dist', 'distribution-setup.js'),
+    dependencies: path.join(root, 'server', 'dist', 'distribution-dependencies.js'),
     entry: path.join(root, 'server', 'dist', 'index.js'),
     frontend: path.join(root, 'apps', 'web', 'dist')
   }

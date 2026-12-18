@@ -59,14 +59,15 @@ const getToolPaths = async (toolsPath) => {
 /**
  * Sync tool dependencies next to each tool source folder.
  * @param {(label: string) => void} [onProgress]
+ * @param {{staging?: boolean}} [options]
  */
-export default async function setupToolsDependencies(onProgress) {
+export default async function setupToolsDependencies(onProgress, { staging = false } = {}) {
   const status = createSetupStatus('Setting up tool dependencies...').start()
 
   try {
     const toolPaths = [
       ...(await getToolPaths(TOOLS_PATH)),
-      ...(await getToolPaths(PROFILE_TOOLS_PATH))
+      ...(staging ? [] : await getToolPaths(PROFILE_TOOLS_PATH))
     ]
 
     for (const [index, toolPath] of toolPaths.entries()) {

@@ -1,43 +1,13 @@
 import fs from 'node:fs/promises'
-import { spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
 import { currentRuntime, installRuntimeArchive, activateRuntime, runtimeEnvironment, writeRuntimeJSON, acquireRuntimeLock } from '../distribution/runtime.js'
-import { waitForSetup } from './setup-process.js'
+import { runSetupProcess } from './setup-process.js'
 import { recordUpdateProgress, finishUpdateProgress } from './progress.js'
 import { UpdatePhase } from '../../bridges/runtime/contracts/update-status.js'
 
 const PROGRESS_INTERVAL_MS = 250
-
-/**
- * Install dependencies and prepare the profile before activating the new version.
- */
-export async function prepareRuntime(runtime, installation, environment = process.env, onDetail) {
-  const child = spawn(runtime.node, [runtime.setup], { cwd: runtime.root,
-    env: { ...runtimeEnvironment(runtime, installation, environment), LEON_SETUP_PROGRESS: 'json' },
-    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
-  const lines = createInterface({ input: child.stdout })
-  lines.on('line', (line) => {
-    try {
-      const event = JSON.parse(line)
-      if (event.kind === 'leon:setup' && event.label) {
-        onDetail?.(String(event.label))
-      }
-    } catch {
-      // Ordinary subprocess output belongs in host logs, not public receipts.
-    }
-    console.log(line)
-  })
-  try {
-    await waitForSetup(child)
-  } catch (cause) {
-    throw new Error('I could not prepare the new runtime. Open my server logs for details.', { cause })
-  } finally {
-    lines.close()
-  }
-}
 
 /**
  * Applies an exact reviewed asset while the server is stopped. A failed extraction or
@@ -76,7 +46,8 @@ export async function runRuntimeUpdate(statePath) {
     }
     recordUpdateProgress(job, 'preparing')
     await writeRuntimeJSON(statePath, job)
-    await prepareRuntime(runtime, job.installation, { ...process.env, LEON_PROFILE: job.profile }, (detail) => {
+    const environment = runtimeEnvironment(runtime, job.installation, { ...process.env, LEON_PROFILE: job.profile })
+    await runSetupProcess(runtime, runtime.setup, environment, (detail) => {
       recordUpdateProgress(job, 'preparing', { detail })
       const snapshot = structuredClone(job)
       writing = writing.then(() => writeRuntimeJSON(statePath, snapshot)).catch((error) => {

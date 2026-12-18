@@ -14,8 +14,8 @@ import { RUNTIME_MANIFEST, runtimePlatform } from '../../scripts/distribution/ru
  * Launcher scenarios use a Node shim. Provisioning scenarios supply their own pins.
  */
 export async function createRuntimeArchive(directory: string, version: string, {
-  broken = false, escape = false, binaries
-}: { broken?: boolean, escape?: boolean, binaries?: Record<string, { version: string, sha256: string }> } = {}): Promise<{
+  broken = false, escape = false, dependencyFailure = false, binaries
+}: { broken?: boolean, escape?: boolean, dependencyFailure?: boolean, binaries?: Record<string, { version: string, sha256: string }> } = {}): Promise<{
   archive: string
   asset: { name: string, version: string, platform: string, bytes: number, sha256: string, url: string }
 }> {
@@ -27,6 +27,8 @@ export async function createRuntimeArchive(directory: string, version: string, {
       [process.platform === 'win32' ? 'runtime/pnpm/pnpm.exe' : 'runtime/pnpm/pnpm']: '#!/bin/sh\nexit 91\n'
     }),
     'server/dist/pre-check.js': '',
+    'server/dist/distribution-dependencies.js': dependencyFailure ? 'process.exit(1)' : `import { writeFileSync } from 'node:fs'
+writeFileSync('dependencies-ready', process.env.LEON_PROFILE)`,
     'server/dist/distribution-setup.js': 'if (process.stdin.isTTY) process.exit(92)',
     'apps/web/dist/index.html': `<main>${version}</main>`,
     'server/dist/index.js': broken ? 'throw new Error("Cannot boot candidate")' : `import http from 'node:http'
@@ -40,7 +42,11 @@ http.createServer((request,response) => {
   for (const [name, content] of Object.entries(files)) {
     const file = path.join(root, name)
     await fs.mkdir(path.dirname(file), { recursive: true })
-    await fs.writeFile(file, content, { mode: 0o755 })
+    if (name === 'runtime/node/node.exe') {
+      await fs.copyFile(process.execPath, file)
+    } else {
+      await fs.writeFile(file, content, { mode: 0o755 })
+    }
   }
   for (const file of ['scripts/distribution/runtime.js', 'scripts/distribution/release-version.js', 'scripts/runtime/binaries.js', 'scripts/distribution/signatures.js', 'scripts/run-runtime.js', 'scripts/update/paths.js',
     'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'scripts/update/setup-process.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js']) {

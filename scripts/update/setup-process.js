@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import kill from 'tree-kill'
 import { UPDATE_SETUP_TIMEOUT_MS } from '../../bridges/runtime/contracts/update-status.js'
 
@@ -35,4 +37,36 @@ export function waitForSetup(child) {
       }
     })
   })
+}
+
+/**
+ * Run one candidate setup stage with the same timeout and progress handling.
+ * @param {{node: string, root: string}} runtime
+ * @param {string} script
+ * @param {NodeJS.ProcessEnv} environment
+ * @param {(detail: string) => void} [onDetail]
+ */
+export async function runSetupProcess(runtime, script, environment, onDetail) {
+  const child = spawn(runtime.node, [script], { cwd: runtime.root,
+    env: { ...environment, LEON_SETUP_PROGRESS: 'json' },
+    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
+  const lines = createInterface({ input: child.stdout })
+  lines.on('line', (line) => {
+    try {
+      const event = JSON.parse(line)
+      if (event.kind === 'leon:setup' && event.label) {
+        onDetail?.(String(event.label))
+      }
+    } catch {
+      // Ordinary subprocess output belongs in host logs, not public receipts.
+    }
+    console.log(line)
+  })
+  try {
+    await waitForSetup(child)
+  } catch (cause) {
+    throw new Error('I could not prepare the new runtime. Open my server logs for details.', { cause })
+  } finally {
+    lines.close()
+  }
 }

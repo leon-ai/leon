@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import { SkillOrigin } from '@/types'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
 
 import { createSetupStatus } from '../setup-status'
@@ -10,8 +11,9 @@ import syncSkillDependencies from './sync-skill-dependencies'
 /**
  * Browse skills and set them up.
  * @param {(label: string) => void} [onProgress]
+ * @param {{staging?: boolean}} [options]
  */
-export default async function setupSkills(onProgress) {
+export default async function setupSkills(onProgress, { staging = false } = {}) {
   const status = createSetupStatus('Setting up skills...').start()
 
   try {
@@ -19,7 +21,7 @@ export default async function setupSkills(onProgress) {
 
     for (const skillName of skillNames) {
       const descriptor = SkillDomainHelper.getSkillDescriptorSync(skillName, { includeDisabled: true })
-      if (!descriptor || !SkillDomainHelper.isSkillInstalled(descriptor)) {
+      if (!descriptor || (staging && descriptor.origin === SkillOrigin.Owner) || !SkillDomainHelper.isSkillInstalled(descriptor)) {
         continue
       }
       const currentSkill = await SkillDomainHelper.getNewSkillConfig(
@@ -41,7 +43,9 @@ export default async function setupSkills(onProgress) {
       }
 
       onProgress?.(`Setting up ${skillName}`)
-      await setupSkillsSettings(skillName, skillContext)
+      if (!staging) {
+        await setupSkillsSettings(skillName, skillContext)
+      }
       await syncSkillDependencies(skillName, skillContext)
     }
 
