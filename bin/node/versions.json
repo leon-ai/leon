@@ -1,23 +1,23 @@
 {
-  "node": "26.15.0",
+  "node": "26.15.1",
   "binaries": {
     "linux-aarch64": {
-      "sha256": "9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af"
+      "sha256": "47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420"
     },
     "linux-x86_64": {
-      "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6"
+      "sha256": "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae"
     },
     "macosx-arm64": {
-      "sha256": "301ba5407ac685098145d542eebcba79937595064d4b65a57a94321821c2cf1f"
+      "sha256": "6c0bb15defe2f5ce840456c1fbb47a9e53a5783ae6a6da0014b73bb81f0d2d20"
     },
     "macosx-x86_64": {
-      "sha256": "6ea62e191315c53c3151e0e28ea4bf7c170b72872774d34f9d7176b5f411aa22"
+      "sha256": "ebe87985d5839d0a8e44eadaab59b7beb8c06e5f76edd492c3f00c4859311fc9"
     },
     "win-amd64": {
-      "sha256": "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"
+      "sha256": "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e"
     },
     "win-arm64": {
-      "sha256": "bc314197252db356d936f0e3d9c5e6f7fe3440769d1e34360994dae99cbdf32b"
+      "sha256": "41319cc1ed09ff2ec785fcc23343867d03e9479c5ebed3546a7fa50fb220729a"
     }
   }
 }
