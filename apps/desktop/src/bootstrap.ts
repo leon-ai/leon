@@ -309,7 +309,8 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
 
     await step('update', 'Checking my prepared update', async () => {
       const version = await installOnLaunch({
-        server: backend, signal, launchedAt, updater, prepared, credential: await controller.deviceOwnerCredential(backend),
+        server: backend, signal, launchedAt, updater, prepared, readReceipt: controller.updateState,
+        credential: await controller.deviceOwnerCredential(backend),
         status: (label) => store.step('update', label)
       })
       if (version) {

@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import contract from '../.generated/runtime/bootstrap-contract.mjs'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/distribution.js'
+import { assertCoreUpdateCompatibility } from '../.generated/src/compatibility.js'
 import { installOnLaunch } from '../.generated/src/launch-updates.js'
 import { test } from 'node:test'
 import { createDesktopUpdater, desktopUpdatesAPI } from '../.generated/src/updates.js'
@@ -84,6 +85,24 @@ test('native downloads require both a main release and a supported OS', () => {
   } finally {
     updater.close()
   }
+})
+
+test('a breaking server protocol needs the matching verified Desktop download and receipt', async (t) => {
+  const version = contract.sourceVersion
+  const tag = 'v' + version
+  const protocol = DESKTOP_CORE_PROTOCOL_VERSION + 1
+  const engine = new Engine()
+  const updater = createDesktopUpdater({ engine, currentVersion: contract.minimumVersion, publicKey })
+  t.after(() => updater.close())
+  const server = { id: 'ready', tag, version, phase: 'ready', desktopProtocolVersion: protocol }
+  const check = () => assertCoreUpdateCompatibility(tag, { id: server.id, server, updater })
+
+  engine.emit('update-available', signedUpdate(version, protocol))
+  await assert.rejects(check(), /compatible Leon server/)
+  engine.emit('update-downloaded', { version })
+  await check()
+  server.desktopProtocolVersion++
+  await assert.rejects(check(), /compatible Leon server/)
 })
 
 test('never installs a failed or mismatched desktop package', async () => {
@@ -204,9 +223,14 @@ test('cold launch checks for idle and waits for the exact server receipt before 
   })
   await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve))
   t.after(() => host.close())
+  let supportedProtocol = DESKTOP_CORE_PROTOCOL_VERSION
   const launch = (job, native = version) => installOnLaunch({
     server: 'http://127.0.0.1:' + host.address().port, credential: 'fixture',
-    updater: { preparedVersion: native, restore: async () => true }, prepared: job,
+    updater: {
+      preparedVersion: native, restore: async () => true,
+      supportsPreparedServer: (target, protocol) => target === native && protocol === supportedProtocol
+    },
+    prepared: job, readReceipt: async () => snapshot.state,
     launchedAt, signal: AbortSignal.timeout(5_000), status: () => undefined
   })
   assert.equal(await launch(null), version)
@@ -229,4 +253,12 @@ test('cold launch checks for idle and waits for the exact server receipt before 
   outcome = 'failed'
   assert.equal(await launch(prepared), undefined)
   assert.equal(applications.length, 3)
+
+  outcome = 'completed'
+  prepared.desktopProtocolVersion++
+  snapshot.state = prepared
+  assert.equal(await launch(prepared), undefined)
+  supportedProtocol = prepared.desktopProtocolVersion
+  assert.equal(await launch(prepared), version)
+  assert.equal(applications.length, 4)
 })

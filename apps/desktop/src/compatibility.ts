@@ -1,8 +1,16 @@
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
 import { releaseDownloadURL } from '../../../bridges/runtime/contracts/distribution.js'
+import { UpdatePhase, type UpdateState } from '../../../bridges/runtime/contracts/updates'
+import type { DesktopUpdater } from './updates.js'
 import contract from '../runtime/bootstrap-contract.mjs'
 import { isMainVersion, semver, RUNTIME_RELEASE_ASSET, selectRuntimeAsset, readRuntimeFeed, readRuntimeManifest, runtimeArchiveName, runtimePlatform } from '../runtime/bootstrap-runtime.mjs'
 import type { RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
+
+export interface PreparedUpdate {
+  id: string
+  server: UpdateState | null
+  updater: DesktopUpdater
+}
 
 export interface PublishedRuntime {
   draft: boolean
@@ -43,7 +51,20 @@ export function assertCoreCompatibility(value: { version?: unknown, desktop_prot
  * Prevents a desktop-initiated server update from installing an incompatible host.
  * The server still owns release pinning, integrity checks, setup and restart.
  */
-export async function assertCoreUpdateCompatibility(tag: string): Promise<void> {
+export async function assertCoreUpdateCompatibility(tag: string, prepared?: PreparedUpdate): Promise<void> {
+  // A protocol change is safe only when both verified halves of the same
+  // release are ready. The server rechecks the receipt ID before it stops.
+  if (prepared) {
+    const { server, id, updater } = prepared
+    if (id && server?.id === id && server.phase === UpdatePhase.Ready && server.tag === tag &&
+      tag === 'v' + server.version && server.desktopProtocolVersion !== undefined) {
+      if (updater.supportsPreparedServer(server.version, server.desktopProtocolVersion)) {
+        return
+      }
+      assertCoreCompatibility({ version: server.version, desktop_protocol_version: server.desktopProtocolVersion })
+      return
+    }
+  }
   assertCoreCompatibility({ version: tag, desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION })
   const baseURL = releaseDownloadURL(contract.repository, tag)
   const metadata = await readRuntimeManifest(new URL(RUNTIME_RELEASE_ASSET, baseURL)) as {

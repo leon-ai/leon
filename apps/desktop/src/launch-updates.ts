@@ -13,12 +13,13 @@ const RESTART_POLL_MS = 500
  * Only the managed, local server may authorize a cold-launch installation.
  * A missing idle signal, an offline feed or a changed receipt defers to the UI.
  */
-export async function installOnLaunch({ server, credential, updater, prepared, launchedAt, signal, status }: {
+export async function installOnLaunch({ server, credential, updater, prepared, readReceipt, launchedAt, signal, status }: {
   launchedAt: number
   server: string
   credential: string | undefined
   updater: DesktopUpdater
   prepared: UpdateState | null
+  readReceipt: () => Promise<UpdateState | null>
   signal: AbortSignal
   status: (message: string) => void
 }): Promise<string | undefined> {
@@ -45,12 +46,17 @@ export async function installOnLaunch({ server, credential, updater, prepared, l
   // The protocol comes from the verified archive. Older receipts need a
   // manual restart through the gateway's compatibility check.
   if (prepared && (prepared.phase !== UpdatePhase.Ready || !prepared.tag || prepared.requiredReason ||
-    !prepared.readyAt || prepared.readyAt >= launchedAt || !supportsCore({
-      version: prepared.version, desktop_protocol_version: prepared.desktopProtocolVersion
-    }))) {
+    !prepared.readyAt || prepared.readyAt >= launchedAt || prepared.desktopProtocolVersion === undefined)) {
     return
   }
   if (native && (prepared && native !== prepared.version || !await updater.restore())) {
+    return
+  }
+  const pairedUpgrade = prepared && !supportsCore({
+    version: prepared.version, desktop_protocol_version: prepared.desktopProtocolVersion
+  })
+  if (pairedUpgrade && (!native || prepared.tag !== 'v' + native ||
+    !updater.supportsPreparedServer(native, prepared.desktopProtocolVersion!))) {
     return
   }
   const snapshot = await request()
@@ -76,12 +82,14 @@ export async function installOnLaunch({ server, credential, updater, prepared, l
   const deadline = Date.now() + UPDATE_SETUP_TIMEOUT_MS + RESTART_TIMEOUT_MS
   while (Date.now() < deadline) {
     await delay(RESTART_POLL_MS, undefined, { signal })
-    const current = await request()
-    if (current?.state?.id === prepared.id) {
-      if (current.state.phase === UpdatePhase.Completed && current.state.version === prepared.version) {
-        return current.busy === false ? native ?? undefined : undefined
+    // Across a protocol change only the local supervisor receipt remains compatible.
+    const current = pairedUpgrade ? undefined : await request()
+    const state = pairedUpgrade ? await readReceipt() : current?.state
+    if (state?.id === prepared.id) {
+      if (state.phase === UpdatePhase.Completed && state.version === prepared.version) {
+        return pairedUpgrade || current?.busy === false ? native ?? undefined : undefined
       }
-      if (current.state.phase === UpdatePhase.Failed) {
+      if (state.phase === UpdatePhase.Failed) {
         return
       }
     }

@@ -360,6 +360,9 @@ async function showClient(server: string): Promise<void> {
         return true
       }
     }),
+    preparedUpdate: async (id) => ({
+      id, server: await bootstrapController?.updateState() ?? null, updater: desktopUpdater
+    }),
     desktopUpdates: desktopUpdatesAPI(desktopUpdater, async () => await bootstrapController?.updateState() ?? null,
       diagnostics ? undefined : (): void => {
         app.relaunch()

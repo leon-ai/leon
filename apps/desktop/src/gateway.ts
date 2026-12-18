@@ -9,7 +9,7 @@ import { Readable } from 'node:stream'
 
 import { isLoopbackBackend, requestBackend, readBackendJSON } from './backend.js'
 import { createFileStore } from './files.js'
-import { assertCoreUpdateCompatibility } from './compatibility.js'
+import { assertCoreUpdateCompatibility, type PreparedUpdate } from './compatibility.js'
 import contract from '../runtime/desktop-contract.mjs'
 import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DESKTOP_PERSONALIZATION_PATH, DESKTOP_SIGN_IN_RETURN_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
 import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER, TurnClientOS, TurnClientType } from '../../../bridges/runtime/contracts/turn-client'
@@ -32,6 +32,7 @@ interface GatewayOptions {
   state?: Awaited<ReturnType<typeof createDesktopState>>
   bootstrap?: HostAPI
   desktopUpdates?: HostAPI
+  preparedUpdate?: (id: string) => Promise<PreparedUpdate>
   bootstrapPhase?: () => string
   onPersonalization?: () => void
   onSignInReturn?: () => void
@@ -90,7 +91,7 @@ async function readBody(request: IncomingMessage, maximumBytes = MAXIMUM_REQUEST
 /**
  * Owns one loopback origin, private backend cookies and streamed API responses.
  */
-export async function createGateway({ frontend, startupFrontend, backendOrigin, backendSession, reportPath, onDiagnosticPaste, onDiagnosticWindow, state, bootstrap, desktopUpdates,
+export async function createGateway({ frontend, startupFrontend, backendOrigin, backendSession, reportPath, onDiagnosticPaste, onDiagnosticWindow, state, bootstrap, desktopUpdates, preparedUpdate,
   bootstrapPhase, onPersonalization, onSignInReturn, notifications, openOAuthURL, computerUse }: GatewayOptions): Promise<Gateway> {
   if (typeof frontend !== 'function') {
     frontend = path.resolve(frontend)
@@ -160,7 +161,9 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
         throw Object.assign(new Error('Invalid server update release'), { status: 400 })
       }
       try {
-        await assertCoreUpdateCompatibility(input.tag)
+        const prepared = url.pathname === '/api/v1/updates/apply' && typeof input.id === 'string'
+          ? await preparedUpdate?.(input.id) : undefined
+        await assertCoreUpdateCompatibility(input.tag, prepared)
       } catch (error) {
         throw Object.assign(new Error(error instanceof Error ? error.message : 'I could not verify that the server is compatible.'), { status: 409 })
       }

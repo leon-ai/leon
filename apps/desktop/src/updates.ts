@@ -14,6 +14,7 @@ export interface DesktopUpdater {
   download: (version: string) => Promise<DesktopUpdateSnapshot>
   install: (version: string) => Promise<void>
   preparedVersion: string | null
+  supportsPreparedServer: (version: string, protocol: number) => boolean
   restore: () => Promise<boolean>
   start: () => void
   close: () => void
@@ -65,6 +66,7 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
   if (previous?.stage === 'installing' && previous.release.version === currentVersion) {
     state.installed = previous.release
   }
+  let targetProtocol: number | undefined
   let transferred = false
   let release: InstalledRelease | undefined
   let saved = Promise.resolve()
@@ -118,6 +120,7 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
       release = undefined
       try {
         const signed = verify(info)
+        targetProtocol = signed.manifest['desktopProtocolVersion']
         release = { version: info.version, title: signed.release.title,
           date: signed.release.date, highlights: signed.release.notes.slice(0, MAXIMUM_RELEASE_NOTES) }
         publish({ phase: 'downloading', version: info.version, releaseNotes: release.highlights,
@@ -156,6 +159,9 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
   }
   const controller: DesktopUpdater = {
     state, events,
+    supportsPreparedServer(version, protocol) {
+      return state.phase === 'ready' && state.version === version && targetProtocol === protocol
+    },
     preparedVersion: engine && previous?.stage === 'ready' && previous.from === currentVersion
       ? previous.release.version : null,
     async restore() {
