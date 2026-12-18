@@ -11,21 +11,9 @@ import type {
   HTTPPluginReply,
   HTTPPluginRequest
 } from '@/core/http-server/http-plugins/types'
-
-vi.mock('@/core/profile-runtime/profile-auth', () => ({
-  authenticateProfileCredential: (
-    value: string
-  ): { profileName: string, secret: string } | null =>
-    value === 'louis:secret-token'
-      ? { profileName: 'louis', secret: 'secret-token' }
-      : null,
-  readProfileCredentialFromHeaders: (
-    headers: Record<string, string>
-  ): string =>
-    headers.authorization?.replace(/^Bearer\s+/i, '') ||
-    headers['x-leon-profile-token'] ||
-    ''
-}))
+import { PROFILE_TOKEN_ENV_NAME } from '@/core/profile-runtime/profile-auth'
+import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
+import * as profiles from '@/core/profile-runtime/profile-paths'
 
 vi.mock('@/helpers/log-helper', () => ({
   LogHelper: {
@@ -123,23 +111,41 @@ describe('External HTTP plugin loader', () => {
 })
 
 describe('External HTTP plugin authentication', () => {
-  it('accepts both supported token headers', () => {
-    const bearerRequest = {
-      headers: { authorization: 'Bearer louis:secret-token' }
-    } as HTTPPluginRequest
-    const pluginHeaderRequest = {
-      headers: { 'x-leon-profile-token': 'louis:secret-token' }
-    } as HTTPPluginRequest
+  it('enters the requested profile only when its stored token matches', async ({ onTestFinished }) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-plugin-auth-'))
+    const getProfilePaths = profiles.getProfilePaths
 
-    expect(isHTTPPluginRequestAuthorized(bearerRequest)).toBe(true)
-    expect(isHTTPPluginRequestAuthorized(pluginHeaderRequest)).toBe(true)
+    onTestFinished(() => fs.rm(directory, { recursive: true, force: true }))
+    // Redirect only the credential files so both header parsing and validation run.
+    vi.spyOn(profiles, 'getProfilePaths').mockImplementation((name) => {
+      const paths = getProfilePaths(name)
+
+      return { ...paths, dotEnv: path.join(directory, `${paths.name}.env`) }
+    })
+    await fs.writeFile(path.join(directory, 'owner.env'), `${PROFILE_TOKEN_ENV_NAME}=fixture-token`)
+
+    for (const [headers, authorized] of [
+      [{ authorization: 'Bearer owner:fixture-token' }, true],
+      [{ 'x-leon-profile-token': 'owner:fixture-token' }, true],
+      [{}, false],
+      [{ authorization: 'Bearer owner:wrong-token' }, false],
+      [{ 'x-leon-profile-token': 'another:fixture-token' }, false]
+    ] as const) {
+      runWithProfileContext({ profileName: 'guest' }, () => {
+        const request = { headers } as HTTPPluginRequest
+
+        expect(isHTTPPluginRequestAuthorized(request)).toBe(authorized)
+        expect(getActiveProfileName()).toBe(authorized ? 'owner' : 'guest')
+      })
+    }
   })
 
   it('returns the standard unauthorized response', () => {
-    const send = vi.fn().mockReturnValue({ sent: true })
+    const send = vi.fn()
     const reply = { statusCode: 200, send } as unknown as HTTPPluginReply
 
-    expect(rejectUnauthorizedHTTPPluginRequest(reply)).toEqual({ sent: true })
+    rejectUnauthorizedHTTPPluginRequest(reply)
+
     expect(reply.statusCode).toBe(401)
     expect(send).toHaveBeenCalledWith({
       success: false,

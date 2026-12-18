@@ -26,7 +26,10 @@ const TOOLKIT: SatelliteToolkitDefinition = {
 }
 
 describe('Satellite tool ownership', () => {
-  it('limits a conversation’s server desktop choice to Cua and honors explicit tool routes', () => {
+  it.each([
+    ['computer_use', 'cua'],
+    ['browser_use', 'browser-use']
+  ])('allows local web access to %s only on the originating command and honors device routes', (toolkit, tool) => {
     const registry = new ToolkitRegistry()
     vi.spyOn(registry, 'getToolExecutionTarget').mockReturnValue(ToolExecutionTarget.Device)
     const bound = vi.spyOn(deviceContext, 'getConversationDevice').mockReturnValue(CORE_DEVICE_SELECTION)
@@ -34,15 +37,20 @@ describe('Satellite tool ownership', () => {
     try {
       const settings = CONFIG_MANAGER.getConfig()
       config.mockReturnValue({ ...settings, satellite: { tools: {} } })
-      expect(registry.getToolDeviceSelection('computer_use', 'cua')).toBeUndefined()
-
+      // An earlier local turn may have pinned the server. That alone must
+      // never grant a remote follow-up access to its desktop or browser.
+      expect(registry.isToolAvailable(toolkit, tool)).toBe(false)
       runWithSelectedDevice(CORE_DEVICE_SELECTION, () => {
-        expect(registry.getToolDeviceSelection('computer_use', 'cua')).toBe(CORE_DEVICE_SELECTION)
-        expect(registry.getToolDeviceSelection('browser_use', 'browser-use')).toBeUndefined()
+        expect(registry.getToolDeviceSelection(toolkit, tool)).toBe(CORE_DEVICE_SELECTION)
+        expect(registry.isToolAvailable(toolkit, tool)).toBe(true)
+        expect(registry.getToolDeviceSelection('other', 'device-tool')).toBeUndefined()
+        bound.mockReturnValue(undefined)
+        expect(registry.isToolAvailable(toolkit, tool)).toBe(true)
         bound.mockReturnValue('paired-computer')
-        expect(registry.getToolDeviceSelection('computer_use', 'cua')).toBe('paired-computer')
-        config.mockReturnValue(settings)
-        expect(registry.getToolDeviceSelection('computer_use', 'cua')).toBe('owner-device')
+        expect(registry.getToolDeviceSelection(toolkit, tool)).toBe('paired-computer')
+        expect(registry.isToolAvailable(toolkit, tool)).toBe(false)
+        config.mockReturnValue({ ...settings, satellite: { tools: { [`${toolkit}.${tool}`]: 'owner-device' } } })
+        expect(registry.getToolDeviceSelection(toolkit, tool)).toBe('owner-device')
       })
     } finally {
       bound.mockRestore()

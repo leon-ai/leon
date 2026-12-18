@@ -7,14 +7,13 @@ import { pipeline } from 'node:stream/promises'
 import { once } from 'node:events'
 import { Readable } from 'node:stream'
 
-import { requestBackend, readBackendJSON } from './backend.js'
+import { isLoopbackBackend, requestBackend, readBackendJSON } from './backend.js'
 import { createFileStore } from './files.js'
 import { assertCoreUpdateCompatibility } from './compatibility.js'
 import contract from '../runtime/desktop-contract.mjs'
 import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DESKTOP_PERSONALIZATION_PATH, DESKTOP_SIGN_IN_RETURN_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
 import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER, TurnClientOS, TurnClientType } from '../../../bridges/runtime/contracts/turn-client'
 import { isWebAppPath, webAppRedirect } from '../../../bridges/runtime/contracts/web-app-paths'
-import { DEVICE_CREDENTIAL_HEADER } from '../../../bridges/runtime/contracts/device-execution'
 import { DESKTOP_LOOPBACK_HOST, DESKTOP_OAUTH_META_NAME, DESKTOP_OAUTH_PATH, isDesktopOAuthReturn } from '../../../bridges/runtime/contracts/oauth-popup'
 import { createDesktopOAuth } from './oauth.js'
 import { VIBE_SCENES_PATH } from '../../../server/src/core/ambient/vibe-catalog'
@@ -38,9 +37,9 @@ interface GatewayOptions {
   onSignInReturn?: () => void
   notifications?: HostAPI
   openOAuthURL?: (url: string) => Promise<void>
-  deviceCredential?: () => Promise<string | undefined>
   computerUse?: {
-    setup: () => DesktopComputerUseSetup | null
+    turnHeaders: () => Promise<Record<string, string>>
+    setup: () => Promise<DesktopComputerUseSetup | null>
     enable: (confirm: boolean) => Promise<boolean>
     enableBrowserAccess: (deviceId: string) => Promise<void>
   }
@@ -92,11 +91,13 @@ async function readBody(request: IncomingMessage, maximumBytes = MAXIMUM_REQUEST
  * Owns one loopback origin, private backend cookies and streamed API responses.
  */
 export async function createGateway({ frontend, startupFrontend, backendOrigin, backendSession, reportPath, onDiagnosticPaste, onDiagnosticWindow, state, bootstrap, desktopUpdates,
-  bootstrapPhase, onPersonalization, onSignInReturn, notifications, openOAuthURL, deviceCredential, computerUse }: GatewayOptions): Promise<Gateway> {
+  bootstrapPhase, onPersonalization, onSignInReturn, notifications, openOAuthURL, computerUse }: GatewayOptions): Promise<Gateway> {
+  if (typeof frontend !== 'function') {
+    frontend = path.resolve(frontend)
+  }
   const backend = new URL(backendOrigin ?? 'http://127.0.0.1')
   const vibeScenes = new URL(`/${VIBE_SCENES_PATH}/`, backend)
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname)
-  if (!(backend.protocol === 'https:' || backend.protocol === 'http:' && loopback) ||
+  if (!(backend.protocol === 'https:' || backend.protocol === 'http:' && isLoopbackBackend(backend)) ||
     backend.username || backend.password || backend.pathname !== '/' || backend.search || backend.hash) {
     throw new Error('LEON_DESKTOP_SERVER must be an HTTPS origin or loopback HTTP origin')
   }
@@ -141,10 +142,7 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
       // The server may be remote, so label the turn using the native client's platform.
       headers[TURN_CLIENT_TYPE_HEADER] = TurnClientType.Desktop
       headers[TURN_CLIENT_OS_HEADER] = CLIENT_OS_BY_PLATFORM[process.platform] ?? TurnClientOS.Other
-      const credential = await deviceCredential?.()
-      if (credential) {
-        headers[DEVICE_CREDENTIAL_HEADER] = credential
-      }
+      Object.assign(headers, await computerUse?.turnHeaders())
     }
     if (request.headers.origin) {
       headers['origin'] = backend.origin
@@ -386,7 +384,7 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
     if (computerUse && url.pathname === DESKTOP_COMPUTER_USE_PATH) {
       if (request.method === 'GET') {
         response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-          .end(JSON.stringify(computerUse.setup()))
+          .end(JSON.stringify(await computerUse.setup()))
         return
       }
       if (request.method !== 'POST' || request.headers.origin !== origin) {
@@ -395,7 +393,7 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
       }
       const { approval } = JSON.parse((await readBody(request, 256)).toString())
       if (approval !== DesktopComputerUseApproval.Confirm &&
-        (approval !== DesktopComputerUseApproval.Setup || !computerUse.setup())) {
+        (approval !== DesktopComputerUseApproval.Setup || !await computerUse.setup())) {
         response.writeHead(400).end()
         return
       }

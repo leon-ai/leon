@@ -6,7 +6,7 @@ import axios from 'axios'
 
 import {
   CODEBASE_PATH, LLM_DIR_PATH, LLMFIT_INSTALL_PATH, TMP_PATH,
-  MINIMUM_LOCAL_CONTEXT_TOKENS, LLAMACPP_DEFAULT_KV_CACHE_TYPE
+  PREFERRED_LOCAL_CONTEXT_TOKENS, LLAMACPP_DEFAULT_KV_CACHE_TYPE
 } from '@/constants'
 import { CONFIG_MANAGER } from '@/config'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
@@ -18,6 +18,7 @@ import {
   getLlamaCPPServerBinaryPath,
   listLlamaCPPDevices,
   resolveLlamaCPPContextPlan,
+  withLlamaCPPContextFallback,
   supportsManagedQwen4,
   LlamaCPPExecutionMode,
   LlamaCPPBackendError,
@@ -117,14 +118,14 @@ export async function resolveLocalLLMInstallation(selected, signal) {
 export function rankLocalLLMPlans(candidates) {
   const hasInteractivePlan = candidates.some((candidate) =>
     candidate.estimatedTPS >= MINIMUM_INTERACTIVE_TPS)
-  const maximumContext = Math.max(MINIMUM_LOCAL_CONTEXT_TOKENS,
+  const maximumContext = Math.max(PREFERRED_LOCAL_CONTEXT_TOKENS,
     ...candidates.map((candidate) => candidate.contextPlan.contextTokens))
 
   return candidates.map((candidate) => {
     // Compare absolute usable context with diminishing returns. A model's native
     // maximum does not make a smaller fitted window less useful than its peers'.
-    const context = Math.log2(1 + candidate.contextPlan.contextTokens / MINIMUM_LOCAL_CONTEXT_TOKENS) /
-      Math.log2(1 + maximumContext / MINIMUM_LOCAL_CONTEXT_TOKENS)
+    const context = Math.log2(1 + candidate.contextPlan.contextTokens / PREFERRED_LOCAL_CONTEXT_TOKENS) /
+      Math.log2(1 + maximumContext / PREFERRED_LOCAL_CONTEXT_TOKENS)
     const speed = 1 - Math.exp(-candidate.estimatedTPS / TARGET_INTERACTIVE_TPS)
     const score = candidate.quality * ROI_WEIGHTS.quality +
       100 * speed * ROI_WEIGHTS.speed +
@@ -263,7 +264,7 @@ async function prepareCandidateHeaders(candidate, directory, endpoint, readGgufF
         throw new Error(`Incomplete GGUF header for ${candidate.fileName}.`)
       }
 
-      return { modelPath, info }
+      return { modelPath, metadata: info.metadata }
     } catch (error) {
       // A larger tokenizer or tensor table may extend beyond the first range.
       if (signal.aborted || limit >= Math.min(candidate.sizeBytes, MAXIMUM_GGUF_HEADER_PREFIX_BYTES)) {
@@ -284,14 +285,16 @@ async function prepareCandidateHeaders(candidate, directory, endpoint, readGgufF
   return header
 }
 
-async function inspectCandidate(candidate, { modelPath, info }, binary, settings, hardware) {
-  const modelMetadata = info.metadata[info.metadata.general.architecture]
+async function inspectCandidate(
+  candidate, { modelPath, metadata }, binary, settings, hardware, minimumContextTokens
+) {
+  const modelMetadata = metadata[metadata.general.architecture]
   const maximumContextTokens = modelMetadata?.context_length
   if (!Number.isSafeInteger(maximumContextTokens) || maximumContextTokens < 1) {
     throw new Error(`Invalid native context metadata for ${candidate.fileName}.`)
   }
-  if (settings?.context_size === undefined && maximumContextTokens < MINIMUM_LOCAL_CONTEXT_TOKENS) {
-    throw new LlamaCPPCapacityError(`The model's native context is below the required ${MINIMUM_LOCAL_CONTEXT_TOKENS.toLocaleString('en-US')} tokens.`)
+  if (settings?.context_size === undefined && maximumContextTokens < minimumContextTokens) {
+    throw new LlamaCPPCapacityError(`The model's native context is below the required ${minimumContextTokens.toLocaleString('en-US')} tokens.`)
   }
 
   const kvCacheType = settings?.kv_cache_type ?? LLAMACPP_DEFAULT_KV_CACHE_TYPE
@@ -300,12 +303,12 @@ async function inspectCandidate(candidate, { modelPath, info }, binary, settings
     settings?.memory_reserve_mib, settings?.context_size,
     {
       gguf: {
-        name: info.metadata.general.name,
-        architecture: info.metadata.general.architecture,
+        name: metadata.general.name,
+        architecture: metadata.general.architecture,
         draftLayers: modelMetadata.nextn_predict_layers ?? 0
       },
       requireGPU: hardware.hasGPU,
-      preserveContext: settings?.context_size !== undefined,
+      minimumContextTokens,
       projectorSizeBytes: candidate.projector?.sizeBytes
     })
   // Match the native placement rather than attaching hypothetical GPU speed to
@@ -435,20 +438,35 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
   await fs.promises.mkdir(TMP_PATH, { recursive: true })
   const { readGgufFileInfo } = await import('node-llama-cpp')
   const directory = await fs.promises.mkdtemp(path.join(TMP_PATH, 'local-llm-plan-'))
-  const plans = []
-  const failures = []
   const headerDownloads = new AbortController()
   const headerSignal = signal ? AbortSignal.any([signal, headerDownloads.signal]) : headerDownloads.signal
+  // Reuse the sparse GGUFs and metadata if no precision fits the preferred window.
+  const prepared = []
   const prefetchHeaders = (offset) => Promise.allSettled(
-    candidates.slice(offset, offset + HEADER_PREFETCH_BATCH_SIZE).map((candidate) =>
-      prepareCandidateHeaders(candidate, directory, endpoint, readGgufFileInfo, headerSignal))
-  )
-  let pendingHeaders = prefetchHeaders(0)
+    candidates.slice(offset, offset + HEADER_PREFETCH_BATCH_SIZE).map((candidate, index) => {
+      const slot = offset + index
 
-  try {
+      prepared[slot] ??= prepareCandidateHeaders(
+        candidate, directory, endpoint, readGgufFileInfo, headerSignal
+      )
+
+      return prepared[slot]
+    })
+  )
+  let pendingHeaders
+
+  const assess = async (minimumContextTokens) => {
+    const plans = []
+    const failures = []
+
+    if (prepared.length > 0) {
+      onProgress('Checking whether a shorter context fits...')
+    } else {
+      onProgress('Fetching local model metadata...')
+    }
+    pendingHeaders = prefetchHeaders(0)
     for (let offset = 0; offset < candidates.length; offset += HEADER_PREFETCH_BATCH_SIZE) {
       signal?.throwIfAborted()
-      onProgress('Fetching local model metadata...')
       const headers = await pendingHeaders
       // Overlap the next downloads with fitting. GPU memory probes stay serial
       // so one probe cannot change the available memory seen by another.
@@ -463,7 +481,9 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
             throw header.reason
           }
 
-          plans.push(await inspectCandidate(candidate, header.value, binary, settings, hardware))
+          plans.push(await inspectCandidate(
+            candidate, header.value, binary, settings, hardware, minimumContextTokens
+          ))
         } catch (error) {
           if (error instanceof LlamaCPPBackendError) {
             throw error
@@ -474,20 +494,27 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
         }
       }
     }
+
+    // Metadata failures must not silently turn a temporary network outage into a
+    // permanent model downgrade. Capacity failures are normal candidate rejection.
+    if (failures.length > 0) {
+      throw new Error(`I could not finish assessing the local models. ${failures.join(' ')}`)
+    }
+    if (plans.length === 0) {
+      const context = minimumContextTokens.toLocaleString('en-US')
+      throw new LlamaCPPCapacityError(`I couldn’t fit a supported local model with at least ${context} tokens of context in the available memory. Close other applications and retry.`)
+    }
+
+    return plans
+  }
+
+  let plans
+  try {
+    plans = await withLlamaCPPContextFallback(assess, settings?.context_size)
   } finally {
     headerDownloads.abort()
     await pendingHeaders
     await fs.promises.rm(directory, { recursive: true, force: true })
-  }
-
-  // Metadata failures must not silently turn a temporary network outage into a
-  // permanent model downgrade. Capacity failures are normal candidate rejection.
-  if (failures.length > 0) {
-    throw new Error(`I could not finish assessing the local models. ${failures.join(' ')}`)
-  }
-  if (plans.length === 0) {
-    const context = (settings?.context_size ?? MINIMUM_LOCAL_CONTEXT_TOKENS).toLocaleString('en-US')
-    throw new LlamaCPPCapacityError(`I couldn’t fit a supported local model with at least ${context} tokens of context in the available memory. Close other applications and retry.`)
   }
 
   await fs.promises.mkdir(LLM_DIR_PATH, { recursive: true })

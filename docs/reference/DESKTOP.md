@@ -38,6 +38,10 @@ Under `~/.leon/` (or `LEON_HOME`), `profiles/` holds owner data, `runtimes/core/
 
 ## Device tools
 
-Device tools normally run on the computer running Desktop. For an external server, allow computer use at sign-in or choose **Devices → Use this computer**. Browser access is optional. **Revoke this computer** disconnects the device. Quitting Desktop cancels active device tasks.
+Leon Desktop and the web app can use Cua and Browser Use directly when connected to the Leon server on localhost. This works even if the server was already running. On Linux the server needs a graphical session. Explicit tool routes, saved device grants and a chat’s paired computer take precedence. On a fresh profile, Leon can help you choose a browser and approve access before the first browser action.
+
+In Desktop, **Devices → Revoke this computer** disables automatic access for that server and profile. **Devices → Use this computer** restores it. These controls apply to Desktop, independently of the web app.
+
+Remote servers use Satellite. At sign-in select **Allow computer use on this computer**, or choose **Enable computer use** in chat and confirm the native dialog. The Devices menu can also grant access to the configured signed-in browser. If Desktop quits or the paired device goes offline, active Satellite work is canceled. Start a new conversation to direct paired device actions to a different computer.
 
 On macOS, grant Accessibility and Screen Recording. Windows and Linux need an active graphical session.

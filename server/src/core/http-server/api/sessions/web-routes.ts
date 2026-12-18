@@ -20,8 +20,8 @@ import { OWNER_ATTACHMENT_MAX_COUNT } from '@/core/owner-attachments/owner-attac
 import {
   TurnClientType, TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_COLOR_SCHEME_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
 } from '@@/bridges/runtime/contracts/turn-client'
-import { NetworkHelper } from '@/helpers/network-helper'
-import { CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
+import { hasLocalDesktop } from '@/core/http-server/local-desktop'
+import { CORE_DEVICE_SELECTION, DEVICE_CREDENTIAL_HEADER, DEVICE_SELECTION_HEADER } from '@@/bridges/runtime/contracts/device-execution'
 import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { readDeviceSelection, runWithSelectedDevice } from '@/core/satellite/device-context'
 
@@ -54,27 +54,23 @@ const uiBody = Type.Object({
 }, { additionalProperties: false })
 
 /**
- * A web command sent directly from the server's own loopback origin can use
- * its graphical desktop. A remote or proxied browser needs a paired computer.
+ * Desktop explicitly selects the local server after checking the profile's
+ * device preference. A credential always takes precedence over that request.
  */
 function webCommandDevice(request: FastifyRequest): string | undefined {
-  const selected = readDeviceSelection(request.headers)
-  if (selected || request.headers[TURN_CLIENT_TYPE_HEADER] !== TurnClientType.Web) {
-    return selected
+  const { headers } = request
+  const client = headers[TURN_CLIENT_TYPE_HEADER]
+  const direct = client === TurnClientType.Desktop &&
+    headers[DEVICE_SELECTION_HEADER] === CORE_DEVICE_SELECTION && headers[DEVICE_CREDENTIAL_HEADER] === undefined
+  if (!direct) {
+    const selected = readDeviceSelection(headers)
+    if (selected || client !== TurnClientType.Web) {
+      return selected
+    }
   }
 
-  const { hostname, headers } = request
-  if (!NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '') ||
-      !(hostname === 'localhost' || hostname === '[::1]' || NetworkHelper.isLoopbackAddress(hostname)) ||
-      headers.forwarded || headers['x-forwarded-for'] || headers['x-forwarded-host'] || headers['x-forwarded-proto'] ||
-      headers.origin !== `${request.protocol}://${request.host}`) {
-    return undefined
-  }
-  if (process.platform === 'linux' && !process.env['DISPLAY'] && !process.env['WAYLAND_DISPLAY']) {
-    return undefined
-  }
-
-  return CORE_DEVICE_SELECTION
+  return headers.origin === `${request.protocol}://${request.host}` && hasLocalDesktop(request)
+    ? CORE_DEVICE_SELECTION : undefined
 }
 
 /**

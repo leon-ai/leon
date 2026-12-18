@@ -6,6 +6,7 @@ import { execa, type Options, type Subprocess } from 'execa'
 
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { ToolRuntimeLifetime } from '@bridge/tool-runtime-types'
 import { PROFILE_SESSIONS_PATH } from '@bridge/constants'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { isWindows } from '@sdk/utils'
@@ -18,6 +19,7 @@ import {
   describeBrowserUseReadinessFailure,
   prepareBrowserUseEnvironment
 } from './lib/browser-use-environment'
+import { BrowserUseWorker, type BrowserCommandResult } from './lib/browser-use-worker'
 
 const LEGACY_TOOL_IDS = ['cli', 'playwright'] as const
 const MAX_PORT = 65_535
@@ -81,6 +83,8 @@ class BrowserSetupRequiredError extends Error {
  * Runs upstream's CLI while Leon retains planning, model calls, and tool logging.
  */
 export class BrowserUseTool extends Tool {
+  public readonly runtimeLifetime = ToolRuntimeLifetime.Idle
+  private worker?: BrowserUseWorker
   private readonly config = ToolkitConfig.load(this.toolkit, this.toolName)
   private canceled = false
   private readonly running = new Set<Subprocess<BrowserCommandOptions>>()
@@ -131,25 +135,39 @@ export class BrowserUseTool extends Tool {
    * Navigate once to a web URL and return an observation of the destination.
    */
   public navigate(url: string, tab_id?: string): Promise<Record<string, unknown>> {
+    return this.openUrl('navigate', url, { tab_id })
+  }
+
+  /** Print a web page without navigating an existing tab. */
+  public export_pdf(url: string, path: string): Promise<Record<string, unknown>> {
+    return this.openUrl('export_pdf', url, { path })
+  }
+
+  private openUrl(action: 'navigate' | 'export_pdf', url: string, options: Record<string, unknown>): Promise<Record<string, unknown>> {
     const endpoint = URL.parse(url)
     if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
       return Promise.resolve({ success: false, error: 'Use an HTTP or HTTPS URL without credentials.', effect: 'not_sent' })
     }
 
-    return this.invoke('navigate', { url: endpoint.href, tab_id })
+    return this.invoke(action, { url: endpoint.href, ...options })
   }
 
   /**
    * Apply an observed action and verify its outcome.
    */
-  public act(tab_id: string, action: string, target: Record<string, unknown>, value?: string, expect?: string, expected_text?: string[], timeout?: number): Promise<Record<string, unknown>> {
-    return this.invoke('act', { tab_id, action, target, value, expect, expected_text, timeout })
+  public act(tab_id: string, action?: string, target?: Record<string, unknown>, value?: string, expect?: string, expected_text?: string[], timeout?: number, steps?: Record<string, unknown>[]): Promise<Record<string, unknown>> {
+    return this.invoke('act', { tab_id, action, target, value, expect, expected_text, timeout, steps })
   }
 
   /**
    * Attach the current tab's screenshot to the model.
    */
   public screenshot(): Promise<Record<string, unknown>> { return this.invoke('screenshot', {}) }
+
+  /** Release the warm interpreter on bridge shutdown or idle retirement. */
+  public async dispose(): Promise<void> {
+    await this.worker?.dispose()
+  }
 
   public get toolName(): string { return 'browser-use' }
   public get toolkit(): string { return 'browser_use' }
@@ -193,7 +211,7 @@ export class BrowserUseTool extends Tool {
    * Preserve the distinction between owner browser access and a local CLI failure.
    */
   private assertBrowserReady(
-    result: Awaited<Subprocess<BrowserCommandOptions>>,
+    result: BrowserCommandResult,
     env: NodeJS.ProcessEnv
   ): void {
     if (result.exitCode === 0 && !result.timedOut) {
@@ -216,7 +234,7 @@ export class BrowserUseTool extends Tool {
    * Resolve only the configured browser; never launch or copy an owner's profile.
    */
   private async resolveBrowserEndpoint(): Promise<string> {
-    const settings = this.settings
+    const settings = ToolkitConfig.loadToolSettings(this.toolkit, this.toolName, {}, true)
     const settingsPath = this.getSettingsPath()
     const configurationRequired = (message: string): BrowserSetupRequiredError => new BrowserSetupRequiredError(
       message,
@@ -270,6 +288,8 @@ export class BrowserUseTool extends Tool {
     const environment: NodeJS.ProcessEnv = {
       ...CLI_ENVIRONMENT,
       ...await prepareBrowserUseEnvironment(this.getSettingsPath()),
+      // The shared daemon tracks tabs per conversation, independently of the host shell.
+      BH_OWNER: process.env['LEON_SESSION_ID'] || 'default',
       BU_CDP_WS: endpoint.startsWith('ws') ? endpoint : '',
       BU_CDP_URL: endpoint.startsWith('http') ? endpoint : ''
     }
@@ -279,6 +299,7 @@ export class BrowserUseTool extends Tool {
       // The first standard worker also replaces any daemon from the previous implementation.
     }
     if (previousEndpoint !== endpoint) {
+      await this.worker?.dispose()
       // The CLI daemon retains its original environment across worker processes.
       // Reconnect when the owner changes browsers, before sending any task input.
       const reload = await this.command(['--reload'], {
@@ -294,65 +315,74 @@ export class BrowserUseTool extends Tool {
 
   private async perform(functionName: string, parameters: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!existsSync(CLI_PATH)) throw new Error('Browser Use dependencies are missing. Run Leon setup to install the tool dependencies.')
+    // Download overrides must be isolated even for the one-step form.
+    const download = parameters['action'] === 'download' ||
+      (Array.isArray(parameters['steps']) && parameters['steps'].some((step) => step?.action === 'download'))
+    const returnsResult = functionName === 'act' || functionName === 'export_pdf'
+    const structured = functionName === 'inspect' || functionName === 'navigate' || (returnsResult && !download)
     const recording = functionName === 'record'
     if ((recording || functionName === 'run') &&
       (typeof parameters['code'] !== 'string' || !parameters['code'].trim())) {
       throw new Error('code must contain a Python script.')
     }
     const startedAt = performance.now()
-    const env = await this.environment()
     const directory = path.join(PROFILE_SESSIONS_PATH,
       encodeURIComponent(process.env['LEON_SESSION_ID'] || 'unscoped'), 'artifacts', 'browser_use')
-    await fs.mkdir(directory, { recursive: true })
+    // Only prepare local resources in parallel. Page access still waits
+    // for the authorized daemon and explicit target selection.
+    const library = path.join(SOURCE_DIRECTORY, 'lib')
+    const [env, runtime, recorder] = await Promise.all([
+      this.environment(),
+      structured ? '' : fs.readFile(path.join(library, 'browser-use-runtime.py'), 'utf8'),
+      recording ? fs.readFile(path.join(library, 'browser-tab-recording.py'), 'utf8') : '',
+      fs.mkdir(directory, { recursive: true })
+    ])
     const screenshot = path.join(directory, `${randomUUID()}.png`)
     const actionsPath = path.join(directory, `${randomUUID()}.actions.json`)
     const pointerPath = path.join(directory, `${randomUUID()}.pointer.json`)
     const inputActivityPath = path.join(directory, `${randomUUID()}.input-activity.json`)
     const videoPath = recording ? path.join(directory, `${randomUUID()}.webm`) : undefined
-    // JSON string literals are also valid Python strings for these generated paths.
-    let code = functionName === 'screenshot'
-      ? `_leon_select_tab(recover=True)\nprint(capture_screenshot(path=${JSON.stringify(screenshot)}, max_dim=${SCREENSHOT_MAX_DIMENSION}))`
-      : parameters['code'] as string
-    if (functionName === 'inspect' || functionName === 'act' || functionName === 'navigate') {
-      // JSON decoding preserves optional booleans/nulls without generating Python literals.
-      const argument = JSON.stringify(JSON.stringify(parameters))
-      code = `p=json.loads(${argument})\n`
-      if (functionName === 'inspect') {
-        code += '_leon_select_tab(p.pop(\'tab_id\', None), recover=True)\nprint(json.dumps(leon_observe(**p)))'
-      } else if (functionName === 'navigate') {
-        code += 'print(json.dumps(leon_navigate(**p)))'
-      } else {
-        code += 'switch_tab(p.pop(\'tab_id\'))\noperation={\'click\':leon_click,\'fill\':leon_fill,\'select\':leon_select,\'download\':leon_download}[p.pop(\'action\')]\nprint(json.dumps(operation(**p)))'
+    const journals = {
+      LEON_BROWSER_ACTIONS: actionsPath,
+      LEON_BROWSER_POINTERS: pointerPath,
+      LEON_BROWSER_INPUT_ACTIVITY: inputActivityPath
+    }
+    const timeout = this.executionContext?.timeout ? 0 : COMMAND_TIMEOUT_MS
+    const environment = {
+      ...env, LEON_BROWSER_ARTIFACTS: directory,
+      LEON_BROWSER_ACCESSIBILITY: path.join(library, 'browser-accessibility.py')
+    }
+    if (this.canceled) throw new Error('Browser execution canceled.')
+    let result: BrowserCommandResult
+    if (structured) {
+      this.worker ??= new BrowserUseWorker()
+      result = await this.worker.execute({
+        source: SOURCE_DIRECTORY, env: environment, cwd: directory, name: functionName,
+        parameters, journals, timeout, maxBuffer: MAX_OUTPUT_BYTES
+      })
+      if (result.stdout) this.emitOutput(result.stdout)
+      if (result.stderr) this.emitOutput(result.stderr)
+    } else {
+      // Arbitrary scripts, recordings and download overrides own a fresh process.
+      let code = parameters['code'] as string
+      if (functionName === 'screenshot') {
+        code = `print(json.dumps(_leon_screenshot(${JSON.stringify(screenshot)}, ${SCREENSHOT_MAX_DIMENSION})))`
+      } else if (functionName === 'act') {
+        code = `print(json.dumps(_leon_act(json.loads(${JSON.stringify(JSON.stringify(parameters))}))))`
+      } else if (videoPath) {
+        const args = [parameters['tab_id'], code, videoPath].map((value) => JSON.stringify(value))
+        code = `_leon_record_tab(${args.join(', ')})`
       }
+      const execution = this.command([], {
+        input: `${runtime}\n${recorder}\n_leon_execute(${JSON.stringify(code)})`, cwd: directory,
+        env: { ...environment, ...journals, LEON_BROWSER_FUNCTION: functionName },
+        timeout, maxBuffer: MAX_OUTPUT_BYTES, reject: false
+      })
+      for (const stream of [execution.stdout, execution.stderr]) {
+        stream?.setEncoding('utf8').on('data', (output: string) => this.emitOutput(output))
+      }
+      result = await execution
     }
-    // This support script runs inside the CLI, where upstream browser helpers are available.
-    const library = path.join(SOURCE_DIRECTORY, 'lib')
-    let workflow = await fs.readFile(path.join(library, 'browser-use-runtime.py'), 'utf8')
-    if (videoPath) {
-      workflow += `\n${await fs.readFile(path.join(library, 'browser-tab-recording.py'), 'utf8')}`
-      const args = [parameters['tab_id'], code, videoPath].map((value) => JSON.stringify(value))
-      code = `_leon_record_tab(${args.join(', ')})`
-    }
-    const execution = this.command([], {
-      input: `${workflow}\n_leon_execute(${JSON.stringify(code)})`, cwd: directory,
-      env: {
-        ...env,
-        LEON_BROWSER_ARTIFACTS: directory,
-        LEON_BROWSER_ACTIONS: actionsPath,
-        LEON_BROWSER_POINTERS: pointerPath,
-        LEON_BROWSER_INPUT_ACTIVITY: inputActivityPath
-      },
-      timeout: this.executionContext?.timeout ? 0 : COMMAND_TIMEOUT_MS,
-      maxBuffer: MAX_OUTPUT_BYTES, reject: false
-    })
-    execution.stdout?.setEncoding('utf8').on('data', (output: string) => {
-      this.emitOutput(output)
-    })
-    execution.stderr?.setEncoding('utf8').on('data', (output: string) => {
-      this.emitOutput(output)
-    })
-
-    const result = await execution
     // The runtime creates the action journal after its read-only probe and
     // before dispatching task code, including scripts that do not log actions.
     if ((result.exitCode !== 0 || result.timedOut) && !existsSync(actionsPath)) {
@@ -386,35 +416,49 @@ export class BrowserUseTool extends Tool {
     let tabError: string | undefined
     const returnsObservation = functionName === 'inspect' || functionName === 'navigate'
     if (returnsObservation && success) observation = JSON.parse(result.stdout) as Record<string, unknown>
-    if (functionName === 'act' || (!success && !recording && functionName !== 'run')) {
+    if (functionName === 'screenshot' && success) {
+      observation = (JSON.parse(result.stdout) as Record<string, unknown> | null) ?? undefined
+      result.stdout = screenshot
+    }
+    if (returnsResult || (!success && !recording && functionName !== 'run')) {
       try {
         const response = JSON.parse(result.stdout) as Record<string, unknown>
         if (!success && response['error_code'] === BROWSER_TAB_UNAVAILABLE && typeof response['message'] === 'string') {
           tabError = response['message']
           observation = response['observation'] as Record<string, unknown> | undefined
-        } else if (functionName === 'act') {
+        } else if (returnsResult) {
           actionResult = response
         }
       } catch {
         // Preserve raw diagnostic output if the CLI exits before returning JSON.
       }
     }
-    observation ??= actions.findLast((action) => action['observation'])?.['observation'] as Record<string, unknown> | undefined
+    // The exact last observation wins over any intermediate journal entry.
+    if (parameters['steps'] && actionResult?.['observation']) {
+      observation = actionResult['observation'] as Record<string, unknown>
+      delete actionResult['observation']
+    }
+    observation ??= actions.at(-1)?.['observation'] as Record<string, unknown> | undefined
     // Keep one recovery snapshot; action records remain compact in predictable batches.
     actions = actions.map((action) => {
       const compact = { ...action }
       delete compact['observation']
       return compact
     })
-    const outputTruncated = result.stdout.length > MAX_OUTPUT_PREVIEW_CHARACTERS || result.stderr.length > MAX_OUTPUT_PREVIEW_CHARACTERS
+    // Parsed observations are returned in full. Only raw streams can be truncated.
+    const outputTruncated = (!actionResult && !(returnsObservation && observation) &&
+      result.stdout.length > MAX_OUTPUT_PREVIEW_CHARACTERS) || result.stderr.length > MAX_OUTPUT_PREVIEW_CHARACTERS
     const outputPath = path.join(directory, `${randomUUID()}.json`)
     if (outputTruncated) {
       await fs.writeFile(outputPath, JSON.stringify({ stdout: result.stdout, stderr: result.stderr }))
     }
+    const actionError = !success && typeof actionResult?.['error_code'] === 'string' &&
+      typeof actionResult['message'] === 'string' ? actionResult : undefined
     if (success && functionName === 'screenshot') await this.attachModelFile(screenshot, 'image/png')
     return {
       success,
       ...(tabError ? { error: tabError, error_code: BROWSER_TAB_UNAVAILABLE }
+        : actionError ? { error: actionError['message'], error_code: actionError['error_code'] }
         : !success ? { error: 'Browser Use CLI script failed; inspect before retrying because earlier actions may have completed.' } : {}),
       ...((returnsObservation && observation) || actionResult
         ? (actionResult ? { result: actionResult } : {})
@@ -428,13 +472,16 @@ export class BrowserUseTool extends Tool {
       ...(actions.length ? { browser_actions: actions } : {}),
       ...(pointerEvents.length ? { pointer_events: pointerEvents, pointer_events_path: pointerPath } : {}),
       ...(existsSync(inputActivityPath) ? { input_activity_path: inputActivityPath } : {}),
-      ...(!success ? { effect: tabError ? 'not_sent' : actions.findLast((action) => action['success'] !== true)?.['effect'] ?? 'unverifiable' } : {})
+      ...(!success ? { effect: tabError || actionResult?.['effect'] === 'not_sent' ||
+        (actions.length === 1 && actions[0]?.['effect'] === 'not_sent') ? 'not_sent' : 'unverifiable' } : {})
     }
   }
 
   private async invoke(functionName: string, parameters: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.canceled = false
     const cancel = (): void => {
       this.canceled = true
+      void this.worker?.dispose()
       for (const child of this.running) child.kill('SIGTERM')
     }
     process.on('SIGTERM', cancel)

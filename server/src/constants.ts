@@ -43,6 +43,7 @@ export const API_VERSION = 'v1'
 export const TOOL_EXECUTION_WAIT_MS = 10_000
 // Keep bounded retained-result pages readable without retaining their preview again.
 export const TOOL_RESULT_INLINE_MAX_CHARS = 30_000
+export const OLDER_UI_OBSERVATION_MAX_CHARS = 1_500
 export const TOOL_EXECUTION_MAX_WAIT_MS = 30_000
 export const WEB_APP_DEV_SERVER_PORT = 5_173
 export const REMIX_ICON_NAME_PATTERN = '^(?!.*-fill$).+$'
@@ -305,7 +306,8 @@ const LLAMACPP_VERSIONS = JSON.parse(
 export const LLAMACPP_RELEASE_VERSION = LLAMACPP_VERSIONS['llama.cpp']
 export const LLAMACPP_MAX_OUTPUT_TOKENS = 32_768
 export const LLAMACPP_DEFAULT_KV_CACHE_TYPE = 'q8_0'
-export const MINIMUM_LOCAL_CONTEXT_TOKENS = 131_072
+export const PREFERRED_LOCAL_CONTEXT_TOKENS = 131_072
+export const MINIMUM_LOCAL_CONTEXT_TOKENS = 32_768
 
 /**
  * PyTorch paths and versions.

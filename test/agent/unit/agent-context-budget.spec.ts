@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -11,7 +12,11 @@ import {
   retainRecentToolImages,
   reuseToolContext
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-context-budget'
-import { projectDesktopAgentContext } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-focus'
+import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
+import { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
+import { isNativeDesktopTurn, projectDesktopAgentContext, resumeDesktopContext } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-focus'
+import { nativeWindow, verifiedActionAnswer, verifiedButtonAnswer } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-evidence'
+import { projectDesktopTools } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-tools'
 import { LOCAL_LLM_CONTEXT_WINDOW_TOKENS, resolveContextCompactionTriggerTokens } from '@/core/llm-manager/model-context-windows'
 import type {
   AgentToolTranscriptMessage,
@@ -111,6 +116,1234 @@ describe('agent context budget', () => {
     ]
 
     expect(projectDesktopAgentContext(transcript)).toEqual(focused ? transcript : null)
+  })
+
+  it('keeps the focused request prefix stable when appending a native tool result', async () => {
+    const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Inspect both windows.' }]
+    const requests: AgentToolTranscriptMessage[][] = []
+    for (const id of ['first', 'second']) {
+      const call = createComputerUseToolCall(id, 'observe')
+      transcript.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: id, toolName: call.function.name,
+          content: JSON.stringify({ status: 'success', data: { output: { result: {
+            tree_markdown: id, element_count: 1
+          } } } }) }
+      )
+      await new DesktopInteractionLoop().next(transcript, [], { isRecoveryAttempt: false }, async (messages, options) => {
+        expect(options.interactionFocus).toBe('desktop')
+        requests.push(messages)
+        return { textContent: 'Checked.' }
+      }, () => {})
+    }
+    expect(requests[1]!.slice(0, requests[0]!.length)).toEqual(requests[0])
+    expect(transcript).toHaveLength(5)
+  })
+
+  it('keeps earlier tools out of continued native decisions and restores them on handoff', async () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Keep the original.' }]
+    appendToolExchange(history, 'earlier', 'Prior tool result')
+    history.push({ role: 'assistant', content: 'Found the file.' }, { role: 'user', content: 'Inspect it.' })
+    const loop = new DesktopInteractionLoop()
+    const next = createComputerUseToolCall('second', 'observe')
+    const decisions: (string | undefined)[] = []
+    for (const call of [createComputerUseToolCall('first', 'observe'), next]) {
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: call.id, toolName: call.function.name,
+          content: JSON.stringify({ status: 'success', data: { output: { result: {
+            pid: 42, window_id: 7, snapshot_id: call.id, tree_markdown: 'Ready', element_count: 1
+          } } } }) }
+      )
+      await loop.next(history, [], { isRecoveryAttempt: false }, async (view, options) => {
+        decisions.push(options.interactionFocus)
+        if (!options.interactionFocus) {
+          expect(view).toEqual(history)
+          return { textContent: 'Done.' }
+        }
+        expect(view.slice(0, 3)).toEqual([history[0], history[3], history[4]])
+        expect(view).not.toContain(history[2])
+        expect(view).toContain(history.at(-1))
+        return { toolCalls: [call === next ? createToolCall('other') : next] }
+      }, () => {})
+    }
+    expect(decisions).toEqual(['desktop', 'desktop', undefined])
+    expect(history).toHaveLength(9)
+  })
+
+  it('reuses the preceding text view within a pair and archives both on the next window update', () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Check the status.' }]
+    const views = ['initial', 'working', 'done'].map((id) => {
+      const call = createComputerUseToolCall(id, 'observe')
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: id, toolName: call.function.name,
+          content: JSON.stringify({ status: 'success', output_log_path: id, data: { output: { result: {
+            pid: 42, window_id: 7, snapshot_id: id, tree_markdown: id, element_count: 1
+          } } } }) }
+      )
+      return projectDesktopAgentContext(history)!
+    })
+    expect(views[1]!.slice(0, views[0]!.length)).toEqual(views[0])
+    for (const index of [2, 4]) {
+      expect(JSON.parse(views[2]![index]!.content as string)).toMatchObject({ observation_compacted: true })
+    }
+    expect(views[2]!.slice(-2)).toEqual(history.slice(-2))
+  })
+
+  it('drops a large superseded tree within a pair without changing the saved transcript', () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Read the result.' }]
+    for (const id of ['first', 'last']) {
+      const call = createComputerUseToolCall(id, 'observe')
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: id, toolName: call.function.name,
+          content: JSON.stringify({ status: 'success', output_log_path: id, data: { output: { result: {
+            pid: 42, window_id: 7, snapshot_id: id, tree_markdown: id.repeat(2_000), element_count: 100
+          } } } }) }
+      )
+    }
+    const view = projectDesktopAgentContext(history)!
+    expect(JSON.parse(view[2]!.content as string)).toMatchObject({ observation_compacted: true, output_log_path: 'first' })
+    expect(history[2]!.content).toContain('first'.repeat(2_000))
+    expect(view.slice(-2)).toEqual(history.slice(-2))
+  })
+
+  it('archives only reloadable snapshots replaced by a full view of the same window', () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Check the new status.' }]
+    const image = { dataBase64: 'ZnJhbWU=', mediaType: 'image/png' }
+    const capture = (id: string, windowId: number, flags: Record<string, unknown> = {}): void => {
+      const call = createComputerUseToolCall(id, 'observe')
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: id, toolName: call.function.name, files: [image],
+          content: JSON.stringify({
+            status: 'success', output_log_path: id, ...flags,
+            data: { output: { result: {
+              pid: 42, window_id: windowId, snapshot_id: id, tree_markdown: id, element_count: 1
+            } } }
+          }) }
+      )
+    }
+    capture('other', 8)
+    capture('retained', 7, { execution: { id: 'retained' } })
+    capture('offline', 7, { output_log_path: null })
+    capture('old', 7)
+    capture('new', 7)
+    const projected = projectDesktopAgentContext(history)!
+    expect(projected.slice(0, 8)).toEqual(history.slice(0, 8))
+    expect(projected[8]).not.toHaveProperty('files')
+    expect(JSON.parse(projected[8]!.content as string)).toMatchObject({
+      observation_compacted: true, output_log_path: 'old'
+    })
+    expect(history[8]).toMatchObject({ files: [image] })
+    expect(projected.slice(-2)).toEqual(history.slice(-2))
+  })
+
+  it.each([{ truncated: true }, { elements_complete: false }, { tree_diff: 'delta' }, { degraded: true }])(
+    'keeps the complete baseline when the same window returns %o', (partial) => {
+      const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Compare the two views.' }]
+      for (const id of ['original', 'intermediate', 'latest']) {
+        const call = createComputerUseToolCall(id, 'observe')
+        history.push(
+          { role: 'assistant', content: '', toolCalls: [call] },
+          { role: 'tool', toolCallId: id, toolName: call.function.name,
+            content: JSON.stringify({ status: 'success', output_log_path: id, data: { output: { result: {
+              pid: 42, window_id: 7, snapshot_id: id, tree_markdown: id.repeat(2_000), element_count: 5,
+              ...(id === 'original' ? { elements_complete: true } : partial)
+            } } } }) }
+        )
+      }
+      expect(projectDesktopAgentContext(history)).toEqual('degraded' in partial ? null : history)
+    }
+  )
+
+  it.each(['selection', 'dialog'])('only closes a simple verified %s after the model opts in', async (mode) => {
+    const select = mode === 'selection'
+    const read = createComputerUseToolCall('view', 'observe')
+    const act = createComputerUseToolCall('act', 'act')
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const dialog = { ...target, window_id: 9 }
+    const owner = select ? 'Select Alpha and Bravo.' : 'Click Edit and fill City with Oslo in Contact.'
+    const view = { ...target, snapshot_id: 'initial', tree_markdown: 'Ready', element_count: 1 }
+    const final = { ...(select ? target : dialog), snapshot_id: 'new', window_title: 'Contact' }
+    const names = ['Alpha', 'Bravo']
+    const edits = [
+      { action: 'click', parameters: { name: 'Edit' } },
+      { action: 'set_value', wait_for_window: 'Contact', parameters: { role: 'AXTextField', name: 'City', value: 'Oslo' } }
+    ]
+    const args = { target, finish_if_verified: true, ...(select ? { select: names } : { steps: edits }) }
+    const steps = select ? names.map((name) => ({ action: 'click', name, success: true }))
+      : [{ action: 'click', success: true }, { action: 'set_value', resolved_target: dialog, success: true }]
+    const result = {
+      planned_action_count: 2, completed_action_count: 2, verified: true, success: true, steps,
+      ...(select ? { native_batch: true, selected: names } : { capture_target: dialog }), post_action_state: final
+    }
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: owner }, { role: 'assistant', content: '', toolCalls: [read] },
+      { role: 'tool', toolName: read.function.name, toolCallId: read.id,
+        content: JSON.stringify({ status: 'success', data: { output: { result: view } } }) }
+    ]
+    act.function.arguments = JSON.stringify(args)
+    const proposal = await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false },
+      async () => ({ toolCalls: [act] }), () => {})
+    expect(proposal?.verifyToolAnswer).toBe(verifiedActionAnswer)
+    const answer = (change = {}, input = {}, request = owner, warning = false): string | null => {
+      act.function.arguments = JSON.stringify({ ...args, ...input })
+      return verifiedActionAnswer([{ role: 'user', content: request }, ...history.slice(1),
+        { role: 'assistant', content: '', toolCalls: [act] }, {
+          role: 'tool', toolName: act.function.name, toolCallId: act.id,
+          content: JSON.stringify({ status: 'success', computer_use_convergence: warning,
+            data: { output: { result: { ...result, ...change } } } })
+        }])
+    }
+    expect(answer()).toBe(select ? 'I selected Alpha, Bravo.' : 'I filled City and left Contact open.')
+    expect(answer({}, { finish_if_verified: false })).toBeNull()
+    expect(answer({}, { target: { ...target, window_id: 8 } })).toBeNull()
+    expect(answer({}, { focus: { x: 1, y: 2 } })).toBeNull()
+    expect(answer({ steps: [{ ...steps[0], success: false }, steps[1]] })).toBeNull()
+    expect(answer({ steps: [steps[0], { ...steps[1], skipped: true }], completed_action_count: 1 })).not.toBeNull()
+    expect(answer({}, {}, 'Do the usual.')).toBeNull()
+    expect(answer({}, {}, owner, true)).toBeNull()
+    for (const change of [
+      { verified: false }, { success: false }, { completed_action_count: 1 }, { steps: [steps[0]] },
+      { post_action_state: { ...final, snapshot_id: 'initial' } }, { post_action_state: { ...final, truncated: true } },
+      { post_action_state: { ...final, pid: 43 } }, { post_action_state: { ...final, window_id: 10 } },
+      select ? { selected: ['Alpha', 'Charlie'] } : { capture_target: target }
+    ]) expect(answer(change)).toBeNull()
+    if (!select) {
+      expect(answer({}, { steps: [{ action: 'hotkey' }, edits[1]] })).toBeNull()
+      expect(answer({}, { steps: [edits[0], { ...edits[1], wait_for_window: 'Other' }] })).toBeNull()
+    }
+  })
+
+  it('only answers with a changed display after the whole button sequence in the same window', () => {
+    const call = createComputerUseToolCall('view')
+    const press = createComputerUseToolCall('press', 'press_buttons')
+    const win = { pid: 42, window_id: 7 }
+    const label = 'Balance'
+    press.function.arguments = JSON.stringify({ ...win, buttons: ['Add', 'Total'], finish_if_number: 31 })
+    const answer = (override: object, count = 2): string | null => {
+      const initial = { ...win, snapshot_id: 'initial', numeric_display: { label, value: 0 } }
+      const final = { ...win, snapshot_id: 'final', numeric_display: { label, value: 31 }, ...override }
+      const receipt = (state: object): string => JSON.stringify({ status: 'success',
+        ...(state === final ? { computer_use_convergence: 'Check the effect.' } : {}),
+        data: { output: {
+        result: { success: true, completed_action_count: count, post_action_state: state }
+      } } })
+      return verifiedButtonAnswer([
+        { role: 'user', content: 'Press Add then Total and tell me the balance.' },
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: call.id, toolName: call.function.name, content: receipt(initial) },
+        { role: 'assistant', content: '', toolCalls: [press] },
+        { role: 'tool', toolCallId: press.id, toolName: press.function.name, content: receipt(final) }
+      ])
+    }
+    expect(answer({})).toBe('31')
+    expect(answer({}, 1)).toBeNull()
+    for (const changed of [
+      { window_id: 12 }, { degraded: true }, { snapshot_id: 'initial' },
+      { numeric_display: { label, value: 0 } }, { numeric_display: { label, value: 'secret' } },
+      { numeric_display: { label, value: 30 } }, { truncated: true },
+      { numeric_display: { label: 'Subtotal', value: 31 } }
+    ]) expect(answer(changed)).toBeNull()
+  })
+
+  it.each(['compact', 'explicit'])('requires matching document and sheet evidence for a %s save', (form) => {
+    const text = 'Meeting notes'
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const panel = { pid: 42, window_id: 10 }
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Save “Meeting notes” to Draft in my Reports folder.' }
+    ]
+    const evidence = {
+      ...target, snapshot_id: 'saved', document_path: '/home/local/Reports/Draft.rtf',
+      document_home_path: '~/Reports/Draft.rtf', document_text_sha256: createHash('sha256').update(text).digest('hex')
+    }
+    const append = (name: string, args: object, state: object): void => {
+      const call = createComputerUseToolCall(name, name)
+      call.function.arguments = JSON.stringify(args)
+      history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+        role: 'tool', toolName: call.function.name, toolCallId: call.id,
+        content: JSON.stringify({ status: 'success', data: { output: { result: { post_action_state: state } } } })
+      })
+    }
+    const keys = ['cmd', 's']
+    const steps = form === 'compact' ? [{ text }, { keys }] : [
+      { action: 'type_text', parameters: { text } }, { action: 'hotkey', parameters: { keys } }
+    ]
+    append('act', { target, steps }, { ...panel, snapshot_id: 'sheet' })
+    append('prepare_save', { ...panel, directory: '~/Reports', filename: 'Draft' }, { ...panel, snapshot_id: 'prepared' })
+    expect(verifiedButtonAnswer(history)).toBeNull()
+    for (const wrong of [
+      { document_home_path: '~/Other/Draft.rtf' }, { document_text_sha256: 'other' },
+      { window_id: 21 }, { document_path: undefined }, { document_path: '/elsewhere/Draft.rtf' }, { degraded: true }
+    ]) {
+      append('press_buttons', { ...panel, buttons: ['Save'], finish_if_saved: true }, { ...evidence, ...wrong })
+      expect(verifiedButtonAnswer(history)).toBeNull()
+      history.splice(-2)
+    }
+    append('press_buttons', { ...panel, buttons: ['Save'] }, evidence)
+    expect(verifiedButtonAnswer(history)).toBeNull()
+    history.splice(-2)
+    append('press_buttons', { ...panel, buttons: ['Save'], finish_if_saved: true }, evidence)
+    expect(verifiedButtonAnswer(history)).toBe('[FILE_PATH]/home/local/Reports/Draft.rtf[/FILE_PATH]')
+    const prepared = history[3]
+    if (prepared?.role !== 'assistant' || !prepared.toolCalls?.[0]) throw new Error('Expected prepared sheet')
+    prepared.toolCalls[0].function.arguments = JSON.stringify({ ...panel, directory: '~/Reports', filename: 'Draft.rtf' })
+    expect(verifiedButtonAnswer(history)).toBe('[FILE_PATH]/home/local/Reports/Draft.rtf[/FILE_PATH]')
+    history[0] = { role: 'user', content: 'Save “Meeting notes” to Draft.txt in my Reports folder.' }
+    expect(verifiedButtonAnswer(history)).toBeNull()
+    prepared.toolCalls[0].function.arguments = JSON.stringify({ ...panel, directory: '~/Reports', filename: 'Draft' })
+    expect(verifiedButtonAnswer(history)).toBeNull()
+  })
+
+  it('keeps the latest parent view when a new sheet takes focus', () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Verify the document and dialog.' }]
+    for (const [id, windowId] of [['draft', 7], ['saved', 7], ['dialog', 8]] as const) {
+      const call = createComputerUseToolCall(id, 'observe')
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: id, toolName: call.function.name,
+          files: [{ mediaType: 'image/png', dataBase64: 'ZnJhbWU=' }],
+          content: JSON.stringify({ status: 'success', output_log_path: id, data: { output: { result: {
+            pid: 42, window_id: windowId, snapshot_id: id, tree_markdown: id, element_count: 1, elements_complete: true
+          } } } }) }
+      )
+    }
+    const projected = projectDesktopAgentContext(history)!
+    expect(projected[2]).not.toHaveProperty('files')
+    expect(projected.slice(3)).toEqual(history.slice(3))
+    expect(history[2]).toHaveProperty('files')
+  })
+
+  it('streams a desktop answer only after a fresh window following mixed work', async () => {
+    const other = createToolCall('other')
+    const initial = createComputerUseToolCall('initial')
+    const current = createComputerUseToolCall('current')
+    const evidence = JSON.stringify({
+      status: 'success', data: { output: { result: { success: true, result: {
+        pid: 42, window_id: 7, snapshot_id: 'recent', tree_markdown: 'Ready', element_count: 1
+      } } } }
+    })
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Inspect the window and report any errors.' },
+      { role: 'assistant', content: '', toolCalls: [initial, other] },
+      { role: 'tool', toolCallId: initial.id, toolName: initial.function.name, content: evidence },
+      { role: 'tool', toolCallId: other.id, toolName: other.function.name, content: 'Command rejected' }
+    ]
+    const decide = async (focused: boolean): Promise<void> => {
+      const response = await new DesktopInteractionLoop().next(history, [], {
+        isRecoveryAttempt: false, deferAnswerStream: true
+      }, async (messages, options) => {
+        expect(options.interactionFocus).toBe(focused ? 'desktop' : undefined)
+        const original = messages.filter((message) => history.includes(message))
+        expect(original).toEqual(history)
+        expect(messages).toHaveLength(history.length + Number(focused))
+        expect(options.deferAnswerStream).toBe(!focused)
+        return { textContent: 'The command was rejected.' }
+      }, () => {})
+      expect(Boolean(response?.isInteractionAnswer)).toBe(focused)
+      expect(response?.verifyToolAnswer).toBeUndefined()
+    }
+    await decide(false)
+    history.push(
+      { role: 'assistant', content: '', toolCalls: [current] },
+      { role: 'tool', toolCallId: current.id, toolName: current.function.name, content: evidence }
+    )
+    // Replaying the pre-switch snapshot cannot restore focus.
+    await decide(false)
+    const last = history.at(-1)!
+    last.content = evidence.replace('recent', 'updated')
+    await decide(true)
+    last.content = JSON.stringify({ status: 'error' })
+    await decide(false)
+  })
+
+  it('follows the latest source across tool switches, runtime metadata and owner updates', async () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Compare both sources.' }]
+    const inspect = (id: string, extra = {}): void => {
+      const call = createComputerUseToolCall(id)
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: id, toolName: call.function.name, content: JSON.stringify({
+          status: 'success', ...extra, data: { output: { result: {
+            pid: 42, window_id: 7, snapshot_id: id, tree_markdown: 'Ready', element_count: 1
+          } } }
+        }) },
+        { role: 'user', content: 'Runtime metadata', runtimeContext: { elapsed_ms: 100 } }
+      )
+    }
+    const decide = async (focused: boolean, nativeFallback = false): Promise<void> => {
+      const result = await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
+        expect(options.interactionFocus).toBe(focused ? 'desktop' : undefined)
+        const original = messages.filter((message) => history.includes(message))
+        expect(original).toEqual(history)
+        expect(messages).toHaveLength(history.length + Number(focused || nativeFallback))
+        if (nativeFallback) expect(messages.at(-1)).toMatchObject({ role: 'user', runtimeContext: { desktop_reply: expect.any(String) } })
+        return { textContent: 'Ready' }
+      }, () => {})
+      expect(Boolean(result?.isInteractionAnswer)).toBe(focused)
+    }
+    inspect('stalled', { computer_use_convergence: 'Repeated input' })
+    await decide(false, true)
+    appendToolExchange(history, 'direct', 'First source')
+    await decide(false)
+    inspect('updated')
+    await decide(true)
+    appendToolExchange(history, 'second', 'Second source')
+    await decide(false)
+    inspect('again')
+    await decide(true)
+    history.push({ role: 'user', content: 'Stop using the window.' })
+    await decide(false)
+  })
+
+  it.each(['receipt', 'error', 'diff'])('keeps the last complete view and pending work after a desktop %s', async (mode) => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Verify both windows.' }]
+    const capture = (id: string, pid: number, state: object): void => {
+      const call = createComputerUseToolCall(id)
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: id, toolName: call.function.name, content: JSON.stringify({
+          status: 'success', output_log_path: id, data: { output: { result: {
+            pid, window_id: 7, snapshot_id: id, element_count: 20, tree_markdown: id.repeat(800), ...state
+          } } }
+        }) }
+      )
+    }
+    capture('unrelated', 18, { elements_complete: true })
+    capture('superseded', 42, { elements_complete: true })
+    capture('baseline', 42, { elements_complete: true })
+    capture('change', 42, { tree_diff: 'updated', elements_complete: false })
+    if (mode !== 'diff') {
+      const action = createComputerUseToolCall('input', 'act')
+      history.push({ role: 'assistant', content: '', toolCalls: [action] }, {
+        role: 'tool', toolCallId: action.id, toolName: action.function.name,
+        content: JSON.stringify({ status: mode === 'error' ? 'error' : 'success', message: 'Check the result.' })
+      })
+    }
+    const original = structuredClone(history)
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view, options) => {
+      expect(options.interactionFocus).toBe(mode === 'diff' ? 'desktop' : undefined)
+      const tools = view.filter((message) => message.role === 'tool')
+      expect(tools[0]).toEqual(history[2])
+      expect(JSON.parse(tools[1]!.content)).toMatchObject({ observation_compacted: true, output_log_path: 'superseded' })
+      expect(tools.slice(2)).toEqual(history.slice(5).filter((message) => message.role === 'tool'))
+      return { textContent: 'Still checking.' }
+    }, () => {})
+    expect(history).toEqual(original)
+    appendToolExchange(history, 'lookup', 'Another source')
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view, options) => {
+      expect(options.interactionFocus).toBeUndefined()
+      expect(view).toEqual(history)
+      return { textContent: 'Checked.' }
+    }, () => {})
+  })
+
+  it('bounds repeated partial trees while keeping the latest view, baseline, action and source', async () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Check the updated selection.' }]
+    for (const id of ['baseline', 'offline', 'old', 'recent', 'current']) {
+      const call = createComputerUseToolCall(id, 'act')
+      history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+        role: 'tool', toolCallId: id, toolName: call.function.name, content: JSON.stringify({
+          status: 'success', output_log_path: id === 'offline' ? undefined : id,
+          data: { output: { result: { effect: 'delivered', post_action_state: {
+            pid: 42, window_id: 7, snapshot_id: id, tree_markdown: id.repeat(2_000),
+            element_count: 100, elements_complete: id === 'baseline', truncated: false
+          } } } }
+        })
+      })
+    }
+    const original = structuredClone(history)
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view) => {
+      const frames = view.filter((message) => message.role === 'tool')
+      expect(frames.filter((frame) => frame.toolCallId !== 'old')).toEqual(
+        history.filter((message) => message.role === 'tool' && message.toolCallId !== 'old')
+      )
+      const older = frames[2]!
+      expect(older.content.length).toBeLessThan(history[6]!.content!.length)
+      expect(JSON.parse(older.content)).toMatchObject({
+        output_log_path: 'old', data: { output: { result: {
+          effect: 'delivered', post_action_state: { elements_complete: false, snapshot_id: 'old' }
+        } } }
+      })
+      return { textContent: 'Updated.' }
+    }, () => {})
+    expect(history).toEqual(original)
+    const recent = history.at(-3)!
+    const unfiltered = recent.content
+    const filtered = JSON.parse(recent.content as string)
+    filtered.data.output.result.post_action_state.returned_element_count = 2
+    recent.content = JSON.stringify(filtered)
+    expect(projectDesktopAgentContext(history)).toEqual(history)
+    recent.content = unfiltered
+
+    const latest = history.at(-1)!
+    const delta = JSON.parse(latest.content as string)
+    delta.data.output.result.post_action_state.tree_diff = 'Updated selection'
+    latest.content = JSON.stringify(delta)
+    expect(projectDesktopAgentContext(history)).toEqual(history)
+  })
+
+  it('bounds logged partial trees across browser handoff without losing the current selection or changing the transcript', async () => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Attach my selection.' }]
+    for (const id of ['old', 'new']) {
+      const read = createComputerUseToolCall(id, 'observe')
+      history.push({ role: 'assistant', content: '', toolCalls: [read] }, {
+        role: 'tool', toolName: read.function.name, toolCallId: id,
+        content: JSON.stringify({ status: 'success', output_log_path: id, data: { output: { result: {
+          pid: 42, window_id: 7, snapshot_id: id, tree_markdown: id.repeat(3_000), element_count: 40,
+          returned_element_count: 40, total_element_count: 40, elements_complete: false, truncated: false
+        } } } })
+      })
+    }
+    const original = structuredClone(history)
+    const view = projectDesktopAgentContext(history)!
+    expect(view[2]!.content!.length).toBeLessThan(2_000)
+    expect(view[4]).toEqual(original[4])
+    const call = createComputerUseToolCall('tab')
+    call.function = { name: 'browser_use__browser-use__inspect', arguments: '{}' }
+    history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+      role: 'tool', toolName: call.function.name, toolCallId: call.id,
+      content: JSON.stringify({ status: 'success', data: { output: { result: { success: true, observation: {
+        tab_id: 'tab', state_id: 'page', url: 'https://example.org', items: [{ selector: '#next' }]
+      } } } } })
+    })
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
+      expect(options.interactionFocus).toBe('browser')
+      expect(messages.filter((m) => m.role === 'tool').slice(0, 2)).toEqual([view[2], original[4]])
+      return { textContent: 'Checked.' }
+    }, () => {})
+    expect(history.slice(0, original.length)).toEqual(original)
+  })
+
+  it.each([
+    ['recent.png', false, [undefined, 1, 1]],
+    ['other.png', false, [1, 1, 1]],
+    ['recent.png', true, [undefined, undefined, 1]],
+    ['other.png', true, [undefined, 1, 1]]
+  ] as const)('replaces only logged frames with matching images (%s, full latest %s)', async (recent, full, expected) => {
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Update the selection.' }]
+    for (const id of ['old', 'recent', 'current']) {
+      const call = createComputerUseToolCall(id, 'observe')
+      const filename = id === 'recent' ? recent : id + '.png'
+      history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+        role: 'tool', toolName: call.function.name, toolCallId: id,
+        files: [{ filename, dataBase64: 'AA==', mediaType: 'image/png' }],
+        content: JSON.stringify({
+          status: 'success', output_log_path: id, computer_use_convergence: id === 'old' ? 'Check previous input' : undefined,
+          data: { output: { result: {
+            pid: 42, window_id: 7, snapshot_id: id, tree_markdown: 'Selection'.repeat(1_000),
+            ...(full && id === 'current' ? {
+              screenshot_frame_valid: true, returned_element_count: 3, total_element_count: 3
+            } : {}),
+            element_count: 3, elements_complete: false, truncated: false, artifacts: [{ path: '/tmp/' + id + '.jpg', mime_type: 'image/jpeg' }]
+          } } }
+        })
+      })
+    }
+    const original = structuredClone(history)
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (view) => {
+      const frames = view.filter((message) => message.role === 'tool')
+      expect(frames.map((message) => message.files?.length)).toEqual(expected)
+      expect(frames[0]!.content).toContain('Check previous input')
+      expect(frames[0]!.content.length).toBeLessThan(frames[full ? 2 : 1]!.content.length)
+      if (full) expect(frames[1]!.content.length).toBeLessThan(frames[2]!.content.length)
+      return { textContent: 'Updated.' }
+    }, () => {})
+    expect(history).toEqual(original)
+  })
+
+  it.each(['live', 'missing tool', 'missing plan', 'empty plan', 'prior plan', 'partial', 'failed', 'interrupted', 'recovery'])(
+    'reconciles a plan inside a settled desktop turn only (%s)', async (mode) => {
+      const loop = new DesktopInteractionLoop()
+      const plan: OpenAITool = { type: 'function', function: {
+        name: AGENT_PLAN_TOOL_NAME, description: 'Record progress', parameters: { type: 'object' }
+      } }
+      const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Process the queue in order.' }]
+      const reported = { inspect: { status: 'in_progress' } }
+      if (mode === 'prior plan') history.unshift({ role: 'user', content: 'Earlier plan.', runtimeContext: { reported_plan: reported } })
+      const observe = (id: string): void => {
+        const call = createComputerUseToolCall(id, 'observe')
+        history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+          role: 'tool', toolCallId: id, toolName: call.function.name, content: JSON.stringify({
+            status: id === 'second' && mode === 'failed' ? 'error' : 'success',
+            data: { output: { result: {
+              pid: 42, window_id: 7, snapshot_id: id, tree_markdown: 'Ready', element_count: 1,
+              truncated: id === 'second' && mode === 'partial'
+            } } }
+          })
+        })
+      }
+      observe('first')
+      await loop.next(history, [plan], { isRecoveryAttempt: false }, async () => ({
+        toolCalls: [createComputerUseToolCall('second', 'observe')]
+      }), () => {})
+      observe('second')
+      if (mode === 'interrupted') history.push({ role: 'user', content: 'Wait.' })
+      history.push({ role: 'user', content: 'Keep the last step pending.', runtimeContext: {
+        reported_plan: mode === 'missing plan' || mode === 'prior plan' ? undefined : mode === 'empty plan' ? {} : reported
+      } })
+      const original = structuredClone(history)
+      const answer = await loop.next(history, mode === 'missing tool' ? [] : [plan], {
+        isRecoveryAttempt: mode === 'recovery', requiresPlanReconciliation: true, hasUnfinishedPlan: true,
+        deferAnswerStream: true
+      }, async (view, options, tools) => {
+        expect(options.interactionFocus).toBe(mode === 'live' ? 'desktop' : undefined)
+        expect(options.deferAnswerStream).toBe(true)
+        if (mode === 'live') expect(tools).toContainEqual(plan)
+        expect(view).toEqual(expect.arrayContaining(original))
+        return { textContent: 'Work remains.' }
+      }, () => {})
+      expect(answer?.isInteractionAnswer).toBeFalsy()
+      expect(history).toEqual(original)
+    }
+  )
+
+  it('retains plan updates alongside device evidence without treating a plan as proof', async () => {
+    const plan = createToolCall('plan')
+    plan.function = { name: AGENT_PLAN_TOOL_NAME, arguments: '{}' }
+    const read = createComputerUseToolCall('window', 'observe')
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Inspect the window and report missing steps.' },
+      { role: 'assistant', content: '', toolCalls: [read, plan] },
+      { role: 'tool', toolCallId: read.id, toolName: read.function.name, content: JSON.stringify({
+        status: 'success', data: { output: { result: {
+          pid: 42, window_id: 7, snapshot_id: 'current', tree_markdown: 'Ready', element_count: 1
+        } } }
+      }) },
+      { role: 'tool', toolCallId: plan.id, toolName: plan.function.name, content: 'Plan updated.' }
+    ]
+    const tools: OpenAITool[] = [{ type: 'function', function: {
+      name: AGENT_PLAN_TOOL_NAME, description: 'Record progress', parameters: { type: 'object' }
+    } }]
+    expect(isNativeDesktopTurn(history)).toBe(true)
+    const next = createComputerUseToolCall('next')
+    const result = await new DesktopInteractionLoop().next(history, tools, { isRecoveryAttempt: false }, async (view, options) => {
+      expect(options.interactionFocus).toBe('desktop')
+      expect(view).toContain(history.at(-1))
+      return { toolCalls: [plan, next] }
+    }, () => {})
+    expect(result?.toolCalls).toEqual([plan, next])
+    for (const unfinished of [true, false]) {
+      const answer = await new DesktopInteractionLoop().next(history, tools, {
+        isRecoveryAttempt: false, hasUnfinishedPlan: unfinished, deferAnswerStream: unfinished
+      }, async (_, options) => {
+        expect(options.deferAnswerStream).toBe(unfinished)
+        return { textContent: 'The window is ready.' }
+      }, () => {})
+      expect(Boolean(answer?.isInteractionAnswer)).toBe(!unfinished)
+    }
+    expect(isNativeDesktopTurn([history[0]!, { role: 'assistant', content: '', toolCalls: [plan] }, history[3]!])).toBe(false)
+  })
+
+  it('keeps discovery guidance alongside a fresh native view without treating discovery as input', async () => {
+    const catalog = createToolCall('catalog')
+    catalog.function = { name: 'search_tool_catalog', arguments: JSON.stringify({ query: 'viewer' }) }
+    const read = createComputerUseToolCall('window')
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Check the current window.' },
+      { role: 'assistant', content: '', toolCalls: [read, catalog] },
+      { role: 'tool', toolName: read.function.name, toolCallId: read.id, content: JSON.stringify({
+        status: 'success', data: { output: { result: {
+          pid: 18, window_id: 6, snapshot_id: 'active', tree_markdown: 'Ready', element_count: 1
+        } } }
+      }) },
+      { role: 'tool', toolCallId: catalog.id, toolName: catalog.function.name, content: 'Viewer unavailable' }
+    ]
+    const decisions: string[] = []
+    await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
+      expect(options.interactionFocus).toBe('desktop')
+      expect(messages).toContain(history.at(-1))
+      return { textContent: 'Ready' }
+    }, () => {}, undefined, (reason) => decisions.push(reason))
+    expect(decisions).toEqual(['desktop observation'])
+    expect(isNativeDesktopTurn(history)).toBe(true)
+    appendToolExchange(history, 'external', 'External evidence')
+    expect(projectDesktopAgentContext(history)).toBeNull()
+    expect(isNativeDesktopTurn(history)).toBe(false)
+  })
+
+  it('keeps skill instructions and requires device proof for an automatic answer', async () => {
+    const skill = createToolCall('skill')
+    skill.function = { name: AGENT_SKILL_TOOL_NAME, arguments: JSON.stringify({ skill_id: 'editing' }) }
+    const read = createComputerUseToolCall('read')
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Inspect the open file.' },
+      { role: 'assistant', content: '', toolCalls: [skill] },
+      { role: 'tool', toolName: skill.function.name, toolCallId: skill.id, content: 'Keep the original.' },
+      { role: 'assistant', content: '', toolCalls: [read] },
+      { role: 'tool', toolName: read.function.name, toolCallId: read.id, content: JSON.stringify({
+        status: 'success', data: { output: { result: {
+          pid: 42, window_id: 7, snapshot_id: 'fresh', tree_markdown: 'Ready', element_count: 1
+        } } }
+      }) }
+    ]
+    expect(isNativeDesktopTurn(history)).toBe(true)
+    const result = await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false, deferAnswerStream: true },
+      async (messages, options) => {
+        expect(options.interactionFocus).toBe('desktop')
+        expect(options.deferAnswerStream).toBe(false)
+        expect(messages).toContain(history[2])
+        return { toolCalls: [createComputerUseToolCall('press', 'press_buttons')] }
+      }, () => {})
+    expect(result?.verifyToolAnswer).toBeUndefined()
+    appendToolExchange(history, 'file', 'File inspected')
+    expect(isNativeDesktopTurn(history)).toBe(false)
+  })
+
+  it('resumes navigation after a failed native operation only with a fresh, usable tree', async () => {
+    const failed = createComputerUseToolCall('failed', 'act')
+    const read = createComputerUseToolCall('fresh', 'observe')
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Keep the original intact.' },
+      { role: 'assistant', content: '', toolCalls: [failed] },
+      { role: 'tool', toolName: failed.function.name, toolCallId: failed.id, content: '{"status":"error"}' },
+      { role: 'assistant', content: '', toolCalls: [read] }
+    ]
+    const inspect = async (state: object, focused: boolean, warning = false): Promise<void> => {
+      const messages: AgentToolTranscriptMessage[] = [...history, {
+        role: 'tool', toolName: read.function.name, toolCallId: read.id,
+        content: JSON.stringify({ status: 'success', computer_use_convergence: warning, data: { output: { result: {
+          pid: 42, window_id: 7, snapshot_id: 'new', tree_markdown: 'Ready', element_count: 1, ...state
+        } } } })
+      }]
+      const result = await new DesktopInteractionLoop().next(messages, [], { isRecoveryAttempt: false, deferAnswerStream: true },
+        async (view, options) => {
+          expect(options.interactionFocus).toBe(focused ? 'desktop' : undefined)
+          expect(options.deferAnswerStream).toBe(!focused)
+          expect(view).toContain(history[2])
+          return { textContent: 'Ready' }
+        }, () => {})
+      expect(Boolean(result?.isInteractionAnswer)).toBe(focused)
+      expect(messages).toHaveLength(5)
+    }
+    await inspect({}, true)
+    const counted = { elements_complete: false, returned_element_count: 1, total_element_count: 1, truncated: false }
+    await inspect(counted, true)
+    await inspect({ ...counted, total_element_count: 2 }, false)
+    await inspect({ ...counted, omitted_element_count: 1 }, false)
+    await inspect({ ...counted, tree_diff: 'delta' }, false)
+    await inspect({ ...counted, truncated: true }, false)
+    await inspect({}, false, true)
+    for (const invalid of [{ truncated: true }, { snapshot_id: undefined }, { degraded: true },
+      { window_id: 9 }, { pid: 9 }, { elements_complete: false }, { tree_diff: 'partial' }, { element_count: 0 }]) {
+      await inspect(invalid, false)
+    }
+  })
+
+  it('keeps a stopped sequence visible when a fresh filtered read identifies the same window', () => {
+    const failed = createComputerUseToolCall('failed', 'act')
+    const read = createComputerUseToolCall('read', 'observe')
+    const history = (windowId = 7, completed = 0, snapshot = 'fresh'): AgentToolTranscriptMessage[] => {
+      failed.function.arguments = JSON.stringify({ target: { kind: 'window', pid: 42, window_id: windowId } })
+      return [
+        { role: 'user', content: 'Check the selected rows.' },
+        { role: 'assistant', content: '', toolCalls: [failed] },
+        { role: 'tool', toolCallId: failed.id, toolName: failed.function.name,
+          content: JSON.stringify({ status: 'error', data: { output: { result: {
+            success: false, completed_action_count: completed
+          } } } }) },
+        { role: 'assistant', content: '', toolCalls: [read] },
+        { role: 'tool', toolCallId: read.id, toolName: read.function.name,
+          content: JSON.stringify({ status: 'success', data: { output: { result: {
+            pid: 42, window_id: 7, snapshot_id: snapshot, truncated: false, tree_markdown: 'Selected',
+            elements_complete: false, returned_element_count: 1, element_count: 3
+          } } } }) }
+      ]
+    }
+    const fresh = history()
+    expect(resumeDesktopContext(fresh)).toEqual(fresh)
+    expect(verifiedActionAnswer(fresh)).toBeNull()
+    expect(resumeDesktopContext([...fresh, ...history().slice(1)])).toBeNull()
+    expect(resumeDesktopContext(history(8))).toBeNull()
+    expect(resumeDesktopContext(history(7, 1))).toBeNull()
+    expect(resumeDesktopContext(history(7, 0, ''))).toBeNull()
+  })
+
+  it('resumes from fresh evidence only after review dismissed a proposed clarification', () => {
+    const question = createToolCall('question')
+    question.function = { name: 'request_clarification', arguments: JSON.stringify({ question: 'Which window?' }) }
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Read the selected document.' },
+      { role: 'assistant', content: '', toolCalls: [question] },
+      { role: 'tool', toolCallId: question.id, toolName: question.function.name, content: 'Clarification requested.' }
+    ]
+    const read = createComputerUseToolCall('read', 'observe')
+    const fresh: AgentToolTranscriptMessage[] = [
+      { role: 'assistant', content: '', toolCalls: [read] },
+      { role: 'tool', toolCallId: read.id, toolName: read.function.name, content: JSON.stringify({
+        status: 'success', data: { output: { result: {
+          pid: 42, window_id: 7, snapshot_id: 'current', tree_markdown: 'Document', element_count: 1
+        } } }
+      }) }
+    ]
+    expect(resumeDesktopContext([...history, ...fresh])).toBeNull()
+    const feedback = { role: 'user' as const, content: 'Inspect the selection.',
+      runtimeContext: { clarification_review_feedback: 'Inspect the selection.' } }
+    expect(resumeDesktopContext([...history, feedback])).toBeNull()
+    expect(resumeDesktopContext([...history, feedback, ...fresh])).toEqual([...history, feedback, ...fresh])
+    expect(resumeDesktopContext([...history, { ...feedback, runtimeContext: { elapsed_ms: 1 } }, ...fresh])).toBeNull()
+  })
+
+  it('shortens the discovery index only in the focused view and keeps toolkit selection', () => {
+    const loader: OpenAITool = { type: 'function', function: {
+      name: 'load_toolkit', description: 'Function index '.repeat(100),
+      parameters: { type: 'object', properties: { toolkit_id: { enum: ['computer_use', 'file_system'] } } }
+    } }
+    const [focused] = projectDesktopTools([loader], [
+      { role: 'tool', toolName: 'computer_use__cua__observe', toolCallId: 'ui', content: '{}' }
+    ])
+    expect(focused!.function.description!.length).toBeLessThan(loader.function.description!.length)
+    expect(focused!.function.parameters).toEqual(loader.function.parameters)
+  })
+
+  it('requires an identified, valid capture to recover with a partial tree', () => {
+    const failed = createComputerUseToolCall('failed', 'act')
+    const read = createComputerUseToolCall('fresh', 'observe')
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Keep the source intact.' },
+      { role: 'assistant', content: '', toolCalls: [failed] },
+      { role: 'tool', toolCallId: failed.id, toolName: failed.function.name, content: '{"status":"error"}' },
+      { role: 'assistant', content: '', toolCalls: [read] }
+    ]
+    const resume = (filename: string, valid: boolean, visualId?: string): AgentToolTranscriptMessage[] | null =>
+      resumeDesktopContext([...history, {
+        role: 'tool', toolCallId: read.id, toolName: read.function.name,
+        files: [{ filename, mediaType: 'image/jpeg', dataBase64: 'AA==' }],
+        content: JSON.stringify({ status: 'success', data: { output: { result: {
+          pid: 42, window_id: 7, snapshot_id: 'view', visual_state_id: visualId, tree_markdown: 'Selection', element_count: 3,
+          elements_complete: false, truncated: false, screenshot_frame_valid: valid,
+          artifacts: [{ path: '/tmp/frame.png', mime_type: 'image/png' }]
+        } } } })
+      }])
+    expect(resume('frame.jpg', true)).toBeNull()
+    expect(resume('other.jpg', true, 'pixels')).toBeNull()
+    expect(resume('frame.jpg', false, 'pixels')).toBeNull()
+    const resumed = resume('frame.jpg', true, 'pixels')
+    expect(resumed).toContain(history[2])
+    expect(resumed?.at(-1)).toMatchObject({ files: [{ filename: 'frame.jpg' }] })
+    history.splice(1, 0, { role: 'assistant', content: '', toolCalls: [createComputerUseToolCall('old')] }, {
+      role: 'tool', toolName: 'computer_use__cua__get_window_state', toolCallId: 'old',
+      content: JSON.stringify({ status: 'success', data: { output: { result: {
+        pid: 42, window_id: 7, snapshot_id: 'older', visual_state_id: 'pixels'
+      } } } })
+    })
+    expect(resume('frame.jpg', true, 'pixels')).toBeNull()
+  })
+
+  it('keeps discovery and active desktop schemas without changing the full catalog', () => {
+    const name = 'computer_use__cua__observe'
+    const tools: OpenAITool[] = ['load_toolkit', name, 'file_system__file__read'].map((tool) => ({
+      type: 'function', function: { name: tool, description: tool, parameters: { type: 'object' } }
+    }))
+    const projected = projectDesktopTools(tools, [
+      { role: 'tool', toolName: name, toolCallId: 'ui', content: '{}' }
+    ])
+    expect(projected).toEqual(tools.slice(0, 2))
+    expect(tools).toHaveLength(3)
+    const eager = tools.slice(1)
+    expect(projectDesktopTools(eager, [
+      { role: 'tool', toolName: name, toolCallId: 'ui', content: '{}' }
+    ])).toEqual(eager)
+  })
+
+  it.each(['linux', 'win32'])('projects actions for a %s worker without changing another device’s catalog', (platform) => {
+    const prefix = 'computer_use__cua__'
+    const steps = { items: { properties: { keys: {}, wait_for_folder_sheet: {} } } }
+    const tools: OpenAITool[] = Object.entries({
+      open_app: { app_name: {}, menu_destination: {}, new_document: {}, wait_for_rows: {} },
+      act: { steps, select: {}, file_panel: {}, open_path: {} },
+      press_buttons: { buttons: {}, finish_if_saved: {}, finish_if_number: {} },
+      prepare_save: { filename: {} }
+    }).map(([name, properties]) => ({
+      type: 'function', function: { name: prefix + name, parameters: { type: 'object', properties } }
+    }))
+    const project = (os: string): OpenAITool[] => projectDesktopTools(tools, [{
+      role: 'tool', toolName: prefix + 'observe', toolCallId: 'ui',
+      content: JSON.stringify({ status: 'success', data: { output: { result: { platform: os } } } })
+    }])
+    const focused = project(platform)
+    expect(focused.map((tool) => tool.function.name)).toEqual(['open_app', 'act', 'press_buttons'].map((name) => prefix + name))
+    expect(focused.map((tool) => tool.function.parameters['properties'])).toEqual([
+      { app_name: {} }, { steps: { items: { properties: { keys: {} } } } }, { buttons: {} }
+    ])
+    expect(project('darwin')).toEqual(tools)
+    expect(steps.items.properties).toHaveProperty('wait_for_folder_sheet')
+  })
+
+  it('removes redundant action forms only when both dedicated calls are available', () => {
+    const prefix = 'computer_use__cua__'
+    const properties = { buttons: {}, file_panel: {}, steps: {} }
+    const tools: OpenAITool[] = ['load_toolkit', prefix + 'act', prefix + 'press_buttons', prefix + 'prepare_save']
+      .map((name) => ({
+        type: 'function', function: { name, description: name, parameters: { type: 'object', properties } }
+      }))
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'tool', toolName: prefix + 'observe', toolCallId: 'ui', content: '{}' }
+    ]
+    expect(projectDesktopTools(tools, history)[1]?.function.parameters?.['properties']).toEqual({ steps: {} })
+    expect(projectDesktopTools(tools.slice(0, 3), history)[1]?.function.parameters?.['properties']).toEqual(properties)
+    expect(tools[1]?.function.parameters?.['properties']).toHaveProperty('file_panel')
+  })
+
+  it.each([
+    { name: 'act', discovery: true, args: { steps: [{ action: 'click' }] } },
+    { name: 'click', discovery: true, args: { x: 14, y: 27 } },
+    { name: 'perform_actions', discovery: false, args: { steps: [{ action: 'click' }] } }
+  ])('keeps the final observation on focused $name calls', async ({ name, discovery, args }) => {
+    const view = createComputerUseToolCall('view', 'observe')
+    const action = createComputerUseToolCall('input', name)
+    const input = { target: { kind: 'window', pid: 42, window_id: 7 }, ...args }
+    action.function.arguments = JSON.stringify({ ...input, capture_after: false })
+    const fields = Object.fromEntries(Object.keys(input).map((key) => [key, {}]))
+    const properties = { ...fields, capture_after: { type: 'boolean' } }
+    const tools: OpenAITool[] = [{
+      type: 'function', function: { name: action.function.name, description: 'Act', parameters: { type: 'object', properties } }
+    }]
+    if (discovery) tools.push({
+      type: 'function', function: { name: 'load_toolkit', description: 'Load', parameters: { type: 'object' } }
+    })
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Advance one page.' },
+      { role: 'assistant', content: '', toolCalls: [view] },
+      { role: 'tool', toolName: view.function.name, toolCallId: view.id,
+        content: JSON.stringify({ status: 'success', data: { output: { result: {
+          tree_markdown: 'Next', element_count: 1
+        } } } }) }
+    ]
+    const loop = new DesktopInteractionLoop()
+    const result = await loop.next(history, tools, { isRecoveryAttempt: false }, async (_, request, available) => {
+      expect(request.interactionFocus).toBe('desktop')
+      expect(available[0]?.function.parameters?.['properties']).toEqual(fields)
+      return { toolCalls: [action] }
+    }, () => {})
+    expect(JSON.parse(result!.toolCalls![0]!.function.arguments)).toEqual(input)
+    const recovery = await loop.next(history, tools, { isRecoveryAttempt: true }, async (_, request, available) => {
+      expect(request.interactionFocus).toBeUndefined()
+      expect(available[0]?.function.parameters?.['properties']).toHaveProperty('capture_after')
+      return { toolCalls: [action] }
+    }, () => {})
+    expect(JSON.parse(recovery!.toolCalls![0]!.function.arguments)).toEqual({ ...input, capture_after: false })
+  })
+
+  it.each(['test', 'computer_use'])('reconsiders discovery of %s batched with desktop input before sending either call', async (toolkit) => {
+    const view = createComputerUseToolCall('view')
+    const transcript: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Check the status.' },
+      { role: 'assistant', content: '', toolCalls: [view] },
+      { role: 'tool', toolName: view.function.name, toolCallId: view.id,
+        content: JSON.stringify({ status: 'success', data: { output: { result: {
+          tree_markdown: 'Status', element_count: 1
+        } } } }) }
+    ]
+    const loader = 'load_toolkit'
+    const load = createToolCall('lookup')
+    load.function = { name: loader, arguments: JSON.stringify({ toolkit_id: toolkit }) }
+    const closed: string[] = []
+    const result = await new DesktopInteractionLoop().next(transcript, [
+      { type: 'function', function: { name: loader, description: loader, parameters: { type: 'object' } } }
+    ], { isRecoveryAttempt: false }, async (_, request) => request.interactionFocus
+      ? { toolCalls: [load, createComputerUseToolCall('input', 'click')] }
+      : { textContent: 'Check the original instructions first.' },
+    (id) => closed.push(id))
+    expect(result?.toolCalls).toBeUndefined()
+    expect(closed).toEqual(['lookup', 'input'])
+  })
+
+  describe('browser interaction focus', () => {
+    const page = {
+      tab_id: 'active', state_id: 'page', url: 'https://example.org', title: 'Dashboard',
+      items: [{ selector: '#next', text: 'Next' }]
+    }
+    let nextView = 0
+    const view = (name = 'inspect', result: object = { observation: page }, extra: object = {}): AgentToolTranscriptMessage[] => {
+      const call = createToolCall(`view-${++nextView}`)
+      call.function = { name: `browser_use__browser-use__${name}`, arguments: JSON.stringify({ tab_id: 'active' }) }
+      return [
+        { role: 'user', content: 'Check the dashboard.' },
+        { role: 'assistant', content: '', toolCalls: [call] },
+        { role: 'tool', toolCallId: call.id, toolName: call.function.name, content: JSON.stringify({
+          status: 'success', output_log_path: '/logs/view', ...extra,
+          data: { output: { result: { success: true, ...result } } }
+        }) },
+        { role: 'user', content: 'Clock', runtimeContext: { elapsed_ms: 100 } }
+      ]
+    }
+
+    it.each([
+      view(), view('navigate'), view('act', { result: { observation: page } }),
+      ...['frame', 'shadow', 'accessibility'].map((scope) =>
+        view('inspect', { observation: { ...page, items: [{ scope, ref: 'a2fbb43d2601' }] } })),
+      view('run', { stdout: JSON.stringify(page) }),
+      view('run', { stdout: 'Batch complete', observation: page })
+    ].map((history) => ({ history })))('uses the same compact policy for live browser controls', async ({ history }) => {
+      const run = createToolCall('batch')
+      run.function.name = 'browser_use__browser-use__run'
+      const tools: OpenAITool[] = ['load_toolkit', run.function.name, 'computer_use__cua__act'].map((name) => ({
+        type: 'function', function: { name, description: name, parameters: { type: 'object' } }
+      }))
+      const proposal = await new DesktopInteractionLoop().next(history, tools, { isRecoveryAttempt: false },
+        async (_, options, available) => {
+          expect(options.interactionFocus).toBe('browser')
+          expect(available).toEqual(tools.slice(0, 2))
+          return { toolCalls: [run] }
+        }, () => { throw new Error('Unexpected second decision') })
+      expect(proposal?.toolCalls).toEqual([run])
+      expect(proposal?.verifyToolAnswer).toBeUndefined()
+    })
+
+    it.each(['browser_use', 'computer_use', 'file_system'])('retains page evidence only for same-toolkit discovery of %s', async (toolkit) => {
+      const messages = view()
+      const load = createToolCall('load')
+      load.function = { name: 'load_toolkit', arguments: JSON.stringify({ toolkit_id: toolkit }) }
+      messages.push(
+        { role: 'assistant', content: '', toolCalls: [load] },
+        { role: 'tool', toolCallId: load.id, toolName: load.function.name, content: 'Additional guidance' }
+      )
+      const original = structuredClone(messages)
+      const result = await new DesktopInteractionLoop().next(messages, [], { isRecoveryAttempt: false }, async (history, options) => {
+        expect(options.interactionFocus).toBe(toolkit === 'browser_use' ? 'browser' : undefined)
+        expect(history.at(-1)).toEqual(original.at(-1))
+        return { textContent: page.title }
+      }, () => {})
+      expect(Boolean(result?.isInteractionAnswer)).toBe(toolkit === 'browser_use')
+      expect(messages).toEqual(original)
+    })
+
+    it('restores the full model for extraction, failed or stale browser state', async () => {
+      for (const history of [
+        view('run', { stdout: JSON.stringify({ findings: ['First', 'Second'] }) }),
+        view('run', { stdout: JSON.stringify(page), output_truncated: true }),
+        view('run', { stdout: JSON.stringify(page), observation: { ...page, tab_id: 'other' } }),
+        view('act', { success: false, observation: page }),
+        view('act', { result: { value_verified: true } }),
+        view('inspect', { observation: { ...page, tab_id: 'other' } }),
+        view('inspect', { observation: { ...page, dialog: {} } }),
+        view('inspect', { observation: { ...page, ready: false } }),
+        view('inspect', { observation: { ...page, items: [{ scope: 'frame', ref: '' }] } }),
+        view('inspect', { observation: { ...page, items: [{ ref: 'a2fbb43d2601' }] } }),
+        view('inspect', { observation: page }, { computer_use_convergence: 'Repeated input' }),
+        [...view(), { role: 'user' as const, content: 'Stop.' }]
+      ]) {
+        await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, request) => {
+          expect(request.interactionFocus).toBeUndefined()
+          expect(messages).toBe(history)
+          return { textContent: 'Checked.' }
+        }, () => {})
+      }
+    })
+
+    it('retains browser focus only with current same-page evidence during recovery', async () => {
+      const image = { mediaType: 'image/png', dataBase64: 'ZnJhbWU=' }
+      const capture = view('screenshot')
+      const message = capture[2]
+      if (message?.role !== 'tool') throw new Error('Missing capture')
+      message.files = [image]
+      const failure = { success: false, effect: 'not_sent', observation: page,
+        result: { completed: 0, error_code: 'stale_target' } }
+      const error = { status: 'error', observed_tool_failure: { success: false } }
+      const rejected = view('act', failure, error)
+      const script = view('run', { ...failure, browser_actions: [{ tab_id: page.tab_id, state_id: page.state_id,
+        success: false, effect: 'not_sent', error_code: 'target_covered' }] }, error)
+      const check = async (history: AgentToolTranscriptMessage[], focused: boolean): Promise<void> => {
+        const answer = await new DesktopInteractionLoop().next(history, [], {
+          isRecoveryAttempt: false, deferAnswerStream: true
+        }, async (messages, options) => {
+          expect(options.interactionFocus).toBe(focused ? 'browser' : undefined)
+          expect(messages).toContain(history[history.length - 2])
+          return { textContent: page.title }
+        }, () => {})
+        expect(Boolean(answer?.isInteractionAnswer)).toBe(focused)
+      }
+      for (const recovery of [capture, rejected, script]) {
+        await check([...view(), ...recovery.slice(1)], true)
+        await check(recovery, false)
+        await check([...view('inspect', { observation: { ...page, url: 'https://elsewhere.test/' } }),
+          ...recovery.slice(1)], false)
+      }
+      for (const invalid of [
+        view('screenshot'),
+        view('act', { ...failure, effect: 'unverifiable' }, error),
+        view('act', { ...failure, result: { completed: 1, error_code: 'stale_target' } }, error),
+        view('run', { ...failure, observation: undefined, stdout: JSON.stringify(page) }, error),
+        view('act', { ...failure, observation: { ...page, dialog: {} } }, error),
+        view('act', { ...failure, observation: { ...page, tab_id: 'other' } }, error)
+      ]) await check([...view(), ...invalid.slice(1)], false)
+    })
+
+    it.each(['verified', 'repeated move', 'changed page', 'wrong ref', 'unknown delivery', 'missing count'])(
+      'uses partial browser actions only for same-page recovery (%s)', async (scenario) => {
+        const repeated = scenario === 'repeated move'
+        const steps = repeated ? [{ action: 'click', ref: 'alerts', move: 'next', repeat: 2 }]
+          : [{ action: 'click', ref: 'alerts' }, { action: 'click', ref: 'email' }]
+        const observation = scenario === 'changed page' ? { ...page, url: 'https://example.org/other' } : page
+        const partial = view('act', {
+          success: false, effect: 'unverifiable', observation,
+          result: { completed: 1, remaining: scenario === 'missing count' ? undefined : 1, error_code: 'stale_target' },
+          browser_actions: [{ action: 'click', ref: scenario === 'wrong ref' ? 'other' : 'alerts',
+            success: true, effect: scenario === 'unknown delivery' ? 'unverifiable' : 'observed',
+            state_changed: !repeated, movement_verified: repeated, tab_id: page.tab_id, state_id: page.state_id }]
+        }, { status: 'error' })
+        const assistant = partial[1]
+        if (assistant?.role !== 'assistant') throw new Error('Missing browser action')
+        assistant.toolCalls![0]!.function.arguments = JSON.stringify({ tab_id: page.tab_id, steps })
+        const history = [...view(), ...partial.slice(1)]
+        await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages, options) => {
+          expect(options.interactionFocus).toBe(repeated || scenario === 'verified' ? 'browser' : undefined)
+          expect(messages).toContain(partial[2])
+          if (repeated || scenario === 'verified') {
+            expect(messages.some((message) => message.role === 'user' && message.runtimeContext?.['browser_outcome'])).toBe(true)
+          }
+          return { textContent: 'The second control disappeared.' }
+        }, () => {})
+      }
+    )
+
+    it.each(['not sent', 'unknown effect', 'wrong control', 'stale view', 'different error'])(
+      'resumes after a verified prefix only for a matching refusal (%s)', async (scenario) => {
+        const steps = [{ action: 'fill', ref: 'title' }, { action: 'click', ref: 'save' }]
+        const partial = view('act', {
+          success: false, effect: 'unverifiable', observation: page,
+          result: { completed: 1, remaining: 1, error_code: 'target_covered', failed_effect: 'not_sent' },
+          browser_actions: [
+            { ...steps[0], success: true, effect: 'observed', tab_id: page.tab_id, state_id: 'before' },
+            { action: 'click', ref: scenario === 'wrong control' ? 'cancel' : 'save', tab_id: page.tab_id,
+              state_id: scenario === 'stale view' ? 'before' : page.state_id, success: false,
+              effect: scenario === 'unknown effect' ? 'unverifiable' : 'not_sent',
+              error_code: scenario === 'different error' ? 'operation_failed' : 'target_covered' }
+          ]
+        }, { status: 'error' })
+        const assistant = partial[1]
+        if (assistant?.role !== 'assistant') throw new Error('Missing browser action')
+        assistant.toolCalls![0]!.function.arguments = JSON.stringify({ tab_id: page.tab_id, steps })
+        await new DesktopInteractionLoop().next([...view(), ...partial.slice(1)], [], { isRecoveryAttempt: false },
+          async (messages, options) => {
+            expect(options.interactionFocus).toBe(scenario === 'not sent' ? 'browser' : undefined)
+            expect(messages).toContain(partial[2])
+            return { textContent: 'The save button is covered.' }
+          }, () => {})
+      }
+    )
+
+    it('lets the acting browser model answer directly until control returns to the general agent', async () => {
+      const decide = (history: AgentToolTranscriptMessage[], answer: string, revision = false): ReturnType<DesktopInteractionLoop['next']> =>
+        new DesktopInteractionLoop().next(history, [], {
+          isRecoveryAttempt: false, deferAnswerStream: true, isReviewRevision: revision
+        }, async (_, options) => {
+          expect(options.interactionFocus).toBe(revision ? undefined : 'browser')
+          return { textContent: answer }
+        }, () => {})
+      expect((await decide(view(), page.title))?.isInteractionAnswer).toBe(true)
+      expect((await decide(view('navigate'), page.url))?.isInteractionAnswer).toBe(true)
+      expect((await decide(view(), 'Analysis of the dashboard'))?.isInteractionAnswer).toBe(true)
+      expect((await decide(view(), page.title, true))?.isInteractionAnswer).toBeFalsy()
+      for (const history of [
+        view('run', { stdout: 'Extracted source' }),
+        view('inspect', { observation: { ...page, url: 'https://example.org/other' } }),
+        view('inspect', { success: false })
+      ]) {
+        history.push(...view().slice(1))
+        expect((await decide(history, page.title))?.isInteractionAnswer).toBe(true)
+      }
+    })
+
+    it('flags incomplete receipts for the acting model without a second reviewer', async () => {
+      const steps = [{ action: 'select', ref: 'region', value: 'east' }, { action: 'click', ref: 'alerts' }]
+      const receipt = { tab_id: 'active', success: true, effect: 'observed', state_id: page.state_id }
+      const selected = { ...receipt, action: 'select', ref: 'region' }
+      const toggled = { ...receipt, action: 'click', ref: 'alerts', state_changed: true }
+      const edit = (actions: object[], completed = steps.length): AgentToolTranscriptMessage[] => {
+        const history = view('act', { observation: page, result: { completed }, browser_actions: actions })
+        const assistant = history[1]
+        if (assistant?.role !== 'assistant') throw new Error('Missing browser action')
+        assistant.toolCalls![0]!.function.arguments = JSON.stringify({ tab_id: page.tab_id, steps })
+        return history
+      }
+      const checkOutcome = async (history: AgentToolTranscriptMessage[], hasUnfinishedPlan = false): Promise<boolean> => {
+        let warned = false
+        const result = await new DesktopInteractionLoop().next(history, [], {
+          isRecoveryAttempt: false, deferAnswerStream: true, hasUnfinishedPlan
+        }, async (messages, options) => {
+          expect(options.deferAnswerStream).toBe(hasUnfinishedPlan)
+          warned = messages.some((message) => message.role === 'user' && message.runtimeContext?.['browser_outcome'])
+          return { textContent: warned ? 'I could not confirm the change.' : 'Changed the region and enabled alerts.' }
+        }, () => {})
+        expect(Boolean(result?.isInteractionAnswer)).toBe(!hasUnfinishedPlan)
+        return warned
+      }
+      const complete = edit([selected, toggled])
+      expect(await checkOutcome([...view(), ...complete.slice(1)])).toBe(false)
+      expect(await checkOutcome(complete, true)).toBe(false)
+      for (const history of [
+        edit([selected]), edit([selected, toggled], 1),
+        edit([{ ...selected, ref: 'wrong' }, toggled]),
+        edit([{ ...selected, success: false }, toggled]),
+        edit([{ ...selected, effect: 'unverifiable' }, toggled]),
+        edit([selected, { ...toggled, state_changed: false }]),
+        edit([selected, { ...toggled, state_id: 'stale' }]),
+        edit([selected, { ...toggled, tab_id: 'other' }])
+      ]) {
+        expect(await checkOutcome(history)).toBe(true)
+      }
+      const moved = { ...receipt, action: 'click', ref: 'down', movement_verified: true }
+      Object.assign(steps[1]!, { ref: 'down', move: 'next', repeat: 2 })
+      expect(await checkOutcome(edit([selected, moved, moved], 3))).toBe(false)
+      expect(await checkOutcome(edit([selected, moved], 2))).toBe(true)
+      expect(await checkOutcome(edit([selected, moved, { ...moved, movement_verified: false }], 3))).toBe(true)
+      // Prior calls are still visible, but do not invalidate a new receipt.
+      for (const history of [
+        [...view('act', { observation: page, success: false }), ...complete.slice(1)],
+        [...view('run', { observation: page }), ...complete.slice(1)],
+        [...view('inspect', { observation: { ...page, tab_id: 'other' } }), ...complete.slice(1)]
+      ]) {
+        expect(await checkOutcome(history)).toBe(false)
+      }
+    })
+
+    it('shares identical controls while retaining earlier state and the full browser transcript', async () => {
+      const fixed = { selector: '#help', ref: 'help', text: 'Help center', label: '', href: null }
+      const choice = { selector: '#send', ref: 'send', disabled: false, checked: 'false', value: '' }
+      const history = view('inspect', { observation: { ...page, items: [fixed, choice] } })
+      history.push(...view('act', { observation: {
+        ...page, state_id: 'new', items: [fixed, { ...choice, checked: 'true' }]
+      } }).slice(1))
+      const original = structuredClone(history)
+      await new DesktopInteractionLoop().next(history, [], { isRecoveryAttempt: false }, async (messages) => {
+        const results = messages.filter((message) => message.role === 'tool')
+        expect(results[0]?.content).toContain('"unchanged_ref":"help"')
+        expect(results[0]?.content).toContain('"checked":"false"')
+        expect(results[1]?.content).toContain('"checked":"true"')
+        expect(results[1]?.content).toContain('"disabled":false')
+        expect(results[1]?.content).toContain('"value":""')
+        expect(results[1]?.content).toContain('Help center')
+        expect(results[1]?.content).not.toContain('"label":""')
+        return { textContent: 'Checked.' }
+      }, () => {})
+      expect(history).toEqual(original)
+    })
+
+    it('reuses identical inspections without spending another inference or dropping different controls', async () => {
+      const history = view()
+      const other = view('inspect', { observation: { ...page, items: [{ selector: '#previous' }] } })
+      history.push(...other.slice(1), ...view().slice(1))
+      const proposal = await new DesktopInteractionLoop().next(history, [], {
+        isRecoveryAttempt: false, deferAnswerStream: true
+      }, async (messages, request) => {
+        expect(request.interactionFocus).toBe('browser')
+        expect(request.deferAnswerStream).toBe(false)
+        const results = messages.filter((message) => message.role === 'tool')
+        expect(results[0]?.content).toContain('identical_to_tool_call')
+        expect(results[0]?.content).toContain('/logs/view')
+        expect(results[0]?.content).not.toContain('#next')
+        expect(results[1]?.content).toContain('#previous')
+        expect(results[2]?.content).toContain('#next')
+        return { textContent: 'The views have different controls.' }
+      }, () => {})
+      expect(proposal?.isInteractionAnswer).toBe(true)
+      expect(history[2]?.content).toContain('#next')
+    })
   })
 
   it('ends desktop focus when the owner changes the task between tool calls', () => {
@@ -381,7 +1614,8 @@ describe('agent context budget', () => {
       { role: 'tool', toolCallId: 'c', toolName: 'first', content: 'Read me.' }
     ]
 
-    expect(reuseToolContext(transcript)).toEqual(transcript)
+    const original = structuredClone(transcript)
+    expect(reuseToolContext(transcript)).toEqual(original)
   })
 
   it('references repeated pages and independently keeps the current nested instructions', () => {
@@ -450,7 +1684,8 @@ describe('agent context budget', () => {
     appendImage('one')
     appendImage('two')
     appendImage('three')
-    expect(retainRecentToolImages(transcript)).toEqual(transcript)
+    const original = structuredClone(transcript)
+    expect(retainRecentToolImages(transcript)).toEqual(original)
 
     appendImage('four')
     const removed = retainRecentToolImages(transcript)
@@ -461,7 +1696,7 @@ describe('agent context budget', () => {
 
     appendImage('five')
     expect(retainRecentToolImages(transcript).slice(0, removed.length)).toEqual(removed)
-    expect(transcript[1]).toHaveProperty('files')
+    expect(transcript.slice(0, original.length)).toEqual(original)
   })
 
   it.each([5, 7])('withholds oversized previews while preserving queued inspections (%s MiB)', (size) => {
@@ -705,6 +1940,7 @@ describe('agent context budget', () => {
       )
     }
 
+    const original = structuredClone(transcript)
     const context = prepareAgentModelContext({
       transcript,
       systemPrompt: 'Use tools.',
@@ -713,7 +1949,7 @@ describe('agent context budget', () => {
     })
 
     expect(context.wasCompacted).toBe(false)
-    expect(context.transcript).toEqual(transcript)
+    expect(context.transcript).toEqual(original)
   })
 
   it('exposes pressure to semantic continuity without clipping evidence on recovery', () => {
@@ -730,13 +1966,15 @@ describe('agent context budget', () => {
         } }
       }))
     }
+
+    const original = structuredClone(transcript)
     const context = prepareAgentModelContext({
       transcript, systemPrompt: 'Use tools.', tools: [],
       compactionTriggerTokens: 2_000,
       forceCompaction: true
     })
     expect(context.estimatedInputTokens).toBeGreaterThan(2_000)
-    expect(context.transcript).toEqual(transcript)
+    expect(context.transcript).toEqual(original)
   })
 
   it('scales the 90% compaction ceiling to local and remote context limits', () => {
@@ -801,6 +2039,7 @@ describe('agent context budget', () => {
       { role: 'user', content: 'large request '.repeat(1_000) }
     ]
 
+    const original = structuredClone(transcript)
     const context = prepareAgentModelContext({
       transcript,
       systemPrompt: 'Use tools.',
@@ -809,6 +2048,24 @@ describe('agent context budget', () => {
     })
 
     expect(context.estimatedInputTokens).toBeGreaterThan(100)
-    expect(context.transcript).toEqual(transcript)
+    expect(context.transcript).toEqual(original)
   })
+})
+
+it('recovers a failed batch only with its own fresh window and preserves the error', () => {
+  const call = createComputerUseToolCall('steps', 'act')
+  const target = { kind: 'window', pid: 42, window_id: 7 }
+  call.function.arguments = JSON.stringify({ target })
+  const frame = { ...target, snapshot_id: 'fresh', truncated: false, tree_markdown: 'Name', element_count: 1 }
+  const receipt = (state: Record<string, unknown>): AgentToolTranscriptMessage => ({
+    role: 'tool', toolCallId: call.id, toolName: call.function.name,
+    content: JSON.stringify({ status: 'error', data: { output: { result: {
+      success: false, error_code: 'sequence_precondition_failed', steps: [{ success: false }], post_action_state: state
+    } } } })
+  })
+  expect(nativeWindow(receipt(frame), call)?.result['status']).toBe('error')
+  expect(nativeWindow(receipt(frame))).toBeUndefined()
+  for (const invalid of [{ window_id: 8 }, { pid: 41 }, { truncated: true }, { degraded: true }, { screenshot_frame_valid: false }]) {
+    expect(nativeWindow(receipt({ ...frame, ...invalid }), call)).toBeUndefined()
+  }
 })

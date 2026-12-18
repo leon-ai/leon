@@ -1,3 +1,5 @@
+import { runWithSelectedDevice } from '@/core/satellite/device-context'
+import { CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
 import { ToolCompletionReview, ToolConcurrency } from '@/types'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -20,11 +22,14 @@ import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { ConversationSessionManager } from '@/core/session-manager'
 import { ReActLLMDuty } from '@/core/llm-manager/llm-duties/react-llm-duty'
 import Persona from '@/core/llm-manager/persona'
+import { normalizeDesktopAction } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-tools'
+import { DesktopInteractionLoop, INTERACTION_APPROVAL } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AgentHistoryManager } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-history-manager'
 import { AgentRunBudget, AgentRunDeadlineError } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-run-budget'
 import { AgentSessionState, type AgentConversationState } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-session-state'
 import { ContextStateStore } from '@/core/context-manager/context-state-store'
 import type { MessageLog } from '@/types'
+import DeepSeekLLMProvider from '@/core/llm-manager/llm-providers/deepseek/deepseek-llm-provider'
 import { runCompletionAttempt } from '@/core/llm-manager/llm-provider/llm-provider-attempt'
 import { getTurnTimings, runWithTurnTiming, TurnPhase } from '@/core/turn-lifecycle/observability/timing'
 import { prepareCompletionRequest } from '@/core/llm-manager/llm-provider/llm-provider-request'
@@ -41,6 +46,7 @@ import {
   AGENT_SKILL_TOOL_NAME,
   AGENT_TOOLKIT_LOADER_NAME,
   AGENT_SYSTEM_PROMPT,
+  AGENT_INTERACTION_SYSTEM_PROMPT,
   AgentModelProviderError,
   AgentModelResponseTimeoutError,
   buildAgentProgressiveGuidanceSystemPrompt,
@@ -49,6 +55,7 @@ import {
   buildAgentToolkitPreload,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
+  offerInteractionTools,
   runAgentLoop as runAgentLoopWithCompletionReview
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-loop'
 import {
@@ -99,6 +106,8 @@ import { isAuroraSpec } from '../../../aurora/src/v2/contracts/answer'
 import { validateGeneratedSurfaces } from '@/core/aurora/generated-validation'
 
 const coreMocks = vi.hoisted(() => ({
+  getToolDeviceSelection: vi.fn(),
+  getToolAvailability: vi.fn(),
   getFlattenedTools: vi.fn(),
   getToolFunctions: vi.fn(),
   needsToolConnection: vi.fn().mockReturnValue(true),
@@ -130,8 +139,10 @@ vi.mock('@/core', () => ({
     releaseTask: (): void => undefined,
     recordUse: (): void => undefined
   },
-  CONVERSATION_LOGGER: { loadContextWindow: coreMocks.loadConversationLogs },
+  CONVERSATION_LOGGER: { loadContextWindow: coreMocks.loadConversationLogs, upsert: vi.fn() },
+  MEMORY_MANAGER: { getTemporaryContextSnapshot: vi.fn().mockResolvedValue({ entries: [], hasMore: false }) },
   PERSONA: {
+    getDutyRuntimeContextFields: (): object => ({}),
     getCompactDutySystemPrompt: (prompt: string): string => prompt
   },
   LLM_PROVIDER: {
@@ -155,6 +166,8 @@ vi.mock('@/core', () => ({
     executeTool: coreMocks.executeTool
   },
   TOOLKIT_REGISTRY: {
+    getToolDeviceSelection: coreMocks.getToolDeviceSelection,
+    getToolAvailability: coreMocks.getToolAvailability,
     getConnectionTools: (): never[] => [],
     getConnectionTool: (): Record<string, unknown> => ({
       toolkit_id: 'example', tool_id: 'account',
@@ -564,6 +577,90 @@ function runAgentLoop(params: AgentLoopParams): ReturnType<typeof runAgentLoopWi
 }
 
 describe('continuous agent loop', () => {
+  it.each([
+    ['computer_use.cua.observe', false],
+    ['browser_use.browser-use.run', false],
+    ['computer_use.cua.observe', true],
+    ['browser_use.browser-use.run', true]
+  ] as const)('bounds repeated refusals across %s reads with changing evidence=%s', async (reader, changed) => {
+    const catalog = createCatalog()
+    const [toolkitId, toolId, functionName] = reader.split('.') as [string, string, string]
+    const readName = [toolkitId, toolId, functionName].join('__')
+    const writeName = [toolkitId, toolId, 'act'].join('__')
+    const base = {
+      ...callable, toolkitId, toolId,
+      functionConfig: { ...callable.functionConfig, deduplicate_calls: false }
+    }
+    catalog.loadedToolkitIds.add(toolkitId)
+    catalog.functionsByToolName.set(readName, { ...base, functionName, qualifiedName: reader })
+    catalog.functionsByToolName.set(writeName, {
+      ...base, functionName: 'act', qualifiedName: [toolkitId, toolId, 'act'].join('.')
+    })
+    let attempts = 0
+    let reads = 0
+    const result = await runAgentLoop({
+      catalog, transcript: [{ role: 'user', content: 'Apply the selected setting.' }],
+      loadAgentSkill: async () => null,
+      callModel: async (_messages, _tools, options) => {
+        if (options.isFinalizationAttempt) return { textContent: 'The setting is still blocked.' }
+        if (attempts === 6) return { textContent: 'Stopped at the fixture limit.' }
+        const read = attempts === reads
+        return { toolCalls: [toolCall(String(attempts + reads), read ? readName : writeName, {
+          query: read ? 'status' : 'apply'
+        })] }
+      },
+      executeFunction: async (fn, requestedToolInput) => {
+        if (fn.functionName === 'act') {
+          attempts++
+          throw new Error('Action refused')
+        }
+        reads++
+        const text = changed ? String(reads) : 'Waiting'
+        const result = functionName === 'run' ? { stdout: text } : {
+          pid: 7, window_id: 8, snapshot_id: String(reads), tree_markdown: text
+        }
+        return { execution: {
+          function: reader, requestedToolInput, status: 'success',
+          observation: JSON.stringify({ data: { output: { result } } })
+        } }
+      }
+    })
+    expect(attempts).toBe(changed ? 6 : 4)
+    expect(result.answer).toContain(changed ? 'fixture limit' : 'still blocked')
+  })
+
+  it('bounds missing window targets even as fresh snapshots replace element handles', async () => {
+    const catalog = createCatalog()
+    const prefix = 'computer_use__cua__'
+    for (const functionName of ['observe', 'click']) {
+      catalog.functionsByToolName.set(prefix + functionName, {
+        toolkitId: 'computer_use', toolId: 'cua', functionName, qualifiedName: 'computer_use.cua.' + functionName,
+        functionConfig: { description: 'Control a window.', deduplicate_calls: false, parameters: { type: 'object' } }
+      })
+    }
+    let reads = 0
+    let calls = 0
+    const result = await runAgentLoop({
+      catalog, transcript: [{ role: 'user', content: 'Pick the active document.' }],
+      loadAgentSkill: async () => null,
+      callModel: async (_messages, _tools, options) => {
+        if (options.isFinalizationAttempt) return { textContent: 'No selection was made.' }
+        if (reads === 6) return { textContent: 'Fixture limit.' }
+        const read = calls++ % 2 === 0
+        return { toolCalls: [toolCall(String(calls), prefix + (read ? 'observe' : 'click'),
+          read ? {} : { element_token: 'snapshot' + reads + ':1' })] }
+      },
+      executeFunction: async (fn, requestedToolInput) => {
+        expect(fn.functionName).toBe('observe')
+        const result = { pid: 7, window_id: 8, snapshot_id: 'snapshot' + ++reads, tree_markdown: '[1] Document' }
+        return { execution: { function: fn.qualifiedName, requestedToolInput, status: 'success',
+          observation: JSON.stringify({ data: { output: { result } } }) } }
+      }
+    })
+    expect(result.answer).toBe('No selection was made.')
+    expect(result.executionHistory.map(({ function: name }) => name)).toEqual(Array(3).fill('computer_use.cua.observe'))
+  })
+
   it('settles repeated rejected reads and synthesizes without replaying completed work', async () => {
     const executeFunction = vi.fn(async () => ({ execution: {
       function: callable.qualifiedName, status: 'success', observation: 'Already inspected.',
@@ -718,6 +815,26 @@ describe('continuous agent loop', () => {
     expect(result.answer).toBe('Here is the completed answer.')
   })
 
+  it('uses completed UI work after reasoning exhaustion even after switching tools', async () => {
+    const executeFunction = vi.fn()
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Summarize the selected thread.' }],
+      initialExecutionHistory: [
+        { function: 'computer_use.cua.observe', status: 'success', observation: 'Thread selected.' },
+        { function: 'system_utilities.tool_executions.read', status: 'success', observation: 'Release approved.' }
+      ],
+      catalog: createCatalog(), executeFunction, loadAgentSkill: async () => null,
+      callModel: async (messages, _tools, options) => {
+        if (!options.isRecoveryAttempt) return { reasoning: 'Unfinished.', isTruncated: true }
+        expect(messages.at(-1)?.content).toContain('without repeating completed work')
+        return { textContent: 'Release approved.' }
+      }
+    })
+
+    expect(result.answer).toBe('Release approved.')
+    expect(executeFunction).not.toHaveBeenCalled()
+  })
+
   it('explains function selection errors and loads the corrected schema without executing it', async () => {
     coreMocks.getFlattenedTools.mockReturnValue([{
       toolkitId: 'test', toolkitName: 'Test', toolkitDescription: 'Test discovery.',
@@ -752,6 +869,206 @@ describe('continuous agent loop', () => {
         return { textContent: 'The writer is ready.' }
       }
     })
+    expect(executeFunction).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ...[
+      { keys: ['cmd', ','], settle_ms: 1_000 },
+      { action: 'hotkey', keys: ['cmd', ','], settle_ms: 1_000 },
+      { action: 'hotkey', parameters: { keys: ['cmd', ','] }, settle_ms: 1_000 }
+    ].map((step) => ({
+      target: { kind: 'window', pid: 42, window_id: 7 }, step,
+      expected: { steps: [{ action: 'hotkey', parameters: { keys: ['cmd', ','], settle_ms: 1_000 } }] }
+    })),
+    ...[
+      { action: 'click', x: 20, y: 10 },
+      { action: 'click', parameters: { x: 20, y: 10 } }
+    ].map((step) => ({
+      target: { kind: 'window', pid: 42, window_id: 7 }, step, expected: { focus: { x: 20, y: 10 } }
+    })),
+    ...[
+      { element_token: 's00000002:48' },
+      { element_token: 's00000002:48', modifier: ['cmd'] },
+      { name: 'Roadmap.pdf', count: 2 }
+    ].map((parameters) => ({
+      target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'click', ...parameters },
+      expected: { steps: [{ action: 'click', parameters }] }
+    })),
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: [{ key: 'return', modifiers: ['shift'] }, { text: 'Friday', settle_ms: 300 }, { key: 'tab' }],
+      expected: { steps: [
+        { action: 'press_key', parameters: { key: 'return', modifiers: ['shift'] } },
+        { action: 'type_text', parameters: { text: 'Friday', settle_ms: 300 } },
+        { key: 'tab' }
+      ] } },
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'set_value', name: 'Appearance', role: 'AXPopUpButton', value: 'Light' },
+      expected: { steps: [
+        { action: 'set_value', parameters: { name: 'Appearance', role: 'AXPopUpButton', value: 'Light' } }
+      ] } },
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: [{ action: 'set_value', element_token: 's00000003:48', value: 'Light', settle_ms: 100 }, { key: 'tab' }],
+      expected: { steps: [
+        { action: 'set_value', parameters: { element_token: 's00000003:48', value: 'Light', settle_ms: 100 } },
+        { key: 'tab' }
+      ] } },
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'hotkey', keys: ['cmd', ','] },
+      expected: { steps: [{ action: 'hotkey', parameters: { keys: ['cmd', ','] } }] } },
+    { target: { kind: 'window', pid: 42, window_id: 7 },
+      step: { action: 'press_key', key: 'f', modifiers: ['cmd'] },
+      expected: { steps: [{ action: 'press_key', parameters: { key: 'f', modifiers: ['cmd'] } }] } },
+    { target: { kind: 'desktop', display_id: 'primary' },
+      step: { action: 'click', parameters: { x: 120, y: 48 } },
+      expected: { focus: { x: 120, y: 48 } } },
+    {
+      target: { kind: 'window', pid: 42, window_id: 7 },
+      step: [{ action: 'type_text', text: 'Draft' }, { action: 'hotkey', keys: ['cmd', 's'] }],
+      expected: { steps: [
+        { action: 'type_text', parameters: { text: 'Draft' } },
+        { action: 'hotkey', parameters: { keys: ['cmd', 's'] } }
+      ] }
+    },
+    {
+      target: { kind: 'window', pid: 42, window_id: 7 },
+      step: [
+        { key: 'tab' },
+        { action: 'press_key', key: 'f', modifiers: ['cmd'], settle_ms: 100 },
+        { action: 'type_text', parameters: { text: 'Query' }, wait_for: 'Search' }
+      ],
+      expected: { steps: [
+        { key: 'tab' },
+        { action: 'press_key', parameters: { key: 'f', modifiers: ['cmd'], settle_ms: 100 } },
+        { action: 'type_text', parameters: { text: 'Query' }, wait_for: 'Search' }
+      ] }
+    }
+  ])('normalizes Cua input $step before dispatch and transcript storage', async ({ target, step, expected }) => {
+    const name = 'computer_use__cua__act'
+    const catalog = createCatalog()
+    catalog.functionsByToolName.set(name, {
+      toolkitId: 'computer_use', toolId: 'cua', functionName: 'act', qualifiedName: 'computer_use.cua.act',
+      functionConfig: { description: 'Act', parameters: { type: 'object', properties: { target: {}, steps: {}, focus: {} } } }
+    })
+    const call = toolCall('input', name, {
+      target, steps: Array.isArray(step) ? step : [step], [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Use control'
+    })
+    const executeFunction = vi.fn().mockResolvedValue({
+      execution: { function: 'computer_use.cua.act', status: 'success', observation: 'Done.' }
+    })
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Use the selected control.' }],
+      catalog, executeFunction, loadAgentSkill: async () => null,
+      callModel: vi.fn().mockResolvedValueOnce({ toolCalls: [call] }).mockResolvedValue({ textContent: 'Done.' })
+    })
+    expect(executeFunction).toHaveBeenCalledOnce()
+    expect(JSON.parse(executeFunction.mock.calls[0]![1])).toEqual({ target, ...expected })
+    expect(executeFunction.mock.calls[0]![2]).toBe('Use control')
+    const entry = result.transcript.find((message) => message.role === 'assistant' && message.toolCalls?.length)
+    expect(entry?.role === 'assistant' && JSON.parse(entry.toolCalls![0]!.function.arguments)).toEqual({
+      target, ...expected, [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Use control'
+    })
+  })
+
+  it('preserves the verification request when wrapping inline field arguments', () => {
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const parameters = { name: 'Color', role: 'AXPopUpButton', value: 'Light' }
+    const call = toolCall('field', 'computer_use__cua__act', {
+      target, finish_if_verified: true, steps: [{ action: 'set_value', ...parameters }]
+    })
+    expect(JSON.parse(normalizeDesktopAction(call).function.arguments)).toEqual({
+      target, finish_if_verified: true, steps: [{ action: 'set_value', parameters }]
+    })
+  })
+
+  it('maps only explicit screenshot requests for exact window activation', () => {
+    const name = 'computer_use__cua__bring_to_front'
+    const window = { pid: 42, window_id: 7, [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Activate' }
+    const input = { ...window, include_screenshot: true }
+    const normalized = normalizeDesktopAction(toolCall('activate', name, input))
+    expect(JSON.parse(normalized.function.arguments)).toEqual({ ...window, capture_after: true })
+    for (const args of [
+      { ...input, window_id: undefined }, { ...input, pid: 0 }, { ...input, capture_after: false },
+      { ...input, include_screenshot: false }, { ...input, extra: true }
+    ]) {
+      const call = toolCall('activate', name, args)
+      expect(normalizeDesktopAction(call)).toBe(call)
+    }
+  })
+
+  it('leaves ambiguous or guarded Cua inputs unchanged for validation', () => {
+    const target = { kind: 'desktop', display_id: 'primary' }
+    const point = { x: 10, y: 20 }
+    const click = { action: 'click', parameters: point }
+    const key = { action: 'press_key', key: 'f' }
+    const window = { kind: 'window', pid: 42, window_id: 7 }
+    for (const input of [
+      { steps: [click] },
+      { target, steps: [{ action: 'click', element_token: 's00000002:48' }] },
+      { target: window, steps: [{ action: 'click', name: 'Next', count: 2, modifier: ['cmd'] }] },
+      { target: window, steps: [{ action: 'click', name: 'Next', modifier: 'cmd' }] },
+      { target: window, steps: [{ key: 'f', modifiers: ['cmd'], text: 'different' }, { key: 'tab' }] },
+      { target: window, steps: [{ action: 'click', name: 'Next', element_token: 's00000002:48' }] },
+      { target: window, steps: [{ action: 'click', element_token: 's00000002:48', expect: 'Done' }] },
+      { target: window, steps: [{ action: 'click', element_token: 's00000002:48', ...point }] },
+      { target: window, steps: [{ action: 'set_value', element_token: 's00000002:48', value: 'Light', target }] },
+      { target: { ...window, window_id: 0 }, steps: [click] },
+      { target: window, steps: [{ ...click, x: 10, y: 20 }] },
+      { target: window, steps: [{ ...click, parameters: { ...point, element_token: 'view:3' } }] },
+      { target: window, steps: [{ ...click, parameters: { ...point, x: -1 } }] },
+      { target: window, steps: [{ ...key, expect: 'Saved' }] },
+      { target: window, steps: [{ keys: ['cmd', 's'], wait_for: 'Ready', settle_ms: 100 }] },
+      { target: window, steps: [{ ...key, wait_for_title: 'Editor' }] },
+      { target: window, steps: [{ ...key, settle_ms: -1 }] },
+      { target: window, steps: [{ ...key, settle_ms: 2_001 }] },
+      { target: window, steps: [{ action: 'press_key', parameters: { key: 'f', settle_ms: 50 }, settle_ms: 100 }] },
+      { target, steps: [click, key] },
+      { target: window, steps: [click, { key: 'tab' }] },
+      { target: window, steps: [{ text: 'Draft' }, { ...key, keys: ['cmd', 'f'] }] },
+      { target: window, steps: [{ ...key, expect: 'Saved' }, { key: 'tab' }] },
+      { target: window, steps: [{ ...key, parameters: { key: 'g' } }, { key: 'tab' }] },
+      { target: window, steps: [{ ...key, target }, { key: 'tab' }] },
+      { target: window, steps: [key, key], focus: point },
+      { target, steps: [click], focus: point },
+      { target, steps: [{ ...click, expect: 'Done' }] },
+      { target, steps: [{ ...click, parameters: { ...point, count: 2 } }] },
+      { target, steps: [{ ...click, parameters: { x: 10, y: '20' } }] },
+      { target: window, steps: [{ ...key, parameters: { key: 'g' } }] },
+      { target: window, steps: [{ ...key, modifiers: 'cmd' }] },
+      { target: window, steps: [{ action: 'hotkey', keys: ['cmd'] }] },
+      { target: window, steps: [{ action: 'hotkey', keys: ['cmd', 'w'], key: 'x' }] },
+      { target: window, steps: [{ ...key, text: 'different' }] }
+    ]) {
+      const call = toolCall('mixed', 'computer_use__cua__act', input)
+      expect(normalizeDesktopAction(call)).toBe(call)
+    }
+  })
+
+  it.each([
+    ['computer_use.cua.list_windows', true],
+    ['computer_use.cua.act', false],
+    ['cua.list_windows', false]
+  ] as const)('loads only a matching qualified UI selector (%s)', async (selection, accepted) => {
+    coreMocks.getFlattenedTools.mockReturnValue([{
+      toolkitId: 'computer_use', toolkitName: 'Computer', toolkitDescription: 'UI tools.',
+      toolId: 'cua', toolName: 'Cua', toolDescription: 'Desktop.'
+    }])
+    coreMocks.getToolFunctions.mockReturnValue({
+      list_windows: { description: 'List windows.', parameters: { type: 'object', properties: {} } },
+      act: { description: 'Act.', parameters: { type: 'object', properties: {} } }
+    })
+    const catalog = buildAgentToolCatalog()
+    const executeFunction = vi.fn()
+    await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Prepare window discovery.' }],
+      catalog, executeFunction, loadAgentSkill: async () => null,
+      callModel: vi.fn().mockResolvedValueOnce({ toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
+        toolkit_id: 'computer_use', tool_id: 'computer_use.cua.list_windows', functions: [selection]
+      })] }).mockResolvedValue({ textContent: 'Checked.' })
+    })
+    expect(catalog.functionsByToolName.has('computer_use__cua__list_windows')).toBe(accepted)
+    expect(catalog.functionsByToolName.has('computer_use__cua__act')).toBe(false)
     expect(executeFunction).not.toHaveBeenCalled()
   })
 
@@ -2192,6 +2509,61 @@ describe('continuous agent loop', () => {
       .map((message) => message.toolCallId)).toEqual(['first', 'second'])
   }, 5_000)
 
+  it.each([
+    ['computer_use__cua__observe', 'read', true],
+    ['browser_use__browser-use__inspect', 'read first', true],
+    ['computer_use__cua__act', 'read', false],
+    ['browser_use__browser-use__navigate', 'read first', false],
+    ['computer_use__cua__observe', 'write', false],
+    ['browser_use__browser-use__inspect', 'background', false],
+    ['computer_use__cua__observe', 'serial', false],
+    ['computer_use__cua__observe', 'second interface', false]
+  ] as const)('schedules %s alongside %s only when independent', async (name, mode, overlap) => {
+    const catalog = createCatalog()
+    const second = mode === 'second interface' ? 'browser_use__browser-use__inspect' : CALLABLE_TOOL_NAME
+    const names = mode === 'read first' ? [second, name] : [name, second]
+    for (const entry of names) {
+      const [toolkitId, toolId, functionName] = entry.split('__')
+      if (!toolkitId || !toolId || !functionName) {
+        throw new Error('Missing function identity')
+      }
+      const lookup = entry === CALLABLE_TOOL_NAME
+      catalog.functionsByToolName.set(entry, {
+        ...callable, toolkitId, toolId, functionName, qualifiedName: entry.replaceAll('__', '.'),
+        concurrency: lookup && mode !== 'serial' ? ToolConcurrency.Parallel : ToolConcurrency.Serial,
+        functionConfig: {
+          ...callable.functionConfig, read_only: lookup && mode !== 'write', background: mode === 'background' && lookup
+        }
+      })
+    }
+
+    const events: string[] = []
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Check the window and the reference.' }],
+      catalog, loadAgentSkill: async () => null,
+      callModel: vi.fn()
+        .mockResolvedValueOnce({ toolCalls: names.map((tool, index) =>
+          toolCall(String(index), tool, { query: String(index) })) })
+        .mockResolvedValueOnce({ textContent: 'Checked.' }),
+      executeFunction: async (fn, input) => {
+        const { query } = JSON.parse(input)
+        events.push('start ' + query)
+        // Give the other worker a chance to start without timing assertions.
+        if (query === '0') {
+          await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+        events.push('finish ' + query)
+        return { execution: { function: fn.qualifiedName, status: 'success', observation: query } }
+      }
+    })
+
+    expect(events).toEqual(overlap
+      ? ['start 0', 'start 1', 'finish 1', 'finish 0']
+      : ['start 0', 'finish 0', 'start 1', 'finish 1'])
+    expect(result.executionHistory.map((record) => record.function)).toEqual(names.map((tool) => tool.replaceAll('__', '.')))
+    expect(result.transcript.flatMap((message) => message.role === 'tool' ? [message.toolCallId] : [])).toEqual(['0', '1'])
+  })
+
   it('keeps shared-session calls ordered and deduplicates identical parallel calls within a batch', async () => {
     for (const parallel of [false, true]) {
       const catalog = createCatalog()
@@ -2623,6 +2995,32 @@ describe('continuous agent loop', () => {
     expect(JSON.stringify(callModel.mock.calls[2]?.[0])).toContain('Invoice 0003 is verified')
   })
 
+  it('reviews the browser source and its full output path before repeated script metadata', async () => {
+    const source = 'Verified extraction from the article.'
+    const read = toolCall('read', 'browser_use__browser-use__run', { code: 'read()' })
+    const observation = JSON.stringify({ status: 'success', data: {
+      input: 'x'.repeat(10_000),
+      output: { result: { success: true, stdout: source, output_truncated: true, full_output_path: '/full.json' } }
+    } })
+    const result = await runLongAgentTurn({
+      transcript: [
+        { role: 'user', content: 'Summarize the article.' },
+        { role: 'assistant', content: '', toolCalls: [read] },
+        { role: 'tool', toolName: read.function.name, toolCallId: read.id, content: observation }
+      ],
+      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null,
+      callModel: async (messages, _tools, options) => {
+        if (!options.isCompletionReview) return { textContent: source }
+        const evidence = JSON.parse(messages.at(-2)!.content).tool_evidence
+        expect(JSON.stringify(evidence)).toContain(source)
+        expect(JSON.stringify(evidence)).toContain('/full.json')
+        expect(JSON.stringify(evidence).length).toBeLessThanOrEqual(TOOL_RESULT_INLINE_MAX_CHARS)
+        return { textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) }
+      }
+    })
+    expect(result.answer).toBe(source)
+  })
+
   it('keeps recovered proof visible during completion review after a long tool history', async () => {
     const receipt = 'The archive checksum matches the signed receipt.'
     const observation = JSON.stringify({
@@ -2682,6 +3080,419 @@ describe('continuous agent loop', () => {
     expect(result.intent).toBe('answer')
     expect(result.answer).toBe(receipt)
     expect(executeFunction).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { scenario: 'current window', state: {}, focused: true },
+    { scenario: 'usable tree without a window ID', state: { window_id: undefined }, focused: false },
+    { scenario: 'usable tree on a degraded window', state: { degraded: true }, focused: false },
+    { scenario: 'usable tree without a valid screenshot', state: { screenshot_frame_valid: false }, focused: false },
+    { scenario: 'receipt without a tree or screenshot', state: { element_count: 0 }, focused: false }
+  ])('leaves verification to the acting model for a $scenario', async ({ state, focused }) => {
+    const catalog = createCatalog()
+    const name = 'computer_use__cua__observe'
+    const observe = {
+      ...callable, toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe',
+      qualifiedName: 'computer_use.cua.observe'
+    }
+    catalog.functionsByToolName.set(name, observe)
+    catalog.loadedToolkitIds.add(observe.toolkitId)
+    const observation = JSON.stringify({
+      status: 'success',
+      data: { output: { result: { success: true, result: {
+        pid: 23, window_id: 43, snapshot_id: 'current', tree_markdown: 'AXStaticText Ready',
+        element_count: 1, ...state
+      } } } }
+    })
+    const onCompletionReview = vi.fn()
+    const result = await runLongAgentTurn({
+      transcript: [{ role: 'user', content: 'Read the status in the active window.' }],
+      catalog, onCompletionReview,
+      callModel: async (messages, tools, options) => {
+        if (options.isCompletionReview) {
+          return { textContent: JSON.stringify({ status: 'complete', reason: 'Status is visible.' }) }
+        }
+        return new DesktopInteractionLoop().next(messages, tools, options, async (_, request) => {
+          if (!messages.some((message) => message.role === 'tool')) {
+            return { toolCalls: [toolCall('read', name, { query: 'status',
+              [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Read status' })] }
+          }
+          expect(Boolean(request.interactionFocus)).toBe(focused)
+          expect(Boolean(request.deferAnswerStream)).toBe(false)
+          return { textContent: focused ? 'Ready' : 'I could not verify the status.' }
+        }, vi.fn())
+      },
+      executeFunction: async () => ({
+        execution: { function: observe.qualifiedName, status: 'success', observation }
+      }),
+      loadAgentSkill: async () => null
+    })
+    expect(result.answer).toBe(focused ? 'Ready' : 'I could not verify the status.')
+    expect(onCompletionReview).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { action: 'fill', receipt: { effect: 'observed' }, result: { value_verified: true }, uncertain: false },
+    { action: 'fill', receipt: { effect: 'observed' }, result: {}, uncertain: true },
+    { action: 'click', receipt: { effect: 'unverifiable' }, result: { page_changed: true }, uncertain: true },
+    { action: 'click', receipt: { effect: 'observed' }, result: { control_focused: true }, uncertain: true }
+  ])('lets the acting model report the outcome of a long $action turn ($result)', async ({ action, receipt, result, uncertain }) => {
+    const tab = 'active'
+    const target = { selector: '#name' }
+    const act = toolCall('edit', 'browser_use__browser-use__act', { tab_id: tab, action, target,
+      ...(action === 'fill' ? { value: 'Maya' } : {}) })
+    const observation = { tab_id: tab, state_id: 'latest', url: 'https://example.org/', items: [target] }
+    const runtime = { success: true, observation, result, browser_actions: [{
+      tab_id: tab, state_id: 'latest', action, target, success: true, ...receipt
+    }] }
+    const calls: string[] = []
+    const outcome = await runLongAgentTurn({
+      transcript: [
+        { role: 'user', content: 'Enter Maya in the name field.' },
+        { role: 'assistant', content: '', toolCalls: [act] },
+        { role: 'tool', toolName: act.function.name, toolCallId: act.id,
+          content: JSON.stringify({ status: 'success', data: { output: { result: runtime } } }) }
+      ],
+      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null,
+      callModel: async (messages, tools, options) => {
+        if (options.isCompletionReview) {
+          calls.push('review')
+          return { textContent: JSON.stringify({ status: 'complete', reason: 'Checked.' }) }
+        }
+        return new DesktopInteractionLoop().next(messages, tools, options, async (_, request) => {
+          calls.push(request.interactionFocus ?? 'full')
+          return { textContent: uncertain ? 'I could not confirm the name.' : 'Entered Maya.' }
+        }, vi.fn())
+      }
+    })
+    expect(outcome.answer).toBe(uncertain ? 'I could not confirm the name.' : 'Entered Maya.')
+    expect(calls).toEqual(['browser'])
+  })
+
+  it.each(['browser_use__browser-use__run', 'computer_use__cua__act', CALLABLE_TOOL_NAME])(
+    'scopes approval guidance to UI tools before focus and during recovery (%s)', async (name) => {
+      const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Prepare a draft.' }]
+      const tools: OpenAITool[] = [{ type: 'function', function: { name, parameters: { type: 'object' } } }]
+      const loop = new DesktopInteractionLoop()
+      for (const isRecoveryAttempt of [false, true]) {
+        await loop.next(history, tools, { isRecoveryAttempt }, async (messages, options) => {
+          expect(options.interactionFocus).toBeUndefined()
+          const last = messages.at(-1)
+          expect(last?.role === 'user' && last.runtimeContext?.['interaction_approval'])
+            .toBe(name === CALLABLE_TOOL_NAME ? undefined : INTERACTION_APPROVAL)
+          return { textContent: 'Draft ready.' }
+        }, vi.fn())
+        expect(history).toHaveLength(1)
+      }
+    }
+  )
+
+  it.each([false, true])('retains a standalone owner question and rejects mixed browser input (mixed=%s)', async (mixed) => {
+    const name = 'browser_use__browser-use__inspect'
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Prepare a public announcement.' },
+      { role: 'assistant', content: '', toolCalls: [toolCall('inspect', name, {})] },
+      { role: 'tool', toolName: name, toolCallId: 'inspect', content: JSON.stringify({
+        status: 'success', data: { output: { result: { success: true, observation: {
+          tab_id: 'tab', state_id: 'draft', url: 'https://example.org', items: [{ selector: '#publish' }]
+        } } } }
+      }) }
+    ]
+    const ask = toolCall('ask', AGENT_CLARIFICATION_TOOL_NAME, { question: 'Publish this announcement?', confirmation: true })
+    const send = toolCall('submit', 'browser_use__browser-use__act', { action: 'click', tab_id: 'tab', ref: 'publish' })
+    const tools: OpenAITool[] = [name, ask.function.name, send.function.name].map((tool) => ({
+      type: 'function', function: { name: tool, parameters: { type: 'object' } }
+    }))
+    const decisions: string[] = []
+    const skipped = vi.fn()
+    const result = await new DesktopInteractionLoop().next(history, tools, { isRecoveryAttempt: false },
+      async (_, options) => {
+        decisions.push(options.interactionFocus ?? 'full')
+        return { toolCalls: mixed && options.interactionFocus ? [ask, send] : [ask] }
+      }, skipped)
+    expect(result?.toolCalls).toEqual([ask])
+    expect(decisions).toEqual(mixed ? ['browser', 'full'] : ['browser'])
+    expect(skipped).toHaveBeenCalledTimes(mixed ? 2 : 0)
+  })
+
+  it.each(['desktop', 'browser'])('switches from %s with one inspection and no cross-interface input', async (mode) => {
+    const native = 'computer_use__cua__observe'
+    const web = 'browser_use__browser-use__inspect'
+    const [source, destination] = mode === 'desktop' ? [native, web] as const : [web, native] as const
+    const input = destination.slice(0, destination.lastIndexOf('__')) + '__act'
+    const functions = new Map<string, AgentCallableFunction>()
+    const tools: OpenAITool[] = ['load_toolkit', source, destination, input].map((name) => {
+      const [toolkitId, toolId, functionName] = name.split('__')
+      if (toolkitId && toolId && functionName) {
+        functions.set(name, { ...callable, toolkitId, toolId, functionName, qualifiedName: name.replaceAll('__', '.') })
+      }
+      return { type: 'function', function: { name, description: name, parameters: { type: 'object' } } }
+    })
+    const state = mode === 'desktop'
+      ? { result: { pid: 23, window_id: 43, snapshot_id: 'current', tree_markdown: 'Ready', element_count: 1 } }
+      : { observation: { tab_id: 'tab', state_id: 'page', url: 'https://example.org', items: [{ selector: '#next' }] } }
+    const history: AgentToolTranscriptMessage[] = [
+      { role: 'user', content: 'Compare the page with the document.' },
+      { role: 'assistant', content: '', toolCalls: [toolCall('read', source, {})] },
+      { role: 'tool', toolName: source, toolCallId: 'read', content: JSON.stringify({
+        status: 'success', data: { output: { result: { success: true, ...state } } }
+      }) }
+    ]
+    const inspect = toolCall('switch', destination, {})
+    const calls: string[] = []
+    const result = await new DesktopInteractionLoop().next(history, tools, { isRecoveryAttempt: false },
+      async (_, options, available) => {
+        calls.push(options.interactionFocus ?? 'full')
+        expect(available.map((tool) => tool.function.name)).toEqual(['load_toolkit', source, destination])
+        return { toolCalls: [inspect] }
+      }, () => { throw new Error('Unexpected reconsideration') }, functions)
+    expect(result?.toolCalls).toEqual([inspect])
+    expect(calls).toEqual([mode])
+  })
+
+  it.each(['same', 'redirect', 'mixed'])('keeps the originating tab inspectable after native history shrinks (%s)', async (scenario) => {
+    const redirect = scenario === 'redirect'
+    const web = 'browser_use__browser-use__inspect'
+    const native = 'computer_use__cua__observe'
+    const functions = new Map<string, AgentCallableFunction>()
+    const tools: OpenAITool[] = ['load_toolkit', web, native, 'browser_use__browser-use__act'].map((name) => {
+      const [toolkitId, toolId, functionName] = name.split('__')
+      if (toolkitId && toolId && functionName) {
+        functions.set(name, { ...callable, toolkitId, toolId, functionName, qualifiedName: name.replaceAll('__', '.') })
+      }
+      return { type: 'function', function: { name, description: name, parameters: { type: 'object' } } }
+    })
+    const loop = new DesktopInteractionLoop()
+    const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Check the attachment.' }]
+    const tab = (url: string): object => ({ observation: {
+      tab_id: 'source', state_id: 'state', url, items: [{ selector: '#file' }]
+    } })
+    const add = (call: OpenAIToolCall, result: object): void => {
+      history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+        role: 'tool', toolName: call.function.name, toolCallId: call.id, content: JSON.stringify({
+          status: 'success', output_log_path: call.id, data: { output: { result: { success: true, ...result } } }
+        })
+      })
+    }
+    const url = 'https://example.org/'
+    add(toolCall('start', web, {}), tab(url))
+    for (const id of ['first', 'second']) {
+      const read = toolCall(id, native, {})
+      await loop.next(history, tools, { isRecoveryAttempt: false }, async () => ({ toolCalls: [read] }), () => {}, functions)
+      add(read, { result: { pid: 3, window_id: 4, snapshot_id: id, elements_complete: true,
+        tree_markdown: 'Ready', element_count: 1 } })
+    }
+    const closed: string[] = []
+    const inspected = await loop.next(history, tools, { isRecoveryAttempt: false }, async (view, options, available) => {
+      expect(options.interactionFocus).toBe('desktop')
+      expect(view[4]).not.toBe(history[4])
+      expect(available.map((tool) => tool.function.name)).toEqual(['load_toolkit', web, native])
+      const read = toolCall('return', web, {})
+      const input = toolCall('premature', 'browser_use__browser-use__act', { tab_id: 'source' })
+      return { toolCalls: scenario === 'mixed' ? [read, input] : [read] }
+    }, (id) => closed.push(id), functions)
+    expect(closed).toEqual(scenario === 'mixed' ? ['premature'] : [])
+    expect(inspected?.toolCalls).toHaveLength(1)
+    const call = inspected!.toolCalls![0]!
+    expect(JSON.parse(call.function.arguments)).toEqual({ tab_id: 'source' })
+    add(call, tab(redirect ? 'https://other.example/' : url))
+    await loop.next(history, tools, { isRecoveryAttempt: false }, async (_, options) => {
+      expect(options.interactionFocus).toBe(redirect ? undefined : 'browser')
+      return { textContent: 'Checked.' }
+    }, () => {}, functions)
+  })
+
+  it.each(['closed', 'still open', 'changed device', 'changed process', 'unavailable', 'redirect', 'interrupted'])(
+    'refreshes only the originating browser tab after a verified picker return (%s)', async (scenario) => {
+      const web = 'browser_use__browser-use__inspect'
+      const observe = 'computer_use__cua__observe'
+      const confirm = 'computer_use__cua__press_buttons'
+      const functions = new Map<string, AgentCallableFunction>()
+      const tools: OpenAITool[] = [web, observe, confirm].map((name) => {
+        const [toolkitId, toolId, functionName] = name.split('__')
+        functions.set(name, { ...callable, toolkitId: toolkitId!, toolId: toolId!, functionName: functionName!,
+          qualifiedName: name.replaceAll('__', '.') })
+        return { type: 'function', function: { name, description: name, parameters: { type: 'object' } } }
+      })
+      let device = 'original'
+      const loop = new DesktopInteractionLoop(() => device)
+      const history: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Attach the selected document.' }]
+      const add = (call: OpenAIToolCall, result: object): void => {
+        history.push({ role: 'assistant', content: '', toolCalls: [call] }, {
+          role: 'tool', toolName: call.function.name, toolCallId: call.id,
+          content: JSON.stringify({ status: 'success', data: { output: { result: { success: true, ...result } } } })
+        })
+      }
+      const page = { tab_id: 'source', url: 'https://example.org/', state_id: 'initial', items: [{ selector: '#upload' }] }
+      add(toolCall('start', web, {}), { observation: page })
+      const options = { isRecoveryAttempt: false }
+      const frame = { pid: 3, window_id: 4, snapshot_id: 'sheet', tree_markdown: 'Open', element_count: 1 }
+      const read = toolCall('read', observe, {})
+      await loop.next(history, tools, options, async () => ({ toolCalls: [read] }), () => {}, functions)
+      add(read, { result: frame })
+      const click = toolCall('confirm', confirm, { pid: 3, window_id: 4, buttons: ['Open'] })
+      await loop.next(history, tools, options, async () => ({ toolCalls: [click] }), () => {}, functions)
+      add(click, { post_action_state: { ...frame, pid: scenario === 'changed process' ? 7 : 3,
+        window_id: 5, snapshot_id: 'parent',
+        open_panel_closed: scenario !== 'still open' } })
+      if (scenario === 'changed device') {
+        device = 'other'
+      }
+      if (scenario === 'interrupted') {
+        history.push({ role: 'user', content: 'Stop.' })
+      }
+      const decide = vi.fn(async () => ({ textContent: 'Check the current state.' }))
+      const next = await loop.next(history, scenario === 'unavailable' ? [] : tools, options, decide, () => {}, functions)
+      if (scenario !== 'closed' && scenario !== 'redirect') {
+        expect(next?.toolCalls).toBeUndefined()
+        expect(decide).toHaveBeenCalledOnce()
+        return
+      }
+      expect(decide).not.toHaveBeenCalled()
+      expect(next?.toolCalls).toHaveLength(1)
+      const inspection = next!.toolCalls![0]!
+      expect(inspection.function.name).toBe(web)
+      expect(JSON.parse(inspection.function.arguments)).toEqual({ tab_id: page.tab_id })
+      add(inspection, { observation: { ...page, state_id: 'fresh', url: scenario === 'redirect' ? 'https://other.example/' : page.url } })
+      await loop.next(history, tools, options, async (_, request) => {
+        expect(request.interactionFocus).toBe(scenario === 'redirect' ? undefined : 'browser')
+        return { textContent: 'Checked.' }
+      }, () => {}, functions)
+    }
+  )
+
+  it.each(['native', 'browser', 'file then native'])('uses the final interaction mode for %s after earlier failure or mixed work', async (mode) => {
+    const mixed = mode === 'file then native'
+    const failed = toolCall('attempt', mixed ? 'file_system__file__read' : 'computer_use__cua__act', { target: { pid: 23, window_id: 42 } })
+    const read = toolCall('read', mode === 'browser' ? 'browser_use__browser-use__inspect' : 'computer_use__cua__observe', {})
+    const state = mode === 'browser'
+      ? { observation: { tab_id: 'tab', state_id: 'page', url: 'https://example.org', text: 'Saved' } }
+      : { result: { pid: 23, window_id: 43, snapshot_id: 'current', tree_markdown: 'Saved', element_count: 1 } }
+    const observation = JSON.stringify({ status: 'success', data: { output: { result: { success: true, ...state } } } })
+    const calls: string[] = []
+    const result = await runLongAgentTurn({
+      transcript: [
+        { role: 'user', content: 'Check whether the document was saved.' },
+        { role: 'assistant', content: '', toolCalls: [failed] },
+        { role: 'tool', toolName: failed.function.name, toolCallId: failed.id, content: mixed ? '{"status":"success"}' : '{"status":"error"}' },
+        { role: 'assistant', content: '', toolCalls: [read] },
+        { role: 'tool', toolName: read.function.name, toolCallId: read.id, content: observation }
+      ],
+      initialExecutionHistory: [
+        { function: failed.function.name.split('__').join('.'), status: mixed ? 'success' : 'error',
+          observation: mixed ? '{"status":"success"}' : '{"status":"error"}' },
+        { function: read.function.name.split('__').join('.'), status: 'success', observation }
+      ],
+      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null,
+      callModel: async (messages, tools, options) => {
+        if (options.isCompletionReview) {
+          calls.push('review')
+          return { textContent: JSON.stringify({ status: 'complete', reason: 'Confirmed.' }) }
+        }
+        return new DesktopInteractionLoop().next(messages, tools, options, async (_, request) => {
+          calls.push(request.interactionFocus ? 'focused' : 'full')
+          return { textContent: 'Saved.' }
+        }, vi.fn())
+      }
+    })
+
+    expect(result.answer).toBe('Saved.')
+    expect(calls).toEqual(mode === 'browser' ? ['full'] : ['focused'])
+  })
+
+  it.each(['in_progress', 'completed'] as const)('keeps desktop focus with plan status %s in the finishing reserve', async (status) => {
+    const plan = toolCall('plan', AGENT_PLAN_TOOL_NAME, { steps: [{ label: 'Read status', status }] })
+    const read = toolCall('read', 'computer_use__cua__observe', {})
+    const onCompletionReview = vi.fn()
+    const result = await runLongAgentTurn({
+      catalog: createCatalog(), onCompletionReview, maxIterations: 5, finishingIterations: 4,
+      transcript: [
+        { role: 'user', content: 'Report the status.' },
+        { role: 'assistant', content: '', toolCalls: [read] },
+        { role: 'tool', toolName: read.function.name, toolCallId: read.id, content: JSON.stringify({
+          status: 'success', data: { output: { result: { tree_markdown: 'Ready', element_count: 1 } } }
+        }) }
+      ],
+      callModel: async (messages, tools, options, state) => {
+        if (options.isCompletionReview) {
+          return { textContent: JSON.stringify({ status: 'complete', reason: 'Status is visible.' }) }
+        }
+        if (options.isReviewRevision) {
+          return { toolCalls: [toolCall('finish', AGENT_PLAN_TOOL_NAME, {
+            steps: [{ label: 'Read status', status: 'completed' }]
+          })] }
+        }
+        if (!messages.some((message) => message.role === 'tool' && message.toolCallId === plan.id)) {
+          return { toolCalls: [plan] }
+        }
+        return new DesktopInteractionLoop().next(messages, tools, options, async (view, request) => {
+          expect(request.interactionFocus).toBe('desktop')
+          expect(Boolean(request.deferAnswerStream)).toBe(state.trackedSteps[0]?.status === 'in_progress')
+          expect(view.some((message) => message.role === 'user' && message.content.includes('<execution_finishing_pass>'))).toBe(true)
+          return { textContent: 'Ready.' }
+        }, vi.fn())
+      },
+      executeFunction: vi.fn(), loadAgentSkill: async () => null
+    })
+    expect(result.trackedSteps[0]?.status).toBe('completed')
+    expect(result.answer).toBe('Ready.')
+    expect(onCompletionReview).toHaveBeenCalledTimes(status === 'in_progress' ? 1 : 0)
+  })
+
+  it.each(['receipt', 'failed action', 'finishing pass', 'iteration limit', 'switch to lookup'] as const)(
+    'decides whether to review after a desktop %s', async (mode) => {
+      const catalog = createCatalog()
+      const name = 'computer_use__cua__observe'
+      catalog.functionsByToolName.set(name, {
+        ...callable, toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe',
+        qualifiedName: 'computer_use.cua.observe'
+      })
+      const onCompletionReview = vi.fn()
+      const switched = mode === 'switch to lookup'
+      const failed = mode === 'failed action'
+      const result = await runLongAgentTurn({
+        transcript: [{ role: 'user', content: 'Check export progress.' }], catalog, onCompletionReview,
+        maxIterations: mode === 'iteration limit' ? 1 : 4,
+        finishingIterations: mode === 'finishing pass' ? 3 : 0,
+        executeFunction: async (fn) => ({
+          execution: {
+            function: fn.qualifiedName, status: failed ? 'error' : 'success',
+            observation: failed ? 'Window unavailable.' : 'Export pending.'
+          }
+        }),
+        loadAgentSkill: async () => null,
+        callModel: async (_, __, options, state) => {
+          if (options.isCompletionReview) {
+            return { textContent: JSON.stringify({ status: 'complete', reason: 'Supported.' }) }
+          }
+          const count = state.executionHistory.length
+          if (!count || (switched && count === 1)) {
+            return { toolCalls: [toolCall(String(count), count ? CALLABLE_TOOL_NAME : name, {
+              query: 'status', [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Check status'
+            })] }
+          }
+          expect(Boolean(options.deferAnswerStream)).toBe(switched)
+          return { textContent: failed ? 'I could not verify the export.' : 'Export pending.' }
+        }
+      })
+      expect(result.answer).toBe(failed ? 'I could not verify the export.' : 'Export pending.')
+      expect(result.executionHistory).toHaveLength(switched ? 2 : 1)
+      expect(onCompletionReview).toHaveBeenCalledTimes(switched ? 1 : 0)
+    }
+  )
+
+  it('keeps shared safety rules and omits the general loop in the focused prompt', () => {
+    expect(AGENT_SYSTEM_PROMPT).not.toContain(INTERACTION_APPROVAL)
+    expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain(INTERACTION_APPROVAL)
+    expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('<safety>')
+    expect(AGENT_INTERACTION_SYSTEM_PROMPT).toContain('<response_policy>')
+    const safety = (prompt: string): string => prompt.slice(prompt.indexOf('<safety>'), prompt.indexOf('</safety>'))
+    expect(safety(AGENT_INTERACTION_SYSTEM_PROMPT)).toBe(safety(AGENT_SYSTEM_PROMPT))
+    expect(AGENT_INTERACTION_SYSTEM_PROMPT).not.toContain('<agent_loop>')
+    for (const section of ['<coding>', '<creative_direction>', '<collection_work>']) {
+      expect(AGENT_SYSTEM_PROMPT).toContain(section)
+      expect(AGENT_INTERACTION_SYSTEM_PROMPT).not.toContain(section)
+    }
   })
 
   it('reviews the latest desktop frame from the current owner turn', async () => {
@@ -3267,6 +4078,68 @@ describe('continuous agent loop', () => {
     }
   )
 
+  it.each(['complete', 'incomplete', 'invalid', 'unchanged', 'truncated', 'mixed', 'collection', 'steering'])(
+    'checks desktop plan completion before releasing a bundled answer (%s)', async (mode) => {
+      const name = 'computer_use__cua__observe'
+      const catalog = createCatalog()
+      const plan = createAgentPlanTool(AGENT_PLAN_TOOL_NAME)
+      const original = structuredClone(plan)
+      catalog.tools.push(plan)
+      catalog.functionsByToolName.set(name, {
+        ...callable, toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe',
+        qualifiedName: 'computer_use.cua.observe'
+      })
+      const observation = JSON.stringify({ status: 'success', data: { output: { result: { result: {
+        pid: 23, window_id: 43, snapshot_id: 'fresh', tree_markdown: 'AXStaticText Ready',
+        element_count: 1, truncated: mode === 'truncated'
+      } } } } })
+      const loop = new DesktopInteractionLoop()
+      const onPlanUpdated = vi.fn()
+      const label = 'Check the status'
+      const second = 'Report the result'
+      const read = (id: string): OpenAIToolCall => toolCall(id, name, { query: 'status' })
+      let decisions = 0
+      let queued = false
+      const result = await runAgentLoop({
+        transcript: [{ role: 'user', content: 'Check the status and report it.' }],
+        catalog, onPlanUpdated, loadAgentSkill: async () => null,
+        initialTrackedSteps: [{ label, status: 'in_progress' }, { label: second, status: 'pending' }],
+        executeFunction: async (fn) => ({ execution: { function: fn.qualifiedName, status: 'success', observation } }),
+        callModel: (messages, tools, options) => loop.next(messages, tools, options, async (_, request, available) => {
+          decisions += 1
+          if (decisions === 1) return { toolCalls: [read('view')] }
+          if (decisions > 2) return { textContent: 'Reassessed.' }
+          expect(request.interactionFocus).toBe('desktop')
+          const schema = available.find((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME)
+          expect(JSON.stringify(schema)).toContain(mode === 'truncated' ? 'steps' : 'final_answer')
+          if (mode === 'truncated') expect(schema).toEqual(original)
+          const steps = mode === 'invalid' ? [] : mode === 'unchanged' ? [{ label, status: 'in_progress' }] : [
+            { label, status: 'completed', ...(mode === 'collection' ? {
+              collection: { scope: 'All', enumeration: 'in_progress', evidence: 'Partial', items: [] }
+            } : {}) },
+            { label: second, status: mode === 'incomplete' ? 'pending' : 'completed' }
+          ]
+          return { toolCalls: [
+            toolCall('finish', AGENT_PLAN_TOOL_NAME, { steps, final_answer: 'Ready.' }),
+            ...(mode === 'mixed' ? [read('again')] : [])
+          ] }
+        }, vi.fn()),
+        onCheckpoint: async () => { if (mode === 'steering' && decisions === 2) queued = true },
+        drainOwnerMessages: async () => {
+          if (!queued) return []
+          queued = false
+          return [{ role: 'user', content: 'Also check the date.' }]
+        }
+      })
+      expect(plan).toEqual(original)
+      expect(decisions).toBe(mode === 'complete' ? 2 : 3)
+      expect(result.answer).toBe(mode === 'complete' ? 'Ready.' : 'Reassessed.')
+      expect(result.transcript.at(-1)?.content).toBe(result.answer)
+      if (['invalid', 'unchanged', 'collection'].includes(mode)) expect(onPlanUpdated).not.toHaveBeenCalled()
+      if (mode === 'incomplete') expect(result.trackedSteps.at(-1)?.status).toBe('pending')
+    }
+  )
+
   it('resets plan reminders on accepted updates but not rejected updates', async () => {
     const steps = [{ label: 'Resolve source items', status: 'in_progress' as const }]
     const reminders: number[] = []
@@ -3817,12 +4690,36 @@ describe('continuous agent loop', () => {
 
     expect(review.review_intent).toBe('clarification')
     expect(review.review_instructions).toContain('<clarification_review>')
+    expect(review.review_instructions).not.toContain(INTERACTION_APPROVAL)
 
     const answerReviewMessages = callModel.mock.calls[4]![0] as AgentToolTranscriptMessage[]
 
     expect(answerReviewMessages.slice(0, -2).filter((message) => message.role === 'user'))
       .toEqual([ownerMessage])
   })
+
+  it.each(['browser_use__browser-use__run', 'computer_use__cua__act', CALLABLE_TOOL_NAME])(
+    'uses current UI evidence for clarification review after %s', async (name) => {
+      const callModel = vi.fn()
+        .mockResolvedValueOnce({ toolCalls: [toolCall('ask', AGENT_CLARIFICATION_TOOL_NAME, {
+          question: 'Approve the proposed text?', confirmation: true
+        })] })
+        .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Await approval.' }) })
+      await runLongAgentTurn({
+        transcript: [
+          { role: 'user', content: 'Open the draft.' },
+          { role: 'assistant', content: '', toolCalls: [toolCall('open', 'computer_use__cua__act', {})] },
+          { role: 'tool', toolCallId: 'open', toolName: 'computer_use__cua__act', content: 'Opened.' },
+          { role: 'user', content: 'Prepare the message.' },
+          { role: 'assistant', content: '', toolCalls: [toolCall('draft', name, {})] },
+          { role: 'tool', toolCallId: 'draft', toolName: name, content: 'Draft ready.' }
+        ],
+        catalog: createCatalog(), callModel, executeFunction: vi.fn(), loadAgentSkill: async () => null
+      })
+      const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
+      expect(review.review_instructions.includes(INTERACTION_APPROVAL)).toBe(name !== CALLABLE_TOOL_NAME)
+    }
+  )
 
   it.each([false, true])('accepts a reviewed clarification with unfinished work at the iteration limit=%s', async (atLimit) => {
     const callModel = vi.fn()
@@ -3875,6 +4772,27 @@ describe('continuous agent loop', () => {
     expect(result.answer).not.toContain('May I continue?')
     expect(callModel.mock.calls[1]?.[2]).toMatchObject({ isCompletionReview: true })
   })
+
+  it.each(['browser_use.browser-use.run', 'computer_use.cua.act'])(
+    'does not dispatch %s alongside a request for approval', async (qualifiedName) => {
+      const catalog = createCatalog()
+      const name = qualifiedName.replaceAll('.', '__')
+      const [toolkitId, toolId, functionName] = qualifiedName.split('.') as [string, string, string]
+      catalog.functionsByToolName.set(name, { ...callable, qualifiedName, toolkitId, toolId, functionName })
+      const ask = toolCall('ask', AGENT_CLARIFICATION_TOOL_NAME, { question: 'Post this draft?', confirmation: true })
+      const executeFunction = vi.fn()
+      const result = await runAgentLoop({
+        transcript: [{ role: 'user', content: 'Prepare a public announcement.' }],
+        catalog, executeFunction, loadAgentSkill: async () => null,
+        callModel: vi.fn()
+          .mockResolvedValueOnce({ toolCalls: [toolCall('input', name, { query: 'apply' }), ask] })
+          .mockResolvedValueOnce({ toolCalls: [{ ...ask, id: 'alone' }] })
+      })
+      expect(executeFunction).not.toHaveBeenCalled()
+      expect(result.intent).toBe('clarification')
+      expect(result.transcript.filter((message) => message.role === 'tool')).toHaveLength(3)
+    }
+  )
 
   it.each(['before', 'after'])(
     'consumes tool evidence before accepting clarification emitted %s another call',
@@ -4686,6 +5604,40 @@ describe('continuous agent loop', () => {
     }
   )
 
+  it('bounds successful UI polling even if the model ignores the retry warning', async () => {
+    const catalog = createCatalog()
+    const observe = {
+      ...callable,
+      qualifiedName: 'computer_use.cua.observe',
+      functionConfig: { ...callable.functionConfig, deduplicate_calls: false }
+    }
+    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, observe)
+    const input = { query: 'status' }
+    let turns = 0
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Check whether the page is ready.' }],
+      catalog, maxIterations: 12, loadAgentSkill: async () => null,
+      executeFunction: async () => ({
+        execution: {
+          function: observe.qualifiedName, status: 'success', requestedToolInput: JSON.stringify(input),
+          observation: JSON.stringify({ data: { output: { result: {
+            pid: 7, window_id: 2, tree_markdown: 'Waiting', snapshot_id: turns
+          } } } })
+        }
+      }),
+      callModel: async (messages, _tools, options) => {
+        if (options.isFinalizationAttempt) {
+          expect(messages.some((message) => message.content.includes('unchanged evidence'))).toBe(true)
+          return { textContent: 'The page is still waiting.' }
+        }
+        return { toolCalls: [toolCall(String(++turns), CALLABLE_TOOL_NAME, input)] }
+      }
+    })
+
+    expect(result.executionHistory).toHaveLength(3)
+    expect(result.answer).toBe('The page is still waiting.')
+  })
+
   it('allows repeated successful calls when deduplication is disabled', async () => {
     const repeatableCallable: AgentCallableFunction = {
       ...callable,
@@ -4990,6 +5942,212 @@ describe('continuous agent loop', () => {
     )
   })
 
+  it.each(['read', 'write', 'background', 'hidden', 'trimmed', 'oversized'])(
+    'only accepts a visible standalone read from desktop focus with full history (%s)', async (mode) => {
+      const catalog = createCatalog()
+      catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
+        ...callable, functionConfig: {
+          ...callable.functionConfig, read_only: mode !== 'write', background: mode === 'background'
+        }
+      })
+      if (mode === 'hidden') catalog.tools = []
+      catalog.tools.push({ type: 'function', function: {
+        name: AGENT_TOOLKIT_LOADER_NAME, description: 'Available tools '.repeat(mode === 'oversized' ? 1 : 100),
+        parameters: { type: 'object' }
+      } })
+      const view = toolCall('view', 'computer_use__cua__observe', {})
+      const lookup = toolCall('lookup', CALLABLE_TOOL_NAME, { query: '42' })
+      const history: AgentToolTranscriptMessage[] = [
+        { role: 'user', content: 'Look up the item on screen.' },
+        { role: 'assistant', content: '', toolCalls: [view] },
+        { role: 'tool', toolName: view.function.name, toolCallId: view.id,
+          content: JSON.stringify({ status: 'success', data: { output: { result: {
+            tree_markdown: 'Item 42', element_count: 1
+          } } } }) }
+      ]
+      if (mode === 'trimmed') history.unshift({ role: 'assistant', content: 'Earlier evidence', toolCalls: [lookup] })
+      const closed = vi.fn()
+      const calls: string[] = []
+      const direct = mode === 'read'
+      const response = await new DesktopInteractionLoop().next(history, catalog.tools, { isRecoveryAttempt: false },
+        async (context, request, available) => {
+          if (request.interactionFocus) {
+            calls.push('focus')
+            expect(available.some((tool) => tool.function.name === CALLABLE_TOOL_NAME)).toBe(direct)
+            return { toolCalls: [lookup] }
+          }
+          expect(context).toBe(history)
+          expect(available).toBe(catalog.tools)
+          calls.push('reconsider')
+          return { textContent: 'Reconsidered.' }
+        }, closed, catalog.functionsByToolName)
+      expect(calls).toEqual(direct ? ['focus'] : ['focus', 'reconsider'])
+      expect(closed).toHaveBeenCalledTimes(direct ? 0 : 1)
+      expect(response?.toolCalls).toEqual(direct ? [lookup] : undefined)
+      expect(response?.isInteractionAnswer).toBeFalsy()
+    }
+  )
+
+  it('checkpoints each desktop result and inspects a missing frame before returning to a file lookup', async () => {
+    const loop = new DesktopInteractionLoop()
+    const catalog = createCatalog()
+    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
+      ...callable, functionConfig: { ...callable.functionConfig, read_only: true }
+    })
+    const observe = 'computer_use__cua__observe'
+    const act = 'computer_use__cua__act'
+    for (const name of [observe, act]) {
+      const functionName = name.split('__')[2]!
+      catalog.functionsByToolName.set(name, {
+        ...callable, toolkitId: 'computer_use', toolId: 'cua', functionName,
+        qualifiedName: 'computer_use.cua.' + functionName
+      })
+      catalog.tools.push({ type: 'function', function: { name, ...callable.functionConfig } })
+    }
+
+    const checkpoints: string[][] = []
+    const phases: string[] = []
+    const inspections: string[] = []
+    const actions = [observe, act, observe, CALLABLE_TOOL_NAME]
+    const result = await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Advance once, then look up the displayed reference.' }],
+      catalog, loadAgentSkill: async () => null,
+      onCheckpoint: ({ transcript, executionHistory }) => {
+        const receipts = transcript.flatMap((message) => message.role === 'tool' ? [message.toolCallId] : [])
+        expect(receipts).toHaveLength(executionHistory.length)
+        checkpoints.push(receipts)
+      },
+      executeFunction: async (fn) => {
+        const output = fn.functionName === 'observe'
+          ? { result: { pid: 42, window_id: 7, snapshot_id: String(checkpoints.length),
+            tree_markdown: checkpoints.length ? 'Record 37' : 'Next', element_count: 1 } }
+          : { effect: 'delivered' }
+        return { execution: {
+          function: fn.qualifiedName, status: 'success',
+          observation: JSON.stringify({ status: 'success', data: { output: { result: { success: true, ...output } } } })
+        } }
+      },
+      callModel: (messages, tools, options) => loop.next(messages, tools, options,
+        async (view, request, available) => {
+          const index = phases.length
+          phases.push(request.interactionFocus ?? 'general')
+          if (index === 2) {
+            inspections.push(...available.map((tool) => tool.function.name))
+          }
+          const name = actions[index]
+          if (!name) {
+            expect(view).toBe(messages)
+            expect(view.filter((message) => message.role === 'tool')).toHaveLength(actions.length)
+            return { textContent: 'Record 37 is ready.' }
+          }
+          return { toolCalls: [toolCall(String(index), name, {
+            query: String(index), [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Inspect record'
+          })] }
+        }, vi.fn(), catalog.functionsByToolName)
+    })
+    expect(phases).toEqual(['general', 'desktop', 'desktop', 'desktop', 'general'])
+    expect(inspections).toEqual([CALLABLE_TOOL_NAME, observe])
+    expect(checkpoints).toEqual([['0'], ['0', '1'], ['0', '1', '2'], ['0', '1', '2', '3']])
+    expect(result.transcript.some((message) => message.content.includes('<desktop_context>'))).toBe(false)
+  })
+
+  it.each(['steered', 'failed', 'stalled', 'mismatched', 'recovery'])(
+    'does not carry an inspection into a %s exchange', async (reason) => {
+      const loop = new DesktopInteractionLoop()
+      const catalog = createCatalog()
+      const observe = 'computer_use__cua__observe'
+      const act = 'computer_use__cua__act'
+      catalog.functionsByToolName.set(observe, {
+        ...callable, toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe',
+        qualifiedName: 'computer_use.cua.observe'
+      })
+      catalog.tools.push({ type: 'function', function: { name: observe, ...callable.functionConfig } })
+      const view = toolCall('view', observe, {})
+      const input = toolCall('step', act, {})
+      const history: AgentToolTranscriptMessage[] = [
+        { role: 'user', content: 'Advance one page.' },
+        { role: 'assistant', content: '', toolCalls: [view] },
+        { role: 'tool', toolName: observe, toolCallId: view.id,
+          content: JSON.stringify({ status: 'success', data: { output: { result: {
+            tree_markdown: 'Next', element_count: 1
+          } } } }) }
+      ]
+      const options = { isRecoveryAttempt: false }
+      await loop.next(history, catalog.tools, options, async (_, request) => {
+        expect(request.interactionFocus).toBe('desktop')
+        return { toolCalls: [input] }
+      }, vi.fn(), catalog.functionsByToolName)
+      history.push(
+        { role: 'assistant', content: '', toolCalls: [input] },
+        { role: 'tool', toolName: act, toolCallId: reason === 'mismatched' ? 'different' : input.id,
+          content: JSON.stringify({
+            status: reason === 'failed' ? 'error' : 'success',
+            computer_use_convergence: reason === 'stalled',
+            data: { output: { result: { success: true, effect: 'delivered' } } }
+          }) }
+      )
+      if (reason === 'steered') {
+        history.push({ role: 'user', content: 'Stop.' })
+      }
+      await loop.next(history, catalog.tools, { isRecoveryAttempt: reason === 'recovery' },
+        async (_, request, tools) => {
+          expect(request.interactionFocus).toBeUndefined()
+          expect(tools).toBe(catalog.tools)
+          return { textContent: 'Stopped.' }
+        }, vi.fn(), catalog.functionsByToolName)
+    }
+  )
+
+  it('loads a faster alternative once and restores the full conversation before running it', async () => {
+    coreMocks.getFlattenedTools.mockReturnValue([{
+      toolkitId: 'test', toolkitName: 'Test', toolkitDescription: 'Source inspection.',
+      toolId: 'lookup', toolName: 'Lookup', toolDescription: 'Look up an item.'
+    }])
+    coreMocks.getToolFunctions.mockReturnValue({ run: callable.functionConfig })
+    const read = toolCall('view', 'computer_use__cua__observe', {})
+    const observation = JSON.stringify({ status: 'success', data: { output: { result: {
+      tree_markdown: 'Item 42', element_count: 1
+    } } } })
+    const calls: string[] = []
+    const closeProposal = vi.fn()
+    const executeFunction = vi.fn(async () => ({ execution: {
+      function: callable.qualifiedName, status: 'success', observation: 'Ready'
+    } }))
+    const result = await runAgentLoop({
+      transcript: [
+        { role: 'user', content: 'Check the status of the item on screen.' },
+        { role: 'assistant', content: '', toolCalls: [read] },
+        { role: 'tool', toolName: read.function.name, toolCallId: read.id, content: observation }
+      ],
+      catalog: buildAgentToolCatalog(), executeFunction, loadAgentSkill: async () => null,
+      callModel: (messages, tools, options) => new DesktopInteractionLoop().next(messages, tools, options,
+        async (context, request) => {
+          if (!calls.length) {
+            expect(request.interactionFocus).toBe('desktop')
+            calls.push('discover')
+            return { toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
+              toolkit_id: 'test', functions: ['lookup.run']
+            })] }
+          }
+          expect(request.interactionFocus).toBeFalsy()
+          expect(context).toBe(messages)
+          expect(tools.some((tool) => tool.function.name === CALLABLE_TOOL_NAME)).toBe(true)
+          if (calls.length === 1) {
+            calls.push('lookup')
+            return { toolCalls: [toolCall('lookup', CALLABLE_TOOL_NAME, {
+              query: '42', [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Check item 42'
+            })] }
+          }
+          calls.push('answer')
+          return { textContent: 'Ready' }
+        }, closeProposal)
+    })
+    expect(result.answer).toBe('Ready')
+    expect(calls).toEqual(['discover', 'lookup', 'answer'])
+    expect(closeProposal).not.toHaveBeenCalled()
+    expect(executeFunction).toHaveBeenCalledOnce()
+  })
+
   it('loads small tool contracts with their guidance in one discovery round trip', async () => {
     coreMocks.getFlattenedTools.mockReturnValue([{
       toolkitId: 'test', toolkitName: 'Test', toolkitDescription: 'Source inspection.',
@@ -5177,6 +6335,11 @@ describe('continuous agent loop', () => {
       }
     ])
 
+    expect(findHighConfidenceAgentToolSelection('Use computer_use.cua.observe on the current window.'))
+      .toEqual({ toolkitId: 'computer_use', toolIds: ['cua'] })
+    expect(findHighConfidenceAgentToolSelection(
+      'Use computer_use.cua.observe and then computer_use.cua.get_window_state.'
+    )).toBeNull()
     expect(findHighConfidenceAgentToolSelection('Using Spotify computer use, continue playing.'))
       .toEqual({ toolkitId: 'computer_use' })
     expect(findHighConfidenceAgentToolSelection('Use Music & Audio and Computer Use.')).toBeNull()
@@ -5219,6 +6382,140 @@ describe('continuous agent loop', () => {
     ])
 
     expect(findHighConfidenceAgentToolSelection('深圳今天天气如何？')).toBeNull()
+  })
+
+  it.each([false, true])('keeps downloads available when a browser device supports step downloads (%s)', (supported) => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'browser_use', toolkitName: 'Browser Use', toolId: 'browser-use', toolName: 'Browser' }
+    ])
+    const actions = supported ? ['click', 'download'] : ['click']
+    const properties = {
+      tab_id: { type: 'string' }, action: { type: 'string' }, target: { type: 'object' },
+      steps: { type: 'array', items: { type: 'object', properties: { action: { type: 'string', enum: actions } } } },
+      timeout: { type: 'number' }
+    }
+    const parameters = { type: 'object', properties, required: ['tab_id'] }
+    coreMocks.getToolFunctions.mockReturnValue({ act: { description: 'Use the browser.', parameters } })
+    const catalog = buildAgentToolkitPreload(buildAgentToolCatalog(), 'browser_use', ['browser_use.browser-use.act'])
+    const name = 'browser_use__browser-use__act'
+    const offered = catalog.tools.find((tool) => tool.function.name === name)?.function.parameters
+    expect(offered?.['required']).toContain('tab_id')
+    expect(offered?.['required']).toContain(AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME)
+    expect(offered?.['properties']).toHaveProperty('steps')
+    expect(Reflect.has(offered?.['properties'] as object, 'target')).toBe(!supported)
+    expect((offered?.['required'] as string[]).includes('steps')).toBe(supported)
+    expect(catalog.functionsByToolName.get(name)?.functionConfig.parameters).toEqual(parameters)
+  })
+
+  it('offers local app activation, reads and direct PDF export without loading either toolkit', async () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'computer_use', toolkitName: 'Computer Use', toolId: 'cua', toolName: 'Cua' },
+      { toolkitId: 'browser_use', toolkitName: 'Browser Use', toolId: 'browser-use', toolName: 'Browser' }
+    ])
+    const config = { description: 'Use a tool.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((id: string) => id === 'computer_use'
+      ? { observe: config, open_app: config, act: config }
+      : { inspect: config, export_pdf: config, act: config, navigate: config, run: config })
+    const catalog = buildAgentToolCatalog()
+    coreMocks.getToolDeviceSelection.mockReturnValue(undefined)
+    offerInteractionTools(catalog)
+    coreMocks.getToolDeviceSelection.mockReturnValue('paired')
+    offerInteractionTools(catalog)
+    coreMocks.getToolDeviceSelection.mockReturnValue(CORE_DEVICE_SELECTION)
+    offerInteractionTools(catalog, 'weather')
+    expect(catalog.functionsByToolName.size).toBe(0)
+
+    offerInteractionTools(catalog)
+    const inspect = 'browser_use__browser-use__inspect'
+    const exportPdf = 'browser_use__browser-use__export_pdf'
+    expect([...catalog.functionsByToolName.keys()]).toEqual(['computer_use__cua__observe', 'computer_use__cua__open_app', inspect, exportPdf])
+    expect(catalog.loadedToolkitIds.size).toBe(0)
+    expect(catalog.loadedToolNames.size).toBe(0)
+    expect(catalog.loadedProgressiveGuidance.size).toBe(0)
+    const loadToolkitContext = vi.fn(() => 'Browser context')
+    let turn = 0
+    await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Read the current page.' }],
+      catalog,
+      callModel: async () => ++turn === 1
+        ? { toolCalls: [toolCall('read', inspect, { [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Read page' })] }
+        : { textContent: 'Page read.' },
+      executeFunction: async (selected) => ({
+        execution: { function: selected.qualifiedName, status: 'success', observation: 'Page read.' }
+      }),
+      loadToolkitContext,
+      loadAgentSkill: async () => null
+    })
+    expect(loadToolkitContext).toHaveBeenCalledOnce()
+    expect([...catalog.loadedToolkitIds]).toEqual(['browser_use'])
+    expect([...catalog.functionsByToolName.keys()].sort()).toEqual([
+      'browser_use__browser-use__act', exportPdf, inspect, 'browser_use__browser-use__navigate', 'computer_use__cua__observe', 'computer_use__cua__open_app'
+    ])
+    expect(catalog.tools.some((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)).toBe(true)
+  })
+
+  it.each(['direct', 'broad', 'explicit', 'partial'])('respects the scope of a %s native selection', async (scope) => {
+    const name = scope === 'direct' || scope === 'partial' ? 'open_app' : 'observe'
+    coreMocks.getFlattenedTools.mockReturnValue([{
+      toolkitId: 'computer_use', toolkitName: 'Computer Use',
+      toolkitDescription: 'Work with native applications.',
+      toolId: 'cua', toolName: 'Cua Driver', toolDescription: 'Operate windows.'
+    }])
+    const config = {
+      description: 'Use the current desktop.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false }
+    }
+    coreMocks.getToolFunctions.mockReturnValue({
+      open_app: config, observe: config, act: config, press_buttons: config, prepare_save: config, record: config
+    })
+    const restricted = buildAgentToolCatalog()
+    restricted.restricted = true
+    coreMocks.getToolDeviceSelection.mockReturnValue(CORE_DEVICE_SELECTION)
+    offerInteractionTools(restricted, 'computer_use')
+    expect(restricted.functionsByToolName.size).toBe(0)
+
+    const catalog = buildAgentToolCatalog()
+    const launcher = 'computer_use__cua__open_app'
+    const loader = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
+    expect(loader?.function.description).toContain('cua.open_app')
+    expect(loader?.function.description).not.toContain('cua.prepare_save')
+    expect(loader?.function.description).not.toContain('cua.record')
+    expect(catalog.functionsByToolName.size).toBe(0)
+    if (scope === 'direct' || scope === 'partial') {
+      offerInteractionTools(catalog, 'computer_use')
+      offerInteractionTools(catalog, 'computer_use')
+      expect([...catalog.functionsByToolName.keys()]).toEqual(expect.arrayContaining([launcher, 'computer_use__cua__observe']))
+      expect(catalog.functionsByToolName.size).toBe(2)
+    }
+    expect(catalog.loadedToolkitIds.size).toBe(0)
+    const loadToolkitContext = vi.fn(() => 'Local desktop')
+    let turns = scope === 'direct' ? 1 : 0
+    await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Open an application' }],
+      catalog,
+      callModel: async () => ++turns === 1
+        ? { toolCalls: [toolCall('choose', AGENT_TOOLKIT_LOADER_NAME, {
+            toolkit_id: 'computer_use',
+            ...(scope === 'explicit' ? { functions: [`cua.${name}`] } : {}),
+            ...(scope === 'partial' ? { functions: ['cua.act'] } : {})
+          })] }
+        : turns === 2
+        ? { toolCalls: [toolCall('launch', `computer_use__cua__${name}`, {
+            [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Open application'
+          })] }
+        : { textContent: 'Opened.' },
+      executeFunction: async (selected) => ({
+        execution: { function: selected.qualifiedName, status: 'success', observation: 'Opened.' }
+      }),
+      loadToolkitContext,
+      loadAgentSkill: async () => null
+    })
+    expect(loadToolkitContext).toHaveBeenCalledOnce()
+    expect(loadToolkitContext).toHaveBeenCalledWith('computer_use', scope === 'partial' ? undefined : 'cached')
+    expect([...catalog.functionsByToolName.keys()].sort()).toEqual(scope === 'explicit' ? ['computer_use__cua__observe'] : [
+      'computer_use__cua__act', 'computer_use__cua__observe', launcher,
+      'computer_use__cua__prepare_save', 'computer_use__cua__press_buttons'
+    ])
   })
 
   it('keeps the discovery contract and loaded tools stable when a toolkit is preloaded', () => {
@@ -6579,6 +7876,99 @@ describe('model response status', () => {
     .filter(([event]) => event === 'model-response-status')
     .map(([, status]) => status)
 
+  it.each([
+    { input: 'What is 3 plus 8?', device: CORE_DEVICE_SELECTION },
+    { input: 'What is 3 plus 8?', device: undefined },
+    { input: 'Translate the word Notes into French.', device: 'paired' },
+    { input: 'Translate the word Notes into French.', device: undefined },
+    { input: 'Open Notes is a book title. Translate it without using tools.', device: undefined },
+    { input: 'Open Calendar and show the current month.', device: undefined },
+    { input: '请把“计算器”翻译成英文。', device: undefined }
+  ])('offers only eligible local entry points without probing the desktop for $input on $device', async ({ input, device }) => {
+    coreMocks.getFlattenedTools.mockReturnValue([{
+      toolkitId: 'computer_use', toolkitName: 'Computer Use',
+      toolkitDescription: 'Work with native applications.',
+      toolId: 'cua', toolName: 'Cua Driver', toolDescription: 'Operate windows.'
+    }])
+    const config = { description: 'Inspect a window.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockReturnValue({ observe: config, open_app: config })
+    coreMocks.getToolDeviceSelection.mockReturnValue(CORE_DEVICE_SELECTION)
+    coreMocks.loadConversationLogs.mockResolvedValueOnce([])
+    coreMocks.prompt.mockResolvedValueOnce({ output: 'Done.' })
+    vi.spyOn(ContextStateStore.prototype, 'load').mockReturnValue(null)
+    vi.spyOn(ContextStateStore.prototype, 'save').mockReturnValue(true)
+
+    const discovery = buildAgentToolCatalog().tools
+    const duty = new ReActLLMDuty({ input })
+    Object.assign(duty, {
+      createLLMCaller: () => ({}),
+      buildAgentGrounding: async () => ({}),
+      writeAgentPromptLog: vi.fn()
+    })
+    const result = await runWithSelectedDevice(device, () => duty.execute())
+
+    expect(result?.output).toBe('Done.')
+    expect(coreMocks.prompt).toHaveBeenCalledOnce()
+    expect(coreMocks.executeTool).not.toHaveBeenCalled()
+    const tools = coreMocks.prompt.mock.calls[0]?.[1].tools
+    if (device === CORE_DEVICE_SELECTION) {
+      const loader = discovery.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)!
+      const description = tools.find((tool: OpenAITool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)?.function.description
+      expect(description).toContain('computer_use__cua__open_app')
+      expect(description).toContain(loader.function.description)
+      expect(tools).toEqual([
+        ...discovery.map((tool) => tool === loader
+          ? { ...tool, function: { ...tool.function, description } }
+          : tool),
+        expect.objectContaining({ function: expect.objectContaining({ name: 'computer_use__cua__observe' }) }),
+        expect.objectContaining({ function: expect.objectContaining({ name: 'computer_use__cua__open_app' }) })
+      ])
+    } else {
+      expect(coreMocks.getToolDeviceSelection).not.toHaveBeenCalled()
+      expect(tools).toEqual(discovery)
+    }
+  })
+
+  it.each(['explicit', 'unselected', 'different device', 'unavailable', 'background', 'extra instructions'])(
+    'starts a browser read only for an authorized foreground selection (%s)', async (scenario) => {
+      const browser = { toolkitId: 'browser_use', toolkitName: 'Browser Use', toolId: 'browser-use', toolName: 'Browser' }
+      coreMocks.getFlattenedTools.mockReturnValue([browser])
+      coreMocks.resolveToolById.mockReturnValue(browser)
+      coreMocks.getToolFunctions.mockReturnValue({
+        inspect: { description: 'Read current tab.', parameters: { type: 'object', properties: {} }, background: scenario === 'background' }
+      })
+      coreMocks.getToolDeviceSelection.mockReturnValue('paired')
+      coreMocks.getToolAvailability.mockReturnValue({ available: scenario !== 'unavailable' })
+      coreMocks.loadConversationLogs.mockResolvedValueOnce([])
+      coreMocks.prompt.mockResolvedValueOnce({ output: 'Done.' })
+      vi.spyOn(ContextStateStore.prototype, 'load').mockReturnValue(null)
+      vi.spyOn(ContextStateStore.prototype, 'save').mockReturnValue(true)
+      if (scenario === 'explicit') {
+        coreMocks.executeTool.mockResolvedValueOnce({
+          status: 'success', message: 'Read.', data: { output: { result: { success: true, observation: {
+            tab_id: 'active', state_id: 'v1', url: 'https://example.org', items: [{ selector: '#orders' }]
+          } } } }
+        })
+      }
+      const duty = new ReActLLMDuty({
+        input: 'Check my current tab.',
+        ...(scenario === 'unselected' ? {} : { forcedToolName: browser.toolId }),
+        ...(scenario === 'extra instructions' ? { additionalInstructions: 'Wait for approval.' } : {})
+      })
+      Object.assign(duty, { createLLMCaller: () => ({}), buildAgentGrounding: async () => ({}), writeAgentPromptLog: vi.fn() })
+      const device = scenario === 'different device' ? 'other' : 'paired'
+      const result = await runWithSelectedDevice(device, () => duty.execute())
+      expect(result?.output).toBe('Done.')
+      expect(coreMocks.prompt).toHaveBeenCalledOnce()
+      expect(coreMocks.executeTool).toHaveBeenCalledTimes(scenario === 'explicit' ? 1 : 0)
+      if (scenario === 'explicit') {
+        expect(coreMocks.executeTool.mock.calls[0]?.[0]).toMatchObject({ toolId: browser.toolId, functionName: 'inspect' })
+        expect(coreMocks.executeTool.mock.invocationCallOrder[0]).toBeLessThan(coreMocks.prompt.mock.invocationCallOrder[0]!)
+      }
+      coreMocks.resolveToolById.mockReturnValue(null)
+    }
+  )
+
   it('keeps answer drafts private while review and tool work continue', async () => {
     const progress = 'I verified the first archive and will check the second.'
     const answer = 'Both archive checksums match.'
@@ -7042,10 +8432,114 @@ describe('model response status', () => {
     expect(coreMocks.prompt).toHaveBeenCalledTimes(3)
   })
 
+  it.each(['reasoning', 'text', 'tool', 'high effort'] as const)('diagnoses sustained reasoning only before actionable output (%s)', async (kind) => {
+    const warning = vi.mocked(LogHelper.warning)
+    const runChatCompletion = vi.fn(async (_history, params: CompletionParams) => {
+      params.onReasoningToken?.('Checking.')
+      if (kind === 'text') params.onToken?.('Progress.')
+      if (kind === 'tool') params.onStreamEvent?.({ type: 'tool-input-start' })
+      await vi.advanceTimersByTimeAsync(14_999)
+      params.onReasoningToken?.('Still checking.')
+      expect(warning).not.toHaveBeenCalledWith(expect.stringContaining('reasoning without actionable output'))
+      await vi.advanceTimersByTimeAsync(1)
+      params.onReasoningToken?.('One more check.')
+      await vi.advanceTimersByTimeAsync(1_000)
+      params.onReasoningToken?.('Ready.')
+      expect(params.signal?.aborted).toBe(false)
+      params.onToken?.('Done.')
+      params.onStreamEvent?.({ type: 'finish' })
+      return { data: { choices: [{ message: { content: 'Done.' }, finish_reason: 'stop' }] } }
+    })
+    const params: CompletionParams = {
+      dutyType: LLMDuties.ReAct, systemPrompt: '', shouldStream: true,
+      reasoningEffort: kind === 'high effort' ? 'high' : 'low'
+    }
+    prepareCompletionRequest(params, LLMProviders.DeepSeek, {
+      provider: LLMProviders.DeepSeek, model: 'deepseek-flash', label: 'DeepSeek',
+      isEnabled: true, isLocal: false, isResolved: true
+    })
+    await runWithTurnTiming('reasoning-test', null, async () => {
+      const result = await runCompletionAttempt(
+        { modelName: 'deepseek-flash', runChatCompletion }, LLMProviders.DeepSeek,
+        'Check.', params, 'reasoning-test', vi.fn(), vi.fn()
+      )
+
+      expect(result?.output).toBe('Done.')
+      const inference = getTurnTimings().find((timing) => timing.kind === 'inference')
+      expect(inference?.prolongedReasoningMs).toBe(kind === 'reasoning' ? 16_000 : undefined)
+    })
+    expect(runChatCompletion).toHaveBeenCalledOnce()
+    expect(warning.mock.calls.filter(([line]) => String(line).includes('reasoning without actionable output')))
+      .toHaveLength(kind === 'reasoning' ? 1 : 0)
+  })
+
+  it.each([false, true])('bounds DeepSeek length recovery when the retry is truncated=%s', async (truncated) => {
+    vi.useRealTimers()
+    const model = 'deepseek-flash'
+    const target = {
+      provider: LLMProviders.DeepSeek, model, label: 'DeepSeek',
+      isEnabled: true, isLocal: false, isResolved: true, accountCredentials: { api_key: 'fixture-key' }
+    }
+    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({ provider: target.provider, model })
+    vi.spyOn(CONFIG_STATE.getModelSettingsState(), 'getSettings').mockReturnValue({
+      reasoning: 'low', speed: 'auto'
+    })
+    vi.spyOn(LogHelper, 'timeEnd').mockImplementation(() => {})
+    const provider = new DeepSeekLLMProvider(target)
+    const fetch = vi.fn().mockImplementation(async () => {
+      const capped = fetch.mock.calls.length === 1 || truncated
+      const events = [
+        { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model,
+          content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 0 } } },
+        { type: 'content_block_start', index: 0, content_block: capped
+          ? { type: 'thinking', thinking: '' } : { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: capped
+          ? { type: 'thinking_delta', thinking: 'Unfinished.' } : { type: 'text_delta', text: 'Done.' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: capped ? 'max_tokens' : 'end_turn', stop_sequence: null },
+          usage: { output_tokens: 20 } },
+        { type: 'message_stop' }
+      ]
+      const body = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    vi.stubGlobal('fetch', fetch)
+    coreMocks.prompt.mockImplementation((history, params: CompletionParams) => {
+      prepareCompletionRequest(params, target.provider, target)
+      return runCompletionAttempt(provider, target.provider, history, params, 'length-test',
+        (retryParams) => coreMocks.prompt(history, retryParams), vi.fn())
+    })
+    const duty = new ReActLLMDuty({ input: 'Check the window.' })
+    Object.assign(duty, { writeAgentPromptLog: vi.fn() })
+    const executeFunction = vi.fn()
+    try {
+      const result = await runAgentLoop({
+        transcript: [{ role: 'user', content: 'Check the window.' }],
+        catalog: createCatalog(), executeFunction, loadAgentSkill: async () => null,
+        callModel: (messages, tools, options) => duty['callAgentModel'](
+          messages, 'Follow the request.', tools, options
+        )
+      })
+
+      const bodies = fetch.mock.calls.map(([, request]) => JSON.parse(request.body))
+      expect(bodies.map((body) => body.max_tokens)).toEqual([8_192, 16_384])
+      expect(bodies.map((body) => body.output_config.effort)).toEqual(['low', 'low'])
+      expect(JSON.stringify(bodies[1].messages)).not.toContain('Unfinished.')
+      expect(executeFunction).not.toHaveBeenCalled()
+      expect(result.intent).toBe(truncated ? 'error' : 'answer')
+      if (!truncated) expect(result.answer).toBe('Done.')
+    } finally {
+      provider.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
-    { configured: 'high', expected: 'low' },
-    { configured: 'none', expected: 'none' }
-  ] as const)('respects $configured reasoning during desktop focus and recovery', async ({ configured, expected }) => {
+    { focus: 'desktop', configured: 'high', expected: 'low' },
+    { focus: 'desktop', configured: 'none', expected: 'none' },
+    { focus: 'browser', configured: 'high', expected: 'low' },
+    { focus: 'browser', configured: 'none', expected: 'none' }
+  ] as const)('respects $configured reasoning during $focus focus and recovery', async ({ focus, configured, expected }) => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
       provider: LLMProviders.DeepSeek, model: 'deepseek-flash'
     })
@@ -7058,11 +8552,11 @@ describe('model response status', () => {
 
     for (const restoreReasoning of [false, true]) {
       await duty['callAgentModel']([], 'Check the window.', [], {
-        isRecoveryAttempt: false, isDesktopDecision: true
+        isRecoveryAttempt: false, interactionFocus: focus
       }, {
         originalInput: 'Check the window.', trackedSteps: [], loadedToolkitIds: [], activeSkillId: null,
         executionHistory: [{
-          function: 'computer_use.cua.click', status: 'success', observation: '{}',
+          function: focus === 'desktop' ? 'computer_use.cua.click' : 'browser_use.browser-use.act', status: 'success', observation: '{}',
           desktopConvergence: { targetKey: 'window', restoreReasoning }
         }]
       })

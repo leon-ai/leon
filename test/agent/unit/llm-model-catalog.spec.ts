@@ -6,6 +6,7 @@ import {
   LLM_MODEL_REASONING_VALUES,
   LLM_MODEL_SPEED_VALUES
 } from '@/core/llm-manager/llm-model-catalog'
+import { LOCAL_LLM_MODELS, QWEN4_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { getPublicModelCatalog, getPublicModelProviderLabels } from '@/core/llm-manager/public-model-catalog'
 import {
@@ -25,53 +26,50 @@ describe('LLM model catalog', () => {
   })
 
   it('exposes installed local filenames without assuming model-specific inference controls', () => {
-    expect(getPublicModelCatalog().some((provider) => provider.id === 'llamacpp')).toBe(false)
-    expect(getPublicModelProviderLabels()[LLMProviders.LlamaCPP]).toBe('llama.cpp')
-    const local = getPublicModelCatalog(['example.gguf', 'Qwen4-35B-A3B-UD-IQ3_XXS.gguf'])
-      .find((provider) => provider.id === 'llamacpp')
+    const known = LOCAL_LLM_MODELS.find((entry) => entry.id === QWEN4_LOCAL_MODEL_ID)!
+    // A manually installed precision can still use the family's template defaults.
+    const filename = `${known.name}-custom.gguf`
+    const local = getPublicModelCatalog(['example.gguf', filename])
+      .find((provider) => provider.id === LLMProviders.LlamaCPP)
 
-    expect(local).toMatchObject({
-      label: 'llama.cpp', models: [{
-        model: 'example.gguf', label: 'example', reasoning: ['auto'], speed: ['auto']
-      }, {
-        model: 'Qwen4-35B-A3B-UD-IQ3_XXS.gguf', defaultReasoningEffort: 'high'
-      }]
-    })
+    expect(getPublicModelCatalog().some((provider) => provider.id === LLMProviders.LlamaCPP)).toBe(false)
+    expect(getPublicModelProviderLabels()[LLMProviders.LlamaCPP]).toBe('llama.cpp')
+    expect(local?.models).toMatchObject([
+      { model: 'example.gguf', label: 'example', reasoning: ['auto'], speed: ['auto'] },
+      { model: filename, defaultReasoningEffort: known.defaultReasoning }
+    ])
   })
 
-  it.each([
-    [LLMProviders.OpenAI, 'gpt-6.3-astra'],
-    [LLMProviders.OpenRouter, 'openai/gpt-6.3-astra']
-  ] as const)('lists Astra first with the full API window on %s', (provider, model) => {
-    const models = getPublicModelCatalog().find((entry) => entry.id === provider)!.models
+  it('places all recommended models before the other choices for each provider', () => {
+    for (const { id, models } of getPublicModelCatalog()) {
+      const recommended = LLM_MODEL_CATALOG
+        .filter((entry) => entry.provider === id && entry.recommended)
+        .map((entry) => entry.model)
 
-    expect(models[0]).toMatchObject({ model, recommended: true })
-    expect(resolveModelContextWindowTokens(provider, model)).toBe(1_050_000)
+      expect(models.slice(0, recommended.length).map((entry) => entry.model).sort())
+        .toEqual(recommended.sort())
+    }
   })
 
   it('budgets subscription compaction from the Codex default and reserves requested output', () => {
-    const model = 'gpt-6.3-astra'
-    const budget = LLM_MODEL_CATALOG.find((entry) =>
-      entry.provider === LLMProviders.OpenAI && entry.model === model
-    )!.codexDefaultContextWindowTokens!
-    const threshold = resolveOpenAINativeCompactionTriggerTokens(model, 0, true)!
+    const entry = LLM_MODEL_CATALOG.find(({ provider, codexDefaultContextWindowTokens, contextWindowTokens }) =>
+      provider === LLMProviders.OpenAI && codexDefaultContextWindowTokens && contextWindowTokens &&
+      codexDefaultContextWindowTokens < contextWindowTokens
+    )!
+    const budget = entry.codexDefaultContextWindowTokens!
+    const threshold = resolveOpenAINativeCompactionTriggerTokens(entry.model, 0, true)!
 
-    expect(budget).toBe(272_000)
     expect(threshold).toBeLessThan(budget)
-    expect(threshold).toBeLessThan(resolveOpenAINativeCompactionTriggerTokens(model)!)
-    expect(resolveOpenAINativeCompactionTriggerTokens(model, budget - 2_000, true)).toBe(2_000)
+    expect(threshold).toBeLessThan(resolveOpenAINativeCompactionTriggerTokens(entry.model)!)
+    expect(resolveOpenAINativeCompactionTriggerTokens(entry.model, budget - 2_000, true)).toBe(2_000)
     expect(resolveOpenAINativeCompactionTriggerTokens('custom-model', 0, true)).toBeUndefined()
   })
 
-  it('resolves known capacities without assigning a default to independently hosted models', () => {
-    expect(resolveModelContextWindowTokens(LLMProviders.OpenAI, 'gpt-6.1-sol'))
-      .toBe(1_050_000)
-    expect(resolveModelContextWindowTokens(LLMProviders.MiniMax, 'MiniMax-M3'))
-      .toBe(1_000_000)
-    expect(resolveModelContextWindowTokens(LLMProviders.OpenRouter, 'minimax/minimax-m3.1-flash:free'))
-      .toBe(1_000_000)
-    expect(resolveModelContextWindowTokens(LLMProviders.OpenRouter, 'deepseek/deepseek-v4.1-flash-1214'))
-      .toBe(1_048_576)
+  it('resolves endpoint capacities without assigning a default to independently hosted models', () => {
+    for (const { provider, model, contextWindowTokens } of LLM_MODEL_CATALOG) {
+      expect(resolveModelContextWindowTokens(provider, model), `${provider}/${model}`).toBe(contextWindowTokens)
+    }
+
     expect(resolveModelContextWindowTokens(LLMProviders.LlamaCPP, 'local.gguf'))
       .toBe(LOCAL_LLM_CONTEXT_WINDOW_TOKENS)
     expect(resolveModelContextWindowTokens(LLMProviders.SGLang, 'custom-model'))
@@ -80,29 +78,22 @@ describe('LLM model catalog', () => {
       .toBeUndefined()
   })
 
-  it.each([
-    [LLMProviders.MiniMax, 'MiniMax-M4'],
-    [LLMProviders.ZAI, 'glm-5.4'],
-    [LLMProviders.OpenRouter, 'minimax/minimax-m4'],
-    [LLMProviders.OpenRouter, 'z-ai/glm-5.4']
-  ] as const)('offers adjustable reasoning without an off switch for %s/%s', (provider, model) => {
-    const selection = getPublicModelCatalog()
-      .find((entry) => entry.id === provider)?.models.find((entry) => entry.model === model)
-
-    expect(selection?.reasoning).toEqual(expect.arrayContaining(['low', 'high', 'max']))
-    expect(selection?.reasoning).not.toContain('none')
-  })
-
-  it('exposes every cataloged provider with unique models and supported controls', () => {
-    const targetKeys = LLM_MODEL_CATALOG.map(
-      (entry) => `${entry.provider}/${entry.model}`
-    )
+  it('exposes each provider and model once with its supported controls', () => {
+    const catalog = getPublicModelCatalog()
+    const targetKeys = LLM_MODEL_CATALOG.map((entry) => `${entry.provider}/${entry.model}`)
 
     expect(new Set(targetKeys).size).toBe(targetKeys.length)
-    expect(new Set(getPublicModelCatalog().map((provider) => provider.id)))
-      .toEqual(new Set(LLM_MODEL_CATALOG.map((entry) => entry.provider)))
+    expect(catalog.map(({ id }) => id).sort())
+      .toEqual([...new Set(LLM_MODEL_CATALOG.map((entry) => entry.provider))].sort())
+    expect(catalog.flatMap(({ models }) => models)).toHaveLength(targetKeys.length)
 
     for (const entry of LLM_MODEL_CATALOG) {
+      const provider = catalog.find(({ id }) => id === entry.provider)
+      const selection = provider?.models.find(({ model }) => model === entry.model)
+
+      expect(selection, `${entry.provider}/${entry.model}`).toMatchObject({
+        recommended: Boolean(entry.recommended), reasoning: entry.reasoning, speed: entry.speed
+      })
       expect(entry.reasoning[0]).toBe('auto')
       expect(entry.speed[0]).toBe('auto')
       expect(entry.reasoning.every((value) =>

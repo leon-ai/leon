@@ -25,7 +25,8 @@ vi.mock('@/constants', () => ({
   LLM_DIR_PATH: path.join(fixture.root, 'models'),
   LLMFIT_INSTALL_PATH: path.join(fixture.root, 'bin'),
   TMP_PATH: path.join(fixture.root, 'tmp'),
-  MINIMUM_LOCAL_CONTEXT_TOKENS: 131_072,
+  PREFERRED_LOCAL_CONTEXT_TOKENS: 131_072,
+  MINIMUM_LOCAL_CONTEXT_TOKENS: 32_768,
   LLAMACPP_DEFAULT_KV_CACHE_TYPE: 'q8_0'
 }))
 vi.mock('@/config', () => ({
@@ -40,10 +41,8 @@ vi.mock('@/helpers/system-helper', () => ({ SystemHelper: {
 vi.mock('@/helpers/network-helper', () => ({ NetworkHelper: { setHuggingFaceURL: fixture.selectEndpoint } }))
 vi.mock('axios', () => ({ default: { get: fixture.get } }))
 vi.mock('node-llama-cpp', () => ({ readGgufFileInfo: fixture.read }))
-vi.mock('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context', () => ({
-  LlamaCPPCapacityError: class extends Error {},
-  LlamaCPPBackendError: class extends Error {},
-  LlamaCPPExecutionMode: { GPU: 'gpu', CPUOffload: 'cpu_offload', CPUOnly: 'cpu_only' },
+vi.mock('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context', async (load) => ({
+  ...await load<typeof import('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context')>(),
   getLlamaCPPHostMemoryBudget: (): object => fixture.budget,
   getLlamaCPPServerBinaryPath: (): string => '/fixture/llama-server',
   supportsManagedQwen4: (): boolean => true,
@@ -187,18 +186,49 @@ describe('local model selection', () => {
     expect(fixture.read).not.toHaveBeenCalled()
   })
 
-  it('uses another fitting model when native allocation rejects a candidate', async () => {
-    fixture.fit.mockImplementation(async (_binary: string, args: string[]) => {
-      if (args.some((arg) => arg.includes('Qwen4-35B-A3B'))) {
+  it('keeps a full-context model ahead of a more capable model that needs shorter context', async () => {
+    const fit = fixture.fit.getMockImplementation()!
+
+    fixture.fit.mockImplementation(async (
+      _binary, args: string[], _reserve, _context, { minimumContextTokens }
+    ) => {
+      const capacity = args.some((arg) => arg.includes('Qwen4-35B-A3B')) ? 65_536 : 131_072
+
+      if (capacity < minimumContextTokens) {
         throw new LlamaCPPCapacityError('No available device memory')
       }
-      return {
-        arguments: [], contextTokens: 262_144, hostBudgetMiB: 12_000,
-        estimatedMiB: 8_000, cacheMiB: 1_000,
-        executionMode: LlamaCPPExecutionMode.GPU, headroomRatio: 0.3
-      }
+
+      return { ...await fit(), contextTokens: capacity }
     })
-    expect((await selectLocalLLM()).name).toBe('Ornith-1.5-9B')
+
+    const plans = await planLocalLLMs()
+
+    expect(plans.length).toBeGreaterThan(0)
+    expect(plans.every((plan) => plan.name === 'Ornith-1.5-9B')).toBe(true)
+  })
+
+  it('reuses inspected weights for a shorter window only after exhausting every precision', async () => {
+    const fit = fixture.fit.getMockImplementation()!
+    const attempted = new Set<string>()
+    const count = LOCAL_LLM_MODELS.reduce((sum, model) => sum + model.precisions.length, 0)
+
+    fixture.fit.mockImplementation(async (
+      _binary, args: string[], _reserve, _context, { minimumContextTokens }
+    ) => {
+      if (minimumContextTokens > 65_536) {
+        attempted.add(args[args.indexOf('--model') + 1]!)
+        throw new LlamaCPPCapacityError('Insufficient shared memory')
+      }
+
+      expect(attempted.size).toBe(count)
+      return { ...await fit(), contextTokens: 65_536 }
+    })
+
+    const selected = await selectLocalLLM()
+
+    expect(selected.contextPlan.contextTokens).toBe(65_536)
+    expect(fixture.read).toHaveBeenCalledTimes(count)
+    expect(await fs.readdir(path.join(fixture.root, 'tmp'))).toEqual([])
   })
 
   it('skips models with insufficient native context without treating their metadata as broken', async () => {
@@ -439,7 +469,6 @@ describe('local model selection', () => {
       '--cache-type-k', 'q4_0', '--cache-type-v', 'q4_0'
     ]))
     expect(fitArgs[3]).toBe(65_536)
-    expect(fitArgs[4]).toMatchObject({ preserveContext: true })
     const args = fixture.run.mock.calls.find(([, args]) => args.includes('plan'))![1] as string[]
     expect(args[args.indexOf('--kv-quant') + 1]).toBe('q4_0')
     expect(args[args.indexOf('--context') + 1]).toBe('65536')

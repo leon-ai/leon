@@ -1,8 +1,16 @@
-import type { CuaToolResult } from './types'
+import type { ComputerUseImageDimensions, CuaToolResult } from './types'
 
-export { isComputerUseEffectUncertain } from './action-contract'
-
+const PNG_HEADER = Buffer.from('89504e470d0a1a0a', 'hex')
 const WINDOW_SHARING_INDICATOR_KIND = 'window_sharing_indicator'
+
+/** Read the pixel dimensions from the PNG header without decoding the image. */
+export function readPngDimensions(image: Buffer): ComputerUseImageDimensions {
+  if (image.length < 24 || !image.subarray(0, PNG_HEADER.length).equals(PNG_HEADER)) {
+    throw new Error('Capture is not a PNG image.')
+  }
+
+  return { width: image.readUInt32BE(16), height: image.readUInt32BE(20) }
+}
 
 /**
  * Groups processes belonging to one registered launcher without conflating

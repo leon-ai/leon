@@ -20,9 +20,30 @@ export interface ComputerUseDriver extends Pick<
   'callTool' | 'isAvailable' | 'listToolsJson' | 'shutdown'
 > {
   supportsPostActionCapture?: boolean
+  localizeFolderTitle?(title: string, signal?: AbortSignal): Promise<string | null>
+  readNewDocumentButton?(pid: number, signal?: AbortSignal): Promise<string | null>
+  readMenuPaths?(pid: number, signal?: AbortSignal, requested?: string[]): Promise<string[][]>
+  waitForTableRows?(pid: number, timeoutMs: number, signal?: AbortSignal): Promise<boolean>
+  readSavedDocument?(pid: number, title: string, verifyContent: boolean, signal?: AbortSignal): Promise<{
+    path: string
+    textDigest?: string
+    homeRelativePath?: string
+  } | null>
+  readSheetFocus?(pid: number, signal?: AbortSignal, savePanel?: Record<string, unknown>): Promise<SheetFocus | null>
+  replaceSheetValue?(pid: number, focus: SheetFocus, previous: string, value: string, signal?: AbortSignal): Promise<void>
+  findApplicationPaths?(name: string, paths: string[], signal?: AbortSignal): Promise<string[]>
   openRegisteredApplication?(bundleId: string, signal?: AbortSignal): Promise<void>
   setAgentCursorEnabled?: CuaDriverLike['setAgentCursorEnabled']
   uniffiDestroy(): void
+}
+
+export interface SheetFocus {
+  x: number
+  y: number
+  w: number
+  h: number
+  start: number
+  length: number
 }
 
 export type ComputerUseDriverFactory = (
@@ -39,20 +60,11 @@ export enum ComputerUseTextInputMethod {
   Paste = 'paste'
 }
 
-export enum ComputerUseInteractionMode {
-  Background = 'background',
-  Visible = 'visible'
-}
-
 export enum ComputerUseSetOfMarkMode {
   Auto = 'auto',
   Always = 'always',
   Never = 'never'
 }
-
-export type ComputerUseInteractionModeResolver = (
-  input: CuaExecutionContext
-) => ComputerUseInteractionMode
 
 export type ComputerUseActivityOverlayResolver = (
   input: CuaExecutionContext
@@ -71,8 +83,11 @@ export interface ManagedComputerUseRuntime {
   sessionAwareActions: Set<string>
   foregroundCapableActions: Set<string>
   zoomCapableActions: Set<string>
+  revisionActions: Set<string>
+  supportsCaptureId: boolean
+  supportsWindowActivation: boolean
   supportsExplicitClickAction: boolean
-  supportsClickWithoutPostActionWait: boolean
+  actionsWithOptionalWait: Set<string>
   initializedSessions: Set<string>
   activityOverlaySessions: Set<string>
   /**
@@ -90,6 +105,7 @@ export interface ComputerUseImageDimensions {
 export interface ComputerUseImageTransform {
   source: ComputerUseImageDimensions
   model: ComputerUseImageDimensions
+  captureId?: string
   artifactPath?: string
   // Local desktop crops map back to the full desktop without native zoom state.
   sourceOffset?: { x: number, y: number }

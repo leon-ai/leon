@@ -510,6 +510,9 @@ export function recordTurnInference(timing: CompletionAttemptTiming, error?: unk
     ...(timing.compactionDurationMs === undefined ? {} : {
       compactionDurationMs: timing.compactionDurationMs
     }),
+    ...(timing.prolongedReasoningMs === undefined ? {} : {
+      prolongedReasoningMs: timing.prolongedReasoningMs
+    }),
     ...(outputTimes.length ? { firstOutputMs: Math.min(...outputTimes) } : {})
   })
   notifyActivity(scope, scope.state.timings.get(timing.attemptId)!)

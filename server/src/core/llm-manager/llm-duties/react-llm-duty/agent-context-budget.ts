@@ -4,9 +4,10 @@ import type {
   OpenAIToolCall
 } from '@/core/llm-manager/types'
 import { LLMProviders } from '@/core/llm-manager/types'
+import { BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import type { ContextTokenBreakdown } from '../../llm-usage/context-usage'
 import { runTurnPhase, TurnPhase } from '../../../turn-lifecycle/observability/timing'
-import { AGENT_IMAGE_BATCH_MAX_BYTES, TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
+import { AGENT_IMAGE_BATCH_MAX_BYTES, OLDER_UI_OBSERVATION_MAX_CHARS, TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
 import {
   LOCAL_LLM_CONTEXT_WINDOW_TOKENS,
   isLocalLLMProvider,
@@ -25,9 +26,8 @@ import {
 } from './agent-constants'
 
 const TOOL_NAME_SEPARATOR = '__'
-const UI_TOOLKIT_IDS = ['computer_use', 'browser_use'] as const
+export const UI_TOOLKIT_IDS = [COMPUTER_USE_TOOLKIT_ID, BROWSER_USE_TOOLKIT_ID] as const
 const SUMMARY_RECENT_EXCHANGES = 8
-const OLDER_UI_OBSERVATION_MAX_CHARS = 1_500
 const RETAINED_RESULT_PREVIEW_MAX_CHARS = 4_096
 const ARCHIVED_RESULT_REPLAY_MAX_CHARS = TOOL_RESULT_INLINE_MAX_CHARS
 const IMPLICIT_SOURCE_INLINE_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 3)
@@ -292,14 +292,15 @@ export function retainRecentToolImages(
  * Bound their request-only previews while leaving original history and the
  * semantic continuation summarizer's input intact. Never trim failure details.
  */
-function boundOlderUIObservations(
-  transcript: AgentToolTranscriptMessage[]
+export function boundOlderUIObservations(
+  transcript: AgentToolTranscriptMessage[],
+  recentLimit = SUMMARY_RECENT_EXCHANGES
 ): AgentToolTranscriptMessage[] {
   let recentTools = 0
   return [...transcript].reverse().map((message) => {
     if (message.role !== 'tool') return message
     recentTools += 1
-    if (recentTools <= SUMMARY_RECENT_EXCHANGES ||
+    if (recentTools <= recentLimit ||
         !UI_TOOLKIT_IDS.some((id) => message.toolName.startsWith(`${id}${TOOL_NAME_SEPARATOR}`)) ||
         message.content.length <= OLDER_UI_OBSERVATION_MAX_CHARS) return message
     try {
@@ -464,8 +465,8 @@ export function buildBoundedToolObservation(
   return buildRetainedToolObservation(observation, Math.max(Math.floor(maxChars * 0.7), 1))
 }
 
-// Older results can keep just the source when their combined previews fill the replay budget.
-function buildRetainedToolObservation(
+/** Preserve the source of an archived observation without replaying its entire payload. */
+export function buildRetainedToolObservation(
   observation: Record<string, unknown>,
   previewMaxChars?: number
 ): string {
@@ -706,12 +707,16 @@ export function splitAgentTranscriptForSummary(
   }
 }
 
-function getToolkitIdFromFunctionName(functionName: string): string | null {
+/** Read a toolkit ID from a qualified model function, leaving built-ins unscoped. */
+export function getToolkitIdFromFunctionName(functionName: string): string | null {
   const separatorIndex = functionName.indexOf(TOOL_NAME_SEPARATOR)
   return separatorIndex > 0 ? functionName.slice(0, separatorIndex) : null
 }
 
-function getLoadedToolkitId(toolCallArguments: string): string | null {
+/**
+ * Read the toolkit selected by a discovery call without executing it.
+ */
+export function getLoadedToolkitId(toolCallArguments: string): string | null {
   try {
     const parsed = readRecord(JSON.parse(toolCallArguments))
     const toolkitId = parsed?.['toolkit_id']

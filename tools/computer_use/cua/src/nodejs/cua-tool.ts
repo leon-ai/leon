@@ -47,7 +47,8 @@ export default class CuaTool extends Tool {
       onProgress: (progress) => this.log(progress.message)
     })
     this.attachModelFiles(result.modelFiles ?? [])
-    return { ...result.output, success: result.success,
+    // The executing device can have a different OS from the Leon server.
+    return { ...result.output, platform: process.platform, success: result.success,
       ...(result.success ? {} : { error: result.message }) }
   }
 
@@ -83,7 +84,8 @@ export default class CuaTool extends Tool {
     pid?: unknown,
     window_id?: unknown,
     include_screenshot?: unknown,
-    since?: unknown
+    since?: unknown,
+    window_title?: unknown
   ): Promise<Record<string, unknown>> {
     return this.invoke('observe', {
       query,
@@ -91,7 +93,8 @@ export default class CuaTool extends Tool {
       pid,
       window_id,
       include_screenshot,
-      since
+      since,
+      window_title
     })
   }
 
@@ -174,8 +177,13 @@ export default class CuaTool extends Tool {
   }
 
   /** Opens a registered application and optionally returns its first usable window. */
-  public async open_app(app_name?: unknown, bundle_id?: unknown, capture_after?: unknown): Promise<Record<string, unknown>> {
-    return this.invoke(COMPUTER_USE_OPEN_APP_NAME, { app_name, bundle_id, capture_after })
+  public async open_app(
+    app_name?: unknown, bundle_id?: unknown, capture_after?: unknown, wait_for_rows?: unknown,
+    menu_destination?: unknown, new_document?: unknown, shortcut?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.invoke(COMPUTER_USE_OPEN_APP_NAME, {
+      app_name, bundle_id, capture_after, wait_for_rows, menu_destination, new_document, shortcut
+    })
   }
 
   /**
@@ -188,8 +196,10 @@ export default class CuaTool extends Tool {
   /**
    * Execute invoke menu through the retained Cua runtime.
    */
-  public async invoke_menu(path?: unknown, pid?: unknown, window_id?: unknown): Promise<Record<string, unknown>> {
-    return this.invoke('invoke_menu', { path, pid, window_id })
+  public async invoke_menu(
+    path?: unknown, pid?: unknown, window_id?: unknown, wait_for_title?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.invoke('invoke_menu', { path, pid, window_id, wait_for_title })
   }
 
   /**
@@ -199,7 +209,6 @@ export default class CuaTool extends Tool {
     capture_after?: unknown,
     button?: unknown,
     count?: unknown,
-    delivery_mode?: unknown,
     element_token?: unknown,
     modifier?: unknown,
     pid?: unknown,
@@ -216,7 +225,6 @@ export default class CuaTool extends Tool {
       capture_after,
       button,
       count,
-      delivery_mode,
       element_token,
       modifier,
       pid,
@@ -235,7 +243,6 @@ export default class CuaTool extends Tool {
   public async drag(
     capture_after?: unknown,
     button?: unknown,
-    delivery_mode?: unknown,
     duration_ms?: unknown,
     from_x?: unknown,
     from_y?: unknown,
@@ -252,7 +259,6 @@ export default class CuaTool extends Tool {
     return this.invoke('drag', {
       capture_after,
       button,
-      delivery_mode,
       duration_ms,
       from_x,
       from_y,
@@ -268,6 +274,16 @@ export default class CuaTool extends Tool {
     })
   }
 
+  /** Drag between two controls from the same observed window. */
+  public async drag_elements(
+    pid: number,
+    window_id: number,
+    from_element_token: string,
+    to_element_token: string
+  ): Promise<Record<string, unknown>> {
+    return this.invoke('drag_elements', { pid, window_id, from_element_token, to_element_token })
+  }
+
   /**
    * Execute scroll through the retained Cua runtime.
    */
@@ -275,7 +291,6 @@ export default class CuaTool extends Tool {
     capture_after?: unknown,
     amount?: unknown,
     by?: unknown,
-    delivery_mode?: unknown,
     direction?: unknown,
     element_token?: unknown,
     pid?: unknown,
@@ -290,7 +305,6 @@ export default class CuaTool extends Tool {
       capture_after,
       amount,
       by,
-      delivery_mode,
       direction,
       element_token,
       pid,
@@ -308,7 +322,6 @@ export default class CuaTool extends Tool {
    */
   public async type_text(
     capture_after?: unknown,
-    delivery_mode?: unknown,
     element_token?: unknown,
     pid?: unknown,
     scope?: unknown,
@@ -325,7 +338,6 @@ export default class CuaTool extends Tool {
   ): Promise<Record<string, unknown>> {
     return this.invoke('type_text', {
       capture_after,
-      delivery_mode,
       element_token,
       pid,
       scope,
@@ -347,7 +359,6 @@ export default class CuaTool extends Tool {
    */
   public async press_key(
     capture_after?: unknown,
-    delivery_mode?: unknown,
     element_token?: unknown,
     key?: unknown,
     modifiers?: unknown,
@@ -361,7 +372,6 @@ export default class CuaTool extends Tool {
   ): Promise<Record<string, unknown>> {
     return this.invoke('press_key', {
       capture_after,
-      delivery_mode,
       element_token,
       key,
       modifiers,
@@ -380,7 +390,6 @@ export default class CuaTool extends Tool {
    */
   public async hotkey(
     capture_after?: unknown,
-    delivery_mode?: unknown,
     element_token?: unknown,
     keys?: unknown,
     pid?: unknown,
@@ -393,7 +402,6 @@ export default class CuaTool extends Tool {
   ): Promise<Record<string, unknown>> {
     return this.invoke('hotkey', {
       capture_after,
-      delivery_mode,
       element_token,
       keys,
       pid,
@@ -417,6 +425,20 @@ export default class CuaTool extends Tool {
     return this.invoke('perform_actions', { capture_after, steps, target })
   }
 
+  /** Press a sequence of uniquely named buttons in a single observed window. */
+  public async press_buttons(
+    pid: unknown, window_id: unknown, buttons: unknown, finish_if_saved?: unknown, finish_if_number?: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.invoke('press_buttons', { pid, window_id, buttons, finish_if_saved, finish_if_number })
+  }
+
+  /** Stage both fields on a visible Save sheet and return it for verification. */
+  public async prepare_save(
+    pid: unknown, window_id: unknown, filename: unknown, directory: unknown
+  ): Promise<Record<string, unknown>> {
+    return this.invoke('prepare_save', { pid, window_id, filename, directory })
+  }
+
   /**
    * Focuses once and executes semantic or keyboard steps on one exact target.
    */
@@ -425,9 +447,14 @@ export default class CuaTool extends Tool {
     focus?: unknown,
     steps?: unknown,
     target?: unknown,
-    follow_new_window?: unknown
+    follow_new_window?: unknown,
+    buttons?: unknown,
+    file_panel?: unknown,
+    open_path?: unknown,
+    select?: unknown,
+    finish_if_verified?: unknown
   ): Promise<Record<string, unknown>> {
-    return this.invoke('act', { capture_after, focus, steps, target, follow_new_window })
+    return this.invoke('act', { capture_after, focus, steps, target, follow_new_window, buttons, file_panel, open_path, select, finish_if_verified })
   }
 
   /**

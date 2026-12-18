@@ -15,6 +15,7 @@ import { LEON_PROFILE_NAME } from '@/leon-roots'
 import { IS_CLIENT_INTERFACE_AUTH_ENABLED, LEON_VERSION } from '@/constants'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '@@/bridges/runtime/contracts/distribution.js'
 import { ensureActiveProfileRuntime } from '@/core/profile-runtime/initialize-profile-runtime'
+import { hasLocalDesktop } from './local-desktop'
 import type { ProfileAuthentication } from './profile-auth-contract'
 import { hasOnboarding } from '../onboarding/state'
 
@@ -104,6 +105,7 @@ export const profileAuthRoutes: FastifyPluginAsync<APIOptions> = async (
       status: 200,
       version: LEON_VERSION,
       desktop_protocol_version: DESKTOP_CORE_PROTOCOL_VERSION,
+      local_desktop: hasLocalDesktop(request),
       ...auth
     })
   })

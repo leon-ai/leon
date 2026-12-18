@@ -1127,6 +1127,7 @@ describe('AISDKRemoteLLMProvider', () => {
       })
     } else {
       expect(String(fetch.mock.calls[0]![0])).toBe(`${baseURL}/chat/completions`)
+      expect(body).not.toHaveProperty('max_tokens')
       expect(body.reasoning_split).toBe(true)
       expect(new Headers(fetch.mock.calls[0]![1].headers).get('authorization')).toBe('Bearer minimax-account-key')
       expect(content).toContainEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } })
@@ -2306,6 +2307,7 @@ describe('AISDKRemoteLLMProvider', () => {
       ...createCompletionParams(null),
       shouldStream: true,
       tools: [TOOL],
+      promptCachePhase: AgentPromptPhase.Acting,
       onStreamEvent,
       onToken,
       onToolCall
@@ -2318,6 +2320,161 @@ describe('AISDKRemoteLLMProvider', () => {
       expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ id: 'call_interrupted' }))
     }
   })
+
+  it.each([
+    [LLMProviders.DeepSeek, 'deepseek-flash', DeepSeekLLMProvider],
+    [LLMProviders.Anthropic, 'claude-sonnet-5-5', AnthropicLLMProvider],
+    [LLMProviders.OpenRouter, 'anthropic/claude-sonnet-5.5', OpenRouterLLMProvider],
+    [LLMProviders.MiniMax, 'MiniMax-M4', MiniMaxLLMProvider]
+  ] as const)('finishes %s Messages before transport EOF', async (name, model, Adapter) => {
+    const provider = new Adapter({ ...TARGET, provider: name, model,
+      ...(name === LLMProviders.MiniMax ? { accountCredentials: {
+        api_key: 'fixture-key', base_url: 'https://api.minimax.io/anthropic/v1'
+      } } : {}) })
+    try {
+      for (const phase of [AgentPromptPhase.Desktop, AgentPromptPhase.Browser, AgentPromptPhase.Acting]) {
+        for (const reason of ['tool_use', 'end_turn']) {
+          await checkMessage(provider, model, phase, reason)
+        }
+      }
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  function messageEvents(model: string, reason: string): object[] {
+    const tool = reason === 'tool_use'
+    return [
+      { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model,
+        content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 0 } } },
+      { type: 'content_block_start', index: 0, content_block: tool
+        ? { type: 'tool_use', id: 'call', name: TOOL.function.name, input: {} }
+        : { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: tool
+        ? { type: 'input_json_delta', partial_json: '{"path":"README.md"}' }
+        : { type: 'text_delta', text: 'Verified.' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: reason, stop_sequence: null }, usage: { output_tokens: 20 } },
+      { type: 'message_stop' }
+    ]
+  }
+
+  it.each([
+    [LLMProviders.DeepSeek, 'deepseek-flash', DeepSeekLLMProvider, 'disabled'],
+    [LLMProviders.MiniMax, 'MiniMax-M4', MiniMaxLLMProvider, 'adaptive']
+  ] as const)('keeps %s Messages output limits independent of recovery phase and reasoning mode', async (name, model, Adapter, thinking) => {
+    const provider = new Adapter({ ...TARGET, provider: name, model,
+      ...(name === LLMProviders.MiniMax ? { accountCredentials: {
+        api_key: 'fixture-key', base_url: 'https://api.minimax.io/anthropic/v1'
+      } } : {}) })
+    const fetch = vi.fn().mockImplementation(async () => Response.json({
+      id: 'msg', type: 'message', role: 'assistant', model, stop_reason: 'end_turn',
+      content: [{ type: 'text', text: 'Ready.' }], usage: { input_tokens: 24, output_tokens: 2 }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const params = {
+        ...PARAMS, promptCachePhase: AgentPromptPhase.Desktop, reasoningMode: 'off' as const
+      }
+      await provider.runChatCompletion('Check.', { ...params, isOutputRecoveryAttempt: true })
+      await provider.runChatCompletion('Check.', { ...params, promptCachePhase: AgentPromptPhase.Recovery })
+      await provider.runChatCompletion('Check.', { ...params, isOutputRecoveryAttempt: true, maxTokens: 2_048 })
+      await provider.runChatCompletion('Check.', { ...params, maxTokens: 32_768 })
+      const bodies = fetch.mock.calls.map(([, request]) => JSON.parse(request.body))
+      expect(bodies.map((body) => body.max_tokens)).toEqual([16_384, 8_192, 2_048, 32_768])
+      expect(bodies.map((body) => body.thinking.type)).toEqual(Array(4).fill(thinking))
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  it.each([
+    [AgentPromptPhase.Acting, 'pause_turn', true],
+    [AgentPromptPhase.Desktop, 'max_tokens', true],
+    [AgentPromptPhase.Browser, 'end_turn', false],
+    [AgentPromptPhase.Review, 'end_turn', true]
+  ] as const)('keeps later errors visible for %s %s with initial usage %s', async (phase, reason, includeStart) => {
+    const model = 'claude-sonnet-5-5'
+    const provider = new AnthropicLLMProvider({ ...TARGET, provider: LLMProviders.Anthropic, model })
+    const events = messageEvents(model, reason)
+    if (!includeStart) events.shift()
+    const error = { type: 'error', error: { type: 'api_error', message: 'Provider failed' } }
+    const body = [...events, error].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {
+      headers: { 'content-type': 'text/event-stream' }
+    })))
+    try {
+      await expect(provider.runChatCompletion('Check.', {
+        ...PARAMS, shouldStream: true, promptCachePhase: phase
+      })).rejects.toThrow('Provider failed')
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  it('honors cancellation while processing a successful Messages finish', async () => {
+    const model = 'claude-sonnet-5-5'
+    const provider = new AnthropicLLMProvider({ ...TARGET, provider: LLMProviders.Anthropic, model })
+    const body = messageEvents(model, 'tool_use').map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {
+      headers: { 'content-type': 'text/event-stream' }
+    })))
+    const controller = new AbortController()
+    try {
+      await expect(provider.runChatCompletion('Check.', {
+        ...PARAMS, shouldStream: true, promptCachePhase: AgentPromptPhase.Desktop,
+        signal: controller.signal,
+        onStreamEvent(event): void {
+          if (event.type === 'finish') controller.abort(new Error('Canceled'))
+        }
+      })).rejects.toThrow('Canceled')
+    } finally {
+      provider.dispose()
+    }
+  })
+
+  async function checkMessage(
+    provider: AISDKRemoteLLMProvider, model: string, phase: AgentPromptPhase, reason: string
+  ): Promise<void> {
+    const events = messageEvents(model, reason)
+    const cancel = vi.fn()
+    let body!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller): void {
+        body = controller
+        body.enqueue(new TextEncoder().encode(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')))
+      },
+      cancel
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, {
+      headers: { 'content-type': 'text/event-stream' }
+    })))
+    const onStreamEvent = vi.fn()
+    try {
+      const result = provider.runChatCompletion('Check.', {
+        ...PARAMS, shouldStream: true, promptCachePhase: phase, onStreamEvent
+      })
+      const resolved = vi.fn()
+      void result.then(resolved, resolved)
+      await vi.waitFor(() => expect(resolved).toHaveBeenCalledTimes(1))
+      const response = await result
+      expect(response.data.usage).toMatchObject({ prompt_tokens: 100, completion_tokens: 20 })
+      const message = response.data.choices[0].message
+      if (reason === 'tool_use') {
+        expect(message.tool_calls[0].function).toEqual({ name: TOOL.function.name, arguments: '{"path":"README.md"}' })
+      } else {
+        expect(message.content).toBe('Verified.')
+      }
+      const count = onStreamEvent.mock.calls.length
+      body.enqueue(new TextEncoder().encode(': heartbeat\n\n'))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(onStreamEvent).toHaveBeenCalledTimes(count)
+      expect(cancel).not.toHaveBeenCalled()
+      expect(onStreamEvent.mock.calls.filter(([event]) => event.type === 'finish')).toHaveLength(1)
+    } finally {
+      if (!cancel.mock.calls.length) body.close()
+    }
+  }
 
   it('finishes an incomplete websocket response even when the adapter leaves it open', async () => {
     const response = {
@@ -3042,6 +3199,8 @@ describe('AISDKRemoteLLMProvider', () => {
       data: { done: { type: 'boolean' } }
     })
     expect(fetch.mock.calls[1]![0]).toMatch(/\/responses$/)
+    expect(JSON.parse(fetch.mock.calls[0]![1].body)).not.toHaveProperty('max_tokens')
+    expect(JSON.parse(fetch.mock.calls[1]![1].body)).not.toHaveProperty('max_output_tokens')
     expect(JSON.parse(fetch.mock.calls[1]![1].body).text.format.type).toBe('json_schema')
     expect(onStreamEvent.mock.calls.filter(([event]) => event.type === 'prompt-cache')).toHaveLength(2)
     expect(JSON.parse(fetch.mock.calls[0]![1].body)).not.toHaveProperty('prompt_cache_key')
@@ -3285,6 +3444,30 @@ describe('managed llama.cpp memory budgets', () => {
     expect(run.mock.calls[4]?.[1]).toContain('1639')
   })
 
+  it('keeps full context without vision before trying a shorter window with vision', async () => {
+    const minimums: number[] = []
+
+    vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+      if (flags.includes('--fit-print')) {
+        const self = flags.includes('131072') ? 14_500 : host.self
+
+        return estimate([{ ...host, self }])
+      }
+      const minimum = Number(flags[flags.indexOf('--fit-ctx') + 1])
+
+      minimums.push(minimum)
+      return `-c ${minimum} -ngl 0`
+    })
+
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, undefined, {
+      projectorSizeBytes: 600 * 1_024 ** 2
+    })
+
+    expect(plan.contextTokens).toBe(131_072)
+    expect(plan.projectorOnGPU).toBeUndefined()
+    expect(minimums).toEqual([131_072, 131_072])
+  })
+
   it('accounts for occupied RAM when the native CPU fitter uses total host memory', async () => {
     vi.spyOn(SystemHelper, 'getTotalRAM').mockReturnValue(16)
     vi.spyOn(SystemHelper, 'getFreeRAMInBytes').mockReturnValue(8 * 1_024 ** 3)
@@ -3331,16 +3514,50 @@ describe('managed llama.cpp memory budgets', () => {
     expect(run.mock.calls[3]![1]).toContain('131072')
   })
 
-  it('honors an explicit reserve and refuses a minimum context that exceeds available memory', async () => {
+  it('fits a shorter window when the preferred context exceeds shared memory on Apple silicon', async () => {
+    vi.spyOn(SystemHelper, 'isMacOS').mockReturnValue(true)
+    vi.spyOn(SystemHelper, 'getInformation').mockReturnValue({
+      cpuArchitecture: CPUArchitectures.ARM64
+    } as ReturnType<typeof SystemHelper.getInformation>)
+    vi.spyOn(SystemHelper, 'getTotalRAM').mockReturnValue(16)
+    vi.spyOn(SystemHelper, 'getFreeRAMInBytes').mockReturnValue(10 * 1_024 ** 3)
+    const metal = { ...device, name: 'Metal', self: 7_500 }
+    const minimums: number[] = []
+
+    vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+      if (flags.includes('--fit-print')) {
+        const self = flags.includes('49152') ? 5_800 : metal.self
+
+        return estimate([{ ...metal, self }, host])
+      }
+      const minimum = Number(flags[flags.indexOf('--fit-ctx') + 1])
+
+      minimums.push(minimum)
+      return `-c ${Math.max(minimum, 49_152)} -ngl -1`
+    })
+
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, undefined, {
+      requireGPU: true
+    })
+
+    expect(minimums).toEqual([131_072, 32_768])
+    expect(plan.contextTokens).toBe(49_152)
+    expect(plan.hostEstimatedMiB).toBeLessThanOrEqual(plan.hostBudgetMiB)
+  })
+
+  it('retains the explicit memory reserve even at the smallest automatic context', async () => {
     const run = vi.spyOn(RuntimeHelper, 'runBinary')
       .mockResolvedValueOnce(estimate([device, host]))
       .mockResolvedValueOnce('-c 131072 -ngl 0')
+      .mockResolvedValueOnce(estimate([{ ...host, self: 20_000 }]))
+      .mockResolvedValueOnce(estimate([device, host]))
+      .mockResolvedValueOnce('-c 32768 -ngl 0')
       .mockResolvedValueOnce(estimate([{ ...host, self: 20_000 }]))
 
     await expect(resolveLlamaCPPContextPlan(server, modelArguments, 4_096))
       .rejects.toThrow('cannot fit')
     expect(run.mock.calls[1]![1]).toContain('4096')
-    expect(run).toHaveBeenCalledTimes(3)
+    expect(run.mock.calls[4]![1]).toContain('4096')
   })
 
   it('refuses automatic allocation when available RAM cannot preserve headroom', async () => {
@@ -3379,19 +3596,17 @@ describe('managed llama.cpp memory budgets', () => {
       .mockResolvedValueOnce('-c 262144 -ngl 12')
       .mockResolvedValueOnce(estimate([device, { ...host, self: 16_000 }]))
 
-    await expect(resolveLlamaCPPContextPlan(server, modelArguments, undefined, 262_144,
-      { preserveContext: true })).rejects.toThrow('cannot fit')
+    await expect(resolveLlamaCPPContextPlan(server, modelArguments, undefined, 262_144)).rejects.toThrow('cannot fit')
     expect(run).toHaveBeenCalledTimes(3)
   })
 
   it('rejects automatic fits below the context needed for agent work', async () => {
-    const run = vi.spyOn(RuntimeHelper, 'runBinary')
-      .mockResolvedValueOnce(estimate([device, host]))
-      .mockResolvedValueOnce('-c 65536 -ngl -1')
+    vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+      return flags.includes('--fit-print') ? estimate([device, host]) : '-c 16384 -ngl -1'
+    })
 
     await expect(resolveLlamaCPPContextPlan(server, modelArguments))
-      .rejects.toThrow('required 131,072-token context')
-    expect(run).toHaveBeenCalledTimes(2)
+      .rejects.toThrow('required 32,768-token context')
   })
 
   it('allows a smaller explicit owner capacity while retaining the memory checks', async () => {
@@ -3400,8 +3615,7 @@ describe('managed llama.cpp memory budgets', () => {
       .mockResolvedValueOnce('-c 65536 -ngl -1')
       .mockResolvedValueOnce(estimate([device, host]))
 
-    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, 65_536,
-      { preserveContext: true })
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, 65_536)
     expect(plan.contextTokens).toBe(65_536)
     expect(plan.devices[0]!.estimatedMiB).toBeLessThan(plan.devices[0]!.budgetMiB)
   })

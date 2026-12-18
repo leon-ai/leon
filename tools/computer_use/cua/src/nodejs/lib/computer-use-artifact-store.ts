@@ -166,7 +166,8 @@ export class ComputerUseArtifactStore {
     action: string,
     structuredResult: Record<string, unknown> | null,
     result: CuaToolResult,
-    setOfMarkMode = ComputerUseSetOfMarkMode.Auto
+    setOfMarkMode = ComputerUseSetOfMarkMode.Auto,
+    includeModelImage = true
   ): Promise<PersistedComputerUseImages> {
     if (result.images.length === 0) {
       return {
@@ -180,7 +181,7 @@ export class ComputerUseArtifactStore {
 
     const artifactDirectory = this.getArtifactDirectory(input)
     await fs.promises.mkdir(artifactDirectory, { recursive: true })
-    const sourceDimensions = this.getCaptureDimensions(action, structuredResult)
+    const sourceDimensions = includeModelImage ? this.getCaptureDimensions(action, structuredResult) : null
 
     const persistedImages = await Promise.all(
       result.images.map(async (image, index) => {
@@ -245,9 +246,9 @@ export class ComputerUseArtifactStore {
 
     return {
       artifacts: persistedImages.map(({ artifact }) => artifact),
-      modelFiles: persistedImages
+      modelFiles: includeModelImage ? persistedImages
         .slice(-COMPUTER_USE_MODEL_IMAGE_LIMIT)
-        .map(({ modelFile }) => modelFile),
+        .map(({ modelFile }) => modelFile) : [],
       transform,
       setOfMark: latestImage?.setOfMark || [],
       visualStateId: latestImage?.visualStateId || null

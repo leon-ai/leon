@@ -111,7 +111,10 @@ it('does not substitute another device, merge ambiguous bindings, or ignore disa
 it('keeps local generation when no device binding exists and omits disabled device snapshot files', async () => {
   const manager = new ContextManager()
   Object.assign(manager, { _isLoaded: true })
+  expect(manager.getContextFileContent('LOCAL_INVENTORY.md', 'cached')).toBeNull()
+  expect(state.generate).not.toHaveBeenCalled()
   expect(manager.getContextFileContent('LOCAL_INVENTORY.md')).toContain('Local app inventory')
+  expect(manager.getContextFileContent('LOCAL_INVENTORY.md', 'cached')).toContain('Local app inventory')
   expect(state.generate).toHaveBeenCalledOnce()
   // A fresh local file can be exported without starting another probe worker.
   expect(await manager.getDeviceDiscoverySnapshot(['LOCAL_INVENTORY.md'])).toEqual({

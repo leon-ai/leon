@@ -1,5 +1,7 @@
 import { COMPUTER_USE_MODEL_IMAGE_PIXEL_BUDGET } from './constants'
+import { asRecord } from './utils'
 import type {
+  CuaExecutionContext as ToolExecutionContext,
   ComputerUseImageDimensions,
   ComputerUseImageTransform
 } from './types'
@@ -78,4 +80,22 @@ export function mapComputerUseCoordinateToSource(
     ),
     sourceSize - 1
   )
+}
+
+/** Scope visual coordinates and focus checks to the same session and surface. */
+export function getVisualTransformKey(
+  input: ToolExecutionContext,
+  parameters: Record<string, unknown>
+): string {
+  const target = asRecord(parameters['target'])
+  const sessionKey = `${input.profileName}:${input.conversationSessionId || 'unscoped'}`
+  if (parameters['scope'] === 'desktop' || target?.['kind'] === 'desktop') {
+    return `${sessionKey}:desktop`
+  }
+
+  const windowId = parameters['window_id'] ?? target?.['window_id']
+  const pid = parameters['pid'] ?? target?.['pid']
+  return typeof windowId === 'number'
+    ? `${sessionKey}:window:${pid}:${windowId}`
+    : `${sessionKey}:desktop`
 }

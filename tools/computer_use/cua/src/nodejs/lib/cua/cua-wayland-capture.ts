@@ -3,7 +3,7 @@ import { execa } from 'execa'
 import { COMPUTER_USE_COORDINATE_FIELDS, COMPUTER_USE_SCREEN_CAPTURE_ACTIONS, CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE } from '../constants'
 import { getFfmpegBinaryPath } from '../ffmpeg'
 import type { ComputerUseDriver, CuaToolResult } from '../types'
-import { asRecord, hasCuaError, parseJsonRecord } from '../utils'
+import { asRecord, hasCuaError, parseJsonRecord, readPngDimensions } from '../utils'
 
 const DISPLAY_SERVICE = 'org.gnome.Mutter.DisplayConfig'
 const DISPLAY_PATH = '/org/gnome/Mutter/DisplayConfig'
@@ -11,7 +11,6 @@ const COMMAND_TIMEOUT_MS = 5_000
 const IMAGE_BUFFER_LIMIT = 32 * 1_024 * 1_024
 const LOGICAL_LAYOUT_MODE = 1
 const X11_WINDOWS_ONLY = 'x11_windows_only'
-const PNG_HEADER = Buffer.from('89504e470d0a1a0a', 'hex')
 // Matches Cua's zoom crop, whose origin also drives from_zoom input.
 const ZOOM_PADDING = 0.2
 
@@ -67,14 +66,6 @@ async function readLayout(): Promise<GnomeCaptureLayout> {
     DISPLAY_SERVICE, 'GetCurrentState'
   ], { timeout: COMMAND_TIMEOUT_MS })
   return parseGnomeCaptureLayout(JSON.parse(result.stdout))
-}
-
-function readPngDimensions(image: Buffer): Pick<Rectangle, 'width' | 'height'> {
-  if (image.length < 24 || !image.subarray(0, PNG_HEADER.length).equals(PNG_HEADER)) {
-    throw new Error('GNOME capture is not a PNG image.')
-  }
-
-  return { width: image.readUInt32BE(16), height: image.readUInt32BE(20) }
 }
 
 /**

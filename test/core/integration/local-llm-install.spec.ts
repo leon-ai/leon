@@ -24,7 +24,6 @@ vi.mock('@/constants', () => ({
   LLM_DIR_PATH: fixture.root,
   LLM_MANIFEST_PATH: path.join(fixture.root, 'manifest.json'),
   LLAMACPP_RELEASE_VERSION: 'fixture-runtime',
-  MINIMUM_LOCAL_CONTEXT_TOKENS: 131_072,
   LLAMACPP_DEFAULT_KV_CACHE_TYPE: 'q8_0'
 }))
 vi.mock('@/config', () => ({ CONFIG_MANAGER: {

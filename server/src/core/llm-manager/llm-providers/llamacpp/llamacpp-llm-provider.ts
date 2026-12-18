@@ -1099,7 +1099,6 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       binaryPath, modelArguments, memoryReserveMiB, contextSize,
       {
         requireGPU: await SystemHelper.hasGPU(),
-        preserveContext: contextSize !== undefined,
         ...(projector ? { projectorSizeBytes: projector.sizeBytes } : {})
       }
     )

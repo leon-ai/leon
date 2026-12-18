@@ -13,6 +13,7 @@ import { renderWebAppDocument } from '@/core/http-server/web-app-document'
 import { PROFILE_AUTH_BOOTSTRAP_ID, type ProfileAuthentication } from '@/core/http-server/profile-auth-contract'
 import { profileAuthRoutes } from '@/core/http-server/profile-auth-routes'
 import { PROFILE_AUTH_COOKIE_NAME, PROFILE_TOKEN_ENV_NAME } from '@/core/profile-runtime/profile-auth'
+import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { LEON_PROFILE_NAME } from '@/leon-roots'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/distribution.js'
 
@@ -39,10 +40,8 @@ vi.mock('@/core/profile-runtime/profile-paths', async (importOriginal) => {
 
   return {
     ...actual,
-    getProfilePaths: (name: string): ReturnType<typeof actual.getProfilePaths> => ({
-      ...actual.getProfilePaths(name), root: path.join(fixture.root, name),
-      config: path.join(fixture.root, name, 'config.yml'), dotEnv: path.join(fixture.root, name, '.env')
-    })
+    getProfilePaths: (name: string): ReturnType<typeof actual.getProfilePaths> =>
+      actual.getProfilePaths(name, fixture.root)
   }
 })
 
@@ -138,7 +137,7 @@ it.each([
 )
 
 it('only opens first-run setup for the authenticated profile with unfinished onboarding', async () => {
-  await fs.writeFile(path.join(fixture.root, 'alice', '.onboarding.json'), '{}')
+  await fs.writeFile(getProfilePaths('alice').onboarding, '{}')
   for (const name of ['alice', 'bob']) {
     const headers = { cookie: cookie(name) }
     const page = await app.inject({ url: '/', headers })
@@ -147,6 +146,27 @@ it('only opens first-run setup for the authenticated profile with unfinished onb
     expect(readBootstrap(page.body).onboarding).toBe(name === 'alice' ? true : undefined)
     expect(auth.json()).toMatchObject(readBootstrap(page.body))
     expect(auth.json().onboarding).toBe(readBootstrap(page.body).onboarding)
+  }
+})
+
+it('advertises local desktop support only on a direct loopback connection with a display', async () => {
+  const url = '/api/v1/profile-auth'
+  const headers = { host: 'localhost:5366' }
+  vi.stubEnv('DISPLAY', ':1')
+  try {
+    const local = await app.inject({ url, headers, remoteAddress: '127.0.0.1' })
+    expect(local.json().local_desktop).toBe(true)
+    const remote = await app.inject({ url, headers, remoteAddress: '192.0.2.1' })
+    expect(remote.json().local_desktop).toBe(false)
+    const proxy = await app.inject({ url, headers: { ...headers, 'x-forwarded-host': 'localhost' }, remoteAddress: '127.0.0.1' })
+    expect(proxy.json().local_desktop).toBe(false)
+    if (process.platform === 'linux') {
+      vi.stubEnv('DISPLAY', '')
+      vi.stubEnv('WAYLAND_DISPLAY', '')
+      expect((await app.inject({ url, headers, remoteAddress: '127.0.0.1' })).json().local_desktop).toBe(false)
+    }
+  } finally {
+    vi.unstubAllEnvs()
   }
 })
 
