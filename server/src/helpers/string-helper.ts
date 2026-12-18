@@ -58,25 +58,17 @@ export class StringHelper {
    * @example random(6, { onlyNumbers: true }) // 123456
    */
   public static random(length: number, options?: RandomStringOptions): string {
-    options = options || {}
-    options.onlyLetters = options.onlyLetters || false
-    options.onlyNumbers = options.onlyNumbers || false
+    const charset = options?.onlyLetters
+      ? 'abcdefghijklmnopqrstuvwxyz'
+      : options?.onlyNumbers
+        ? '0123456789'
+        : 'abcdefghijklmnopqrstuvwxyz0123456789'
 
-    if (options.onlyLetters) {
-      return Math.random()
-        .toString(36)
-        .replace(/[^a-z]+/g, '')
-        .slice(0, length)
+    let result = ''
+    for (let i = 0; i < length; i += 1) {
+      result += charset.charAt(Math.floor(Math.random() * charset.length))
     }
-    if (options.onlyNumbers) {
-      // generate only numbers. do not use substr
-      return Math.random()
-        .toString()
-        .replace(/[^0-9]+/g, '')
-        .slice(0, length)
-    }
-
-    return Math.random().toString(36).slice(-length)
+    return result
   }
 
   /**
