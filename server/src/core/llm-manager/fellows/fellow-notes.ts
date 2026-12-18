@@ -116,7 +116,18 @@ async function availableNotes(environment: ReturnType<typeof getFellowEnvironmen
 export async function listFellowNotes(environment = getFellowEnvironment(),
   checking?: (name: string) => void): Promise<IntroductionSource[]> {
   const notes = await availableNotes(environment, checking)
-  return notes.slice(0, MAX_CONTEXT_SOURCES).map(({ id, fellow }) => ({ id, fellow }))
+  // Give each fellow a first turn before taking more notes from a large collection.
+  const groups = Map.groupBy(notes, (note) => note.fellow)
+  const offered: IntroductionSource[] = []
+  for (let index = 0; offered.length < notes.length && offered.length < MAX_CONTEXT_SOURCES; index++) {
+    for (const group of groups.values()) {
+      const note = group[index]
+      if (note && offered.length < MAX_CONTEXT_SOURCES) {
+        offered.push({ id: note.id, fellow: note.fellow })
+      }
+    }
+  }
+  return offered
 }
 
 // Keep neighboring text around matches and let the model page through long notes.
@@ -140,8 +151,11 @@ function excerpts(entries: string[]): string[] {
 export async function createFellowSearch(ids: string[], environment = getFellowEnvironment(),
   progress?: (message: string) => void): Promise<FellowSearch> {
   const notes = (await availableNotes(environment)).filter(({ id }) => ids.includes(id))
-  if (!ids.length || notes.length !== ids.length) {
+  if (!notes.length) {
     throw new Error('This note is unavailable.')
+  }
+  if (notes.length < ids.length) {
+    progress?.('Some notes are no longer available. I’ll use the ones I can still read.')
   }
   const sources: FellowSearch['sources'] = { memories: [], messages: [] }
   for (const { kind, fellow } of notes) {

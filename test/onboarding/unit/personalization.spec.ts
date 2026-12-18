@@ -6,7 +6,7 @@ import Database from 'better-sqlite3'
 import { expect, it } from 'vitest'
 
 import { introductionFellowsQuestion, introductionReply, nextIntroductionStep } from '@@/bridges/runtime/contracts/onboarding'
-import { listFellowNotes, createFellowSearch } from '@/core/llm-manager/fellows/fellow-notes'
+import { listFellowNotes, createFellowSearch, MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
 import { checkedDetail, readPersonalization } from '@/core/onboarding/personalization'
 
 it('limits suggestions to explicit evidence and never repeats the response to imported notes', () => {
@@ -74,7 +74,15 @@ it('imports only selected local notes, separates profiles and rejects replaced f
     if (process.platform !== 'win32') {
       await fs.symlink(path.join(home, '.hermes/.env'), file)
     }
-    await expect(createFellowSearch(ids, env)).rejects.toThrow()
+    const remaining = await createFellowSearch(ids, env)
+    expect((await remaining.search('memories', {})).flatMap((hit) => hit.excerpts)).toEqual(['Lives in Oslo'])
+
+    const project = path.join(home, '.claude/projects/demo/memory')
+    await Promise.all(Array.from({ length: MAX_CONTEXT_SOURCES }, (_, index) =>
+      fs.writeFile(path.join(project, `user_${index}.md`), 'Note')))
+    const limited = await listFellowNotes(env)
+    expect(limited).toHaveLength(MAX_CONTEXT_SOURCES)
+    expect(new Set(limited.map(({ fellow }) => fellow))).toEqual(new Set(['Claude Code', 'Codex', 'Pi', 'OpenClaw']))
   } finally {
     await fs.rm(home, { recursive: true, force: true })
   }
