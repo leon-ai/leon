@@ -34,7 +34,7 @@ const session = (id, title) => ({ id, title, isTitleGenerated: false, isPinned: 
  * Supplies only the API data needed to exercise native host boundaries; it never
  * reads owner profiles, uses a provider, or duplicates the browser test suite.
  */
-export async function createFixture({ requireLogin = false, historyTurns = 0, streamTokens, streamDelay = 25,
+export async function createFixture({ onSessions, requireLogin = false, historyTurns = 0, streamTokens, streamDelay = 25,
   visual = false, connections = false, devices = false, localDesktop = false } = {}) {
   const sessions = new Map([['welcome', session('welcome', 'A space for your ideas')]])
   const messages = new Map([['welcome', Array.from({ length: historyTurns }, (_, index) => [
@@ -237,6 +237,7 @@ export async function createFixture({ requireLogin = false, historyTurns = 0, st
         return
       }
       if (route === 'sessions/page') {
+        onSessions?.()
         json(response, { sessions: [...sessions.values()], next_cursor: null, event_cursor: sequence })
       } else if (route === 'workspaces') {
         json(response, { workspaces: [] })

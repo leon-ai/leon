@@ -33,6 +33,8 @@ Each release includes evaluation results, a signed manifest and a server archive
 
 Restrict the `release`, `macos-signing` and `windows-signing` environments to `v*` tags. Use the [Desktop workflow](../../.github/workflows/desktop-build.yml) for platform checks.
 
+CI launches each packaged app, downloads the update from a local test feed and reopens it with the same profile. Linux checks use extracted packages. Before enabling delivery, also test a native upgrade from an earlier installation.
+
 - **Server.** Keep `LEON_RUNTIME_SIGNING_KEY` in `release` (Ed25519, PKCS#8 PEM). Before rotating it, ship an update signed by the current key that trusts both public keys.
 - **macOS.** Use a Developer ID Application certificate and an App Store Connect team key. To test, temporarily allow the exact `macos-check-<full commit SHA>` tag in `macos-signing`, run only `test-macos`, then remove the permission and tag.
 - **Windows.** Use `test-windows` on a reviewed branch with a separate test-only SignPath token. For production, publish the [signing policy](https://signpath.org/terms) and approve both SignPath requests, first for the app and uninstaller, then for the installer.

@@ -131,7 +131,17 @@ jobs:
         if: runner.os == 'Linux' && inputs.package-linux
         run: |
           pnpm --filter leon-desktop exec node scripts/build.mjs --release
-          node apps/desktop/scripts/verify-release.mjs
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] &&
+             [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]; then
+            electron=$(node --input-type=module -e 'import { installedElectron } from "./apps/desktop/scripts/desktop-binary.mjs"; console.log(await installedElectron())')
+            binary=$(node -p 'require("./apps/desktop/.artifacts/build.json").executableName')
+            policy="$RUNNER_TEMP/leon-install.apparmor"
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\n' > "$policy"
+            printf 'profile leon-updater "%s" flags=(unconfined) {\n  userns,\n}\n' "$electron" >> "$policy"
+            printf 'profile leon-install "%s/leon-install-*/installed/{squashfs-root,opt/*}/%s" flags=(unconfined) {\n  userns,\n}\n' "$RUNNER_TEMP" "$binary" >> "$policy"
+            sudo apparmor_parser --replace "$policy"
+          fi
+          TMPDIR="$RUNNER_TEMP" xvfb-run -a node apps/desktop/scripts/verify-release.mjs
       - uses: actions/upload-artifact@v7.0.2
         if: runner.os == 'Linux' && inputs.package-linux
         with:

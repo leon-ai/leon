@@ -60,6 +60,6 @@ export async function createDesktopReceipts(directory: string, verified: Verific
     await fs.writeFile(path.join(folder, metadata), body)
     files.push({ name: metadata, bytes: body.length, sha256: createHash('sha256').update(body).digest('hex') })
     await fs.writeFile(path.join(folder, 'desktop-verification.json'), JSON.stringify({ ...verified, feedURL: 'https://github.com/fixture/leon/releases/download/updates-main/',
-      platform, signed: !platform.startsWith('linux'), notarized: platform.startsWith('darwin'), files }))
+      platform, installedAndRelaunched: true, signed: !platform.startsWith('linux'), notarized: platform.startsWith('darwin'), files }))
   }
 }

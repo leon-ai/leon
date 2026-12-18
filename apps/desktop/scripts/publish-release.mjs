@@ -67,6 +67,7 @@ export async function collectDesktopAssets(directory, verified, output, reposito
     assert.equal(receipt.commit, verified.commit)
     assert.equal(receipt.runId, verified.runId)
     assert(REQUIRED_RUNTIME_PLATFORMS.includes(platform) && !downloads.has(platform), 'Unexpected or duplicated platform')
+    assert.equal(receipt.installedAndRelaunched, true, 'Installation and update checks are required')
     assert(platform.startsWith('linux-') || receipt.signed === true, 'Native signing verification is required')
     assert(platform !== 'darwin-arm64' || receipt.notarized === true, 'macOS notarization is required')
 

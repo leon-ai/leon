@@ -273,7 +273,7 @@ it.skipIf(process.platform === 'win32')('publishes installers in the product dra
   expect(JSON.parse(await fs.readFile(statePath, 'utf8')).actions).toEqual([...actions, 'feed'])
 })
 
-it.skipIf(process.platform === 'win32').each(['version', 'commit', 'platform', 'tampering', 'signature', 'feed'])(
+it.skipIf(process.platform === 'win32').each(['version', 'commit', 'platform', 'tampering', 'signature', 'installation', 'feed'])(
   'rejects Desktop %s failures before a publication write', async (failure) => {
     const directory = path.join(root, 'desktop')
     env['LEON_DESKTOP_ASSETS'] = directory
@@ -284,9 +284,13 @@ it.skipIf(process.platform === 'win32').each(['version', 'commit', 'platform', '
       await fs.rm(folder, { recursive: true })
     } else if (failure === 'tampering') {
       await fs.writeFile(path.join(folder, `leon-desktop-${VERSION}-win32-x64.exe`), 'tampered')
-    } else if (failure === 'signature' || failure === 'feed') {
+    } else if (failure === 'signature' || failure === 'installation' || failure === 'feed') {
       const receipt = path.join(folder, 'desktop-verification.json')
-      const mismatch = failure === 'signature' ? { signed: false } : { feedURL: 'https://example.com/other-feed/' }
+      const mismatch = {
+        signature: { signed: false },
+        installation: { installedAndRelaunched: false },
+        feed: { feedURL: 'https://example.com/other-feed/' }
+      }[failure]
       await fs.writeFile(receipt, JSON.stringify({ ...JSON.parse(await fs.readFile(receipt, 'utf8')), ...mismatch }))
     }
     await expect(publish()).rejects.toThrow()

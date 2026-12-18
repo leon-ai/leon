@@ -7,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { desktopMetadataName } from './publish-release.mjs'
+import { verifyInstallation } from './verify-install.mjs'
 import { fileDigest } from './file-digest.mjs'
 import { YAML } from '../.generated/runtime/bootstrap-runtime.mjs'
 
@@ -104,6 +105,11 @@ if (process.platform === 'darwin') {
   assert.equal(pkg.stdout.trim(), host.stdout.trim(), 'Unexpected Debian package architecture')
 }
 
+// Keep installer writes confined to disposable CI runners.
+assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
+  'Native installation checks require a GitHub-hosted runner.')
+await verifyInstallation(BUILD, metadata)
+
 // Test signatures exercise the same checks but cannot authorize publication.
 if (process.platform === 'win32' && process.env.SIGNPATH_TEST_CERTIFICATE) {
   console.log('Verified Windows test signatures and update metadata. No release receipt issued.')
@@ -112,6 +118,6 @@ if (process.platform === 'win32' && process.env.SIGNPATH_TEST_CERTIFICATE) {
 
 const receipt = { version: manifest.version, feedURL: BUILD.feedURL, platform: `${process.platform}-${process.arch}`,
   commit: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null,
-  signed: process.platform !== 'linux', notarized: process.platform === 'darwin', files }
+  installedAndRelaunched: true, signed: process.platform !== 'linux', notarized: process.platform === 'darwin', files }
 await writeFile(path.join(output, 'desktop-verification.json'), JSON.stringify(receipt, null, 2) + '\n')
 console.log(`Verified ${receipt.platform}: ${files.length} distribution files`)
