@@ -3205,7 +3205,7 @@ export class CuaRuntime {
       const destination = hasText(to) && points?.get(to)
       if (!source || !destination || from === to || Object.keys(extra).length ||
           !runtime.revisionActions.has(action) || !transform || transform.fromZoom || transform.sourceOffset) {
-        throw new Error('No drag was sent. Observe this exact window with include_screenshot=true and no query. Use two distinct tokens from that full capture.')
+        throw new Error('No drag was sent. Observe this exact window with live=false, include_screenshot=true and no query. Use two distinct tokens from that full capture.')
       }
       // The normal dispatch path attaches this snapshot's UI revision.
       return { pid, window_id, from_x: source.x, from_y: source.y, to_x: destination.x, to_y: destination.y }
@@ -3474,7 +3474,13 @@ export class CuaRuntime {
           const rowHint = rowButtons.length
             ? `For buttons, ${rowButtons.join(', ')}. For another item, use its own token and a listed custom_actions name as the click action. `
             : ''
-          state['input_hint'] = rowHint + 'For navigation prefer invoke_menu with the matching path from menu_paths, this pid and window_id, and wait_for_title set to the destination. Check the destination title before reading its contents. Open-only cells do not support press.'
+          // A fresh capture replaces every token. Do not ask for another once
+          // the driver has supplied drag points for this snapshot.
+          const capture = this.revisions.get(getVisualTransformKey(input, parameters))
+          const dragHint = capture && capture.snapshot === id && (capture.dragPoints?.size ?? 0) >= 2
+            ? 'For a move, use drag_elements now with both visible items from this snapshot. '
+            : 'For a move, observe this window with live=false, include_screenshot=true and no query, then use drag_elements with both fresh tokens. '
+          state['input_hint'] = dragHint + rowHint + 'For navigation prefer invoke_menu with the matching path from menu_paths, this pid and window_id, and wait_for_title set to the destination. Check the destination title before reading its contents. Open-only cells do not support press.'
         } else if (roles.has('AXTextArea')) {
           state['input_hint'] = 'For an authorized edit and save in this focused editor, use one act with two steps (type_text then the Save hotkey) if no check is needed between them. Inspect the resulting dialog before further input.'
         } else if (roles.has('AXButton') || roles.has('AXPopUpButton')) {

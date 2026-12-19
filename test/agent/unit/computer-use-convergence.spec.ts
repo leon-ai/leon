@@ -456,6 +456,18 @@ describe('computer-use retry guard', () => {
     expect(getComputerUseRetryBlocker([failed, batch()], name, pixels)).toBeNull()
   })
 
+  it('requests a non-live window capture before dragging tokens from a tree or live view', () => {
+    const win = { pid: 42, window_id: 7 }
+    const drag = JSON.stringify({ ...win, from_element_token: 'view:1', to_element_token: 'view:2' })
+    const check = (state: object): string | null => getComputerUseRetryBlocker([{
+      function: 'computer_use.cua.observe', status: 'success',
+      observation: JSON.stringify({ data: { output: { result: { ...win, ...state } } } })
+    }], 'computer_use.cua.drag_elements', drag)
+    expect(check({ snapshot_id: 'view' })).toContain('live=false')
+    expect(check({ capture_target: { live_view: 'active' } })).toContain('live=false')
+    expect(check({ snapshot_id: 'view', screenshot_frame_valid: true })).toBeNull()
+  })
+
   it('includes clicks inside executed and proposed batches', () => {
     expect(getComputerUseRetryBlocker([batch(), batch()], BATCH, batch().requestedToolInput!)).toContain('retry blocked')
     expect(getComputerUseRetryBlocker([batch(), batch()], CLICK, JSON.stringify(INPUT))).toContain('retry blocked')

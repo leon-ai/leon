@@ -1545,7 +1545,7 @@
       }
     },
     "drag_elements": {
-      "description": "Drag one observed item onto another in the same window using both current element tokens (snapshot_id:N for row [N]). Verify the returned state. Load drag for unnumbered targets.",
+      "description": "Drag between two visible items in one window. Use both tokens from the current full window screenshot (snapshot_id:N for row [N]). If missing, observe with live=false, include_screenshot=true and no query. Verify the returned state.",
       "deduplicate_calls": false,
       "parameters": {
         "type": "object",

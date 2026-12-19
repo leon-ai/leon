@@ -1,6 +1,7 @@
 import {
   COMPUTER_USE_CAPTURE_ACTIONS,
   COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
+  COMPUTER_USE_DRAG_ELEMENTS_NAME,
   COMPUTER_USE_WINDOW_BATCHES,
   getComputerUseWindowBatch,
   expandComputerUseSequenceSteps,
@@ -792,8 +793,17 @@ export function getComputerUseRetryBlocker(
   // Invalid batches have no executed steps to match below. Return the same
   // correction as the device before starting a worker or disturbing a live view.
   const act = qualifiedName === COMPUTER_USE_DEVICE_TOOL + '.' + COMPUTER_USE_FOCUSED_SEQUENCE_NAME
+  const drag = qualifiedName === COMPUTER_USE_DEVICE_TOOL + '.' + COMPUTER_USE_DRAG_ELEMENTS_NAME
   const click = qualifiedName === COMPUTER_USE_DEVICE_TOOL + '.click'
-  const request = act || click ? parseJsonRecord(requestedToolInput) : null
+  const request = act || drag || click ? parseJsonRecord(requestedToolInput) : null
+  if (drag && request && last?.status === 'success' && last.function.startsWith(COMPUTER_USE_DEVICE_TOOL + '.')) {
+    const state = desktopState(parseJsonRecord(last.observation) ?? {})
+    if (state && state['pid'] === request['pid'] && state['window_id'] === request['window_id'] &&
+        (asRecord(state['capture_target'])?.['live_view'] ||
+          (state['snapshot_id'] && state['screenshot_frame_valid'] !== true))) {
+      return 'No drag was sent. Observe this window with live=false, include_screenshot=true and no query. Use both fresh element tokens from that capture.'
+    }
+  }
   let pixelInput = click && request?.['x'] !== undefined
   // Root required fields are checked against the callable schema by the loop.
   if (act && request && 'target' in request) {

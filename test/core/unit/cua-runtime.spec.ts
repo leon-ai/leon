@@ -1218,6 +1218,38 @@ describe('CuaRuntime', () => {
     expect(driver.callTool.mock.calls.filter(([name]) => name === 'click')).toHaveLength(1)
   })
 
+  it.runIf(process.platform === 'darwin')('requests drag geometry only until the exact window has two usable points', async () => {
+    const win = { pid: 42, window_id: 7 }
+    const elements = [0, 1].map((x) => ({
+      role: 'AXCell', element_token: `view:${x}`, screenshot_frame: { x, y: 0, w: 1, h: 1 }
+    }))
+    const driver = createDriver({})
+    driver.callTool.mockImplementation(async (name, raw) => {
+      const capture = name === 'get_window_state' && JSON.parse(raw).include_screenshot
+      return {
+        images: capture ? [{ dataBase64: 'aW1hZ2U=', mimeType: 'image/png' }] : [],
+        text: '', isError: false, degraded: false,
+        structuredJson: JSON.stringify({
+          ...win, snapshot_id: 'view', ui_tree_revision: 1, tree_markdown: '[0] Source [1] Destination',
+          elements: [{ role: 'AXTable' }, ...elements], element_count: 3,
+          screenshot_frame_valid: true, screenshot_width: 2, screenshot_height: 1
+        })
+      }
+    })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const read = (capture: boolean): ReturnType<CuaRuntime['execute']> => runtime.execute({
+      toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'drag-points',
+      functionName: 'get_window_state', parameters: { ...win, include_screenshot: capture }
+    })
+    const tree = await read(false)
+    const frame = await read(true)
+    expect(tree.output['result']).toMatchObject({ input_hint: expect.stringContaining('live=false') })
+    expect(frame.output['result']).toMatchObject({ input_hint: expect.stringContaining('drag_elements now') })
+    for (const artifact of frame.output['artifacts'] as Array<{ path: string }>) {
+      await fs.promises.rm(artifact.path, { force: true })
+    }
+  })
+
   it('grounds one right-click in a matching screenshot and returns a reusable desktop target', async () => {
     const observed = { text: '', images: [{ dataBase64: 'aW1hZ2U=', mimeType: 'image/png' }],
       structuredJson: '{"screenshot_width":1,"screenshot_height":1}', rawJson: '{}', isError: false, degraded: false }
