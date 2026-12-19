@@ -10,7 +10,9 @@ import {
   COMPUTER_USE_MODEL_OUTPUT_MAX_CHARS, CUA_TELEMETRY_ENABLED_ENV,
   CUA_DISABLE_A11Y_ADVERTISE_ENV, CUA_X11_UINPUT_SAFETY_ENV, CUA_WINDOW_CHANGE_TIMEOUT_ENV
 } from '../constants'
-import { asRecord, hasText } from '../utils'
+import { LIVE_INPUT_NOT_SENT } from '../action-contract'
+import { getVisualTransformKey } from '../computer-use-coordinate-mapper'
+import { asRecord, hasText, readPngDimensions } from '../utils'
 import { MacLiveTransport } from './cua-macos-live'
 
 const LIVE_META = 'ai.cua/live'
@@ -63,6 +65,8 @@ function liveAction(step: SequenceStep): Record<string, unknown> {
 export class CuaLive {
   private readonly client = new Client({ name: 'leon-cua', version: '1.0.0' })
   private view?: number
+  public frame?: { key: string, longEdge: number }
+  public refusedPoint = false
   private handle: string | undefined
 
   public constructor(
@@ -157,25 +161,38 @@ export class CuaLive {
     this.handle = randomUUID()
     this.view = view
     const captureTarget = { kind: 'window', pid: this.pid, window_id: this.windowId, live_view: this.handle }
+    const image = images.at(-1)
+    if (image?.mimeType === 'image/png') {
+      const { width, height } = readPngDimensions(Buffer.from(image.dataBase64.slice(0, 32), 'base64'))
+      this.frame = { key: getVisualTransformKey(input, captureTarget), longEdge: Math.max(width, height) }
+    }
     const state = {
       // Leon can continue from the verified pixels. Live rows are scoped
       // to this view and never constitute a complete SDK accessibility tree.
       pid: this.pid, window_id: this.windowId,
       visual_state_id: evidence.visualStateId, screenshot_frame_valid: true, elements_complete: false,
       capture_target: captureTarget, source: meta?.['source'],
-      guidance: 'Copy capture_target including live_view into act.target. For [n] use parameters.row=n, exact name, or focus pixels. Observe with live=false for shortcuts, drags or dialogs.',
+      guidance: 'Copy capture_target including live_view into act.target. Use a live row, exact name, or focus={x,y} with optional steps=[{text:"…"}]. Observe with live=false for shortcuts, drags or dialogs.',
       text: text.slice(0, COMPUTER_USE_MODEL_OUTPUT_MAX_CHARS)
     }
-    const message = ok ? 'Live view updated.' : 'Live input stopped. Check completed steps before continuing.'
+    // Only a complete receipt with zero attempts rules out partial delivery.
+    const notSent = !ok && completed === 0 && meta?.['attempted'] === 0 && meta['missing_receipt'] === false
+    const first = steps[0]
+    this.refusedPoint = notSent && first?.action === 'click' && first.parameters['x'] !== undefined
+    const message = ok ? 'Live view updated.' : notSent
+      ? 'No input was sent. Inspect the new frame. Use its current target or observe with live=false for changing content.'
+      : 'Live input stopped. Check completed steps before continuing.'
     return {
       success: ok, message,
       output: {
         capture_target: captureTarget,
         ...(steps.length ? {
+          ...(notSent ? { effect: 'not_sent', error_code: LIVE_INPUT_NOT_SENT } : {}),
           planned_action_count: steps.length, completed_action_count: completed,
           attempted_action_count: meta?.['attempted'], missing_receipt: meta?.['missing_receipt'],
           steps: steps.map((step, index) => ({
-            action: step.action, success: typeof completed === 'number' && index < completed
+            action: step.action, success: typeof completed === 'number' && index < completed,
+            ...(notSent && index > 0 ? { skipped: true } : {})
           })),
           post_action_state: state
         } : { result: state }),

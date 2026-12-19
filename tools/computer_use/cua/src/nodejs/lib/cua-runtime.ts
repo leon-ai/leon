@@ -327,6 +327,7 @@ export class CuaRuntime {
   private readonly setOfMarkModeResolver: ComputerUseSetOfMarkModeResolver
   private executionTail: Promise<void> = Promise.resolve()
   private live: CuaLive | undefined
+  private lastLiveFrame?: CuaLive['frame']
 
   public constructor(
     driverFactory: ComputerUseDriverFactory = createCuaDriverAdapter,
@@ -373,7 +374,12 @@ export class CuaRuntime {
           }
           const { steps } = prepareActionSequence(input, input.parameters, true)
           await this.checkSequenceWindow(input, target, undefined, false)
-          return await this.live.act(input, target, steps)
+          const previousRefusal = this.live.refusedPoint
+          const receipt = await this.live.act(input, target, steps)
+          if (previousRefusal && this.live.refusedPoint) {
+            return await this.refreshRefusedWindow(input, target, receipt)
+          }
+          return receipt
         }
         // Native operations can invalidate the watched surface, even when
         // the PID and window ID survive. Never reuse a view across routes.
@@ -404,6 +410,7 @@ export class CuaRuntime {
   public async dispose(): Promise<void> {
     await this.executionTail
     await this.closeLive()
+    this.lastLiveFrame = undefined
     this.visualTransforms.clear()
     this.visualStateIds.clear()
     this.snapshotViews.clear()
@@ -417,7 +424,46 @@ export class CuaRuntime {
   private async closeLive(): Promise<void> {
     const live = this.live
     this.live = undefined
-    await live?.close()
+    if (live) {
+      this.lastLiveFrame = live.frame
+      await live.close()
+    }
+  }
+
+  /** Retire the watcher after two confirmed zero-input point refusals. Never replay the batch. */
+  private async refreshRefusedWindow(
+    input: ToolExecutionContext,
+    target: Record<string, unknown>,
+    receipt: ToolRuntimeResult
+  ): Promise<ToolRuntimeResult> {
+    await this.closeLive()
+    const { pid, window_id } = target
+    const window = { kind: 'window', pid, window_id }
+    const observation = await this.observeExactWindow(input, { pid, window_id, include_screenshot: true })
+    const state = asRecord(observation.output['result'])
+    // Never return the retired handle or its image alongside a native capture.
+    const counts = { ...receipt.output }
+    delete counts['capture_target']
+    delete counts['post_action_state']
+    delete counts['artifacts']
+    if (!observation.success || !state || state['screenshot_frame_valid'] !== true ||
+        !observation.modelFiles?.length || state['degraded']) {
+      this.forgetVisualState(input, window)
+      return {
+        success: false, output: counts,
+        message: 'No input was sent. Observe the exact window with live=false and include_screenshot=true before continuing.'
+      }
+    }
+    return {
+      success: false,
+      message: 'No input was sent. Live mode closed. Locate the control in this new window image and use its capture_target without live_view.',
+      output: {
+        capture_target: window, ...counts,
+        post_action_state: { capture_target: window, ...state },
+        artifacts: observation.output['artifacts']
+      },
+      modelFiles: observation.modelFiles
+    }
   }
 
   private async executeAction(
@@ -2882,6 +2928,12 @@ export class CuaRuntime {
   ): Promise<CuaToolResult> {
     input.signal?.throwIfAborted()
     if (action === 'get_window_state') {
+      // Match the last live image on this exact surface. Let the driver
+      // scale its own capture so clicks and accessibility geometry agree.
+      if (this.lastLiveFrame?.key === getVisualTransformKey(input, parameters) &&
+          parameters['include_screenshot'] !== false && parameters['max_image_dimension'] === undefined) {
+        parameters = { ...parameters, max_image_dimension: this.lastLiveFrame.longEdge }
+      }
       // Token drags need geometry on every OS. Fetch it in the same snapshot
       // as the Markdown so a second tree walk cannot invalidate the tokens.
       this.sheet = undefined

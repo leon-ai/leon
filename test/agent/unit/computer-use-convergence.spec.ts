@@ -423,6 +423,57 @@ describe('computer-use retry guard', () => {
     expect(buildComputerUseConvergenceHint([batch()])).toBeNull()
   })
 
+  it('bounds refused points across changing frames while leaving fresh native input available', () => {
+    const name = 'computer_use.cua.act'
+    const window = { kind: 'window', pid: 42, window_id: 7 }
+    const focus = { x: 60, y: 30 }
+    const attempt = (view: string, next: string): ExecutionRecord => ({
+      function: name, status: 'error',
+      requestedToolInput: JSON.stringify({ target: { ...window, live_view: view }, focus, steps: [{ text: 'Find' }] }),
+      observation: JSON.stringify({ data: { output: { result: {
+        error_code: 'live_input_not_sent', attempted_action_count: 0, completed_action_count: 0, missing_receipt: false,
+        steps: [{ action: 'click', success: false }, { action: 'type_text', success: false }],
+        post_action_state: { ...window, visual_state_id: next, capture_target: { ...window, live_view: next } }
+      } } } })
+    })
+    const history = [attempt('first', 'second'), attempt('second', 'third')]
+    const current = { ...window, live_view: 'third' }
+    const check = (target: object, point = focus): string | null =>
+      getComputerUseRetryBlocker(history, name, JSON.stringify({ target, focus: point }))
+    expect(check(current)).toContain('live=false')
+    expect(check(window)).toBeNull()
+    expect(check({ ...current, window_id: 8 })).toBeNull()
+    expect(check(current, { x: 360, y: 250 })).toBeNull()
+  })
+
+  it('accepts a leading click and plain typing on the current view without reusing a refused view', () => {
+    const name = 'computer_use.cua.act'
+    const win = { kind: 'window', pid: 42, window_id: 7 }
+    const current = { ...win, live_view: 'current' }
+    const click = { action: 'click', parameters: { x: 50, y: 30 } }
+    const type = { action: 'type_text', parameters: { text: 'Search terms' } }
+    const request = (target: object, steps: object[]): string => JSON.stringify({ target, steps })
+    const failed: ExecutionRecord = {
+      function: name, status: 'error',
+      requestedToolInput: request({ ...win, live_view: 'old' }, [click]),
+      observation: JSON.stringify({ data: { output: { result: {
+        error_code: 'live_input_not_sent', post_action_state: { capture_target: current }
+      } } } })
+    }
+    expect(getComputerUseRetryBlocker([failed], name, failed.requestedToolInput!)).toContain('expired')
+    for (const steps of [[click], [click, type], [click, { text: 'Search terms' }]]) {
+      expect(getComputerUseRetryBlocker([failed], name, request(current, steps))).toBeNull()
+      expect(getComputerUseRetryBlocker([], name, request(win, steps))).toBeNull()
+    }
+    for (const steps of [
+      [type, click], [click, click], [{ ...click, expect: 'Title' }, type],
+      [click, { ...type, parameters: { ...type.parameters, element_token: 'other' } }],
+      [click, { ...type, parameters: { ...type.parameters, mode: 'replace' } }]
+    ]) {
+      expect(getComputerUseRetryBlocker([], name, request(current, steps))).toContain('No input was sent')
+    }
+  })
+
   it('rejects unsafe pixel menus before dispatch and allows standalone grounded requests', () => {
     const name = 'computer_use.cua.act'
     const focus = { x: 4, y: 8, button: 'right' }

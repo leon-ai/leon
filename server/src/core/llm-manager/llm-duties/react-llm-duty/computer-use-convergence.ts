@@ -3,6 +3,7 @@ import {
   COMPUTER_USE_FOCUSED_SEQUENCE_NAME,
   COMPUTER_USE_DRAG_ELEMENTS_NAME,
   COMPUTER_USE_WINDOW_BATCHES,
+  LIVE_INPUT_NOT_SENT,
   getComputerUseWindowBatch,
   expandComputerUseSequenceSteps,
   expandKeyboardStep,
@@ -153,7 +154,13 @@ function parseComputerUseExecutions(
     envelope,
     (record) => Array.isArray(record['steps'])
   )?.['steps']
+  // The live driver refuses the plan before the first input. Its receipt
+  // belongs only to that first step, never to the unattempted tail.
+  const refusedLive = parsed.failureCode === LIVE_INPUT_NOT_SENT
   const actions = steps.flatMap((value, index) => {
+    if (refusedLive && index > 0) {
+      return []
+    }
     const step = focusedSequence ? expandKeyboardStep(value) : asRecord(value)
     const parameters = asRecord(step?.['parameters'])
     if (typeof step?.['action'] !== 'string' || !parameters) return []
@@ -171,7 +178,7 @@ function parseComputerUseExecutions(
       requestedToolInput: JSON.stringify(
         dialog ? { ...parameters, target: dialog } : resolveComputerUseSequenceParameters(parameters, input?.['target'])
       ),
-      observation: JSON.stringify(result ?? {})
+      observation: JSON.stringify(refusedLive ? { error_code: parsed.failureCode } : result ?? {})
     })
     // Only a single named click can be attributed to this whole-window capture.
     // Keep the original uncertain effect for retry checks and final verification.
@@ -807,6 +814,16 @@ export function getComputerUseRetryBlocker(
   let pixelInput = click && request?.['x'] !== undefined
   // Root required fields are checked against the callable schema by the loop.
   if (act && request && 'target' in request) {
+    const target = asRecord(request['target'])
+    if (target?.['live_view'] && last?.function === qualifiedName && last.status === 'error') {
+      const receipt = parseJsonRecord(last.observation)
+      const refreshed = asRecord(desktopState(receipt ?? {})?.['capture_target'])
+      if (refreshed && refreshed['pid'] === target['pid'] && refreshed['window_id'] === target['window_id'] &&
+          hasText(refreshed['live_view']) && refreshed['live_view'] !== target['live_view'] &&
+          findNestedString(receipt, 'error_code') === LIVE_INPUT_NOT_SENT) {
+        return 'No input was sent. This live view expired. Locate the control again in the returned frame and copy its entire capture_target.'
+      }
+    }
     try {
       const first = asRecord(expandFocusedSteps(request)[0])
       pixelInput = asRecord(first?.['parameters'])?.['x'] !== undefined
@@ -886,6 +903,7 @@ export function getComputerUseRetryBlocker(
 
   const history = executionHistory
     .flatMap((execution) => parseComputerUseExecutions(execution))
+  const live = !!asRecord(request?.['target'])?.['live_view']
   for (const candidate of candidates) {
     if (qualifiedName.startsWith(COMPUTER_USE_DEVICE_TOOL + '.') && repeatsFailedInput(executionHistory, candidate)) {
       return 'Computer-use retry blocked: the same input failed on two passes through this sequence. Stop repeating it. Use a different authorized route or report the completed work and any remaining uncertainty.'
@@ -897,7 +915,13 @@ export function getComputerUseRetryBlocker(
       if (previous.targetKey !== candidate.targetKey) continue
       // Refocusing can resolve a delivery refusal without changing pixels.
       if (previous.focusRecovered) break
-      if (previous.visualStateId) {
+      // Changing pixels and fresh handles do not prove progress. A fresh
+      // non-live observation, however, offers a different input route.
+      if (previous.failureCode === LIVE_INPUT_NOT_SENT) {
+        if (!live) {
+          break
+        }
+      } else if (previous.visualStateId) {
         latestVisualStateId ??= previous.visualStateId
         if (latestVisualStateId !== previous.visualStateId) break
       }
@@ -910,6 +934,9 @@ export function getComputerUseRetryBlocker(
       failedAttempts += 1
     }
     if (failedAttempts >= AGENT_COMPUTER_USE_REPEATED_VISUAL_STATE_THRESHOLD) {
+      if (failureCode === LIVE_INPUT_NOT_SENT) {
+        return 'No input was sent. Stop live retries. Observe this exact window with live=false and include_screenshot=true, then locate the control again.'
+      }
       return `Computer-use retry blocked: equivalent input repeatedly failed with ${failureCode}. Inspect the failure diagnostics and current target, then resolve the cause or use a different grounded control or input route. Do not replay the same failed input. This is not a request for renewed user permission.`
     }
     const repeats = countObservations(getUnchangedStateExecutions(history, candidate.targetKey)
