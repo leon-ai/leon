@@ -33,7 +33,7 @@ import {
 } from './action-contract'
 import {
   DIALOG_OPENING_ACTIONS, hasSequenceSelector, normalizeActionArguments, prepareActionSequence, prepareDialogContinuation,
-  resolveSettleMs, type DialogContinuation, type OpenOnlyControls
+  resolveSettleMs, type DialogContinuation, type OpenOnlyControls, type SequenceStep
 } from './computer-use-action-sequence'
 import { nativeKeys, readBatchReport, resolveRowSelection, supportsSelection } from './native-batch'
 import { ComputerUseApplicationLauncher, matchRegisteredApplications } from './computer-use-application-launcher'
@@ -1882,12 +1882,46 @@ export class CuaRuntime {
     }
   }
 
+  /**
+   * A popover text field can support editing without AXPress. Replace only
+   * the exact click, select-all and type sequence on a current plain field.
+   */
+  private normalizePopoverReplacement(
+    input: ToolExecutionContext, target: Record<string, unknown>, steps: SequenceStep[]
+  ): void {
+    const [click, select, type] = steps
+    if (steps.length !== 3 || click?.action !== 'click' || type?.action !== 'type_text' ||
+        !select || steps.some((step) => step.parameters['target'] !== target ||
+          Object.entries(step).some(([key, value]) => key !== 'parameters' && key !== 'action' && value !== undefined))) {
+      return
+    }
+    const token = click.parameters['element_token']
+    const text = type.parameters['text']
+    const keys = select.parameters['keys']
+    const modifiers = select.parameters['modifiers']
+    const selectAll = select.action === 'hotkey' && Object.keys(select.parameters).length === 2 &&
+      JSON.stringify(keys) === JSON.stringify(COMPUTER_USE_SELECT_ALL_KEYS)
+    const selectKey = select.action === 'press_key' && Object.keys(select.parameters).length === 3 &&
+      Array.isArray(modifiers) && modifiers.length === 1 && modifiers[0] === COMPUTER_USE_SELECT_ALL_KEYS[0] &&
+      select.parameters['key'] === COMPUTER_USE_SELECT_ALL_KEYS[1]
+
+    if ((!selectAll && !selectKey) || !hasText(token) || !hasText(text) ||
+        Object.keys(click.parameters).length !== 2 || Object.keys(type.parameters).length !== 2 ||
+        !this.revisions.get(getVisualTransformKey(input, target))?.popoverTokens?.textFields.has(token)) {
+      return
+    }
+    steps.splice(0, steps.length, { action: 'set_value', parameters: { target, element_token: token, value: text } })
+  }
+
   private async executeActionSequence(
     input: ToolExecutionContext,
     parameters: Record<string, unknown>,
     focused = false
   ): Promise<ToolRuntimeResult> {
     const { batchTarget: requestedTarget, steps } = prepareActionSequence(input, parameters, focused, this.openOnly)
+    if (focused && requestedTarget?.['kind'] === 'window' && process.platform === 'darwin') {
+      this.normalizePopoverReplacement(input, requestedTarget, steps)
+    }
     const openPanel = focused && parameters['open_path'] != null
     let batchTarget = requestedTarget
     const captureAfter = (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] ?? true) === true
