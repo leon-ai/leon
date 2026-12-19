@@ -86,6 +86,9 @@ import {
 } from './utils'
 
 class ClipboardWriteError extends Error {}
+class ForegroundChangedError extends Error {}
+
+const POPOVER_COMPLETION = 'Compare the requested changes with the updated item outside the editor. If all changes are reflected and no explicit save or other step is required, finish now. Leave the popover open. Do not click outside, press Escape or clear a search just to confirm an edit.'
 
 // AppKit identifiers are independent of the application and UI language.
 const OPEN_PANEL_ID = 'open-panel'
@@ -289,7 +292,7 @@ export class CuaRuntime {
   private readonly snapshotViews = new Map<string, string>()
   private readonly interactionWindows = new Map<string, {
     pid: number
-    passive?: { windowId: number, front: string }
+    passive?: { windowId: number, front: string, hasPopover: boolean }
   }>()
   private openOnly?: OpenOnlyControls
   private sheet?: { window: string, savePanel: boolean, openPanel: boolean, outputPath?: string, fields: Map<string, Record<string, unknown> | null> }
@@ -1054,6 +1057,11 @@ export class CuaRuntime {
         runtime.releaseRecordingWorker?.()
         delete runtime.releaseRecordingWorker
       }
+      // A field readback alone cannot prove that an application saved the item.
+      const confirmedPopoverEdit = succeeded && popoverInput && action === 'set_value' &&
+        primaryResult['effect'] === 'confirmed' && capturedState && !capturedState.result['recovery'] &&
+        capturedState.result['truncated'] === false && hasText(capturedState.result['tree_markdown']) &&
+        hasWindowTree(capturedState.result, actionParameters)
       const successMessage = visualStateUnchanged
         ? 'Computer input was delivered, but the captured interface did not change. Treat the intended effect as unverified.'
         : this.getSuccessMessage(primaryResult)
@@ -1075,7 +1083,8 @@ export class CuaRuntime {
             post_action_state: capturedState.result,
             next_step: capturedState.result['success'] === false
               ? 'Input may have landed, but the post-action observation failed. Follow its recovery diagnostics before another pixel action; do not replay input solely because capture failed.'
-              : 'Inspect the fresh post-action state before continuing. Inspect new windows/dialogs instead of restoring the previous window. For loading destinations observe with settle_ms; reuse current evidence and never replay input solely because capture failed.'
+              : confirmedPopoverEdit ? POPOVER_COMPLETION
+                : 'Inspect the fresh post-action state before continuing. Inspect new windows/dialogs instead of restoring the previous window. For loading destinations observe with settle_ms; reuse current evidence and never replay input solely because capture failed.'
           } : {}),
           ...(visualStateUnchanged
             ? {
@@ -1585,7 +1594,13 @@ export class CuaRuntime {
     }
     if (!front || !passive || passive.windowId !== target['window_id'] ||
         passive.front !== getVisualTransformKey(input, front) || !windows.some(matches)) {
-      throw new Error('The foreground changed. Inspect the current window before continuing. No input was sent.')
+      throw new ForegroundChangedError('The foreground changed. Inspect the current window before continuing. No input was sent.')
+    }
+    // A passive read of the host is useful for its controls, but raising it
+    // over its own popover can dismiss the editor or redirect a keystroke.
+    if (passive.hasPopover && front['pid'] === target['pid'] &&
+        await this.readPopoverHost(runtime, input, front) === target['window_id']) {
+      throw new ForegroundChangedError('The popover is still in front of its parent. No input was sent.')
     }
     const activation = await this.executeAction(input, 'bring_to_front', {
       pid: target['pid'], window_id: target['window_id'], [COMPUTER_USE_CAPTURE_AFTER_PARAMETER]: false
@@ -1674,7 +1689,11 @@ export class CuaRuntime {
     if (process.platform === 'darwin' && isWindowId(pid) && isWindowId(windowId)) {
       const passive = front && isWindowId(front['pid']) && isWindowId(front['window_id']) &&
         (front['pid'] !== pid || front['window_id'] !== windowId)
-        ? { windowId, front: getVisualTransformKey(input, front) } : undefined
+        ? {
+            windowId,
+            front: getVisualTransformKey(input, front),
+            hasPopover: !!this.revisions.get(getVisualTransformKey(input, parameters))?.popoverTokens
+          } : undefined
       this.rememberVisualState(this.interactionWindows, getVisualTransformKey(input, { scope: 'desktop' }), { pid, passive })
     }
     return {
@@ -1747,6 +1766,12 @@ export class CuaRuntime {
   }
 
   private executionFailure(error: unknown): ToolRuntimeResult {
+    if (error instanceof ForegroundChangedError) {
+      const failed = this.failure(error.message)
+      failed.output['error_code'] = 'foreground_changed'
+      failed.output['recovery'] = 'Do not repeat the blocked input. If the item already reflects every requested edit and no save or other step is required, finish without dismissing the editor. Otherwise inspect the foreground before continuing.'
+      return failed
+    }
     if (error instanceof ClipboardWriteError) {
       const failed = this.failure(error.message)
       failed.output['error_code'] = 'clipboard_write_failed'
