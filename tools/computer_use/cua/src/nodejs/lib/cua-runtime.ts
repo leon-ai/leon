@@ -197,6 +197,7 @@ function opensDialog(labels: unknown): boolean {
 }
 
 interface PopoverTokens {
+  cancel?: string
   pressable: Map<string, Record<string, unknown>>
   textFields: Set<string>
   pickers: Map<string, PopoverPicker>
@@ -207,6 +208,7 @@ interface PopoverTokens {
  * Multiple popovers leave the foreground control ambiguous.
  */
 function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
+  let cancel: string | undefined
   const descendants = new Set<number>()
   const pressable = new Map<string, Record<string, unknown>>()
   const textFields = new Set<string>()
@@ -216,6 +218,11 @@ function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
     if (!element || typeof element['element_index'] !== 'number') continue
     if (element['role'] === 'AXPopover') {
       if (descendants.size) return
+      const actions = element['actions']
+      if (element['enabled'] !== false && element['visible'] !== false &&
+          Array.isArray(actions) && actions.includes('AXCancel') && hasText(element['element_token'])) {
+        cancel = element['element_token']
+      }
     } else {
       const parent = element['parent_index']
       if (typeof parent !== 'number' || !descendants.has(parent)) continue
@@ -243,7 +250,7 @@ function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
     }
     descendants.add(element['element_index'])
   }
-  return { pressable, textFields, pickers }
+  return { cancel, pressable, textFields, pickers }
 }
 
 function isVisibleWindow(window: Record<string, unknown>): boolean {
@@ -590,18 +597,18 @@ export class CuaRuntime {
           (hasText(token) ? token.startsWith(binding.snapshot + ':') : actionParameters['x'] != null || action === 'drag')) {
         actionParameters['ui_tree_revision'] = binding.revision
       }
+      // The popover itself owns Cancel. Never substitute Escape or activate its parent.
+      const clickAction = actionParameters['action'] ?? 'press'
+      const cancelPopover = clickAction === 'cancel' && token === popoverTokens?.cancel &&
+        (!Array.isArray(input.parameters['steps']) || input.parameters['steps'].length === 1)
       const popoverInput = hasText(token) && binding && popoverTokens &&
         actionParameters['ui_tree_revision'] === binding.revision && token.startsWith(binding.snapshot + ':') &&
-        actionParameters['x'] == null && actionParameters['y'] == null && !actionParameters['modifier'] &&
-        !actionParameters['action'] && (actionParameters['count'] ?? 1) === 1 && (actionParameters['button'] ?? 'left') === 'left' &&
-        ((action === 'click' && popoverTokens.pressable.has(token)) ||
-          (action === 'set_value' && runtime.revisionActions.has(action) &&
+        actionParameters['x'] == null && actionParameters['y'] == null &&
+        !actionParameters['modifier'] && !actionParameters['modifiers'] &&
+        (actionParameters['count'] ?? 1) === 1 && (actionParameters['button'] ?? 'left') === 'left' &&
+        ((action === 'click' && (cancelPopover || (clickAction === 'press' && popoverTokens.pressable.has(token)))) ||
+          (action === 'set_value' && !actionParameters['action'] && runtime.revisionActions.has(action) &&
             typeof actionParameters['value'] === 'string' && (popoverTokens.textFields.has(token) || !!picker?.time)))
-      // Any input may move the observed rows, even without a follow-up capture.
-      if (binding && COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
-        delete binding.dragPoints
-        delete binding.popoverTokens
-      }
       const checkedClick = observationOptions.verifyClickInSequence &&
         (actionParameters['delivery_mode'] !== CUA_FOREGROUND_DELIVERY_MODE || observationOptions.nextNamedClick)
       // Return in Go to Folder is followed by our own wait for the original
@@ -688,6 +695,14 @@ export class CuaRuntime {
             [COMPUTER_USE_CAPTURE_AFTER_PARAMETER]: false
           })
           if (!activation.success) return activation
+        }
+      }
+      // A foreground refusal dispatches nothing. Keep the current controls for
+      // a verified recovery.
+      if (COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
+        if (binding) {
+          delete binding.dragPoints
+          delete binding.popoverTokens
         }
       }
       // Probe only on an unfiltered window observation. Pixel requests, tutorial
@@ -3407,7 +3422,7 @@ export class CuaRuntime {
           state['input_hint'] = `For an authorized Save or Export on the system file panel, call prepare_save(pid=${state['pid']}, window_id=${state['window_id']}, filename, directory) directly. It navigates to the folder for you, including ~/ paths. Verify the result before a separate authorized Save.`
         } else if (sheets.size) {
           state['input_hint'] = 'Inspect the frontmost sheet before interacting with its controls.'
-        } else if (popover && (popover.textFields.size || popover.pickers.size)) {
+        } else if (popover) {
           const fields = [...popover.pickers.values()]
           const times: string[] = []
 
@@ -3423,7 +3438,9 @@ export class CuaRuntime {
               }
             }
           }
-          state['input_hint'] = 'Use this window target for popover controls. Replace an AXTextField directly with set_value and its element_token. Use click only on pressable controls.' +
+          state['input_hint'] = 'Check the item shown in the popover before editing. Use this window target for its controls.' +
+            (popover.cancel ? ` To dismiss an unintended popover, use click with element_token="${popover.cancel}" and action="cancel" alone. Observe the result before continuing.` : '') +
+            (popover.textFields.size ? ' Replace an AXTextField directly with set_value and its element_token.' : '') +
             (times.length ? ` Local times: ${times.join(', ')}. Use set_value with HH:mm on one time token per act. Check the returned times and use fresh tokens for the next change.` : '')
         } else if (roles.has('AXWebArea') && asRecord(state['capture_coverage'])?.['browser_chrome']) {
           state['input_hint'] = 'For web page controls use browser inspect directly when available. Match the intended tab. Use native input for browser chrome and system dialogs.'

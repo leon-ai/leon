@@ -1304,13 +1304,16 @@ describe('CuaRuntime', () => {
 
   it.skipIf(process.platform !== 'darwin').each([
     'hosted', 'ordinary', 'wrong host', 'wrong app', 'ambiguous', 'focus lost', 'stale token',
-    'outside popover', 'multiple popovers', 'keyboard', 'pixel', 'failed probe'
+    'outside popover', 'multiple popovers', 'keyboard', 'pixel', 'failed probe',
+    'cancel after refusal', 'unadvertised cancel', 'wrong cancel token'
   ])('keeps foreground checks for a hosted popover (%s)', async (scenario) => {
     const parent = { pid: 42, window_id: 7, is_on_screen: true, z_index: 1 }
     const popup = { ...parent, pid: scenario === 'wrong app' ? 43 : 42, window_id: 8, z_index: scenario === 'ambiguous' ? 1 : 2 }
     const token = 's00000001:3'
+    const cancel = 's00000001:1'
     const elements = [
-      { role: 'AXPopover', element_index: 1 },
+      { role: 'AXPopover', element_index: 1, element_token: cancel,
+        actions: scenario === 'unadvertised cancel' ? [] : ['AXCancel'] },
       { role: 'AXGroup', element_index: 2, parent_index: 1 },
       { role: 'AXButton', element_index: 3, parent_index: scenario === 'outside popover' ? 0 : 2,
         element_token: token, actions: ['AXPress'] }
@@ -1318,7 +1321,8 @@ describe('CuaRuntime', () => {
     if (scenario === 'multiple popovers') elements.push({ role: 'AXPopover', element_index: 4 })
     const driver = Object.assign(createDriver({}), { readSheetFocus: async () => null })
     driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [
-      { name: 'click', inputSchema: { properties: { ui_tree_revision: {}, delivery_mode: {} } } }
+      { name: 'click', inputSchema: { properties: { ui_tree_revision: {}, delivery_mode: {}, session: {}, action: {} } } },
+      { name: 'press_key', inputSchema: { properties: { session: {} } } }
     ] }))
     let observed = false
     let probes = 0
@@ -1348,6 +1352,26 @@ describe('CuaRuntime', () => {
     const read = await runtime.execute({ ...context, functionName: 'observe',
       parameters: { pid: target.pid, window_id: target.window_id, include_screenshot: false } })
     expect(read.success, read.message).toBe(true)
+    if (scenario === 'cancel after refusal' || scenario === 'unadvertised cancel' || scenario === 'wrong cancel token') {
+      const blocked = await runtime.execute({ ...context, functionName: 'act',
+        parameters: { target, steps: [{ key: 'escape' }] } })
+      expect(blocked.output['error_code']).toBe('foreground_changed')
+      expect(driver.setAgentCursorEnabled).not.toHaveBeenCalledWith(expect.objectContaining({ enabled: true }))
+
+      const parameters = { element_token: scenario === 'wrong cancel token' ? token : cancel, action: 'cancel' }
+      const dismissed = await runtime.execute({ ...context, functionName: 'act',
+        parameters: { target, steps: [{ action: 'click', parameters }], capture_after: false } })
+      const sent = driver.callTool.mock.calls.filter(([name]) => ['click', 'press_key', 'bring_to_front'].includes(name))
+      const allowed = scenario === 'cancel after refusal'
+      expect(dismissed.success).toBe(allowed)
+      expect(sent).toHaveLength(allowed ? 1 : 0)
+      if (allowed) {
+        expect(JSON.parse(sent[0]![1])).toMatchObject({ target, ...parameters, ui_tree_revision: 12 })
+        expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([true, false])
+      }
+      await runtime.dispose()
+      return
+    }
     const action = scenario === 'keyboard' ? 'press_key' : 'click'
     const parameters = scenario === 'keyboard' ? { key: 'escape' } : scenario === 'pixel' ? { x: 20, y: 30 }
       : { element_token: scenario === 'stale token' ? 's00000000:3' : token }
