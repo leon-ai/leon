@@ -3,7 +3,7 @@ import { posix } from 'node:path'
 
 import type { AgentToolTranscriptMessage, OpenAIToolCall } from '@/core/llm-manager/types'
 import {
-  COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_SAVE_PANEL_NAME, expandKeyboardStep
+  COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_FOCUSED_SEQUENCE_NAME, COMPUTER_USE_SAVE_PANEL_NAME, LIVE_INPUT_NOT_SENT, expandKeyboardStep
 } from '@@/tools/computer_use/cua/src/nodejs/lib/action-contract'
 
 import { findCompletedToolExchanges } from './agent-context-budget'
@@ -51,10 +51,24 @@ export function readWindowEvidence(message?: AgentToolTranscriptMessage, pending
       // error status, completed steps and warnings intact in the transcript.
       if (!pending || pending.function.name !== CUA_TOOL_PREFIX + COMPUTER_USE_FOCUSED_SEQUENCE_NAME ||
           message.toolName !== pending.function.name || message.toolCallId !== pending.id || !runtime || !Array.isArray(runtime['steps']) ||
-          !['sequence_precondition_failed', 'native_batch_failed'].includes(String(runtime['error_code'])) ||
-          !runtime['post_action_state'] || !state || state['truncated'] !== false || !state['snapshot_id']) return
+          !runtime['post_action_state'] || !state) return
       const target = asRecord(parseToolCallArguments(pending.function.arguments)?.['target'])
       if (target?.['kind'] !== 'window' || target['pid'] !== state['pid'] || target['window_id'] !== state['window_id']) return
+      if (runtime['error_code'] === LIVE_INPUT_NOT_SENT) {
+        // Keep focus only for a verified zero-input receipt and its own new image.
+        const capture = asRecord(state['capture_target'])
+        if (!target['live_view'] || runtime['attempted_action_count'] !== 0 ||
+            runtime['completed_action_count'] !== 0 || runtime['missing_receipt'] !== false ||
+            capture?.['kind'] !== 'window' || capture['pid'] !== state['pid'] ||
+            capture['window_id'] !== state['window_id'] || capture['live_view'] === target['live_view'] ||
+            !state['visual_state_id'] || state['screenshot_frame_valid'] !== true ||
+            !message.files?.some((file) => file.mediaType.startsWith('image/') && file.dataBase64 && !file.inspectionPending)) {
+          return
+        }
+      } else if (!['sequence_precondition_failed', 'native_batch_failed'].includes(String(runtime['error_code'])) ||
+          state['truncated'] !== false || !state['snapshot_id']) {
+        return
+      }
     }
     const pid = state?.['pid']
     const windowId = state?.['window_id']
