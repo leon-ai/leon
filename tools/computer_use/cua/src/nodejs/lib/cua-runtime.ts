@@ -89,6 +89,7 @@ class ClipboardWriteError extends Error {}
 class ForegroundChangedError extends Error {}
 
 const MAX_ROW_BUTTON_HINTS = 8
+const WINDOW_CHROME_ROLES = new Set(['AXWindow', 'AXGroup', 'AXMenuBar', 'AXMenuBarItem'])
 const POPOVER_COMPLETION = 'Compare the requested changes with the updated item outside the editor. If all changes are reflected and no explicit save or other step is required, finish now. Leave the popover open. Do not click outside, press Escape or clear a search just to confirm an edit.'
 
 // AppKit identifiers are independent of the application and UI language.
@@ -128,6 +129,21 @@ const MACOS_INITIAL_WINDOW_INTERVAL_MS = 25
 const SAVE_PANEL_STAGES = ['filename', 'open_folder', 'directory', 'return_to_panel']
 const SURFACE_IDENTITY_UNPROVEN = 'surface_identity_unproven'
 const LATEST_SNAPSHOT = 'latest'
+
+// Some apps expose the frame, system buttons and menus while drawing every
+// content control themselves. A menu bar alone can contain dozens of rows.
+function hasOnlyWindowChrome(state: Record<string, unknown> | null): boolean {
+  const elements = state?.['elements']
+  if (!Array.isArray(elements) || !elements.some((item) => asRecord(item)?.['role'] === 'AXWindow')) {
+    return false
+  }
+  return elements.every((value) => {
+    const item = asRecord(value)
+    const role = item?.['role']
+    return (hasText(role) && WINDOW_CHROME_ROLES.has(role)) ||
+      (role === 'AXButton' && !hasText(item?.['label']) && !hasText(item?.['value']))
+  })
+}
 
 /**
  * Wayland can reject the pixels while AT-SPI still identifies the exact window.
@@ -738,9 +754,21 @@ export class CuaRuntime {
         const count = structuredResult?.['returned_element_count'] ?? structuredResult?.['element_count']
         if (!hasCuaError(result) && (!hasWindowTree(structuredResult, actionParameters) ||
             result.degraded || structuredResult?.['truncated'] === true ||
-            typeof count !== 'number' || count <= 1)) {
-          result = await read(actionParameters)
-          structuredResult = parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
+            typeof count !== 'number' || count <= 1 || hasOnlyWindowChrome(structuredResult))) {
+          const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+          do {
+            result = await read(actionParameters)
+            structuredResult = parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
+            // Only re-read the original window during launch. Never retry an input
+            // or wait for the whole frame to stop changing in a media player.
+            if (input.functionName !== COMPUTER_USE_OPEN_APP_NAME || hasCuaError(result) ||
+                !hasWindowTree(structuredResult, actionParameters) || !hasOnlyWindowChrome(structuredResult) ||
+                structuredResult?.['screenshot_frame_valid'] !== true ||
+                !await this.artifactStore.hasBlankContent(result, input.signal)) {
+              break
+            }
+            await delay(COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+          } while (performance.now() < deadline)
         }
       }
       const driverFailed = hasCuaError(result)
@@ -3483,6 +3511,8 @@ export class CuaRuntime {
           state['input_hint'] = dragHint + rowHint + 'For navigation prefer invoke_menu with the matching path from menu_paths, this pid and window_id, and wait_for_title set to the destination. Check the destination title before reading its contents. Open-only cells do not support press.'
         } else if (roles.has('AXTextArea')) {
           state['input_hint'] = 'For an authorized edit and save in this focused editor, use one act with two steps (type_text then the Save hotkey) if no check is needed between them. Inspect the resulting dialog before further input.'
+        } else if (hasOnlyWindowChrome(state)) {
+          state['input_hint'] = 'Only window controls and menus are accessible. Use a known shortcut or locate the control in the current screenshot. For a visible text field use focus={x,y} with steps=[{text:"…"}]. If content is still loading, observe again before acting.'
         } else if (roles.has('AXButton') || roles.has('AXPopUpButton')) {
           const display = roles.has('AXButton') && state['truncated'] === false && !parameters['query'] && !state['tree_diff']
             ? numericDisplay(state['elements'], state['observations']) : undefined

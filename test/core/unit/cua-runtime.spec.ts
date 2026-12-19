@@ -1187,6 +1187,43 @@ describe('CuaRuntime', () => {
     expect(JSON.parse(clicks[0]![1])).toMatchObject({ action: 'open', element_token: token, target })
   })
 
+  it.runIf(process.platform === 'darwin')('captures a window with only system controls but preserves useful accessibility views', async () => {
+    const win = { pid: 42, window_id: 7 }
+    const driver = Object.assign(createDriver({}), { readSheetFocus: async () => null })
+    const elements: object[] = ['AXWindow', 'AXGroup', 'AXButton', 'AXMenuBar', 'AXMenuBarItem'].map((role) => ({ role }))
+    const reads: boolean[] = []
+    driver.callTool.mockImplementation(async (name, raw) => {
+      const capture = name === 'get_window_state' && JSON.parse(raw).include_screenshot === true
+      if (name === 'get_window_state') {
+        reads.push(capture)
+      }
+      const state = name === 'list_apps'
+        ? { apps: [{ name: 'Player', pid: win.pid, active: true, running: true }] }
+        : name === 'list_windows'
+          ? { windows: [{ ...win, is_on_screen: true, app_name: 'Player' }] }
+          : { ...win, elements, snapshot_id: 'view', element_count: elements.length, tree_markdown: 'Window' }
+      return { images: capture ? [{ mimeType: 'image/png', dataBase64: 'aW1hZ2U=' }] : [],
+        text: '', isError: false, degraded: false, structuredJson: JSON.stringify(state) }
+    })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const input = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'player',
+      functionName: 'open_app', parameters: { app_name: 'Player' } }
+    const view = await runtime.execute(input)
+    expect(view.success, view.message).toBe(true)
+    expect(view.output['result']).toMatchObject({ input_hint: expect.stringContaining('focus={x,y}') })
+    expect(view.modelFiles).toHaveLength(1)
+    elements.push({ role: 'AXButton', label: 'Play' })
+    const accessible = await runtime.execute(input)
+    expect(accessible.output['result']).toMatchObject({ input_hint: expect.stringContaining('press_buttons') })
+    expect(reads).toEqual([false, true, false])
+    for (const output of [view.output, accessible.output]) {
+      for (const artifact of output['artifacts'] as Array<{ path: string }>) {
+        await fs.promises.rm(artifact.path, { force: true })
+      }
+    }
+    await runtime.dispose()
+  })
+
   it.runIf(process.platform === 'darwin')('uses advertised menu actions and rejects unavailable menus before earlier steps run', async () => {
     const win = { pid: 42, window_id: 7 }
     const target = { kind: 'window', ...win }

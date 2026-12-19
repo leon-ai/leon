@@ -25,6 +25,9 @@ import { ComputerUseSetOfMarkMode } from './types'
 
 const execFileAsync = promisify(execFile)
 const VISUAL_STATE_ID_LENGTH = 16
+// Exclude window borders and title bars. A small luminance sample is enough
+// to distinguish a solid launch surface from rendered content.
+const CONTENT_SAMPLE = 'crop=iw*0.9:ih*0.8,scale=64:36:flags=area,format=gray'
 const READING_IMAGE_PIXEL_BUDGET = 1_600_000
 const READING_IMAGE_SCALE = 2
 const READING_CROP_MARGIN_RATIO = 0.1
@@ -43,6 +46,35 @@ interface ComputerUseModelImage {
  * Persists complete evidence while returning only bounded model attachments.
  */
 export class ComputerUseArtifactStore {
+  /**
+   * Check only a pending window capture, without persisting intermediate frames.
+   * If a decoder is unavailable, let the agent inspect the original evidence.
+   */
+  public async hasBlankContent(result: CuaToolResult, signal?: AbortSignal): Promise<boolean> {
+    const image = result.images.at(-1)
+    if (!image?.dataBase64 || image.mimeType !== 'image/png') {
+      return false
+    }
+
+    try {
+      const binary = await getFfmpegBinaryPath()
+      const sample = execFileAsync(binary, [
+        '-loglevel', 'error', '-f', 'image2pipe', '-c:v', 'png', '-i', 'pipe:0',
+        '-vf', CONTENT_SAMPLE, '-frames:v', '1', '-f', 'rawvideo', 'pipe:1'
+      ], { encoding: 'buffer', signal, timeout: 1_000 })
+      // The decoder can close its input early when a capture is invalid.
+      sample.child.stdin?.on('error', () => undefined)
+      sample.child.stdin?.end(Buffer.from(image.dataBase64, 'base64'))
+      const { stdout } = await sample
+
+      return stdout.length > 0 && stdout.every((value) => value === stdout[0])
+    } catch {
+      signal?.throwIfAborted()
+      return false
+    }
+  }
+
+
   /**
    * Read the original capture without action markers or the native zoom cap.
    * This is evidence from the last observation, not a fresh desktop capture.
