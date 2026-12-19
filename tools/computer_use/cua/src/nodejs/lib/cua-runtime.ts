@@ -109,6 +109,7 @@ interface ActionObservationOptions {
   closingOpenPanel?: boolean
   requireSheet?: 'observed' | 'new'
   namedTextTarget?: Record<string, unknown>
+  popoverSequence?: { edit?: { windowId: number, tokens: PopoverTokens, confirmed: boolean } }
 }
 
 const DISPLAY_FORMAT = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 21 })
@@ -191,7 +192,7 @@ function opensDialog(labels: unknown): boolean {
 }
 
 interface PopoverTokens {
-  pressable: Set<string>
+  pressable: Map<string, Record<string, unknown>>
   textFields: Set<string>
 }
 
@@ -201,7 +202,7 @@ interface PopoverTokens {
  */
 function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
   const descendants = new Set<number>()
-  const pressable = new Set<string>()
+  const pressable = new Map<string, Record<string, unknown>>()
   const textFields = new Set<string>()
   for (const item of elements) {
     const element = asRecord(item)
@@ -216,7 +217,7 @@ function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
 
       if (hasText(token)) {
         if (element['enabled'] !== false && Array.isArray(actions) && actions.includes('AXPress')) {
-          pressable.add(token)
+          pressable.set(token, element)
         }
         // A text field can expose AXConfirm without supporting AXPress.
         if (element['role'] === 'AXTextField' && element['enabled'] === true &&
@@ -559,19 +560,27 @@ export class CuaRuntime {
         action,
         coordinateSafeParameters
       )
+      const edit = observationOptions.popoverSequence?.edit
+      if (edit) {
+        if (!edit.confirmed) {
+          throw new Error('Verify the previous edit before continuing. No click was sent.')
+        }
+        actionParameters['element_token'] = await this.refreshPopoverButton(input, actionParameters, edit.tokens)
+      }
       const binding = this.revisions.get(getVisualTransformKey(input, actionParameters))
       const token = actionParameters['element_token']
+      const popoverTokens = binding?.popoverTokens
       if (binding && runtime.revisionActions.has(action) &&
           (hasText(token) ? token.startsWith(binding.snapshot + ':') : actionParameters['x'] != null || action === 'drag')) {
         actionParameters['ui_tree_revision'] = binding.revision
       }
-      const popoverInput = hasText(token) && binding?.popoverTokens &&
+      const popoverInput = hasText(token) && binding && popoverTokens &&
         actionParameters['ui_tree_revision'] === binding.revision && token.startsWith(binding.snapshot + ':') &&
         actionParameters['x'] == null && actionParameters['y'] == null && !actionParameters['modifier'] &&
         !actionParameters['action'] && (actionParameters['count'] ?? 1) === 1 && (actionParameters['button'] ?? 'left') === 'left' &&
-        ((action === 'click' && binding.popoverTokens.pressable.has(token)) ||
+        ((action === 'click' && popoverTokens.pressable.has(token)) ||
           (action === 'set_value' && runtime.revisionActions.has(action) &&
-            typeof actionParameters['value'] === 'string' && binding.popoverTokens.textFields.has(token)))
+            typeof actionParameters['value'] === 'string' && popoverTokens.textFields.has(token)))
       // Any input may move the observed rows, even without a follow-up capture.
       if (binding && COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
         delete binding.dragPoints
@@ -636,8 +645,14 @@ export class CuaRuntime {
           actionParameters['path'] = match
         }
       }
+      if (edit && !popoverInput) {
+        throw new Error('The refreshed control is unavailable. No click was sent.')
+      }
       const foreground = COMPUTER_USE_CAPTURE_ACTIONS.has(action)
         ? await this.prepareWindowInput(runtime, input, source ?? actionParameters, popoverInput) : undefined
+      if (edit && (!foreground || getFrontWindow(foreground)?.['window_id'] !== edit.windowId)) {
+        throw new Error('The edited popover changed. No click was sent.')
+      }
       const windowBaseline = isWindowId(followWindowPid)
         ? foreground ?? await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => null)
         : null
@@ -996,6 +1011,17 @@ export class CuaRuntime {
       const succeeded =
         !actionFailed &&
         launchResolution?.ready !== false
+      // Keep the verified popup identity only across this edit and its immediate click.
+      if (observationOptions.popoverSequence && action === 'set_value' && succeeded &&
+          popoverInput && popoverTokens && foreground) {
+        const windowId = getFrontWindow(foreground)?.['window_id']
+
+        if (isWindowId(windowId) && windowId !== (source ?? actionParameters)['window_id']) {
+          observationOptions.popoverSequence.edit = {
+            windowId, tokens: popoverTokens, confirmed: primaryResult['effect'] === 'confirmed'
+          }
+        }
+      }
       const failureCode = structuredFailure?.code ||
         launchResolution?.errorCode || result.errorCode
       if (failureCode === CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE) {
@@ -1630,6 +1656,15 @@ export class CuaRuntime {
       return 'Automatic session recovery failed. Report this technical blocker and preserve completed work; do not ask the owner to restart an unspecified computer-use session.'
     }
     const exactWindow = asRecord(asRecord(result['background_input'])?.['exact_window'])
+    const host = result['ax_host_window_id']
+    const pid = result['pid']
+    if (process.platform === 'darwin' && isWindowId(host) && isWindowId(pid) &&
+        pid === parameters['pid'] && result['window_id'] === parameters['window_id'] &&
+        isWindowId(result['window_id']) && host !== result['window_id']) {
+      const args = JSON.stringify({ pid, window_id: host, live: false })
+
+      return `The popup controls belong to the parent window. Call observe with exactly ${args}. Use its capture_target and fresh element_token for the popup control. Verify completed edits before continuing.`
+    }
     if (failureCode === CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE ||
       exactWindow?.['status'] === 'ax_unresolved') {
       return 'The window image is observation-only; the driver has no reliable window input frame. Do not repeat a pixel action against this window image. If foreground interaction is permitted, bring the intended window forward, inspect a fresh get_desktop_state screenshot, and use its desktop target and pixels. If activation fails, inspect the current desktop and target the visible task dialog before continuing. Never convert the window image coordinates to desktop coordinates.'
@@ -1846,6 +1881,11 @@ export class CuaRuntime {
     }
     const selection = focused && Array.isArray(parameters['select']) ? parameters['select'] : undefined
     const window = batchTarget?.['kind'] === 'window' ? batchTarget : null
+    const popoverSequence = process.platform === 'darwin' && focused && window && steps.length === 2 &&
+      steps[0]?.action === 'set_value' && finalStep.action === 'click' &&
+      hasText(finalStep.parameters['element_token']) &&
+      Object.keys(finalStep.parameters).every((key) => key === 'element_token' || key === 'target')
+      ? {} : undefined
     const keys = focused && window && !followNewWindow && !dialog && !this.sheet ? nativeKeys(steps) : undefined
     if (selection || keys) {
       const runtime = await this.runtimeManager.get(input)
@@ -2037,6 +2077,7 @@ export class CuaRuntime {
         {
           closingPanel,
           closingOpenPanel,
+          popoverSequence,
           ...(folderIndex >= 0 && isLastStep && batchTarget ? { returnPanel: batchTarget } : {}),
           requireSheet: index === folderIndex ? 'new'
             : index === 0 && focused && parameters['file_panel'] != null ? 'observed' : undefined,
@@ -2454,6 +2495,44 @@ export class CuaRuntime {
     delete resolved['name']
     delete resolved['role']
     return { parameters: resolved, role: element['role'] }
+  }
+
+  /**
+   * An edit invalidates the old tokens. Match a unique button by native ID
+   * and role in both popovers, even when the element indices have shifted.
+   */
+  private async refreshPopoverButton(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>,
+    previous: PopoverTokens
+  ): Promise<string> {
+    const token = parameters['element_token']
+    const original = hasText(token) ? previous.pressable.get(token) : undefined
+    const id = original?.['automation_id']
+    const role = original?.['role']
+    const unavailable = 'The edited popover control could not be verified. Inspect the parent window before continuing. No click was sent.'
+
+    if (!original || !hasText(id) || role !== 'AXButton' || original['visible'] === false) {
+      throw new Error(unavailable)
+    }
+    const selector = { automation_id: id, role }
+    this.selectSequenceElement([...previous.pressable.values()], 'click', selector, false)
+
+    const elements = await this.readSequenceElements(input, parameters, { fullList: true })
+    const current = getPopoverTokens(elements)
+    const binding = this.revisions.get(getVisualTransformKey(input, parameters))
+    if (!binding || !current || elements.some((item) => asRecord(item)?.['role'] === 'AXSheet')) {
+      throw new Error(unavailable)
+    }
+    const button = this.selectSequenceElement([...current.pressable.values()], 'click', selector, false)
+    const fresh = button['element_token']
+    if (!hasText(fresh) || !fresh.startsWith(binding.snapshot + ':') || fresh === token ||
+        button['visible'] === false || button['label'] !== original['label'] || button['value'] !== original['value']) {
+      throw new Error(unavailable)
+    }
+
+    binding.popoverTokens = current
+    return fresh
   }
 
   /** Get fresh handles scoped to the requested window, optionally filtered by name. */
