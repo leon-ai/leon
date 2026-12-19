@@ -16,9 +16,10 @@ import { expandComputerUseSequenceSteps } from '@@/tools/computer_use/cua/src/no
 import { panelOutputPath, watchPanelOutput } from '@@/tools/computer_use/cua/src/nodejs/lib/file-panel-output'
 import { createComputerUseSetOfMarkPlan } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-set-of-mark'
 import CuaTool from '@@/tools/computer_use/cua/src/nodejs/cua-tool'
-import { ComputerUseSetOfMarkMode } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
+import { ComputerUseSetOfMarkMode, type SheetFocus } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
 
 const PROFILE_NAME = 'computer-use-test'
+const HAS_NATIVE_SHEETS = process.platform === 'darwin'
 const PORTABLE_INPUT_SCHEMA_UNSUPPORTED_KEYWORDS = new Set([
   'allOf',
   'anyOf',
@@ -388,12 +389,15 @@ describe('CuaRuntime', () => {
     )
   })
 
+  // Only the macOS driver can verify focus and retry writes in native sheets.
   it.each([
-    'token', 'named setter', 'token setter', 'stale token', 'wrong field',
-    'lost focus', 'focus moved', 'wrong window', 'unchanged value', 'ambiguous field',
-    'wrong setter', 'menu setter', 'missing frame', 'document',
-    ...(process.platform === 'darwin' ? ['refused write', 'ignored write'] : [])
-  ])('guards native sheet retries with fresh field evidence (%s)', async (scenario) => {
+    'document', 'menu setter', 'token setter', 'token',
+    ...(HAS_NATIVE_SHEETS ? [
+      'named setter', 'stale token', 'wrong field', 'lost focus', 'focus moved',
+      'wrong window', 'unchanged value', 'ambiguous field', 'wrong setter', 'missing frame',
+      'refused write', 'ignored write'
+    ] : [])
+  ])('uses native sheet retries only with verified field evidence (%s)', async (scenario) => {
     const win = { pid: 42, window_id: 7 }
     const frame = { x: 10, y: 20, w: 120, h: 24 }
     const target = { kind: 'window', ...win }
@@ -405,13 +409,13 @@ describe('CuaRuntime', () => {
     let value = 'Untitled'
     let selected = false
     let reads = 0
-    const driver = Object.assign(createDriver({}), {
+    const driver = Object.assign(createDriver({}), HAS_NATIVE_SHEETS ? {
       replaceSheetValue,
-      readSheetFocus: async () => sheet && scenario !== 'lost focus' ? {
+      readSheetFocus: async (): Promise<SheetFocus | null> => sheet && scenario !== 'lost focus' ? {
         ...frame, y: selected && scenario === 'focus moved' ? 50 : frame.y,
         start: 0, length: selected ? value.length : 0
       } : null
-    })
+    } : {})
     driver.listToolsJson.mockResolvedValue(JSON.stringify({
       tools: ['type_text', 'hotkey', 'click'].map((name) => ({
         name, inputSchema: { properties: { delivery_mode: {} } }
@@ -482,11 +486,11 @@ describe('CuaRuntime', () => {
       expect(writes).toEqual([])
       return
     }
-    if (scenario === 'menu setter') {
+    if (scenario === 'menu setter' || (scenario === 'token setter' && !HAS_NATIVE_SHEETS)) {
       expect(writes.map(([name]) => name)).toEqual(['set_value', 'press_key'])
       return
     }
-    if (!sheet) {
+    if (!sheet || !HAS_NATIVE_SHEETS) {
       expect(writes.map(([name]) => name)).toEqual(['click', 'hotkey', 'type_text', 'press_key'])
       expect(JSON.parse(sent![1]).delivery_mode).toBe('foreground')
       return
@@ -1134,11 +1138,16 @@ describe('CuaRuntime', () => {
       toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'controls',
       functionName: 'get_window_state', parameters: { ...win, include_screenshot: false }
     })
-    expect(view.output['result']).toMatchObject({ input_hint: expect.stringContaining(hint) })
+    expect(view.success, view.message).toBe(true)
+    if (process.platform === 'darwin') {
+      expect(view.output['result']).toMatchObject({ input_hint: expect.stringContaining(hint) })
+    } else {
+      expect(view.output['result']).not.toHaveProperty('input_hint')
+    }
     expect(driver.callTool.mock.calls.map(([name]) => name)).toEqual(['start_session', 'get_window_state'])
   })
 
-  it('does not silently press or open a control that only advertises open', async () => {
+  it.runIf(process.platform === 'darwin')('does not silently press or open a control that only advertises open', async () => {
     const win = { pid: 42, window_id: 7 }
     const target = { kind: 'window', ...win }
     const token = 's00000001:1'
@@ -1373,7 +1382,7 @@ describe('CuaRuntime', () => {
     }
   )
 
-  it('starts image preparation while matching menu labels for an identified window', async () => {
+  it('prepares images alongside menu lookup only on macOS', async () => {
     const { ComputerUseArtifactStore } = await import('@@/tools/computer_use/cua/src/nodejs/lib/computer-use-artifact-store')
     let reading = false
     let overlapped = false
@@ -1383,12 +1392,12 @@ describe('CuaRuntime', () => {
     })
     const win = { pid: 42, window_id: 7 }
     const driver = Object.assign(createDriver({}), {
-      readMenuPaths: async () => {
+      readMenuPaths: vi.fn(async () => {
         reading = true
         await Promise.resolve()
         reading = false
         return [['Go', 'Folder'], ['File', 'Other']]
-      }
+      })
     })
     driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [] }))
     driver.callTool.mockImplementation(async () => ({
@@ -1403,7 +1412,14 @@ describe('CuaRuntime', () => {
       toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe', profileName: PROFILE_NAME,
       conversationSessionId: 'parallel-read', parameters: { ...win, include_screenshot: true }
     })
+    expect(result.success, result.message).toBe(true)
+    expect(persist).toHaveBeenCalledOnce()
     persist.mockRestore()
+    if (process.platform !== 'darwin') {
+      expect(driver.readMenuPaths).not.toHaveBeenCalled()
+      expect(result.output['result']).not.toHaveProperty('menu_paths')
+      return
+    }
     expect(overlapped).toBe(true)
     expect(result.output['result']).toMatchObject({ menu_paths: [['Go', 'Folder']] })
   })
