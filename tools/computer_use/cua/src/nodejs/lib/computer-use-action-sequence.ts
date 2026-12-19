@@ -31,6 +31,8 @@ export interface ObservedControls {
   window: string
   openOnly: Set<string>
   withoutMenu: Set<string>
+  disabled: Set<string>
+  customActions: boolean
 }
 
 export type SequenceStep = Record<string, unknown> & {
@@ -103,11 +105,14 @@ function isBatchTarget(target: Record<string, unknown> | null): boolean {
 }
 
 /** Check token actions before dispatch, including the first step of a batch. */
-export function checkMenuAction(parameters: Record<string, unknown>, controls?: ObservedControls): void {
+export function checkControlAction(parameters: Record<string, unknown>, controls?: ObservedControls): void {
   const token = parameters['element_token']
+  if (hasText(token) && controls?.disabled.has(token)) {
+    throw new UnsupportedControlActionError('This control was disabled in the last snapshot. Inspect its enabled siblings and listed custom actions or observe again after the prerequisite changes. No input was sent.')
+  }
   if (hasText(token) && controls?.withoutMenu.has(token) &&
       (parameters['button'] === 'right' || parameters['action'] === 'show_menu')) {
-    throw new UnsupportedControlActionError('This element does not advertise show_menu. Use a listed action. To drag, observe this window with live=false and include_screenshot=true, then use drag_elements with fresh tokens. No input was sent.')
+    throw new UnsupportedControlActionError('This element does not advertise show_menu. For an intended custom action use its exact listed name as parameters.action. To drag, observe this window with live=false and include_screenshot=true, then use drag_elements with fresh tokens. No input was sent.')
   }
 }
 
@@ -182,7 +187,7 @@ export function expandFocusedSteps(
       throw new Error('This control advertises only open. No input was sent. For navigation prefer invoke_menu with wait_for_title. If opening the control is intended, use {action:"click", parameters:{action:"open", element_token}}.')
     }
     if (step['action'] === 'click') {
-      checkMenuAction(stepParameters, controls)
+      checkControlAction(stepParameters, controls)
     }
     if (stepParameters['x'] != null || stepParameters['y'] != null) {
       throw new Error('Put the first click in focus={x,y} and omit it from steps. For typing use steps=[{text:"…"}]. Observe again before another pixel click. No input was sent.')

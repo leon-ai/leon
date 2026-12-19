@@ -34,7 +34,7 @@ import {
 } from './action-contract'
 import {
   DIALOG_OPENING_ACTIONS, hasSequenceSelector, normalizeActionArguments, prepareActionSequence, prepareDialogContinuation,
-  checkMenuAction, resolveSettleMs, UnsupportedControlActionError, type DialogContinuation, type ObservedControls, type SequenceStep
+  checkControlAction, resolveSettleMs, UnsupportedControlActionError, type DialogContinuation, type ObservedControls, type SequenceStep
 } from './computer-use-action-sequence'
 import { nativeKeys, readBatchReport, resolveRowSelection, supportsSelection } from './native-batch'
 import { ComputerUseApplicationLauncher, matchRegisteredApplications } from './computer-use-application-launcher'
@@ -474,7 +474,7 @@ export class CuaRuntime {
   ): Promise<ToolRuntimeResult> {
     if (input.signal?.aborted) return this.failure('Computer-use execution canceled before this action.')
     if (action === 'click' && this.observedControls?.window === getVisualTransformKey(input, parameters)) {
-      checkMenuAction(parameters, this.observedControls)
+      checkControlAction(parameters, this.observedControls)
     }
     if (action === 'observe' || action === COMPUTER_USE_OPEN_APP_NAME || action === 'bring_to_front') {
       // A new request supersedes a passive observation, even if it fails.
@@ -1742,7 +1742,12 @@ export class CuaRuntime {
   ): Promise<ToolRuntimeResult> {
     const requestedPid = parameters['pid']
     const requestedWindow = parameters['window_id']
-    if (this.wantsLive(input) && isWindowId(requestedPid) && isWindowId(requestedWindow) &&
+    // A screenshot refresh must not silently drop native custom actions.
+    // Explicit live requests still opt into the live driver's smaller action set.
+    const nativeActions = this.observedControls?.customActions &&
+      this.observedControls.window === getVisualTransformKey(input, parameters)
+    if (this.wantsLive(input) && (!nativeActions || input.parameters['live'] === true) &&
+        isWindowId(requestedPid) && isWindowId(requestedWindow) &&
         front?.['pid'] === requestedPid && front['window_id'] === requestedWindow &&
         (await this.runtimeManager.get(input)).recordingSessionId === undefined) {
       try {
@@ -3457,6 +3462,8 @@ export class CuaRuntime {
         const roles = new Set<unknown>()
         const tokens = new Set<string>()
         const withoutMenu = new Set<string>()
+        const disabled = new Set<string>()
+        let customActions = false
         const sheets = new Set<unknown>()
         const dropdowns: string[] = []
         const rowOwners = new Map<number, number>()
@@ -3486,6 +3493,13 @@ export class CuaRuntime {
           }
           if (element?.['role'] === 'AXSheet') sheets.add(element['automation_id'])
           const actions = element?.['actions']
+          if (element?.['enabled'] === false && hasText(element['element_token'])) {
+            disabled.add(element['element_token'])
+          }
+          if (element?.['enabled'] !== false && Array.isArray(element?.['custom_actions']) &&
+              element['custom_actions'].length && hasText(element['element_token'])) {
+            customActions = true
+          }
           if (hasText(element?.['element_token']) && Array.isArray(actions) &&
               !actions.some((action) => action === 'AXShowMenu' || action === 'show_menu')) {
             withoutMenu.add(element['element_token'])
@@ -3504,7 +3518,9 @@ export class CuaRuntime {
             binding.popoverTokens = popover
           }
         }
-        this.observedControls = { window: getVisualTransformKey(input, parameters), openOnly: tokens, withoutMenu }
+        this.observedControls = {
+          window: getVisualTransformKey(input, parameters), openOnly: tokens, withoutMenu, disabled, customActions
+        }
         if (asRecord(state['elements'][0])?.['role'] === 'AXSheet') {
           this.rememberTextFields(input, parameters, state['elements'])
           const name = state['elements'].map(asRecord).find((item) =>
@@ -3561,6 +3577,8 @@ export class CuaRuntime {
             ? 'For a move, use drag_elements now with both visible items from this snapshot. '
             : 'For a move, observe this window with live=false, include_screenshot=true and no query, then use drag_elements with both fresh tokens. '
           state['input_hint'] = dragHint + rowHint + 'For navigation prefer invoke_menu with the matching path from menu_paths, this pid and window_id, and wait_for_title set to the destination. Check the destination title before reading its contents. Open-only cells do not support press.'
+        } else if (customActions && !roles.has('AXTextArea') && !roles.has('AXPopUpButton')) {
+          state['input_hint'] = 'Check existing values before adding another item. Skip enabled=false controls. For a requested custom_actions operation, use click with the enabled item’s current element_token and parameters.action set to the exact listed name. A right-click requests a menu instead.'
         } else if (roles.has('AXTextArea')) {
           state['input_hint'] = 'For an authorized edit and save in this focused editor, use one act with two steps (type_text then the Save hotkey) if no check is needed between them. Inspect the resulting dialog before further input.'
         } else if (hasOnlyWindowChrome(state)) {
