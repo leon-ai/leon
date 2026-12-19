@@ -1119,12 +1119,14 @@ describe('web conversation runtime', () => {
   it('saves supported local reasoning settings for the next turn', async () => {
     const modelDirectory = path.join(fixture.root, 'models')
     const ornith = 'Ornith-1.5-9B-Q6_K.gguf'
+    const glimmer = 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
     const qwenDirectory = 'Qwen4-35B-A3B-UD-Q5_K_M'
     const qwenShards = ['00001', '00002'].map((number) => `${qwenDirectory}-${number}-of-00002.gguf`)
     const qwen = `${qwenDirectory}/${qwenShards[0]}`
 
     await fs.mkdir(path.join(modelDirectory, qwenDirectory), { recursive: true })
     await fs.writeFile(path.join(modelDirectory, ornith), 'weights')
+    await fs.writeFile(path.join(modelDirectory, glimmer), 'weights')
     for (const shard of qwenShards) {
       await fs.writeFile(path.join(modelDirectory, qwenDirectory, shard), 'weights')
     }
@@ -1137,6 +1139,9 @@ describe('web conversation runtime', () => {
     expect(local.models).toEqual(expect.arrayContaining([
       expect.objectContaining({
         model: ornith, reasoning: ['auto', 'on', 'none'], defaultReasoningEffort: 'on', speed: ['auto']
+      }),
+      expect.objectContaining({
+        model: glimmer, reasoning: ['auto', 'low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'high'
       }),
       expect.objectContaining({
         model: qwen, reasoning: ['auto', 'low', 'high', 'xhigh', 'none'], defaultReasoningEffort: 'high', speed: ['auto']
@@ -1158,6 +1163,8 @@ describe('web conversation runtime', () => {
         expect(CONFIG_STATE.getModelSettingsState().getSettings(target)).toEqual({ reasoning: 'xhigh', speed: 'auto' })
       }))
     expect((await setModel(qwen, 'auto')).json().selection.settings.reasoning).toBe('auto')
+    expect((await setModel(glimmer, 'none')).statusCode).toBe(400)
+    expect((await setModel(glimmer, 'medium')).json().selection.settings.reasoning).toBe('medium')
   })
 
   it('streams viewed-session details and offscreen status without leaking other answers', async () => {

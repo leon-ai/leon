@@ -7,6 +7,7 @@ import {
   LLAMACPP_BUILD_PATH,
   LLAMACPP_PATH,
   LLAMACPP_RELEASE_VERSION,
+  LLAMACPP_PLATFORM_VERSIONS,
   LLAMACPP_VERSIONS_PATH
 } from '@/constants'
 import {
@@ -26,7 +27,7 @@ const BINARY_NAMES = ['llama-server', 'llama-fit-params']
 const HEALTH_CHECK_TIMEOUT_MS = 10_000
 const STAGING_PREFIX = '.install-'
 const BUNDLE_PREFIX = 'bundle-'
-const RELEASE_BASE_URL = `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMACPP_RELEASE_VERSION}`
+const RELEASE_BASE_URL = 'https://github.com/ggml-org/llama.cpp/releases/download'
 const LINUX_CUDA_VERSIONS = {
   [CPUArchitectures.X64]: '12.8',
   [CPUArchitectures.ARM64]: '13.5'
@@ -36,9 +37,10 @@ function binaryName(name) {
   return SystemHelper.isWindows() ? `${name}.exe` : name
 }
 
-function prebuilt(suffix, backend) {
+function prebuilt(suffix, backend, version = LLAMACPP_RELEASE_VERSION) {
   return {
-    asset: `llama-${LLAMACPP_RELEASE_VERSION}-${suffix}`,
+    asset: `llama-${version}-${suffix}`,
+    version,
     backend
   }
 }
@@ -48,7 +50,10 @@ function getPrebuilts(hasGPU, graphicsComputeAPI) {
   const arm64 = cpuArchitecture === CPUArchitectures.ARM64
 
   if (SystemHelper.isMacOS()) {
-    return [prebuilt(`bin-macos-${arm64 ? 'arm64' : 'x64'}.tar.gz`)]
+    const platform = SystemHelper.getBinariesFolderName(cpuArchitecture)
+
+    return [prebuilt(`bin-macos-${arm64 ? 'arm64' : 'x64'}.tar.gz`,
+      undefined, LLAMACPP_PLATFORM_VERSIONS?.[platform])]
   }
 
   if (SystemHelper.isWindows()) {
@@ -132,10 +137,10 @@ async function findBinaryDirectory(directory) {
   return null
 }
 
-async function downloadArchive(asset, sha256, staging, target, status, options) {
+async function downloadArchive(version, asset, sha256, staging, target, status, options) {
   const archive = path.join(staging, asset)
   status.pause()
-  await FileHelper.downloadFile(`${RELEASE_BASE_URL}/${asset}`, archive, {
+  await FileHelper.downloadFile(`${RELEASE_BASE_URL}/${version}/${asset}`, archive, {
     cliProgress: true,
     parallelStreams: 3,
     skipExisting: false,
@@ -161,7 +166,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
     const variant = candidate.backend ?? (SystemHelper.isMacOS() ? 'metal' : 'cpu')
     const sha256 = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, platform, variant)
 
-    await downloadArchive(candidate.asset, sha256, staging, extracted, status)
+    await downloadArchive(candidate.version, candidate.asset, sha256, staging, extracted, status)
     const directory = await findBinaryDirectory(extracted)
     if (!directory) {
       throw new Error(`Cannot find ${binaryName(BINARY_NAMES[0])} in the llama.cpp archive.`)
@@ -171,7 +176,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
       // The Linux runtime tarball wraps its libraries in a top-level directory.
       const options = SystemHelper.isLinux() ? { stripComponents: 1 } : undefined
       const cudaRuntimeChecksum = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, platform, 'cudaRuntime')
-      await downloadArchive(candidate.cudaRuntimeAsset, cudaRuntimeChecksum, staging, directory, status, options)
+      await downloadArchive(candidate.version, candidate.cudaRuntimeAsset, cudaRuntimeChecksum, staging, directory, status, options)
     }
 
     if (!await isInstallationHealthy(directory, hasGPU, candidate.backend)) {
@@ -185,7 +190,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
     const manifest = path.join(staging, 'manifest.json')
     const installedDirectory = path.join(bundle, path.relative(extracted, directory))
     const { type, cpuArchitecture } = SystemHelper.getInformation()
-    await FileHelper.createManifestFile(manifest, 'llama.cpp', LLAMACPP_RELEASE_VERSION, {
+    await FileHelper.createManifestFile(manifest, 'llama.cpp', candidate.version, {
       runtimePath: path.relative(LLAMACPP_BUILD_PATH, installedDirectory),
       os: type,
       architecture: cpuArchitecture,
@@ -212,7 +217,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
     }
   }
 
-  status.succeed(`llama.cpp ${LLAMACPP_RELEASE_VERSION} ready`)
+  status.succeed(`llama.cpp ${candidate.version} ready`)
 }
 
 /**
@@ -228,9 +233,9 @@ export default async function setupLlamaCPP(localAICapability = null) {
   let failure
 
   for (const candidate of candidates) {
-    if (existing?.version === LLAMACPP_RELEASE_VERSION &&
+    if (existing?.version === candidate.version &&
         await isInstallationHealthy(existing.runtimeDirectory, requireGPU, candidate.backend)) {
-      status.succeed(`llama.cpp: ${LLAMACPP_RELEASE_VERSION}`)
+      status.succeed(`llama.cpp: ${candidate.version}`)
 
       return true
     }

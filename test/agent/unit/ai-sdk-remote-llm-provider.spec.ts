@@ -393,6 +393,35 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
+  it('uses Glimmer’s sampling preset and a supported effort for each request', async () => {
+    const model = path.resolve('Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf')
+    vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/props') ? { model_path: model } : { data: [{ id: model }] }
+    }))
+    const post = vi.spyOn(axios, 'post').mockResolvedValue(CHAT_RESPONSE)
+    const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model })
+
+    try {
+      await provider.boot()
+      await provider.runChatCompletion('Answer briefly.', {
+        ...createCompletionParams(null), reasoningEffort: 'medium'
+      })
+      await provider.runChatCompletion('Answer briefly.', {
+        ...createCompletionParams(null), disableThinking: true
+      })
+
+      expect(post.mock.calls[0]?.[1]).toMatchObject({
+        temperature: 1, top_p: 0.95, top_k: 64, min_p: 0, reasoning_effort: 'medium',
+        chat_template_kwargs: { reasoning_effort: 'medium' }
+      })
+      expect(post.mock.calls[1]?.[1]).toMatchObject({
+        reasoning_effort: 'low', chat_template_kwargs: { reasoning_effort: 'low' }
+      })
+    } finally {
+      provider.dispose()
+    }
+  })
+
   it('preserves local tool history while the callable catalog changes', () => {
     const list = {
       type: 'function' as const,
@@ -3376,6 +3405,28 @@ describe('managed llama.cpp memory budgets', () => {
       if (devices.length > 1) {
         expect(run.mock.calls.every(([, flags]) => !flags.includes('--ubatch-size'))).toBe(true)
       }
+    })
+
+  it.each([
+    { backend: 'CUDA0', free: 12_288, draft: true },
+    { backend: 'CUDA0', free: 9_000, draft: false },
+    { backend: 'Vulkan0', free: 12_288, draft: false }
+  ])('keeps 128K and enables DFlash only when the supported GPU can fit it ($backend, $free MiB)',
+    async ({ backend, free, draft }) => {
+      vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) =>
+        flags.includes('--fit-print')
+          ? estimate([{ ...device, name: backend, free }, host])
+          : '-c 131072 -ngl -1')
+
+      const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, 131_072, {
+        requireGPU: true,
+        gguf: { architecture: 'muse-glimmer', draftLayers: 0 },
+        draftSizeBytes: 1_800 * 1_024 ** 2
+      })
+
+      expect(plan.contextTokens).toBe(131_072)
+      expect(Boolean(plan.draftOnGPU)).toBe(draft)
+      expect(plan.executionMode).toBe(LlamaCPPExecutionMode.GPU)
     })
 
   it('loads a Qwen4 without a draft head using its native weight placement', async () => {

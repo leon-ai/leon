@@ -6,7 +6,7 @@ import {
   LLM_MODEL_REASONING_VALUES,
   LLM_MODEL_SPEED_VALUES
 } from '@/core/llm-manager/llm-model-catalog'
-import { LOCAL_LLM_MODELS, QWEN4_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
+import { LOCAL_LLM_MODELS, GLIMMER_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { getPublicModelCatalog, getPublicModelProviderLabels } from '@/core/llm-manager/public-model-catalog'
 import {
@@ -26,7 +26,7 @@ describe('LLM model catalog', () => {
   })
 
   it('exposes installed local filenames without assuming model-specific inference controls', () => {
-    const known = LOCAL_LLM_MODELS.find((entry) => entry.id === QWEN4_LOCAL_MODEL_ID)!
+    const known = LOCAL_LLM_MODELS.find((entry) => entry.id === GLIMMER_LOCAL_MODEL_ID)!
     // A manually installed precision can still use the family's template defaults.
     const filename = `${known.name}-custom.gguf`
     const local = getPublicModelCatalog(['example.gguf', filename])
