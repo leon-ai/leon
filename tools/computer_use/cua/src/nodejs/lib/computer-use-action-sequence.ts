@@ -16,7 +16,8 @@ const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value', 'aut
 const ACT_STEP_FIELDS = new Set([
   'action', 'parameters', 'wait_for_folder_sheet', 'wait_for_window', 'wait_for_title', 'wait_for', 'expect'
 ])
-const ACT_FOCUS_PARAMETERS = new Set(['x', 'y', 'expect', 'settle_ms'])
+const PIXEL_CLICK_PARAMETERS = new Set(['x', 'y', 'count'])
+const ACT_FOCUS_PARAMETERS = new Set([...PIXEL_CLICK_PARAMETERS, 'expect', 'settle_ms'])
 
 /** Semantic targets need a fresh snapshot, even if an earlier token is still available. */
 export function hasSequenceSelector(parameters: Record<string, unknown>): boolean {
@@ -95,7 +96,7 @@ function expandFocusedSteps(
   openOnly?: OpenOnlyControls
 ): unknown[] {
   const target = asRecord(parameters['target'])
-  const focus = asRecord(parameters['focus'])
+  let focus = asRecord(parameters['focus'])
   const steps = parameters['steps'] ?? []
   if (!target || !Array.isArray(steps) || (parameters['focus'] != null &&
       (!focus || !Number.isFinite(focus['x']) || !Number.isFinite(focus['y']) ||
@@ -104,6 +105,26 @@ function expandFocusedSteps(
     throw new Error('act requires an exact shared target and at most one focus={x,y}. No input was sent.')
   }
   const expanded = steps.map(expandKeyboardStep)
+
+  // Only a leading bare click followed exclusively by key presses can become focus.
+  // Never move a later click, drop conditions or combine two pixel targets.
+  const first = expanded[0]
+  const point = asRecord(first?.['parameters'])
+  const keysOnly = expanded.slice(1).every((step) => step?.['action'] === 'press_key')
+  if (!focus && target['live_view'] == null && keysOnly &&
+      first?.['action'] === 'click' && Object.keys(first).length === 2 && point &&
+      Number.isFinite(point['x']) && Number.isFinite(point['y']) &&
+      Object.keys(point).every((key) => PIXEL_CLICK_PARAMETERS.has(key))) {
+    focus = point
+    expanded.shift()
+  }
+
+  const count = focus?.['count']
+  if (count !== undefined && (target['live_view'] != null ||
+      (count !== 1 && !(count === 2 && expanded.length === 0)))) {
+    throw new Error('Use count=2 only for a standalone double-click outside live views. No input was sent.')
+  }
+
   for (const [index, step] of expanded.entries()) {
     const stepParameters = asRecord(step?.['parameters'])
     if (!stepParameters || typeof step?.['action'] !== 'string' ||
