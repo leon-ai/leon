@@ -528,8 +528,16 @@ describe('AISDKRemoteLLMProvider', () => {
         : { data: [{ id: model }] }
     }))
     const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { input_tokens: 100 } })
+    const promptSamples = [80, 90, 90, 100].map((processed) => ({
+      choices: [{ index: 0, delta: { role: 'assistant', content: null } }],
+      prompt_progress: { total: 100, cache: 80, processed, time_ms: 15 }
+    }))
+    const responseStream = [...promptSamples,
+      { choices: [{ index: 0, delta: { content: '{"safe":true}' } }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], timings: { prompt_ms: 25 } }
+    ].map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n'
     const fetch = vi.fn().mockResolvedValue(shouldStream
-      ? new Response('data: {"choices":[{"index":0,"delta":{"content":"{\\"safe\\":true}"}}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"timings":{"prompt_ms":25}}\n\ndata: [DONE]\n\n', {
+      ? new Response(responseStream, {
           headers: { 'content-type': 'text/event-stream' }
         })
       : Response.json({
@@ -554,7 +562,10 @@ describe('AISDKRemoteLLMProvider', () => {
         shouldStream, disableThinking, reasoningEffort: 'low', maxTokens: 2_048, onStreamEvent
       })
 
-      const body = JSON.parse(fetch.mock.calls[0]![1].body)
+      const { return_progress: progress, ...body } = JSON.parse(fetch.mock.calls[0]![1].body)
+      expect(progress).toBe(shouldStream ? true : undefined)
+      expect(onStreamEvent.mock.calls.filter(([event]) => event.type === 'prompt-processing-progress'))
+        .toHaveLength(shouldStream ? 2 : 0)
       expect(onStreamEvent).toHaveBeenCalledWith({ type: 'prompt-processing-timing', promptProcessingMs: 25 })
       expect(body.response_format).toMatchObject({
         type: 'json_schema', json_schema: { schema: { required: ['safe'], additionalProperties: false } }

@@ -9072,7 +9072,7 @@ describe('model response status', () => {
     }
   )
 
-  it.each(['text', 'reasoning', 'tool-input', 'review', 'compaction'])(
+  it.each(['text', 'reasoning', 'tool-input', 'review', 'compaction', 'prompt processing'])(
     'allows productive %s beyond the initial response deadline', async (output) => {
       let params!: CompletionParams
       let finish!: (result: { output: string }) => void
@@ -9106,6 +9106,8 @@ describe('model response status', () => {
             params.onStreamEvent?.({ type: 'tool-input-delta' })
           } else if (output === 'reasoning') {
             params.onReasoningToken?.('Planning the next step.')
+          } else if (output === 'prompt processing') {
+            params.onStreamEvent?.({ type: 'prompt-processing-progress' })
           } else {
             params.onToken?.('Generated content.')
           }
@@ -9124,7 +9126,7 @@ describe('model response status', () => {
     }
   )
 
-  it('caps productive generation and ignores output after cancellation', async () => {
+  it.each(['generation', 'prompt processing'])('caps productive %s and ignores output after cancellation', async (output) => {
     let params!: CompletionParams
     let finish!: (result: { output: string }) => void
     coreMocks.prompt.mockImplementationOnce((_messages, input: CompletionParams) => {
@@ -9147,7 +9149,11 @@ describe('model response status', () => {
       elapsed < AGENT_MODEL_RESPONSE_MAX_DURATION_MS;
       elapsed += 20_000
     ) {
-      params.onToken?.('Generated content.')
+      if (output === 'generation') {
+        params.onToken?.('Generated content.')
+      } else {
+        params.onStreamEvent?.({ type: 'prompt-processing-progress' })
+      }
       await vi.advanceTimersByTimeAsync(20_000)
     }
 

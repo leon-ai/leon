@@ -38,7 +38,7 @@ import { recordInferenceUsage, getActiveInferencePurpose } from '@/core/llm-mana
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { LocalInferenceScheduler, LocalInferencePriority } from '@/core/llm-manager/local-inference-scheduler'
 import {
-  canReportTurnProgress, createTurnProgress, getTurnTimingContext,
+  createTurnProgress, getTurnTimingContext,
   recordPulseQueueSample, runTurnPhase, TurnPhase, TurnStage
 } from '@/core/turn-lifecycle/observability/timing'
 import { InferenceDiagnosticError } from '@/core/turn-lifecycle/observability/failure'
@@ -469,7 +469,9 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     }
 
     if (completionParams.shouldStream === true) {
-      const progress = createLlamaCPPPromptProgress()
+      const progress = createLlamaCPPPromptProgress(() => {
+        completionParams.onStreamEvent?.({ type: 'prompt-processing-progress', requestAccepted: true })
+      })
 
       try {
         const response = await (isPlainTextRequest
@@ -593,7 +595,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     body: Record<string, unknown>,
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
-    const request = body['stream'] === true && canReportTurnProgress()
+    const request = body['stream'] === true
       ? { ...body, return_progress: true }
       : body
     const capacity = LlamaCPPLLMProvider.contextWindowTokens

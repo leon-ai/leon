@@ -213,6 +213,60 @@ describe('LLMProvider', () => {
     }))
   })
 
+  it.each([true, false])('renews the local inference wait only during prompt progress (finishes=%s)', async (finishes) => {
+    vi.useFakeTimers()
+    try {
+      const manager = new LLMProvider()
+      const state = manager as unknown as LLMProviderTestState
+      const modelState = CONFIG_STATE.getModelState()
+      const target = {
+        ...celerisTarget, provider: LLMProviders.LlamaCPP, model: 'local.gguf',
+        label: 'llamacpp/local.gguf', isLocal: true
+      }
+      vi.mocked(modelState.getAgentTarget).mockReturnValue(target)
+      state.agentLLMProviderTargetLabel = target.label
+      const onAttempt = vi.fn()
+      let params!: CompletionParams
+      let finish!: (result: unknown) => void
+      state.agentLLMProvider = {
+        modelName: target.model,
+        runChatCompletion: vi.fn((_prompt, input: CompletionParams) => {
+          params = input
+          return new Promise((resolve) => { finish = resolve })
+        })
+      }
+
+      await vi.mocked(CONFIG_STATE.getModelState).withImplementation(() => modelState, async () => {
+        const pending = manager.prompt('Review the records.', {
+          dutyType: LLMDuties.ReAct, shouldStream: true, timeout: 1_000,
+          maxRetries: 0, cancellationSignal: new AbortController().signal, onAttempt
+        })
+
+        await vi.advanceTimersByTimeAsync(800)
+        params.onStreamEvent?.({ type: 'prompt-processing-progress', requestAccepted: true })
+        await vi.advanceTimersByTimeAsync(700)
+        expect(params.signal?.aborted).toBe(false)
+
+        if (finishes) {
+          params.onToken?.('Ready')
+          finish({ data: { choices: [{ message: { content: 'Ready' } }] } })
+          expect((await pending)?.output).toBe('Ready')
+          expect(onAttempt).toHaveBeenCalledWith(expect.objectContaining({
+            outcome: 'completed', generationStartMs: 1_500
+          }))
+        } else {
+          params.onStreamEvent?.({ type: 'transport-heartbeat' })
+          await vi.advanceTimersByTimeAsync(300)
+          expect(params.signal?.aborted).toBe(true)
+          expect(await pending).toBeNull()
+        }
+        expect(vi.getTimerCount()).toBe(0)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('releases a local permit before retrying an empty response', async () => {
     vi.useFakeTimers()
     try {

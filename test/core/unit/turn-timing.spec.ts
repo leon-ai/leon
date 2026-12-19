@@ -40,6 +40,7 @@ afterEach(async () => {
 it('reports slow prompt processing once, measured against uncached tokens', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const updates: InferenceActivity[] = []
+  const onAdvance = vi.fn()
   const sample = (processed: number, timeMs: number): Record<string, unknown> => ({
     prompt_progress: { total: 10_000, cache: 8_000, processed, time_ms: timeMs }
   })
@@ -51,11 +52,12 @@ it('reports slow prompt processing once, measured against uncached tokens', asyn
         fast.observe(sample(8_000, 0))
         fast.observe(sample(10_000, 50))
 
-        const slow = createLlamaCPPPromptProgress()!
+        const slow = createLlamaCPPPromptProgress(onAdvance)!
         slow.observe(sample(8_000, 0))
         await vi.advanceTimersByTimeAsync(1_100)
         slow.observe(sample(9_000, 1_100))
         slow.observe(sample(9_000, 1_200))
+        slow.observe(sample(8_500, 1_250))
         slow.observe(sample(10_000, 1_300))
         slow.finish('failed')
 
@@ -71,6 +73,7 @@ it('reports slow prompt processing once, measured against uncached tokens', asyn
     [0, 'started'], [50, 'started'], [100, 'completed']
   ])
   expect(new Set(updates.map(({ id }) => id)).size).toBe(1)
+  expect(onAdvance).toHaveBeenCalledTimes(2)
 })
 
 it('logs phases and each inference once with profile, session, turn and parent ownership', async () => {

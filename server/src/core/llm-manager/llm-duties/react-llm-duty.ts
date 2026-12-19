@@ -2111,6 +2111,7 @@ export class ReActLLMDuty extends LLMDuty {
             event.type === 'tool-input-delta' || event.type === 'tool-call-delta' ||
             event.type === 'tool-call' || event.type === 'tool-result' ||
             event.type === 'compaction-start' || event.type === 'compaction-end' ||
+            event.type === 'prompt-processing-progress' ||
             event.type === 'file'
           ) {
             renewModelResponseDeadline()
