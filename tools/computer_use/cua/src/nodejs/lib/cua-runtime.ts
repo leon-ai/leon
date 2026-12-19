@@ -190,13 +190,19 @@ function opensDialog(labels: unknown): boolean {
   return hasText(leaf) && (leaf.endsWith('…') || leaf.endsWith('...'))
 }
 
+interface PopoverTokens {
+  pressable: Set<string>
+  textFields: Set<string>
+}
+
 /**
- * Collect pressable descendants of a single popover in the parent-first AX
- * tree. Multiple popovers leave the foreground control ambiguous.
+ * Keep each action bound to its own controls in a single popover.
+ * Multiple popovers leave the foreground control ambiguous.
  */
-function getPopoverTokens(elements: unknown[]): Set<string> | undefined {
+function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
   const descendants = new Set<number>()
-  const tokens = new Set<string>()
+  const pressable = new Set<string>()
+  const textFields = new Set<string>()
   for (const item of elements) {
     const element = asRecord(item)
     if (!element || typeof element['element_index'] !== 'number') continue
@@ -206,12 +212,22 @@ function getPopoverTokens(elements: unknown[]): Set<string> | undefined {
       const parent = element['parent_index']
       if (typeof parent !== 'number' || !descendants.has(parent)) continue
       const actions = element['actions']
-      if (element['enabled'] !== false && Array.isArray(actions) && actions.includes('AXPress') &&
-          hasText(element['element_token'])) tokens.add(element['element_token'])
+      const token = element['element_token']
+
+      if (hasText(token)) {
+        if (element['enabled'] !== false && Array.isArray(actions) && actions.includes('AXPress')) {
+          pressable.add(token)
+        }
+        // A text field can expose AXConfirm without supporting AXPress.
+        if (element['role'] === 'AXTextField' && element['enabled'] === true &&
+            element['visible'] !== false && !element['subrole']) {
+          textFields.add(token)
+        }
+      }
     }
     descendants.add(element['element_index'])
   }
-  return tokens
+  return { pressable, textFields }
 }
 
 function isVisibleWindow(window: Record<string, unknown>): boolean {
@@ -255,7 +271,7 @@ export class CuaRuntime {
   private readonly revisions = new Map<string, {
     snapshot: string
     revision: number
-    popoverTokens?: Set<string>
+    popoverTokens?: PopoverTokens
     dragPoints?: Map<string, { x: number, y: number }>
   }>()
   private readonly snapshotViews = new Map<string, string>()
@@ -549,10 +565,13 @@ export class CuaRuntime {
           (hasText(token) ? token.startsWith(binding.snapshot + ':') : actionParameters['x'] != null || action === 'drag')) {
         actionParameters['ui_tree_revision'] = binding.revision
       }
-      const popoverClick = action === 'click' && hasText(token) && binding?.popoverTokens?.has(token) &&
+      const popoverInput = hasText(token) && binding?.popoverTokens &&
         actionParameters['ui_tree_revision'] === binding.revision && token.startsWith(binding.snapshot + ':') &&
         actionParameters['x'] == null && actionParameters['y'] == null && !actionParameters['modifier'] &&
-        !actionParameters['action'] && (actionParameters['count'] ?? 1) === 1 && (actionParameters['button'] ?? 'left') === 'left'
+        !actionParameters['action'] && (actionParameters['count'] ?? 1) === 1 && (actionParameters['button'] ?? 'left') === 'left' &&
+        ((action === 'click' && binding.popoverTokens.pressable.has(token)) ||
+          (action === 'set_value' && runtime.revisionActions.has(action) &&
+            typeof actionParameters['value'] === 'string' && binding.popoverTokens.textFields.has(token)))
       // Any input may move the observed rows, even without a follow-up capture.
       if (binding && COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
         delete binding.dragPoints
@@ -618,7 +637,7 @@ export class CuaRuntime {
         }
       }
       const foreground = COMPUTER_USE_CAPTURE_ACTIONS.has(action)
-        ? await this.prepareWindowInput(runtime, input, source ?? actionParameters, popoverClick) : undefined
+        ? await this.prepareWindowInput(runtime, input, source ?? actionParameters, popoverInput) : undefined
       const windowBaseline = isWindowId(followWindowPid)
         ? foreground ?? await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => null)
         : null
@@ -1462,7 +1481,7 @@ export class CuaRuntime {
    * A subsequent focus change belongs to the owner and must stop the action.
    */
   private async prepareWindowInput(
-    runtime: ManagedComputerUseRuntime, input: ToolExecutionContext, target: Record<string, unknown>, popoverClick = false
+    runtime: ManagedComputerUseRuntime, input: ToolExecutionContext, target: Record<string, unknown>, popoverInput = false
   ): Promise<Record<string, unknown>[] | undefined> {
     if (process.platform !== 'darwin' || !isWindowId(target['window_id'])) return
     const interaction = this.interactionWindows.get(getVisualTransformKey(input, { scope: 'desktop' }))
@@ -1477,7 +1496,7 @@ export class CuaRuntime {
     if (front && matches(front)) return windows
     // A macOS popover can own the foreground while its controls belong to
     // the parent AX window. Confirm the live host without raising the parent.
-    if (popoverClick && front && front['pid'] === target['pid'] && isWindowId(front['window_id']) && windows.some(matches)) {
+    if (popoverInput && front && front['pid'] === target['pid'] && isWindowId(front['window_id']) && windows.some(matches)) {
       const args = await this.runtimeManager.prepareParameters(runtime, input, 'get_window_state', {
         pid: front['pid'], window_id: front['window_id'], include_screenshot: false
       })
