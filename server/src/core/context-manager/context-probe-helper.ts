@@ -944,7 +944,8 @@ const timeoutMs = 4_000
 const endpoints = [
   { provider: 'ipapi', url: 'https://ipapi.co/json/' },
   { provider: 'ipwhois', url: 'https://ipwho.is/' },
-  { provider: 'ipinfo', url: 'https://ipinfo.io/json' }
+  { provider: 'ipinfo', url: 'https://ipinfo.io/json' },
+  { provider: 'ip2location', url: 'https://api.ip2location.io/' }
 ]
 
 const withTimeout = async (url) => {
@@ -1045,6 +1046,27 @@ const normalizeRecord = (provider, payload) => {
       timezone: String(payload.timezone || '').trim(),
       latitude: toNumberOrNull(locParts[0]),
       longitude: toNumberOrNull(locParts[1])
+    }
+  }
+
+  if (provider === 'ip2location') {
+    const city = String(payload.city_name || '').trim()
+    const country = String(payload.country_name || '').trim()
+    if (!city || city === '-' || !country || country === '-') {
+      return null
+    }
+
+    // time_zone is a UTC offset such as "+08:00", not an IANA name,
+    // so it is left out of the timezone match.
+    return {
+      provider,
+      city,
+      region: String(payload.region_name || '').trim(),
+      country,
+      countryCode: String(payload.country_code || '').trim(),
+      timezone: '',
+      latitude: toNumberOrNull(payload.latitude),
+      longitude: toNumberOrNull(payload.longitude)
     }
   }
 
