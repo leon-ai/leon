@@ -88,6 +88,7 @@ import {
 class ClipboardWriteError extends Error {}
 class ForegroundChangedError extends Error {}
 
+const MAX_ROW_BUTTON_HINTS = 8
 const POPOVER_COMPLETION = 'Compare the requested changes with the updated item outside the editor. If all changes are reflected and no explicit save or other step is required, finish now. Leave the popover open. Do not click outside, press Escape or clear a search just to confirm an edit.'
 
 // AppKit identifiers are independent of the application and UI language.
@@ -3347,9 +3348,26 @@ export class CuaRuntime {
         const tokens = new Set<string>()
         const sheets = new Set<unknown>()
         const dropdowns: string[] = []
+        const rowOwners = new Map<number, number>()
+        const rowButtons: string[] = []
         for (const item of state['elements']) {
           const element = asRecord(item)
           roles.add(element?.['role'])
+          // Hover-only buttons can appear on a different row from the requested item.
+          // Carry the nearest row or cell through intermediate accessibility groups.
+          const index = element?.['element_index']
+          const parent = element?.['parent_index']
+          if (typeof index === 'number' && rowButtons.length < MAX_ROW_BUTTON_HINTS) {
+            if (element?.['role'] === 'AXRow' || element?.['role'] === 'AXCell') {
+              rowOwners.set(index, index)
+            } else if (typeof parent === 'number' && rowOwners.has(parent)) {
+              const owner = rowOwners.get(parent)!
+              rowOwners.set(index, owner)
+              if (element?.['role'] === 'AXButton') {
+                rowButtons.push(`[${index}] belongs to [${owner}]`)
+              }
+            }
+          }
           // AX lists press, but the driver also accepts an exact option on the parent.
           if (element?.['role'] === 'AXPopUpButton' && element['enabled'] !== false &&
               hasText(element['element_token'])) {
@@ -3416,7 +3434,10 @@ export class CuaRuntime {
               tokens.has(String(item?.['element_token'])) || item?.['role'] === 'AXStaticText'
             ).flatMap((item) => [item?.['label'], item?.['value']]).filter(hasText))
           }
-          state['input_hint'] = 'For navigation prefer invoke_menu with the matching path from menu_paths, this pid and window_id, and wait_for_title set to the destination. Check the destination title before reading its contents. Open-only cells do not support press.'
+          const rowHint = rowButtons.length
+            ? `For buttons, ${rowButtons.join(', ')}. For another item, use its own token and a listed custom_actions name as the click action. `
+            : ''
+          state['input_hint'] = rowHint + 'For navigation prefer invoke_menu with the matching path from menu_paths, this pid and window_id, and wait_for_title set to the destination. Check the destination title before reading its contents. Open-only cells do not support press.'
         } else if (roles.has('AXTextArea')) {
           state['input_hint'] = 'For an authorized edit and save in this focused editor, use one act with two steps (type_text then the Save hotkey) if no check is needed between them. Inspect the resulting dialog before further input.'
         } else if (roles.has('AXButton') || roles.has('AXPopUpButton')) {

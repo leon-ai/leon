@@ -1283,6 +1283,25 @@ describe('CuaRuntime', () => {
     }
   )
 
+  it.skipIf(process.platform !== 'darwin')('identifies the row that owns a nested button', async () => {
+    const target = { pid: 42, window_id: 7 }
+    const elements = [
+      { role: 'AXTable', element_index: 0 },
+      { role: 'AXCell', element_index: 1, parent_index: 0 },
+      { role: 'AXCell', element_index: 2, parent_index: 0 },
+      { role: 'AXGroup', element_index: 3, parent_index: 2 },
+      { role: 'AXButton', element_index: 4, parent_index: 3 }
+    ]
+    const driver = createDriver({ text: '', images: [], isError: false, structuredJson: JSON.stringify({
+      ...target, elements, tree_markdown: 'AXTable', snapshot_id: 's00000001', returned_element_count: elements.length
+    }) })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const read = await runtime.execute({ toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME,
+      conversationSessionId: 'row', functionName: 'get_window_state', parameters: target })
+    expect(read.output['result']).toMatchObject({ input_hint: expect.stringContaining('[4] belongs to [2]') })
+    await runtime.dispose()
+  })
+
   it.skipIf(process.platform !== 'darwin').each([
     'hosted', 'ordinary', 'wrong host', 'wrong app', 'ambiguous', 'focus lost', 'stale token',
     'outside popover', 'multiple popovers', 'keyboard', 'pixel', 'failed probe'
