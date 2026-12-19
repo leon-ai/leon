@@ -48,7 +48,6 @@ const EXPERT_CACHE_ALIGNMENT_MIB = 128
 const CUDA_PREFILL_BATCH_TOKENS = 2_048
 const NATIVE_DRAFT_DEPTH = 2
 const QWEN4_CACHED_EXPERT_DRAFT_DEPTH = 1
-const GLIMMER_MINIMUM_RUNTIME_BUILD = 13_489
 const DFLASH_WORKSPACE_MIB = 1_024
 const DFLASH_DEPTH = 7
 // The fit executable measures the main context only. MTP shares the model
@@ -127,24 +126,26 @@ export function getLlamaCPPServerBinaryPath(): string {
 }
 
 /**
- * Checks that the managed release contains the Glimmer 1.5 projector implementation.
+ * Read the managed build number for model compatibility checks. Custom builds may omit it.
  */
-export function supportsManagedGlimmer(): boolean {
+export function getManagedLlamaCPPBuild(): number | undefined {
   const version = readLlamaCPPInstallation()?.version
   const build = typeof version === 'string' ? version.match(/^b(\d+)$/)?.[1] : undefined
 
-  return build === undefined || Number(build) >= GLIMMER_MINIMUM_RUNTIME_BUILD
+  return build === undefined ? undefined : Number(build)
 }
 
 /**
  * Read actual devices from a native binary, excluding backend startup logs.
  */
-export async function listLlamaCPPDevices(binary: string): Promise<{
+export async function listLlamaCPPDevices(
+  binary: string, timeoutMs = DEVICE_LIST_TIMEOUT_MS
+): Promise<{
   id: string
   freeMiB: number | null
 }[]> {
   const output = await RuntimeHelper.runBinary(binary, ['--list-devices'], {
-    timeoutMs: DEVICE_LIST_TIMEOUT_MS
+    timeoutMs
   })
   const lines = output.split('\n').map((line) => line.trim())
   const header = lines.indexOf(DEVICE_LIST_HEADER)
@@ -592,7 +593,11 @@ async function fitLlamaCPPContext(
     ? ['--batch-size', String(options.prefillBatchTokens), '--ubatch-size', String(options.prefillBatchTokens)]
     : []
   const fitModelArguments = [...modelArguments, ...loadArguments, ...expertCacheArguments, ...batchArguments]
-  const initial = await estimateMemory(binary, fitModelArguments)
+  // A model's native maximum can inflate the host workspace and cause the
+  // fitter to offload layers that fit at the requested context.
+  const initial = await estimateMemory(binary, fixedContextTokens === undefined
+    ? fitModelArguments
+    : [...fitModelArguments, '--ctx-size', String(fixedContextTokens)])
   const devices = initial.filter((row) => row.kind === MemoryKind.Device)
   if (options.requireGPU && devices.length === 0) {
     throw new LlamaCPPBackendError('I cannot use the detected GPU with my managed llama.cpp runtime. Check its backend, runtime libraries and graphics driver before selecting a local model.')

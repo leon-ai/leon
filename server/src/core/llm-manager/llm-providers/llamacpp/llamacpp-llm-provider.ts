@@ -38,7 +38,7 @@ import { recordInferenceUsage, getActiveInferencePurpose } from '@/core/llm-mana
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { LocalInferenceScheduler, LocalInferencePriority } from '@/core/llm-manager/local-inference-scheduler'
 import {
-  canReportTurnProgress, createTurnProgress, getTurnTimingContext,
+  createTurnProgress, getTurnTimingContext,
   recordPulseQueueSample, runTurnPhase, TurnPhase, TurnStage
 } from '@/core/turn-lifecycle/observability/timing'
 import { InferenceDiagnosticError } from '@/core/turn-lifecycle/observability/failure'
@@ -56,6 +56,7 @@ const LLAMACPP_CONTEXT_RESERVE_TOKENS = 64
 const LLAMACPP_SPECULATION_TYPE = 'ngram-map-k'
 const GLIMMER_SAMPLING = { temperature: 1, top_p: 0.95, top_k: 64, min_p: 0 }
 const GLIMMER_MINIMUM_REASONING = 'low'
+const GLIMMER_FOLLOWUP_GRACE_MS = 12_000
 const QWEN4_THINKING_SAMPLING = { temperature: 1, top_p: 0.95, top_k: 20, min_p: 0 }
 const QWEN4_NON_THINKING_SAMPLING = {
   temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5
@@ -258,6 +259,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
 
   private readonly modelPath: string
   private readonly configuredBaseURL: string
+  private readonly visionEnabled: boolean
   private readonly contextSize: number | undefined
   private readonly memoryReserveMiB: number | undefined
   private readonly kvCacheType: LlamaCPPKVCacheType | undefined
@@ -297,9 +299,11 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
 
     this.modelPath = resolveModelPath(this.model)
     this.configuredBaseURL = baseURL
-    this.contextSize = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp?.context_size
-    this.memoryReserveMiB = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp?.memory_reserve_mib
-    this.kvCacheType = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp?.kv_cache_type
+    const settings = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp
+    this.visionEnabled = settings?.vision_enabled !== false
+    this.contextSize = settings?.context_size
+    this.memoryReserveMiB = settings?.memory_reserve_mib
+    this.kvCacheType = settings?.kv_cache_type
     LlamaCPPLLMProvider.instanceCount += 1
   }
 
@@ -359,7 +363,10 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
    * Gives the owner's whole turn priority without interrupting active work.
    */
   public beginForegroundTurn(): () => void {
-    return LlamaCPPLLMProvider.inferenceScheduler.beginForegroundTurn()
+    const model = getLocalLLMModelForFile(path.basename(this.modelPath))
+    return LlamaCPPLLMProvider.inferenceScheduler.beginForegroundTurn(
+      model?.id === GLIMMER_LOCAL_MODEL_ID ? GLIMMER_FOLLOWUP_GRACE_MS : 0
+    )
   }
 
   /**
@@ -469,7 +476,9 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     }
 
     if (completionParams.shouldStream === true) {
-      const progress = createLlamaCPPPromptProgress()
+      const progress = createLlamaCPPPromptProgress(() => {
+        completionParams.onStreamEvent?.({ type: 'prompt-processing-progress', requestAccepted: true })
+      })
 
       try {
         const response = await (isPlainTextRequest
@@ -593,7 +602,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     body: Record<string, unknown>,
     signal?: AbortSignal
   ): Promise<Record<string, unknown>> {
-    const request = body['stream'] === true && canReportTurnProgress()
+    const request = body['stream'] === true
       ? { ...body, return_progress: true }
       : body
     const capacity = LlamaCPPLLMProvider.contextWindowTokens
@@ -1016,7 +1025,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
           for (const observe of startup.observers) {
             observe(percentage)
           }
-        }
+        }, this.visionEnabled
       )
     }
     LlamaCPPLLMProvider.startup = startup

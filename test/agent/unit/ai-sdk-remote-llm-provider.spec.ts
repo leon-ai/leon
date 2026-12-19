@@ -528,8 +528,16 @@ describe('AISDKRemoteLLMProvider', () => {
         : { data: [{ id: model }] }
     }))
     const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { input_tokens: 100 } })
+    const promptSamples = [80, 90, 90, 100].map((processed) => ({
+      choices: [{ index: 0, delta: { role: 'assistant', content: null } }],
+      prompt_progress: { total: 100, cache: 80, processed, time_ms: 15 }
+    }))
+    const responseStream = [...promptSamples,
+      { choices: [{ index: 0, delta: { content: '{"safe":true}' } }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], timings: { prompt_ms: 25 } }
+    ].map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n'
     const fetch = vi.fn().mockResolvedValue(shouldStream
-      ? new Response('data: {"choices":[{"index":0,"delta":{"content":"{\\"safe\\":true}"}}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"timings":{"prompt_ms":25}}\n\ndata: [DONE]\n\n', {
+      ? new Response(responseStream, {
           headers: { 'content-type': 'text/event-stream' }
         })
       : Response.json({
@@ -554,7 +562,10 @@ describe('AISDKRemoteLLMProvider', () => {
         shouldStream, disableThinking, reasoningEffort: 'low', maxTokens: 2_048, onStreamEvent
       })
 
-      const body = JSON.parse(fetch.mock.calls[0]![1].body)
+      const { return_progress: progress, ...body } = JSON.parse(fetch.mock.calls[0]![1].body)
+      expect(progress).toBe(shouldStream ? true : undefined)
+      expect(onStreamEvent.mock.calls.filter(([event]) => event.type === 'prompt-processing-progress'))
+        .toHaveLength(shouldStream ? 2 : 0)
       expect(onStreamEvent).toHaveBeenCalledWith({ type: 'prompt-processing-timing', promptProcessingMs: 25 })
       expect(body.response_format).toMatchObject({
         type: 'json_schema', json_schema: { schema: { required: ['safe'], additionalProperties: false } }
@@ -3428,6 +3439,29 @@ describe('managed llama.cpp memory budgets', () => {
       expect(Boolean(plan.draftOnGPU)).toBe(draft)
       expect(plan.executionMode).toBe(LlamaCPPExecutionMode.GPU)
     })
+
+  it('keeps a Metal draft on GPU when the requested context fits with its host workspace', async () => {
+    vi.spyOn(SystemHelper, 'isMacOS').mockReturnValue(true)
+    vi.spyOn(SystemHelper, 'getInformation').mockReturnValue({
+      cpuArchitecture: CPUArchitectures.ARM64
+    } as ReturnType<typeof SystemHelper.getInformation>)
+    const metal = { ...device, name: 'MTL0' }
+    vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+      if (flags.includes('--fit-print')) {
+        const fixed = flags.includes('--ctx-size') || flags.includes('-c')
+        return estimate([metal, { ...host, self: fixed ? host.self : 8_000 }])
+      }
+
+      const margin = Number(flags[flags.indexOf('--fit-target') + 1])
+      return `-c 131072 -ngl ${metal.free - margin >= metal.self ? -1 : 32}`
+    })
+
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, 131_072, {
+      requireGPU: true, draftSizeBytes: 1_800 * 1_024 ** 2
+    })
+
+    expect(plan).toMatchObject({ contextTokens: 131_072, executionMode: LlamaCPPExecutionMode.GPU, draftOnGPU: true })
+  })
 
   it('loads a Qwen4 without a draft head using its native weight placement', async () => {
     vi.spyOn(RuntimeHelper, 'runBinary')

@@ -178,6 +178,9 @@ export const configSchemaObject = strictObject({
     providers: strictObject({
       llamacpp: strictObject({
         ...llmProviderWithBaseURLProperties,
+        vision_enabled: Type.Optional(Type.Boolean({
+          description: 'Load the local vision projector when available. Disable for text-only inference that leaves more memory for the model and its draft.'
+        })),
         context_size: Type.Optional(Type.Integer({
           minimum: 1,
           description: 'Requested local context window in tokens. Omit to size it for the hardware automatically.'

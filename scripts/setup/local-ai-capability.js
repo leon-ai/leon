@@ -2,6 +2,14 @@ import { CPUArchitectures } from '@/types'
 import { SystemHelper } from '@/helpers/system-helper'
 
 /**
+ * Check whether managed llama.cpp ships for this Mac architecture.
+ */
+export function supportsManagedLlamaCPPPlatform() {
+  return !SystemHelper.isMacOS() ||
+    SystemHelper.getInformation().cpuArchitecture === CPUArchitectures.ARM64
+}
+
+/**
  * Inspect whether this machine is a good fit for Leon's local AI setup.
  */
 export default async function inspectLocalAICapability() {
@@ -20,7 +28,8 @@ export default async function inspectLocalAICapability() {
   const isLinuxARM64 = isLinux &&
     SystemHelper.getInformation().cpuArchitecture === CPUArchitectures.ARM64
   const canInstallLocalAI =
-    (!isLinuxARM64 || hasGPU) && await SystemHelper.canSupportLocalLLM(totalVRAM)
+    supportsManagedLlamaCPPPlatform() && (!isLinuxARM64 || hasGPU) &&
+    await SystemHelper.canSupportLocalLLM(totalVRAM)
 
   return {
     hasGPU,

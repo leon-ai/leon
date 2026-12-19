@@ -89,26 +89,27 @@ export async function watchLlamaCPPModelLoad(
 }
 
 /**
- * Shows work on uncached input tokens once prefill lasts long enough to be
- * noticeable. Fast requests and streams without native samples need no card.
+ * Reports advancing native prefill and shows it once it lasts long enough to
+ * be noticeable. A live activity subscriber is optional.
  */
-export function createLlamaCPPPromptProgress(): {
+export function createLlamaCPPPromptProgress(onAdvance?: () => void): {
   observe: (chunk: Record<string, unknown>) => void
   finish: (outcome: 'completed' | 'failed' | 'canceled') => void
 } | undefined {
   const activity = createTurnProgress(TurnPhase.PromptProcessing)
-  if (!activity) {
+  if (!activity && !onAdvance) {
     return undefined
   }
 
   let startedAt: number | undefined
   let percentage = 0
+  let uncachedTokensProcessed = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let finished = false
   const finish = (outcome: 'completed' | 'failed' | 'canceled'): void => {
     finished = true
     clearTimeout(timer)
-    activity.finish(outcome)
+    activity?.finish(outcome)
   }
 
   return {
@@ -127,14 +128,22 @@ export function createLlamaCPPPromptProgress(): {
         typeof timeMs !== 'number' || !Number.isFinite(timeMs) || timeMs < 0) {
         return
       }
+      const uncached = processed - cache
+      if (uncached > uncachedTokensProcessed) {
+        uncachedTokensProcessed = uncached
+        onAdvance?.()
+      }
       if (processed === total) {
         finish('completed')
+        return
+      }
+      if (!activity) {
         return
       }
 
       startedAt ??= Date.now() - timeMs
       const elapsed = Math.max(Date.now() - startedAt, timeMs)
-      percentage = Math.max(percentage, Math.floor(100 * (processed - cache) / (total - cache)))
+      percentage = Math.max(percentage, Math.floor(100 * uncached / (total - cache)))
       if (elapsed >= PROMPT_PROGRESS_DELAY_MS) {
         activity.update(percentage, startedAt)
       } else if (!timer) {

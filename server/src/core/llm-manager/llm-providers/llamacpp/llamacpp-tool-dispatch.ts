@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import { getLocalLLMModelForFile, QWEN4_LOCAL_MODEL_ID } from '../../local-model-catalog'
+import { getLocalLLMModelForFile, GLIMMER_LOCAL_MODEL_ID, QWEN4_LOCAL_MODEL_ID } from '../../local-model-catalog'
 import { restoreCompactionSources } from '../../provider-compaction'
 import type { AgentToolTranscriptMessage, OpenAITool, OpenAIToolCall, OpenAIToolFunction } from '../../types'
 
@@ -25,7 +25,9 @@ const DISPATCH_TOOL: OpenAITool = {
  * Uses the stable dispatcher on local models verified with this calling format.
  */
 export function supportsLlamaCPPToolDispatch(model: string): boolean {
-  return getLocalLLMModelForFile(path.basename(model))?.id === QWEN4_LOCAL_MODEL_ID
+  const id = getLocalLLMModelForFile(path.basename(model))?.id
+
+  return id === QWEN4_LOCAL_MODEL_ID || id === GLIMMER_LOCAL_MODEL_ID
 }
 
 /**

@@ -412,6 +412,12 @@ export async function runCompletionAttempt(
     }
 
     activity.observe(event)
+    if (event.type === 'prompt-processing-progress' && providerName === LLMProviders.LlamaCPP &&
+        completionParams.dutyType === LLMDuties.ReAct && completionParams.cancellationSignal && !hasStartedStreaming) {
+      // The agent owns the hard deadline. Native prefill renews the initial
+      // inference wait without recording generation or first-token timing.
+      timeoutHandle?.refresh()
+    }
     if (event.providerExecuted) {
       // Completed hosted work also makes replay unsafe after a later disconnect.
       hasProviderExecutedTools = true

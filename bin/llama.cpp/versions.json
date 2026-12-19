@@ -31,11 +31,6 @@
         "sha256": "c0693550a7d4fb29dea809dbc8ff76a7b3ea582229b7c1f16d79e354eead0649"
       }
     },
-    "macosx-x86_64": {
-      "metal": {
-        "sha256": "9e630704fcb0068dc318f77877b11535bb88c19a200cbc74133d541fa8badb25"
-      }
-    },
     "win-amd64": {
       "cpu": {
         "sha256": "1ab2ff207bf1edd28c5703a7a006075deb8a50667a0bc90b6472772863bfa8a2"
@@ -50,8 +45,5 @@
         "sha256": "62464300050f537e665986b54210ea7018cb3069a632ad09218221598a8649eb"
       }
     }
-  },
-  "platformVersions": {
-    "macosx-x86_64": "b13002"
   }
 }

@@ -17,12 +17,14 @@ interface WaitingInference {
 export class LocalInferenceScheduler {
   private foregroundTurns = 0
   private active = false
+  private backgroundReadyAt = 0
+  private backgroundTimer: ReturnType<typeof setTimeout> | undefined
   private readonly waiting: WaitingInference[] = []
 
   /**
-   * Reserves foreground priority through tool execution and answer delivery.
+   * Reserves foreground priority through delivery and, when requested, a short follow-up window.
    */
-  public beginForegroundTurn(): () => void {
+  public beginForegroundTurn(followupGraceMs = 0): () => void {
     this.foregroundTurns += 1
     let released = false
 
@@ -33,6 +35,9 @@ export class LocalInferenceScheduler {
 
       released = true
       this.foregroundTurns -= 1
+      if (followupGraceMs > 0) {
+        this.backgroundReadyAt = Date.now() + followupGraceMs
+      }
       this.drain()
     }
   }
@@ -64,15 +69,32 @@ export class LocalInferenceScheduler {
   }
 
   private drain(): void {
-    if (this.active || this.waiting.length === 0) {
+    if (this.waiting.length === 0) {
+      clearTimeout(this.backgroundTimer)
+      this.backgroundTimer = undefined
+      return
+    }
+    if (this.active) {
       return
     }
 
     const foreground = this.waiting.findIndex((entry) =>
       entry.priority === LocalInferencePriority.Foreground
     )
-    if (foreground === -1 && this.foregroundTurns > 0) {
-      return
+    if (foreground === -1) {
+      if (this.foregroundTurns > 0) {
+        return
+      }
+      // Background requests share the prompt slot. A quick follow-up can
+      // reuse it without queuing behind maintenance that has not started.
+      const delay = this.backgroundReadyAt - Date.now()
+      if (delay > 0) {
+        this.backgroundTimer ??= setTimeout(() => {
+          this.backgroundTimer = undefined
+          this.drain()
+        }, delay)
+        return
+      }
     }
 
     const entry = this.waiting.splice(foreground === -1 ? 0 : foreground, 1)[0]!

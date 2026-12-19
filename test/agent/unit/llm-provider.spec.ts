@@ -155,6 +155,37 @@ describe('LLMProvider', () => {
     expect(release).toHaveBeenCalledOnce()
   })
 
+  it('keeps the local slot available for a follow-up and resumes background work after idle', async () => {
+    vi.useFakeTimers()
+    try {
+      const scheduler = new LocalInferenceScheduler()
+      const graceMs = 12_000
+      const endFirst = scheduler.beginForegroundTurn(graceMs)
+      const releaseFirst = await scheduler.acquire(LocalInferencePriority.Foreground)
+      const runBackground = vi.fn((release: () => void) => release())
+      const background = scheduler.acquire(LocalInferencePriority.Background).then(runBackground)
+      releaseFirst()
+      endFirst()
+
+      await vi.advanceTimersByTimeAsync(graceMs / 2)
+      expect(runBackground).not.toHaveBeenCalled()
+      const endFollowup = scheduler.beginForegroundTurn(graceMs)
+      const releaseFollowup = await scheduler.acquire(LocalInferencePriority.Foreground)
+      await vi.advanceTimersByTimeAsync(graceMs / 2)
+      releaseFollowup()
+      endFollowup()
+
+      await vi.advanceTimersByTimeAsync(graceMs - 1)
+      expect(runBackground).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await background
+      expect(runBackground).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('starts the inference timeout only after acquiring a local slot', async () => {
     vi.useFakeTimers()
     try {
@@ -211,6 +242,60 @@ describe('LLMProvider', () => {
     expect(onAttempt).toHaveBeenCalledWith(expect.objectContaining({
       provider: LLMProviders.LlamaCPP, model: target.model, outcome: 'completed'
     }))
+  })
+
+  it.each([true, false])('renews the local inference wait only during prompt progress (finishes=%s)', async (finishes) => {
+    vi.useFakeTimers()
+    try {
+      const manager = new LLMProvider()
+      const state = manager as unknown as LLMProviderTestState
+      const modelState = CONFIG_STATE.getModelState()
+      const target = {
+        ...celerisTarget, provider: LLMProviders.LlamaCPP, model: 'local.gguf',
+        label: 'llamacpp/local.gguf', isLocal: true
+      }
+      vi.mocked(modelState.getAgentTarget).mockReturnValue(target)
+      state.agentLLMProviderTargetLabel = target.label
+      const onAttempt = vi.fn()
+      let params!: CompletionParams
+      let finish!: (result: unknown) => void
+      state.agentLLMProvider = {
+        modelName: target.model,
+        runChatCompletion: vi.fn((_prompt, input: CompletionParams) => {
+          params = input
+          return new Promise((resolve) => { finish = resolve })
+        })
+      }
+
+      await vi.mocked(CONFIG_STATE.getModelState).withImplementation(() => modelState, async () => {
+        const pending = manager.prompt('Review the records.', {
+          dutyType: LLMDuties.ReAct, shouldStream: true, timeout: 1_000,
+          maxRetries: 0, cancellationSignal: new AbortController().signal, onAttempt
+        })
+
+        await vi.advanceTimersByTimeAsync(800)
+        params.onStreamEvent?.({ type: 'prompt-processing-progress', requestAccepted: true })
+        await vi.advanceTimersByTimeAsync(700)
+        expect(params.signal?.aborted).toBe(false)
+
+        if (finishes) {
+          params.onToken?.('Ready')
+          finish({ data: { choices: [{ message: { content: 'Ready' } }] } })
+          expect((await pending)?.output).toBe('Ready')
+          expect(onAttempt).toHaveBeenCalledWith(expect.objectContaining({
+            outcome: 'completed', generationStartMs: 1_500
+          }))
+        } else {
+          params.onStreamEvent?.({ type: 'transport-heartbeat' })
+          await vi.advanceTimersByTimeAsync(300)
+          expect(params.signal?.aborted).toBe(true)
+          expect(await pending).toBeNull()
+        }
+        expect(vi.getTimerCount()).toBe(0)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('releases a local permit before retrying an empty response', async () => {

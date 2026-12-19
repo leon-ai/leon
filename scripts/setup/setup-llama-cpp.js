@@ -7,7 +7,6 @@ import {
   LLAMACPP_BUILD_PATH,
   LLAMACPP_PATH,
   LLAMACPP_RELEASE_VERSION,
-  LLAMACPP_PLATFORM_VERSIONS,
   LLAMACPP_VERSIONS_PATH
 } from '@/constants'
 import {
@@ -18,16 +17,17 @@ import { FileHelper } from '@/helpers/file-helper'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 
-import inspectLocalAICapability from './local-ai-capability'
+import inspectLocalAICapability, { supportsManagedLlamaCPPPlatform } from './local-ai-capability'
 import { readRuntimeChecksum } from './setup-runtime-binary'
 import { createSetupStatus } from './setup-status'
 import { SetupUI } from './setup-ui'
 
 const BINARY_NAMES = ['llama-server', 'llama-fit-params']
-const HEALTH_CHECK_TIMEOUT_MS = 10_000
+// A cold Metal probe may compile shaders before it lists the GPU.
+const HEALTH_CHECK_TIMEOUT_MS = 30_000
 const STAGING_PREFIX = '.install-'
 const BUNDLE_PREFIX = 'bundle-'
-const RELEASE_BASE_URL = 'https://github.com/ggml-org/llama.cpp/releases/download'
+const RELEASE_BASE_URL = `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMACPP_RELEASE_VERSION}`
 const LINUX_CUDA_VERSIONS = {
   [CPUArchitectures.X64]: '12.8',
   [CPUArchitectures.ARM64]: '13.5'
@@ -37,10 +37,9 @@ function binaryName(name) {
   return SystemHelper.isWindows() ? `${name}.exe` : name
 }
 
-function prebuilt(suffix, backend, version = LLAMACPP_RELEASE_VERSION) {
+function prebuilt(suffix, backend) {
   return {
-    asset: `llama-${version}-${suffix}`,
-    version,
+    asset: `llama-${LLAMACPP_RELEASE_VERSION}-${suffix}`,
     backend
   }
 }
@@ -50,10 +49,7 @@ function getPrebuilts(hasGPU, graphicsComputeAPI) {
   const arm64 = cpuArchitecture === CPUArchitectures.ARM64
 
   if (SystemHelper.isMacOS()) {
-    const platform = SystemHelper.getBinariesFolderName(cpuArchitecture)
-
-    return [prebuilt(`bin-macos-${arm64 ? 'arm64' : 'x64'}.tar.gz`,
-      undefined, LLAMACPP_PLATFORM_VERSIONS?.[platform])]
+    return [prebuilt('bin-macos-arm64.tar.gz', 'metal')]
   }
 
   if (SystemHelper.isWindows()) {
@@ -93,30 +89,38 @@ function getPrebuilts(hasGPU, graphicsComputeAPI) {
   )
 }
 
-async function isInstallationHealthy(directory, hasGPU, backend) {
+/**
+ * Verify that the native executables load before publishing the bundle.
+ */
+async function getInstallationIssue(directory, hasGPU, backend) {
   if (!directory) {
-    return false
+    return 'I could not find my llama.cpp installation.'
   }
 
-  try {
-    // Both executables must load the selected backend before it can be used
-    // for fitting and inference.
-    for (const name of BINARY_NAMES) {
-      const binary = path.join(directory, binaryName(name))
+  // llama.cpp labels Metal devices MTL0, MTL1, and so on.
+  const devicePrefix = backend === 'metal' ? 'mtl' : backend
+
+  for (const name of BINARY_NAMES) {
+    const binary = path.join(directory, binaryName(name))
+    try {
       if (hasGPU) {
-        const devices = await listLlamaCPPDevices(binary)
-        if (!devices.some(({ id }) => !backend || id.toLowerCase().startsWith(backend))) {
-          return false
+        const devices = await listLlamaCPPDevices(binary, HEALTH_CHECK_TIMEOUT_MS)
+        if (!devices.some(({ id }) => !devicePrefix || id.toLowerCase().startsWith(devicePrefix))) {
+          return `I cannot use the detected GPU with my ${backend ?? 'llama.cpp'} runtime. ${name} did not report a compatible device.`
         }
       } else {
         await RuntimeHelper.runBinary(binary, ['--version'], { timeoutMs: HEALTH_CHECK_TIMEOUT_MS })
       }
-    }
+    } catch (error) {
+      const detail = error?.killed
+        ? `The check timed out after ${HEALTH_CHECK_TIMEOUT_MS / 1_000} seconds.`
+        : error?.stderr?.trim() || error?.message || String(error)
 
-    return true
-  } catch {
-    return false
+      return `I could not verify ${name}. ${detail}`
+    }
   }
+
+  return undefined
 }
 
 async function findBinaryDirectory(directory) {
@@ -137,10 +141,10 @@ async function findBinaryDirectory(directory) {
   return null
 }
 
-async function downloadArchive(version, asset, sha256, staging, target, status, options) {
+async function downloadArchive(asset, sha256, staging, target, status, options) {
   const archive = path.join(staging, asset)
   status.pause()
-  await FileHelper.downloadFile(`${RELEASE_BASE_URL}/${version}/${asset}`, archive, {
+  await FileHelper.downloadFile(`${RELEASE_BASE_URL}/${asset}`, archive, {
     cliProgress: true,
     parallelStreams: 3,
     skipExisting: false,
@@ -163,10 +167,10 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
     // The Windows llama.cpp releases use x64 even on ARM64 hosts.
     const architecture = SystemHelper.isWindows() ? CPUArchitectures.X64 : SystemHelper.getInformation().cpuArchitecture
     const platform = SystemHelper.getBinariesFolderName(architecture)
-    const variant = candidate.backend ?? (SystemHelper.isMacOS() ? 'metal' : 'cpu')
+    const variant = candidate.backend ?? 'cpu'
     const sha256 = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, platform, variant)
 
-    await downloadArchive(candidate.version, candidate.asset, sha256, staging, extracted, status)
+    await downloadArchive(candidate.asset, sha256, staging, extracted, status)
     const directory = await findBinaryDirectory(extracted)
     if (!directory) {
       throw new Error(`Cannot find ${binaryName(BINARY_NAMES[0])} in the llama.cpp archive.`)
@@ -176,13 +180,12 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
       // The Linux runtime tarball wraps its libraries in a top-level directory.
       const options = SystemHelper.isLinux() ? { stripComponents: 1 } : undefined
       const cudaRuntimeChecksum = readRuntimeChecksum(LLAMACPP_VERSIONS_PATH, platform, 'cudaRuntime')
-      await downloadArchive(candidate.version, candidate.cudaRuntimeAsset, cudaRuntimeChecksum, staging, directory, status, options)
+      await downloadArchive(candidate.cudaRuntimeAsset, cudaRuntimeChecksum, staging, directory, status, options)
     }
 
-    if (!await isInstallationHealthy(directory, hasGPU, candidate.backend)) {
-      throw new Error(hasGPU
-        ? `I cannot use the detected GPU with my ${candidate.backend ?? 'llama.cpp'} runtime. Check its runtime libraries and graphics driver.`
-        : 'I cannot start my llama.cpp runtime. Check its runtime libraries.')
+    const issue = await getInstallationIssue(directory, hasGPU, candidate.backend)
+    if (issue) {
+      throw new Error(issue)
     }
 
     // Publish the pointer only once the complete bundle can run. A failed
@@ -190,7 +193,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
     const manifest = path.join(staging, 'manifest.json')
     const installedDirectory = path.join(bundle, path.relative(extracted, directory))
     const { type, cpuArchitecture } = SystemHelper.getInformation()
-    await FileHelper.createManifestFile(manifest, 'llama.cpp', candidate.version, {
+    await FileHelper.createManifestFile(manifest, 'llama.cpp', LLAMACPP_RELEASE_VERSION, {
       runtimePath: path.relative(LLAMACPP_BUILD_PATH, installedDirectory),
       os: type,
       architecture: cpuArchitecture,
@@ -217,7 +220,7 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
     }
   }
 
-  status.succeed(`llama.cpp ${candidate.version} ready`)
+  status.succeed(`llama.cpp ${LLAMACPP_RELEASE_VERSION} ready`)
 }
 
 /**
@@ -225,6 +228,12 @@ async function installPrebuilt(candidate, status, hasGPU, previousDirectory) {
  */
 export default async function setupLlamaCPP(localAICapability = null) {
   const status = createSetupStatus('Setting up llama.cpp...').start()
+  if (!supportsManagedLlamaCPPPlatform()) {
+    status.fail('My managed llama.cpp runtime requires Apple Silicon on macOS.')
+
+    return false
+  }
+
   const { hasGPU, graphicsComputeAPI } = localAICapability ?? await inspectLocalAICapability()
   const existing = readLlamaCPPInstallation()
   const candidates = getPrebuilts(hasGPU, graphicsComputeAPI)
@@ -233,9 +242,9 @@ export default async function setupLlamaCPP(localAICapability = null) {
   let failure
 
   for (const candidate of candidates) {
-    if (existing?.version === candidate.version &&
-        await isInstallationHealthy(existing.runtimeDirectory, requireGPU, candidate.backend)) {
-      status.succeed(`llama.cpp: ${candidate.version}`)
+    if (existing?.version === LLAMACPP_RELEASE_VERSION &&
+        !await getInstallationIssue(existing.runtimeDirectory, requireGPU, candidate.backend)) {
+      status.succeed(`llama.cpp: ${LLAMACPP_RELEASE_VERSION}`)
 
       return true
     }
@@ -257,7 +266,7 @@ export default async function setupLlamaCPP(localAICapability = null) {
     }
   }
 
-  if (await isInstallationHealthy(existing?.runtimeDirectory, requireGPU)) {
+  if (!await getInstallationIssue(existing?.runtimeDirectory, requireGPU)) {
     status.succeed('I will keep my working llama.cpp installation.')
 
     return true

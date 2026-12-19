@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import setupLocalLLM, { downloadLocalLLM, upgradeLocalQwen4 } from '@@/scripts/setup/setup-local-llm'
+import setupLocalLLM, { downloadLocalLLM } from '@@/scripts/setup/setup-local-llm'
 import { getInstalledLocalLLMDraft, getInstalledLocalLLMProjector, listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
 
 const fixture = await vi.hoisted(async () => {
@@ -111,6 +111,23 @@ describe('managed model downloads', () => {
     expect(fixture.setValue).not.toHaveBeenCalled()
   })
 
+  it('keeps a pinned text-only model without looking up its vision projector', async () => {
+    const model = 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
+    const modelPath = path.join(fixture.root, model)
+    fixture.config = Object.assign({ default: `llamacpp/${model}`, agent: '', workflow: '' }, {
+      providers: { llamacpp: { vision_enabled: false } }
+    })
+    fixture.select.mockClear()
+    fixture.findProjector.mockClear()
+    await fs.writeFile(modelPath, 'already installed weights')
+
+    await setupLocalLLM({ canInstallLocalAI: true, hasGPU: true }, { isInstalled: true })
+
+    expect(fixture.findProjector).not.toHaveBeenCalled()
+    expect(fixture.select).not.toHaveBeenCalled()
+    expect(await fs.readFile(modelPath, 'utf8')).toBe('already installed weights')
+  })
+
   it('publishes verified weights without changing another profile’s shared default', async () => {
     const previousPath = path.join(fixture.root, 'previous.gguf')
     const manifestPath = path.join(fixture.root, 'manifest.json')
@@ -156,41 +173,23 @@ describe('managed model downloads', () => {
     expect(await listInstalledLLMModels(fixture.root)).not.toContain(relative)
   })
 
-  it('switches only this profile’s Qwen4 targets after verifying the Glimmer draft and weights', async () => {
-    const previous = 'Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+  it('installs the matching Glimmer drafter without exposing it as a language model', async () => {
     const model = 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
     const draft = 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf'
-    const previousPath = path.join(fixture.root, previous)
-    const legacy = path.join(fixture.root, 'manifest.json')
-    const previousManifest = JSON.stringify({ defaultInstalledLLMPath: previousPath })
-    await fs.writeFile(previousPath, 'existing Qwen4 weights')
-    await fs.writeFile(legacy, previousManifest)
-    fixture.config = { default: 'llamacpp', workflow: `llamacpp/${previous}`, agent: 'openai/owner-model' }
-    fixture.setValue.mockClear()
-    fixture.select.mockResolvedValue({
+    corrupt = false
+
+    const modelPath = await downloadLocalLLM({
       ...selected(model),
       repository: 'unsloth/Muse-Glimmer-1.5-30B-GGUF',
       draft: selected(draft)
     })
 
-    const hardware = { canInstallLocalAI: true, hasGPU: true }
-    corrupt = true
-    await expect(upgradeLocalQwen4(hardware)).rejects.toThrow('checksum')
-    expect(fixture.setValue).not.toHaveBeenCalled()
-
-    corrupt = false
-    await upgradeLocalQwen4(hardware)
-
-    const installed = getInstalledLocalLLMDraft(path.join(fixture.root, model))
+    const installed = getInstalledLocalLLMDraft(modelPath)
     expect(installed).toBeDefined()
     expect(await fs.readFile(installed!.path)).toEqual(weights)
-    expect(await listInstalledLLMModels(fixture.root)).not.toContain(draft)
-    expect(fixture.setValue.mock.calls).toEqual([
-      [['llm', 'default'], `llamacpp/${model}`],
-      [['llm', 'workflow'], `llamacpp/${model}`]
-    ])
-    expect(await fs.readFile(previousPath, 'utf8')).toBe('existing Qwen4 weights')
-    expect(await fs.readFile(legacy, 'utf8')).toBe(previousManifest)
+    const models = await listInstalledLLMModels(fixture.root)
+    expect(models).toContain(model)
+    expect(models).not.toContain(draft)
   })
 
   it('retains working weights when a replacement fails checksum verification', async () => {
