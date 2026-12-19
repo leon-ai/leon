@@ -56,6 +56,7 @@ const LLAMACPP_CONTEXT_RESERVE_TOKENS = 64
 const LLAMACPP_SPECULATION_TYPE = 'ngram-map-k'
 const GLIMMER_SAMPLING = { temperature: 1, top_p: 0.95, top_k: 64, min_p: 0 }
 const GLIMMER_MINIMUM_REASONING = 'low'
+const GLIMMER_FOLLOWUP_GRACE_MS = 12_000
 const QWEN4_THINKING_SAMPLING = { temperature: 1, top_p: 0.95, top_k: 20, min_p: 0 }
 const QWEN4_NON_THINKING_SAMPLING = {
   temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5
@@ -359,7 +360,10 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
    * Gives the owner's whole turn priority without interrupting active work.
    */
   public beginForegroundTurn(): () => void {
-    return LlamaCPPLLMProvider.inferenceScheduler.beginForegroundTurn()
+    const model = getLocalLLMModelForFile(path.basename(this.modelPath))
+    return LlamaCPPLLMProvider.inferenceScheduler.beginForegroundTurn(
+      model?.id === GLIMMER_LOCAL_MODEL_ID ? GLIMMER_FOLLOWUP_GRACE_MS : 0
+    )
   }
 
   /**

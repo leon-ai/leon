@@ -155,6 +155,37 @@ describe('LLMProvider', () => {
     expect(release).toHaveBeenCalledOnce()
   })
 
+  it('keeps the local slot available for a follow-up and resumes background work after idle', async () => {
+    vi.useFakeTimers()
+    try {
+      const scheduler = new LocalInferenceScheduler()
+      const graceMs = 12_000
+      const endFirst = scheduler.beginForegroundTurn(graceMs)
+      const releaseFirst = await scheduler.acquire(LocalInferencePriority.Foreground)
+      const runBackground = vi.fn((release: () => void) => release())
+      const background = scheduler.acquire(LocalInferencePriority.Background).then(runBackground)
+      releaseFirst()
+      endFirst()
+
+      await vi.advanceTimersByTimeAsync(graceMs / 2)
+      expect(runBackground).not.toHaveBeenCalled()
+      const endFollowup = scheduler.beginForegroundTurn(graceMs)
+      const releaseFollowup = await scheduler.acquire(LocalInferencePriority.Foreground)
+      await vi.advanceTimersByTimeAsync(graceMs / 2)
+      releaseFollowup()
+      endFollowup()
+
+      await vi.advanceTimersByTimeAsync(graceMs - 1)
+      expect(runBackground).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await background
+      expect(runBackground).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('starts the inference timeout only after acquiring a local slot', async () => {
     vi.useFakeTimers()
     try {
