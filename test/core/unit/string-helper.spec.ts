@@ -90,3 +90,13 @@ describe('StringHelper.redactSecrets', () => {
     expect(StringHelper.redactSecrets('')).toBe('')
   })
 })
+
+describe('StringHelper.random', () => {
+  it('returns exactly the requested length without a decimal point', () => {
+    for (let i = 0; i < 200; i += 1) {
+      expect(StringHelper.random(12)).toMatch(/^[a-z0-9]{12}$/)
+      expect(StringHelper.random(8, { onlyLetters: true })).toMatch(/^[a-z]{8}$/)
+      expect(StringHelper.random(8, { onlyNumbers: true })).toMatch(/^[0-9]{8}$/)
+    }
+  })
+})
