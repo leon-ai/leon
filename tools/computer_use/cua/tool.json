@@ -2840,7 +2840,7 @@
       "output_schema": { "type": "object", "additionalProperties": true }
     },
     "act": {
-      "description": "Up to eight inputs on one target. Use steps for controls or keys. For one screenshot click use focus={x,y}. Standalone non-live clicks can use count=2 or button=\"right\".",
+      "description": "Up to eight inputs on one target. Use steps for controls or keys. For a screenshot click use focus={x,y}, optionally followed by steps=[{text:\"…\"}]. Standalone non-live clicks can use count=2 or button=\"right\".",
       "progressive_guidance": "Use press_buttons for labeled buttons. On macOS prefer invoke_menu for navigation and prepare_save for Save sheets. Batch typing with known shortcuts. Names and checks refresh tokens. Use wait_for or expect for text and wait_for_title after navigation. For new dialogs, left-click a semantic control or use a key, then set_value with the same wait_for_window and each field’s name, role and value. Stop before submission.",
       "deduplicate_calls": false,
       "parameters": {

@@ -133,15 +133,21 @@ export function expandFocusedSteps(
   }
   const expanded = steps.map(expandKeyboardStep)
 
-  // Only a leading bare click followed exclusively by key presses can become focus.
-  // Never move a later click, drop conditions or combine two pixel targets.
-  const first = expanded[0]
+  // A leading point can be expressed as focus without moving any input.
+  // Keep the live handle and require plain text at the resulting focus.
+  const [first, ...rest] = expanded
   const point = asRecord(first?.['parameters'])
-  const keysOnly = expanded.slice(1).every((step) => step?.['action'] === 'press_key')
-  if (!focus && target['live_view'] == null && keysOnly &&
-      first?.['action'] === 'click' && Object.keys(first).length === 2 && point &&
+  const next = rest[0]
+  const text = asRecord(next?.['parameters'])
+  const plainTyping = rest.length === 1 && next?.['action'] === 'type_text' &&
+    text && Object.keys(text).length === 1 && hasText(text['text']) &&
+    Object.entries(next).every(([key, value]) => key === 'action' || key === 'parameters' || value === undefined)
+  const keysOnly = rest.every((step) => step?.['action'] === 'press_key')
+  if (!focus && first?.['action'] === 'click' && Object.keys(first).length === 2 && point &&
       Number.isFinite(point['x']) && Number.isFinite(point['y']) &&
-      Object.keys(point).every((key) => PIXEL_CLICK_PARAMETERS.has(key))) {
+      Object.keys(point).every((key) => PIXEL_CLICK_PARAMETERS.has(key)) &&
+      ((target['live_view'] == null && keysOnly) ||
+        (Object.keys(point).length === 2 && (!rest.length || plainTyping)))) {
     focus = point
     expanded.shift()
   }
@@ -179,7 +185,7 @@ export function expandFocusedSteps(
       checkMenuAction(stepParameters, controls)
     }
     if (stepParameters['x'] != null || stepParameters['y'] != null) {
-      throw new Error('Use one focus={x,y} for a screenshot click. For a right-click use focus={x,y,button="right"} alone on a non-live screenshot. No input was sent.')
+      throw new Error('Put the first click in focus={x,y} and omit it from steps. For typing use steps=[{text:"…"}]. Observe again before another pixel click. No input was sent.')
     }
     if (resolveComputerUseSequenceParameters(stepParameters, target) === stepParameters) {
       throw new Error('Use the shared target on act. Omit target and window or display IDs inside steps. No input was sent.')
