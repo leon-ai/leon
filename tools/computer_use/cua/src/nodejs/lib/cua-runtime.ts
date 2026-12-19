@@ -20,6 +20,7 @@ import { LogHelper } from '@/helpers/log-helper'
 import { panelOutputPath, watchPanelOutput } from './file-panel-output'
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
 import type { CuaLive } from './cua/cua-live'
+import type { PopoverPicker } from './cua/automation-scripts/popover-time'
 import {
   COMPUTER_USE_BUTTONS_NAME,
   COMPUTER_USE_DRAG_ELEMENTS_NAME,
@@ -194,6 +195,7 @@ function opensDialog(labels: unknown): boolean {
 interface PopoverTokens {
   pressable: Map<string, Record<string, unknown>>
   textFields: Set<string>
+  pickers: Map<string, PopoverPicker>
 }
 
 /**
@@ -204,6 +206,7 @@ function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
   const descendants = new Set<number>()
   const pressable = new Map<string, Record<string, unknown>>()
   const textFields = new Set<string>()
+  const pickers = new Map<string, PopoverPicker>()
   for (const item of elements) {
     const element = asRecord(item)
     if (!element || typeof element['element_index'] !== 'number') continue
@@ -219,6 +222,14 @@ function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
         if (element['enabled'] !== false && Array.isArray(actions) && actions.includes('AXPress')) {
           pressable.set(token, element)
         }
+        if (element['role'] === 'AXDateTimeArea' && element['enabled'] === true &&
+            element['visible'] !== false && hasText(element['automation_id'])) {
+          const frame = asRecord(element['frame'])
+
+          if (frame && [frame['x'], frame['y'], frame['w'], frame['h']].every(Number.isFinite)) {
+            pickers.set(token, { id: element['automation_id'], frame })
+          }
+        }
         // A text field can expose AXConfirm without supporting AXPress.
         if (element['role'] === 'AXTextField' && element['enabled'] === true &&
             element['visible'] !== false && !element['subrole']) {
@@ -228,7 +239,7 @@ function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
     }
     descendants.add(element['element_index'])
   }
-  return { pressable, textFields }
+  return { pressable, textFields, pickers }
 }
 
 function isVisibleWindow(window: Record<string, unknown>): boolean {
@@ -570,6 +581,7 @@ export class CuaRuntime {
       const binding = this.revisions.get(getVisualTransformKey(input, actionParameters))
       const token = actionParameters['element_token']
       const popoverTokens = binding?.popoverTokens
+      const picker = action === 'set_value' && hasText(token) ? popoverTokens?.pickers.get(token) : undefined
       if (binding && runtime.revisionActions.has(action) &&
           (hasText(token) ? token.startsWith(binding.snapshot + ':') : actionParameters['x'] != null || action === 'drag')) {
         actionParameters['ui_tree_revision'] = binding.revision
@@ -580,7 +592,7 @@ export class CuaRuntime {
         !actionParameters['action'] && (actionParameters['count'] ?? 1) === 1 && (actionParameters['button'] ?? 'left') === 'left' &&
         ((action === 'click' && popoverTokens.pressable.has(token)) ||
           (action === 'set_value' && runtime.revisionActions.has(action) &&
-            typeof actionParameters['value'] === 'string' && popoverTokens.textFields.has(token)))
+            typeof actionParameters['value'] === 'string' && (popoverTokens.textFields.has(token) || !!picker?.time)))
       // Any input may move the observed rows, even without a follow-up capture.
       if (binding && COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
         delete binding.dragPoints
@@ -645,6 +657,9 @@ export class CuaRuntime {
           actionParameters['path'] = match
         }
       }
+      if (picker && (!popoverInput || recording)) {
+        throw new Error('Only a verified time-only picker accepts HH:mm. Inspect the current controls. No input was sent.')
+      }
       if (edit && !popoverInput) {
         throw new Error('The refreshed control is unavailable. No click was sent.')
       }
@@ -687,7 +702,9 @@ export class CuaRuntime {
       if (observationOptions.requireSheet && !sheetEdit) {
         throw new Error('The sheet has no verified focused field. No text was sent.')
       }
-      let result = sheetEdit ?? await read(probe ? { ...actionParameters, include_screenshot: false } : actionParameters)
+      let result = picker
+        ? await this.setPopoverTime(runtime.driver, input, actionParameters, picker, foreground)
+        : sheetEdit ?? await read(probe ? { ...actionParameters, include_screenshot: false } : actionParameters)
       let structuredResult =
         parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
       if (probe) {
@@ -732,7 +749,7 @@ export class CuaRuntime {
         if (hasText(since) && !actionParameters['since']) {
           structuredResult['since_status'] = 'no_baseline'
         }
-        const labels = this.rememberSnapshot(input, actionParameters, structuredResult)
+        const labels = await this.rememberSnapshot(input, actionParameters, structuredResult, runtime.driver)
         const pid = structuredResult['pid']
         // Keep menu labels in the observation, separate from trusted guidance.
         if (labels?.size && isWindowId(pid) && runtime.driver.readMenuPaths) {
@@ -3260,12 +3277,40 @@ export class CuaRuntime {
     }
   }
 
-  /** Keep the scope of each snapshot. Cua owns the rows and their expiry. */
-  private rememberSnapshot(
+  /** Never retry a native time edit as text or send keys if the picker changed. */
+  private async setPopoverTime(
+    driver: ComputerUseDriver,
     input: ToolExecutionContext,
     parameters: Record<string, unknown>,
-    state: Record<string, unknown>
-  ): Set<string> | undefined {
+    picker: PopoverPicker,
+    foreground?: Record<string, unknown>[]
+  ): Promise<CuaToolResult> {
+    const pid = parameters['pid']
+    const value = parameters['value']
+    const front = foreground && getFrontWindow(foreground)
+
+    if (!driver.popoverTimes || !isWindowId(pid) || typeof value !== 'string' || !front ||
+        front['pid'] !== pid || front['window_id'] === parameters['window_id']) {
+      throw new Error('The foreground time picker could not be verified. No input was sent.')
+    }
+    const [verified] = await driver.popoverTimes(pid, [picker], input.signal, value).catch(() => [])
+    input.signal?.throwIfAborted()
+    if (!verified || verified.time !== value) {
+      throw new Error('Time change unverified. Inspect the time picker before continuing. Do not replay the edit.')
+    }
+    return {
+      text: `Verified time ${verified.time}.`, images: [], isError: false, degraded: false,
+      rawJson: JSON.stringify({ success: true, effect: 'confirmed', route: 'accessibility', value: verified.time })
+    }
+  }
+
+  /** Keep the scope of each snapshot. Cua owns the rows and their expiry. */
+  private async rememberSnapshot(
+    input: ToolExecutionContext,
+    parameters: Record<string, unknown>,
+    state: Record<string, unknown>,
+    driver: ComputerUseDriver
+  ): Promise<Set<string> | undefined> {
     let destinations: Set<string> | undefined
     const id = state['snapshot_id']
 
@@ -3292,9 +3337,14 @@ export class CuaRuntime {
             tokens.add(element['element_token'])
           }
         }
+        let popover: PopoverTokens | undefined
         if (roles.has('AXPopover') && !sheets.size && !state['truncated'] && !parameters['query']) {
           const binding = this.revisions.get(getVisualTransformKey(input, parameters))
-          if (binding && binding.snapshot === id) binding.popoverTokens = getPopoverTokens(state['elements'])
+
+          if (binding && binding.snapshot === id) {
+            popover = getPopoverTokens(state['elements'])
+            binding.popoverTokens = popover
+          }
         }
         this.openOnly = { window: getVisualTransformKey(input, parameters), tokens }
         if (asRecord(state['elements'][0])?.['role'] === 'AXSheet') {
@@ -3314,6 +3364,24 @@ export class CuaRuntime {
           state['input_hint'] = `For an authorized Save or Export on the system file panel, call prepare_save(pid=${state['pid']}, window_id=${state['window_id']}, filename, directory) directly. It navigates to the folder for you, including ~/ paths. Verify the result before a separate authorized Save.`
         } else if (sheets.size) {
           state['input_hint'] = 'Inspect the frontmost sheet before interacting with its controls.'
+        } else if (popover && (popover.textFields.size || popover.pickers.size)) {
+          const fields = [...popover.pickers.values()]
+          const times: string[] = []
+
+          if (fields.length && driver.popoverTimes && isWindowId(state['pid'])) {
+            const values = await driver.popoverTimes(state['pid'], fields, input.signal).catch(() => [])
+            input.signal?.throwIfAborted()
+            for (const [index, [token, picker]] of [...popover.pickers].entries()) {
+              const value = values[index]
+
+              if (value?.time && Number.isFinite(value.timestamp)) {
+                Object.assign(picker, value)
+                times.push(`${token}=${value.time}`)
+              }
+            }
+          }
+          state['input_hint'] = 'Use this window target for popover controls. Replace an AXTextField directly with set_value and its element_token. Use click only on pressable controls.' +
+            (times.length ? ` Local times: ${times.join(', ')}. Use set_value with HH:mm on one time token per act. Check the returned times and use fresh tokens for the next change.` : '')
         } else if (roles.has('AXWebArea') && asRecord(state['capture_coverage'])?.['browser_chrome']) {
           state['input_hint'] = 'For web page controls use browser inspect directly when available. Match the intended tab. Use native input for browser chrome and system dialogs.'
         } else if (roles.has('AXOutline') || roles.has('AXTable')) {
@@ -3580,7 +3648,7 @@ export class CuaRuntime {
           asRecord(elements[0])?.['role'] === 'AXSheet'
       })
     if (!isDesktop && structuredResult) {
-      this.rememberSnapshot(input, captureParameters, structuredResult)
+      await this.rememberSnapshot(input, captureParameters, structuredResult, runtime.driver)
     }
 
     const compactedResult = structuredResult

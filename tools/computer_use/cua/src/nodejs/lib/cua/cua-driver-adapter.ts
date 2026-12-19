@@ -11,6 +11,7 @@ import { readNewDocumentButton } from './automation-scripts/new-document'
 import { waitForTableRows } from './automation-scripts/table-rows'
 import { readSavedDocument } from './automation-scripts/saved-document'
 import { readSheetFocus, replaceSheetValue } from './automation-scripts/sheet-focus'
+import { popoverTimes } from './automation-scripts/popover-time'
 import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua-desktop-setup'
 import { CuaWaylandCaptureAdapter } from './cua-wayland-capture'
 
@@ -111,6 +112,7 @@ export async function createCuaDriverAdapter(
     driver.findApplicationPaths = findApplicationPaths
     driver.openRegisteredApplication = openRegisteredApplication
     driver.readSavedDocument = readSavedDocument
+    driver.popoverTimes = popoverTimes
     driver.readSheetFocus = readSheetFocus
     driver.replaceSheetValue = replaceSheetValue
     driver.localizeFolderTitle = localizeFolderTitle
