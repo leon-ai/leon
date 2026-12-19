@@ -15,7 +15,6 @@ import {
   getLocalLLMProjectorPath, readLLMManifest,
   resolveConfiguredLLMTarget
 } from '@/core/llm-manager/llm-routing'
-import { getLocalLLMModelForFile, GLIMMER_LOCAL_MODEL_ID, QWEN4_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { describeLlamaCPPContextPlan, readLlamaCPPInstallation } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 
@@ -149,6 +148,7 @@ export async function downloadLocalLLM(selected) {
       devices: selected.contextPlan.devices
     } : {}),
     estimatedTPS: selected.estimatedTPS,
+    estimatedPrefillTPS: selected.estimatedPrefillTPS,
     plannerScore: selected.score
   }
   const manifestPath = `${targetPath}.manifest.json`
@@ -165,54 +165,6 @@ export async function downloadLocalLLM(selected) {
   }
 
   return targetPath
-}
-
-/**
- * Identifies Qwen4 targets belonging to the active profile, including the
- * legacy shared default when the profile still refers to it by provider name.
- */
-export function getLocalQwen4Targets() {
-  const { llm } = CONFIG_MANAGER.getConfig()
-  const defaults = {
-    llmDirPath: LLM_DIR_PATH,
-    defaultInstalledLLMPath: readLLMManifest(LLM_MANIFEST_PATH)?.defaultInstalledLLMPath || ''
-  }
-
-  return LLM_TARGET_KEYS.filter((key) => {
-    const target = resolveConfiguredLLMTarget(llm[key], defaults)
-
-    return target.provider === LLMProviders.LlamaCPP &&
-      getLocalLLMModelForFile(path.basename(target.model))?.id === QWEN4_LOCAL_MODEL_ID
-  })
-}
-
-/**
- * Install a fitted Glimmer build before rebinding this profile's Qwen4 targets.
- */
-export async function upgradeLocalQwen4(hardware) {
-  const keys = getLocalQwen4Targets()
-  if (keys.length === 0) {
-    throw new Error('This profile has no Qwen4 local model to replace.')
-  }
-
-  const status = createSetupStatus('Fitting Muse Glimmer to your hardware...').start()
-  try {
-    const selected = await selectLocalLLM((message) => {
-      status.text = message
-    }, hardware, GLIMMER_LOCAL_MODEL_ID)
-    status.pause()
-    const modelPath = await downloadLocalLLM(selected)
-    const target = `${LLMProviders.LlamaCPP}/${getLocalLLMModelIdentifier(modelPath, LLM_DIR_PATH)}`
-    // The legacy shared model stays available to any other profile using it.
-    const remaining = getLocalQwen4Targets()
-    for (const key of keys.filter((candidate) => remaining.includes(candidate))) {
-      await CONFIG_MANAGER.setValue(['llm', key], target)
-    }
-    status.succeed(`Local AI: ready — ${path.basename(modelPath)}`)
-  } catch (error) {
-    status.fail('I could not switch this profile to Muse Glimmer.')
-    throw error
-  }
 }
 
 /**
@@ -266,8 +218,11 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
       }, hardware)
       status.pause()
       const context = selected.contextPlan.contextTokens.toLocaleString('en-US')
-      const speed = selected.estimatedTPS.toFixed(1)
-      console.info(`I selected ${selected.name} ${selected.precision}: ${context} tokens; ${describeLlamaCPPContextPlan(selected.contextPlan)}; estimated decode ${speed} tokens/s.`)
+      const prefill = selected.estimatedPrefillTPS
+        ? `prompt processing ${Math.round(selected.estimatedPrefillTPS)} tokens/s, `
+        : ''
+      const speed = `${prefill}decode ${selected.estimatedTPS.toFixed(1)} tokens/s`
+      console.info(`I selected ${selected.name} ${selected.precision}: ${context} tokens; ${describeLlamaCPPContextPlan(selected.contextPlan)}; estimated ${speed}.`)
       targetPath = await downloadLocalLLM(selected)
       status.start()
     }

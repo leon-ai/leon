@@ -44,7 +44,7 @@ vi.mock('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context', async (loa
   ...await load<typeof import('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context')>(),
   getLlamaCPPHostMemoryBudget: (): object => fixture.budget,
   getLlamaCPPServerBinaryPath: (): string => '/fixture/llama-server',
-  supportsManagedGlimmer: (): boolean => true,
+  getManagedLlamaCPPBuild: (): undefined => undefined,
   listLlamaCPPDevices: fixture.devices,
   getLlamaCPPModelArguments: (model: string, cacheType: string): string[] => [
     '--model', model, '--cache-type-k', cacheType, '--cache-type-v', cacheType
@@ -82,14 +82,15 @@ beforeEach(() => {
     metadata: {
       general: { architecture: 'fixture' },
       fixture: {
-        context_length: file.includes('Muse-Glimmer-1.5-30B') ? 1_048_576 : 262_144
+        context_length: file.includes('Muse-Glimmer-1.5-30B') ? 1_048_576 : 262_144,
+        ...(file.includes('Qwen4-35B-A3B') ? { expert_count: 256 } : {})
       }
     },
     infoEndOffset: 4
   }))
   fixture.fit.mockReset().mockResolvedValue({
     arguments: [], contextTokens: 262_144, hostBudgetMiB: 12_000,
-    estimatedMiB: 8_000, cacheMiB: 1_000,
+    estimatedMiB: 8_000, cacheMiB: 1_000, draftOnGPU: true,
     executionMode: LlamaCPPExecutionMode.GPU, headroomRatio: 0.3
   })
 })
@@ -191,7 +192,7 @@ describe('local model selection', () => {
     fixture.fit.mockImplementation(async (
       _binary, args: string[], _reserve, _context, { minimumContextTokens }
     ) => {
-      const capacity = args.some((arg) => arg.includes('Muse-Glimmer-1.5-30B')) ? 65_536 : 131_072
+      const capacity = args.some((arg) => arg.includes('Ornith-1.5-9B')) ? 131_072 : 65_536
 
       if (capacity < minimumContextTokens) {
         throw new LlamaCPPCapacityError('No available device memory')
@@ -233,7 +234,7 @@ describe('local model selection', () => {
   it('skips models with insufficient native context without treating their metadata as broken', async () => {
     fixture.read.mockImplementation(async (file: string) => ({
       metadata: { general: { architecture: 'fixture' }, fixture: {
-        context_length: file.includes('Muse-Glimmer-1.5-30B') ? 65_536 : 262_144
+        context_length: file.includes('Ornith-1.5-9B') ? 262_144 : 65_536
       } },
       infoEndOffset: 4
     }))
@@ -291,6 +292,64 @@ describe('local model selection', () => {
     expect(ranked[0].precision).toBe('Q6_K')
   })
 
+  it('selects both Qwen4 shards when Muse cannot keep its drafter on the GPU', async () => {
+    const fit = fixture.fit.getMockImplementation()!
+    fixture.fit.mockImplementation(async () => ({ ...await fit(), draftOnGPU: false }))
+
+    const selected = await selectLocalLLM()
+
+    expect(selected).toMatchObject({
+      fileName: 'Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf',
+      shards: [{
+        fileName: 'Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf',
+        downloadURL: expect.stringContaining('/UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf')
+      }],
+      projector: { fileName: 'mmproj-BF16.gguf' }
+    })
+    expect(fixture.run.mock.calls.some(([, args]) =>
+      args.includes(selected.modelId) && args.includes('Q8_0'))).toBe(true)
+  })
+
+  it('uses prompt processing to distinguish models with similar generation speeds', async () => {
+    const run = fixture.run.getMockImplementation()!
+    fixture.run.mockImplementation(async (binary: string, args: string[]) => {
+      if (args.includes('info')) {
+        const name = args[args.indexOf('info') + 1]!
+        const prefill = name.startsWith('Qwen/') ? 1_000 : 300
+
+        return JSON.stringify({ models: [{ name, prefill_tps: prefill }] })
+      }
+
+      return run(binary, args)
+    })
+
+    expect(await selectLocalLLM()).toMatchObject({
+      name: 'Qwen4-35B-A3B', estimatedPrefillTPS: 1_000
+    })
+  })
+
+  it('uses calibrated Metal throughput when the device has no prefill estimate', async () => {
+    const run = fixture.run.getMockImplementation()!
+    fixture.run.mockImplementation(async (binary: string, args: string[]) => {
+      if (args.includes('info')) {
+        const name = args[args.indexOf('info') + 1]
+        return JSON.stringify({
+          system: { backend: 'Metal' },
+          models: [{ name, prefill_tps: null, estimate_basis: { gpu_bandwidth_gbps: 307 } }]
+        })
+      }
+
+      return run(binary, args)
+    })
+
+    const plans = await planLocalLLMs()
+    const qwen = plans.find(({ name }) => name === 'Qwen4-35B-A3B')
+    const muse = plans.find(({ name }) => name === 'Muse-Glimmer-1.5-30B')
+
+    expect(qwen.estimatedPrefillTPS).toBeGreaterThan(muse.estimatedPrefillTPS)
+    expect(plans[0].name).toBe(qwen.name)
+  })
+
   it('fits the preferred Glimmer build at long context with its matching companions', async () => {
     const selected = await selectLocalLLM()
 
@@ -338,7 +397,11 @@ describe('local model selection', () => {
   })
 
   it('skips precisions outside the supported ladder even when the repository offers them', async () => {
-    const unsupported = ['Ornith-1.5-9B-Q3_K_M.gguf', 'Muse-Glimmer-1.5-30B-UD-IQ2_M.gguf']
+    const unsupported = [
+      'Ornith-1.5-9B-Q3_K_M.gguf', 'Muse-Glimmer-1.5-30B-UD-IQ2_M.gguf',
+      'UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf',
+      'UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf'
+    ]
     const get = fixture.get.getMockImplementation()!
     fixture.get.mockImplementation(async (url: string, options?: { responseType?: string }) => {
       const result = await get(url, options)
@@ -384,20 +447,19 @@ describe('local model selection', () => {
     expect(ranked[0].name).toBe('offloaded')
   })
 
-  it('estimates dense offload using the weights each device serves', async () => {
+  it('estimates dense and expert offload using the weights each device serves', async () => {
     fixture.budget.unifiedMemory = false
     fixture.fit.mockResolvedValue({
       contextTokens: 131_072, headroomRatio: 0.3,
-      executionMode: LlamaCPPExecutionMode.CPUOffload, cpuOffloadedModelRatio: 0.5
+      executionMode: LlamaCPPExecutionMode.CPUOffload, cpuOffloadedModelRatio: 0.5, uncachedOffloadRatio: 0.25
     })
 
     const plans = await planLocalLLMs()
-
-    expect(plans.length).toBeGreaterThan(0)
-    for (const plan of plans) {
-      expect(plan.estimatedTPS).toBeCloseTo(1 / (0.5 / 25 + 0.5 / 1))
-      expect(plan.contextPlan.contextTokens).toBe(131_072)
-    }
+    const dense = plans.find(({ name }) => name === 'Ornith-1.5-9B')
+    const sparse = plans.find(({ name }) => name === 'Qwen4-35B-A3B')
+    expect(dense?.estimatedTPS).toBeCloseTo(1 / (0.5 / 25 + 0.5 / 1))
+    expect(dense?.contextPlan.contextTokens).toBe(131_072)
+    expect(sparse?.estimatedTPS).toBeCloseTo(1 / (0.75 / 25 + 0.25 / 3))
   })
 
   it('uses conservative CPU throughput for unified-memory offload instead of hypothetical GPU speed', async () => {
@@ -417,7 +479,7 @@ describe('local model selection', () => {
     expect((await selectLocalLLM()).estimatedTPS).toBe(1)
   })
 
-  it('prefers interactive replies over higher quality below the usability floor', () => {
+  it('rewards interactive generation when prompt processing is comparable', () => {
     const base = {
       maximumContextTokens: 262_144, sizeBytes: 1_024,
       contextPlan: { contextTokens: 262_144, headroomRatio: 0.3,
@@ -461,18 +523,22 @@ describe('local model selection', () => {
     expect(ranked[0].name).toBe('long context')
   })
 
-  it('retains the fastest fallback when every fitting model is below interactive speed', () => {
+  it('limits prompt processing to 15 points and generation to 10', () => {
     const base = {
       maximumContextTokens: 262_144, sizeBytes: 1_024,
       contextPlan: { contextTokens: 262_144, headroomRatio: 0.3,
-        executionMode: LlamaCPPExecutionMode.CPUOnly }
+        executionMode: LlamaCPPExecutionMode.GPU }
     }
     const ranked = rankLocalLLMPlans([
-      { ...base, name: 'slower', quality: 99, estimatedTPS: 2 },
-      { ...base, name: 'faster', quality: 79, estimatedTPS: 8 }
+      { ...base, name: 'slower', quality: 100, estimatedTPS: 0.001 },
+      { ...base, name: 'fast generation', quality: 50, estimatedTPS: 500 },
+      { ...base, name: 'fast both', quality: 50, estimatedTPS: 500, estimatedPrefillTPS: 10_000 }
     ])
 
-    expect(ranked[0].name).toBe('faster')
+    expect(ranked.map(({ name }) => name)).toEqual(['slower', 'fast both', 'fast generation'])
+    // The 50-point quality gap contributes 27.5 points before speed.
+    expect(ranked[0].score - ranked[1].score).toBeCloseTo(2.5)
+    expect(ranked[1].score - ranked[2].score).toBeCloseTo(15)
   })
 
   it('uses the owners KV precision and fixed context for native fitting and throughput estimates', async () => {

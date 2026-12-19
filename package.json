@@ -49,7 +49,6 @@
     "test:onboarding:e2e": "cross-env LEON_NODE_ENV=testing vitest run --config vitest.config.ts test/onboarding/e2e --no-file-parallelism",
     "preinstall": "node scripts/setup/preinstall.js",
     "postinstall": "node scripts/setup/run-setup.js",
-    "local-model:upgrade": "oxnode scripts/setup/upgrade-local-model.js",
     "dev:app": "vite --config apps/web-legacy/vite.config.js",
     "dev:web-app": "vite --config apps/web/vite.config.ts",
     "dev:web-app:previews": "vite --config test/web-app/previews/vite.config.ts",
