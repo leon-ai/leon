@@ -63,6 +63,37 @@ describe('repeated successful UI observations', () => {
   const block = (history: ExecutionRecord[], next = history.at(-1)!): string | null =>
     getComputerUseRetryBlocker(history, next.function, next.requestedToolInput!)
 
+  it('keeps distinct token navigation focused but stops returning through the same controls', () => {
+    const target = { kind: 'window', pid: 41, window_id: 12 }
+    const press = (token: string, snapshot: string, tree: string, changes = {}): ExecutionRecord =>
+      observation('computer_use.cua.act', {
+        target, steps: [{ action: 'click', parameters: { element_token: token } }]
+      }, {
+        steps: [{ action: 'click', success: true, result: { effect: 'unverifiable' } }],
+        post_action_state: {
+          ...target, snapshot_id: snapshot, tree_markdown: tree, truncated: false, element_count: 4,
+          returned_element_count: 4, total_element_count: 4, ...changes
+        }
+      })
+    const path = (prefix: string, changes = {}): ExecutionRecord[] => [
+      press(prefix + '0:2', prefix + '1', 'Overview'),
+      press(prefix + '1:3', prefix + '2', 'Options', changes),
+      press(prefix + '2:1', prefix + '3', 'Selection')
+    ]
+    const first = [...path('a'), press('a3:2', 'a4', 'Edit'), read()]
+    const repeat = [...first, ...path('b')]
+    const same = press('b3:2', 'b4', 'Edit')
+    expect(getComputerUseConvergence(path('a'))).toBeNull()
+    expect(getComputerUseConvergence(path('a', { truncated: true }))).not.toBeNull()
+    expect(getComputerUseConvergence(path('a', { tree_markdown: 'Selection' }))).not.toBeNull()
+    expect(block(repeat, same)).toContain('same screens')
+    expect(block(repeat, press('b3:1', 'b4', 'Review'))).toBeNull()
+    for (const change of [{ window_id: 42 }, { truncated: true }, { tree_markdown: 'New options' }]) {
+      expect(block([...first, ...path('b', change)], same)).toBeNull()
+    }
+    expect(block([...first, click(), ...path('b')], same)).toBeNull()
+  })
+
   it('keeps expired native tokens and live view handles separate on the same window', () => {
     const target = { kind: 'window', pid: 41, window_id: 12 }
     const press = (parameters: object, window = target): ExecutionRecord =>

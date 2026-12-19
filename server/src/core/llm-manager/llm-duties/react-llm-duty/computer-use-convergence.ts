@@ -41,6 +41,7 @@ interface ParsedComputerUseExecution {
   targetKey: string
   capture?: symbol
   navigation?: { label: string, tree: string, snapshot: string }
+  tokenClick?: { token: string, snapshot: string }
   visualStateId?: string
   x?: number
   y?: number
@@ -180,11 +181,12 @@ function parseComputerUseExecutions(
       ),
       observation: JSON.stringify(refusedLive ? { error_code: parsed.failureCode } : result ?? {})
     })
-    // Only a single named click can be attributed to this whole-window capture.
+    // Only a single control click can be attributed to this whole-window capture.
     // Keep the original uncertain effect for retry checks and final verification.
     const label = parameters['name']
+    const token = parameters['element_token']
     if (!proposed && action?.action === 'click' && steps.length === 1 && result?.['success'] === true &&
-        execution.status === 'success' && hasText(label) && envelope && !envelope['observed_tool_failure'] &&
+        execution.status === 'success' && (hasText(label) || hasText(token)) && envelope && !envelope['observed_tool_failure'] &&
         !envelope['observation_compacted'] && !envelope['execution']) {
       const state = desktopState(envelope)
       const tree = state?.['tree_markdown']
@@ -192,7 +194,12 @@ function parseComputerUseExecutions(
       if (state && hasText(tree) && hasText(snapshot) && hasFullElementCount(state) &&
           state['success'] !== false && !state['degraded'] && !state['refusal'] && !state['recovery'] &&
           state['pid'] && state['window_id'] && action.targetKey === `${state['pid']}:${state['window_id']}:`) {
-        action.navigation = { label: JSON.stringify(label), tree, snapshot }
+        if (hasText(label)) {
+          action.navigation = { label: JSON.stringify(label), tree, snapshot }
+        } else if (hasText(token) && asRecord(result['result'])?.['effect'] === 'unverifiable' &&
+            Object.keys(parameters).length === 1) {
+          action.tokenClick = { token, snapshot }
+        }
       }
     }
     return action ? [action] : []
@@ -228,6 +235,65 @@ function hasForwardNavigation(recent: ParsedComputerUseExecution[]): boolean {
     previous = tree
   }
   return true
+}
+
+// A change in pixels alone cannot establish progress. Only follow a chain
+// of distinct complete trees reached by pressing a token from the prior tree.
+function followsWindowControls(path: ParsedComputerUseExecution[]): boolean {
+  const seen = new Set<string>()
+  for (const [index, step] of path.entries()) {
+    const prior = path[index - 1]
+    if (!step.tokenClick || !step.visualStateId || seen.has(step.visualStateId) ||
+        (prior && (!prior.tokenClick || prior.targetKey !== step.targetKey ||
+          prior.tokenClick.snapshot === step.tokenClick.snapshot ||
+          !step.tokenClick.token.startsWith(prior.tokenClick.snapshot + ':')))) {
+      return false
+    }
+    seen.add(step.visualStateId)
+  }
+  return seen.size >= AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD
+}
+
+// Match the same multi-screen navigation before entering it again. Row
+// numbers are comparable only within identical complete accessibility trees.
+function repeatsWindowPath(history: ParsedComputerUseExecution[], candidate: ParsedComputerUseExecution): boolean {
+  const length = AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD
+  const recent = history.slice(-2 * AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT)
+  const path = recent.slice(-length)
+  const current = path.at(-1)
+  if (!current?.tokenClick || candidate.action !== 'click' || candidate.targetKey !== current.targetKey ||
+      !followsWindowControls(path)) {
+    return false
+  }
+  if (normalizeSnapshot(candidate, current.tokenClick.snapshot) === candidate) {
+    return false
+  }
+
+  // A handoff or foreground recovery ends the comparison. An intervening
+  // read or successful text entry can be part of the work being repeated.
+  const reset = recent.findLastIndex((step) => step.focusRecovered ||
+    (COMPUTER_USE_RETRY_ACTIONS.has(step.action) && step.targetKey !== current.targetKey))
+  for (let start = recent.length - 2 * length - 1; start > reset; start--) {
+    if (recent[start]?.visualStateId !== path[0]?.visualStateId) {
+      continue
+    }
+    const previous = recent.slice(start, start + length)
+    if (!recent[start + length]?.tokenClick || !followsWindowControls(previous)) {
+      continue
+    }
+    // Compare the action *leaving* each matching screen, not how the first
+    // screen was opened. An alternative action must remain available.
+    if (path.every((step, index) => {
+      const old = previous[index]!
+      const a = recent[start + index + 1]!
+      const b = path[index + 1] ?? candidate
+      return old.visualStateId === step.visualStateId &&
+        isEquivalentAction(normalizeSnapshot(a, old.tokenClick?.snapshot), normalizeSnapshot(b, step.tokenClick?.snapshot))
+    })) {
+      return true
+    }
+  }
+  return false
 }
 
 // A batch can contain several identical keystrokes but only one final
@@ -623,7 +689,8 @@ export function getComputerUseConvergence(
       ? ['the same target has been scrolled back and forth repeatedly']
       : []),
     ...(countObservations(unverifiedActions) >= AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD &&
-      !(desktop && hasForwardNavigation(matchingTargetExecutions))
+      !(desktop && (hasForwardNavigation(matchingTargetExecutions) ||
+        followsWindowControls(recent.slice(-AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD))))
       ? ['several recent inputs lack driver verification; their intended effects need checking in the observed state']
       : []),
     ...(repeatedVisualStateCount >=
@@ -919,6 +986,9 @@ export function getComputerUseRetryBlocker(
 
   const history = executionHistory
     .flatMap((execution) => parseComputerUseExecutions(execution))
+  if (act && first && candidates.length === 1 && repeatsWindowPath(history, first)) {
+    return 'No input was sent. These controls already led through the same screens. Check earlier results against the request before restarting. Use a different supported action for any remaining change or report what remains unverified.'
+  }
   const live = !!asRecord(request?.['target'])?.['live_view']
   for (const candidate of candidates) {
     if (qualifiedName.startsWith(COMPUTER_USE_DEVICE_TOOL + '.') && repeatsFailedInput(executionHistory, candidate)) {
