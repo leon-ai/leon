@@ -63,6 +63,21 @@ describe('repeated successful UI observations', () => {
   const block = (history: ExecutionRecord[], next = history.at(-1)!): string | null =>
     getComputerUseRetryBlocker(history, next.function, next.requestedToolInput!)
 
+  it('keeps expired native tokens and live view handles separate on the same window', () => {
+    const target = { kind: 'window', pid: 41, window_id: 12 }
+    const press = (parameters: object, window = target): ExecutionRecord =>
+      observation('computer_use.cua.act', { target: window, steps: [{ action: 'click', parameters }] }, {})
+    const live = { ...target, live_view: 'watch' }
+    const old = { element_token: 'old:3' }
+    const native = read({ snapshot_id: 'new', invalidated_snapshot_ids: ['old'] })
+    const watch = read({ capture_target: live })
+    expect(block([native], press(old))).toContain('expired')
+    expect(block([native], press({ element_token: 'new:3' }))).toBeNull()
+    expect(block([watch], press(old))).toContain('live=false')
+    expect(block([watch], press({ row: 3 }, live))).toBeNull()
+    expect(block([watch], press(old, { ...target, pid: 99 }))).toBeNull()
+  })
+
   it('stops alternating refused steps across unchanged snapshots but allows a changed window', () => {
     const observe = (snapshot: string, tree = 'Editor'): ExecutionRecord => read({
       snapshot_id: snapshot, tree_markdown: tree, returned_element_count: 4,

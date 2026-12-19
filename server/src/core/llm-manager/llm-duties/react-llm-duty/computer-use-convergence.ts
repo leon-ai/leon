@@ -825,8 +825,24 @@ export function getComputerUseRetryBlocker(
       }
     }
     try {
-      const first = asRecord(expandFocusedSteps(request)[0])
+      const steps = expandFocusedSteps(request)
+      const first = asRecord(steps[0])
       pixelInput = asRecord(first?.['parameters'])?.['x'] !== undefined
+      if (target?.['kind'] === 'window' && last?.function.startsWith(COMPUTER_USE_DEVICE_TOOL + '.')) {
+        const state = desktopState(parseJsonRecord(last.observation) ?? {})
+        if (state && state['pid'] === target['pid'] && state['window_id'] === target['window_id']) {
+          const liveView = asRecord(state['capture_target'])?.['live_view']
+          const tokens = steps.map((step) => asRecord(asRecord(step)?.['parameters'])?.['element_token']).filter(hasText)
+          if (hasText(liveView) && tokens.length) {
+            return 'No input was sent. Use the latest live capture_target and a row from that view. For element tokens or custom actions, observe this window with live=false first.'
+          }
+          const invalidated = state['invalidated_snapshot_ids']
+          if (Array.isArray(invalidated) && tokens.some((token) =>
+            invalidated.some((id) => hasText(id) && token.startsWith(id + ':')))) {
+            return 'No input was sent. That snapshot expired. Locate the control again using the current snapshot and its own token.'
+          }
+        }
+      }
     } catch (error) {
       return error instanceof Error ? error.message : 'Invalid act input. No input was sent.'
     }
