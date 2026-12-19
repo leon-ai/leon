@@ -215,6 +215,11 @@ export function prepareActionSequence(
         throw new Error('Use one key per press_key, modifiers and a key for hotkey, or text for type_text.')
       }
       const named = hasSequenceSelector(stepParameters)
+      const row = stepParameters['row']
+      if (row != null && (!focused || !hasText(batchTarget?.['live_view']) ||
+          !Number.isSafeInteger(row) || Number(row) < 0 || named || stepParameters['element_token'] != null)) {
+        throw new Error('A row requires its live view and cannot be combined with other selectors.')
+      }
       const title = step['wait_for_title']
       if (title !== undefined && (!focused || !hasText(title) || batchTarget?.['kind'] !== 'window')) {
         throw new Error('wait_for_title requires act with an exact window and a nonempty title.')
@@ -250,7 +255,7 @@ export function prepareActionSequence(
         throw new Error('A fresh named lookup or check invalidates earlier tokens and pixels. Use exact names or focused keyboard input after it.')
       }
       if (step['action'] === 'set_value' &&
-          (typeof stepParameters['value'] !== 'string' || (!named && !hasText(stepParameters['element_token'])))) {
+          (typeof stepParameters['value'] !== 'string' || (!named && row == null && !hasText(stepParameters['element_token'])))) {
         throw new Error('set_value requires value and a current element_token or exact name.')
       }
       refreshed ||= readsState || hasText(step['expect'])

@@ -54,7 +54,7 @@ export class ComputerUseRuntimeManager {
       return {
         driver,
         initializedSessions: new Set<string>(),
-        activityOverlaySessions: new Set<string>(),
+        activityOverlaySessions: new Map<string, boolean>(),
         ...(await this.getActionCapabilities(driver))
       }
     })
@@ -100,7 +100,7 @@ export class ComputerUseRuntimeManager {
   private async hideActivityOverlays(runtime: ManagedComputerUseRuntime): Promise<void> {
     // Native input can reveal its cursor even when the owner setting is off.
     // Hide every touched session instead of trusting cached visibility.
-    for (const session of runtime.activityOverlaySessions) {
+    for (const session of runtime.activityOverlaySessions.keys()) {
       if (!runtime.driver.setAgentCursorEnabled) continue
       try {
         const result = await runtime.driver.setAgentCursorEnabled({ session, enabled: false })
@@ -127,7 +127,7 @@ export class ComputerUseRuntimeManager {
       driver,
       input,
       session,
-      action
+      this.shouldShowOverlay(input, action)
     )
   }
 
@@ -340,37 +340,35 @@ export class ComputerUseRuntimeManager {
     session: string,
     action: string
   ): Promise<void> {
-    if (
-      !runtime.driver.setAgentCursorEnabled ||
-      runtime.activityOverlaySessions.has(session)
-    ) {
+    const visible = runtime.activityOverlaySessions.get(session)
+    if (!runtime.driver.setAgentCursorEnabled || visible) {
       return
     }
 
-    // Track intent before the native call so cleanup also runs if it throws.
-    runtime.activityOverlaySessions.add(session)
-    await this.setActivityOverlay(
-      runtime.driver,
-      input,
-      session,
-      action
-    )
+    // Named inputs can begin with a passive lookup. Let the first input
+    // reveal the cursor, then keep it through the rest of this batch.
+    const enabled = this.shouldShowOverlay(input, action)
+    if (visible !== enabled) {
+      runtime.activityOverlaySessions.set(session, enabled)
+      await this.setActivityOverlay(runtime.driver, input, session, enabled)
+    }
+  }
+
+  private shouldShowOverlay(input: ToolExecutionContext, action: string): boolean {
+    return !COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action) &&
+      action !== 'verify_state' && this.activityOverlayResolver(input)
   }
 
   private async setActivityOverlay(
     driver: ComputerUseDriver,
     input: ToolExecutionContext,
     session: string,
-    action: string
+    enabled: boolean
   ): Promise<void> {
     if (!driver.setAgentCursorEnabled) {
       return
     }
 
-    // An animated cursor is useful during input, but pollutes observation
-    // hashes and can cover the control the model needs to read.
-    const enabled = !COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action) &&
-      action !== 'verify_state' && this.activityOverlayResolver(input)
     const result = await driver.setAgentCursorEnabled({ session, enabled })
     if (hasCuaError(result)) {
       input.onProgress?.({

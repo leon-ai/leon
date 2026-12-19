@@ -1,5 +1,6 @@
 import { Tool } from '@sdk/base-tool'
 import { ToolkitConfig } from '@sdk/toolkit-config'
+import type { ToolRuntimeProgress } from '@sdk/tool-runtime-types'
 import { ToolRuntimeLifetime } from '@bridge/tool-runtime-types'
 import { LEON_PROFILE_NAME } from '@/leon-roots'
 import { CuaRuntime } from './lib/cua-runtime'
@@ -32,19 +33,32 @@ export default class CuaTool extends Tool {
    */
   private async invoke(action: string, parameters: Record<string, unknown>): Promise<Record<string, unknown>> {
     const context = this.executionContext
+    const activity = {
+      ...(context?.signal ? { signal: context.signal } : {}),
+      onProgress: (progress: ToolRuntimeProgress): void => {
+        this.log(progress.message)
+      }
+    }
+
     const result = await this.runtime.execute({
       toolkitId: this.toolkit, toolId: this.toolName, functionName: action,
       parameters: context?.functionName === action && Object.keys(context.parameters).length
         ? context.parameters : Object.fromEntries(Object.entries(parameters).filter(([, value]) => value != null)),
       profileName: context?.profileName ?? LEON_PROFILE_NAME,
       conversationSessionId: context?.conversationSessionId ?? process.env['LEON_SESSION_ID'] ?? null,
-      ...(context?.signal ? { signal: context.signal } : {}),
+      ...activity,
+      getDriverPath: async (purpose) => {
+        const binary = await this.getBinaryPath('cua-driver')
+        if (purpose === 'live') {
+          await this.desktopSetup.ensureLive(binary, activity)
+        }
+        return binary
+      },
       retainWorker: () => this.retainWorker(),
       getSettings: () => {
         this.settings = ToolkitConfig.loadToolSettings(this.toolkit, this.toolName, {}, true)
         return this.settings
-      },
-      onProgress: (progress) => this.log(progress.message)
+      }
     })
     this.attachModelFiles(result.modelFiles ?? [])
     // The executing device can have a different OS from the Leon server.
@@ -85,7 +99,8 @@ export default class CuaTool extends Tool {
     window_id?: unknown,
     include_screenshot?: unknown,
     since?: unknown,
-    window_title?: unknown
+    window_title?: unknown,
+    live?: boolean
   ): Promise<Record<string, unknown>> {
     return this.invoke('observe', {
       query,
@@ -94,7 +109,8 @@ export default class CuaTool extends Tool {
       window_id,
       include_screenshot,
       since,
-      window_title
+      window_title,
+      live
     })
   }
 
