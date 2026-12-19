@@ -139,12 +139,14 @@ export function supportsManagedGlimmer(): boolean {
 /**
  * Read actual devices from a native binary, excluding backend startup logs.
  */
-export async function listLlamaCPPDevices(binary: string): Promise<{
+export async function listLlamaCPPDevices(
+  binary: string, timeoutMs = DEVICE_LIST_TIMEOUT_MS
+): Promise<{
   id: string
   freeMiB: number | null
 }[]> {
   const output = await RuntimeHelper.runBinary(binary, ['--list-devices'], {
-    timeoutMs: DEVICE_LIST_TIMEOUT_MS
+    timeoutMs
   })
   const lines = output.split('\n').map((line) => line.trim())
   const header = lines.indexOf(DEVICE_LIST_HEADER)
