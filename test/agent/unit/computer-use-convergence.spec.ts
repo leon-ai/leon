@@ -63,6 +63,30 @@ describe('repeated successful UI observations', () => {
   const block = (history: ExecutionRecord[], next = history.at(-1)!): string | null =>
     getComputerUseRetryBlocker(history, next.function, next.requestedToolInput!)
 
+  it('stops alternating refused steps across unchanged snapshots but allows a changed window', () => {
+    const observe = (snapshot: string, tree = 'Editor'): ExecutionRecord => read({
+      snapshot_id: snapshot, tree_markdown: tree, returned_element_count: 4,
+      total_element_count: 4, element_count: 4, truncated: false
+    })
+    const refused = (index: number, snapshot: string): ExecutionRecord => ({
+      function: 'computer_use.cua.act',
+      status: 'error',
+      requestedToolInput: JSON.stringify({
+        target: { kind: 'window', pid: 41, window_id: 12 },
+        steps: [{ action: 'click', parameters: { element_token: `${snapshot}:${index}` } }]
+      }),
+      observation: JSON.stringify({ data: { output: { result: {
+        steps: [{ action: 'click', success: false, error_code: 'foreground_changed' }]
+      } } } })
+    })
+    const attempts = [observe('old'), refused(1, 'old'), refused(2, 'old')]
+    expect(block(attempts, refused(1, 'old'))).toContain('foreground')
+    expect(block([...attempts, observe('new')], refused(1, 'new'))).toContain('foreground')
+    expect(block([...attempts, observe('new')], refused(3, 'new'))).toBeNull()
+    expect(block([...attempts, observe('new', 'Other editor')], refused(1, 'new'))).toBeNull()
+    expect(block([...attempts, observation('computer_use.cua.bring_to_front', window, {})], refused(1, 'old'))).toBeNull()
+  })
+
   it('requests the exact observed window for a token-only click without retargeting old input', () => {
     const token = { element_token: 's00000001:12' }
     const state = read({ snapshot_id: 's00000001' })

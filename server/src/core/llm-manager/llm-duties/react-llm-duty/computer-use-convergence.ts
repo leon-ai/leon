@@ -455,6 +455,61 @@ export function hasRepeatedBrowserFailure(history: ExecutionRecord[]): boolean {
     history.at(-2)?.status === 'error'
 }
 
+// A foreground refusal sends no input. Other refused steps cannot resolve it.
+// Compare token indices across snapshots only when the whole AX tree matches.
+function repeatsForegroundRefusal(history: ExecutionRecord[], candidate: ParsedComputerUseExecution): boolean {
+  const blocked: ParsedComputerUseExecution[] = []
+  let tree: string | undefined
+  let snapshot: string | undefined
+  // Include a fresh observation per attempted input, but do not carry a
+  // transient focus failure into a later interaction.
+  const since = Date.now() - OBSERVATION_BURST_MS
+  for (const record of history.slice(-2 * AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT)) {
+    if (record.startedAt !== undefined && record.startedAt < since) {
+      continue
+    }
+    if (WINDOW_READS.has(record.function) && record.status === 'success') {
+      const state = desktopState(parseJsonRecord(record.observation) ?? {})
+      if (state && hasFullElementCount(state) && hasText(state['tree_markdown']) &&
+          hasText(state['snapshot_id']) && !state['degraded'] &&
+          candidate.targetKey === `${state['pid']}:${state['window_id']}:`) {
+        if (tree !== state['tree_markdown']) {
+          blocked.length = 0
+        }
+        tree = state['tree_markdown']
+        snapshot = state['snapshot_id']
+        continue
+      }
+    }
+    const steps = record.status === 'error' ? parseComputerUseExecutions(record) : []
+    const step = steps[0]
+    if (steps.length === 1 && step?.failureCode === 'foreground_changed' &&
+        step.targetKey === candidate.targetKey) {
+      blocked.push(normalizeSnapshot(step, snapshot))
+    } else {
+      blocked.length = 0
+      tree = undefined
+      snapshot = undefined
+    }
+  }
+  const next = normalizeSnapshot(candidate, snapshot)
+  return blocked.some((previous) => isEquivalentAction(previous, next))
+}
+
+/** Strip only the known snapshot prefix from a comparison key, never from an input sent to Cua. */
+function normalizeSnapshot(action: ParsedComputerUseExecution, snapshot?: string): ParsedComputerUseExecution {
+  if (!snapshot) {
+    return action
+  }
+  const fields = JSON.parse(action.inputKey) as [string, unknown][]
+  const token = fields.find(([key]) => key === 'element_token')
+  if (token && hasText(token[1]) && token[1].startsWith(snapshot + ':')) {
+    token[1] = token[1].slice(snapshot.length)
+    return { ...action, inputKey: JSON.stringify(fields) }
+  }
+  return action
+}
+
 // A successful cleanup can hide the same failure on every pass. Only block
 // the failed input, and only after two matching, uninterrupted cycles.
 function repeatsFailedInput(history: ExecutionRecord[], candidate: ParsedComputerUseExecution): boolean {
@@ -777,6 +832,12 @@ export function getComputerUseRetryBlocker(
     observation: '{}'
   }, true).filter((action) => COMPUTER_USE_RETRY_ACTIONS.has(action.action))
   if (candidates.length === 0) return null
+
+  const first = candidates[0]
+  if (first && qualifiedName.startsWith(COMPUTER_USE_DEVICE_TOOL + '.') &&
+      repeatsForegroundRefusal(executionHistory, first)) {
+    return 'Computer-use retry blocked because the foreground changed and no input was sent. Inspect the front window or use a different verified control. Do not repeat this input.'
+  }
 
   const history = executionHistory
     .flatMap((execution) => parseComputerUseExecutions(execution))
