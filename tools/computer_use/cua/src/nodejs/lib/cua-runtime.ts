@@ -34,7 +34,7 @@ import {
 } from './action-contract'
 import {
   DIALOG_OPENING_ACTIONS, hasSequenceSelector, normalizeActionArguments, prepareActionSequence, prepareDialogContinuation,
-  resolveSettleMs, type DialogContinuation, type OpenOnlyControls, type SequenceStep
+  checkMenuAction, resolveSettleMs, UnsupportedControlActionError, type DialogContinuation, type ObservedControls, type SequenceStep
 } from './computer-use-action-sequence'
 import { nativeKeys, readBatchReport, resolveRowSelection, supportsSelection } from './native-batch'
 import { ComputerUseApplicationLauncher, matchRegisteredApplications } from './computer-use-application-launcher'
@@ -302,7 +302,7 @@ export class CuaRuntime {
     pid: number
     passive?: { windowId: number, front: string, hasPopover: boolean }
   }>()
-  private openOnly?: OpenOnlyControls
+  private observedControls?: ObservedControls
   private sheet?: { window: string, savePanel: boolean, openPanel: boolean, outputPath?: string, fields: Map<string, Record<string, unknown> | null> }
   private readonly artifactStore = new ComputerUseArtifactStore()
   private readonly applicationLauncher = new ComputerUseApplicationLauncher()
@@ -393,7 +393,7 @@ export class CuaRuntime {
     this.snapshotViews.clear()
     this.interactionWindows.clear()
     this.revisions.clear()
-    this.openOnly = undefined
+    this.observedControls = undefined
     this.sheet = undefined
     await this.runtimeManager.dispose()
   }
@@ -411,6 +411,9 @@ export class CuaRuntime {
     observationOptions: ActionObservationOptions = {}
   ): Promise<ToolRuntimeResult> {
     if (input.signal?.aborted) return this.failure('Computer-use execution canceled before this action.')
+    if (action === 'click' && this.observedControls?.window === getVisualTransformKey(input, parameters)) {
+      checkMenuAction(parameters, this.observedControls)
+    }
     if (action === 'observe' || action === COMPUTER_USE_OPEN_APP_NAME || action === 'bring_to_front') {
       // A new request supersedes a passive observation, even if it fails.
       const previous = this.interactionWindows.get(getVisualTransformKey(input, { scope: 'desktop' }))
@@ -861,13 +864,13 @@ export class CuaRuntime {
         (actionParameters['button'] === 'right' || actionParameters['action'] === 'show_menu'))
       const capture = (targetParameters: Record<string, unknown>, verifyWindow = false): Promise<CapturedComputerUseState | null> =>
         this.captureStateAfterAction(runtime, input,
-          menuAction && !verifyWindow ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action,
+          menuAction && !actionFailed && !verifyWindow ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action,
           verifyWindow || popup || (observeMenuWindow && !actionFailed),
           recording || actionFailed || menuAction || process.platform !== 'darwin'
             ? undefined : observeMenuWindow ? 'window' : observationOptions.treePreference,
           observeMenuWindow ? menuTitle : undefined)
           .catch((error: unknown) => this.failedCapture(
-            input, menuAction ? { scope: 'desktop' } : targetParameters,
+            input, menuAction && !actionFailed ? { scope: 'desktop' } : targetParameters,
             COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE,
             error instanceof Error ? error.message : String(error)
           ))
@@ -1785,6 +1788,12 @@ export class CuaRuntime {
   }
 
   private executionFailure(error: unknown): ToolRuntimeResult {
+    if (error instanceof UnsupportedControlActionError) {
+      const failed = this.failure(error.message)
+      failed.output['error_code'] = 'unsupported_control_action'
+      failed.output['effect'] = 'not_sent'
+      return failed
+    }
     if (error instanceof ForegroundChangedError) {
       const failed = this.failure(error.message)
       failed.output['error_code'] = 'foreground_changed'
@@ -1982,7 +1991,7 @@ export class CuaRuntime {
     parameters: Record<string, unknown>,
     focused = false
   ): Promise<ToolRuntimeResult> {
-    const { batchTarget: requestedTarget, steps } = prepareActionSequence(input, parameters, focused, this.openOnly)
+    const { batchTarget: requestedTarget, steps } = prepareActionSequence(input, parameters, focused, this.observedControls)
     if (focused && requestedTarget?.['kind'] === 'window' && process.platform === 'darwin') {
       this.normalizePopoverReplacement(input, requestedTarget, steps)
     }
@@ -2848,7 +2857,7 @@ export class CuaRuntime {
       // Token drags need geometry on every OS. Fetch it in the same snapshot
       // as the Markdown so a second tree walk cannot invalidate the tokens.
       this.sheet = undefined
-      this.openOnly = undefined
+      this.observedControls = undefined
       if (parameters['tree_format'] === 'markdown' && parameters['include_accessibility_tree'] !== false &&
           (driver.readSheetFocus || parameters['include_screenshot'] !== false)) {
         parameters = { ...parameters, tree_format: 'both' }
@@ -3367,6 +3376,7 @@ export class CuaRuntime {
         // A sheet alone does not establish that saving is intended or authorized.
         const roles = new Set<unknown>()
         const tokens = new Set<string>()
+        const withoutMenu = new Set<string>()
         const sheets = new Set<unknown>()
         const dropdowns: string[] = []
         const rowOwners = new Map<number, number>()
@@ -3396,6 +3406,10 @@ export class CuaRuntime {
           }
           if (element?.['role'] === 'AXSheet') sheets.add(element['automation_id'])
           const actions = element?.['actions']
+          if (hasText(element?.['element_token']) && Array.isArray(actions) &&
+              !actions.some((action) => action === 'AXShowMenu' || action === 'show_menu')) {
+            withoutMenu.add(element['element_token'])
+          }
           if (hasText(element?.['element_token']) && Array.isArray(actions) && actions.length === 1 &&
               (actions[0] === 'AXOpen' || actions[0] === 'open') && !supportsSelection(state['elements'], element)) {
             tokens.add(element['element_token'])
@@ -3410,7 +3424,7 @@ export class CuaRuntime {
             binding.popoverTokens = popover
           }
         }
-        this.openOnly = { window: getVisualTransformKey(input, parameters), tokens }
+        this.observedControls = { window: getVisualTransformKey(input, parameters), openOnly: tokens, withoutMenu }
         if (asRecord(state['elements'][0])?.['role'] === 'AXSheet') {
           this.rememberTextFields(input, parameters, state['elements'])
           const name = state['elements'].map(asRecord).find((item) =>
@@ -3778,7 +3792,7 @@ export class CuaRuntime {
     if (isDesktop) {
       // Native menus are composited outside a window capture on macOS.
       // Label the new coordinate space so it cannot be used as window pixels.
-      observation['capture_target'] = { kind: 'desktop' }
+      observation['capture_target'] = { kind: 'desktop', display_id: 'primary' }
       observation['hint'] = 'Use target={kind:"desktop",display_id:"primary"} for these image pixels, not window coordinates. For a small menu row, use zoom(scope="desktop",purpose="act") first, then click its centre with copy_text if copying. A highlighted row alone does not prove execution.'
     } else if (verifyWindow || action === 'bring_to_front') {
       observation['capture_target'] = { kind: 'window', pid, window_id: windowId }

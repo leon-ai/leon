@@ -423,6 +423,39 @@ describe('computer-use retry guard', () => {
     expect(buildComputerUseConvergenceHint([batch()])).toBeNull()
   })
 
+  it('rejects unsafe pixel menus before dispatch and allows standalone grounded requests', () => {
+    const name = 'computer_use.cua.act'
+    const focus = { x: 4, y: 8, button: 'right' }
+    const check = (args: object): string | null =>
+      getComputerUseRetryBlocker([], name, JSON.stringify({ target: TARGET, ...args }))
+    expect(check({ focus })).toBeNull()
+    expect(check({ steps: [{ action: 'click', parameters: focus }] })).toBeNull()
+    for (const args of [
+      { focus, steps: [{ key: 'return' }] }, { focus: { ...focus, count: 2 } },
+      { focus: { ...focus, extra: true } }, { focus, target: { kind: 'desktop' } },
+      { focus, target: { kind: 'window', pid: 42, window_id: 7, live_view: 'active' } }
+    ]) {
+      expect(check(args)).toContain('No input was sent')
+    }
+  })
+
+  it('blocks repeated unsupported controls even when no batch step ran', () => {
+    const name = 'computer_use.cua.act'
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const menu = (token: string): string => JSON.stringify({
+      target, steps: [{ action: 'click', parameters: { element_token: token, button: 'right' } }]
+    })
+    const failed: ExecutionRecord = {
+      function: name, requestedToolInput: menu('first'), status: 'error',
+      observation: JSON.stringify({ error_code: 'unsupported_control_action', effect: 'not_sent' })
+    }
+    expect(getComputerUseRetryBlocker([failed], name, menu('first'))).toContain('retry blocked')
+    expect(getComputerUseRetryBlocker([failed], name, menu('second'))).toBeNull()
+    const pixels = JSON.stringify({ target: TARGET, focus: { x: 20, y: 30, button: 'right' } })
+    expect(getComputerUseRetryBlocker([failed], name, pixels)).toContain('Observe')
+    expect(getComputerUseRetryBlocker([failed, batch()], name, pixels)).toBeNull()
+  })
+
   it('includes clicks inside executed and proposed batches', () => {
     expect(getComputerUseRetryBlocker([batch(), batch()], BATCH, batch().requestedToolInput!)).toContain('retry blocked')
     expect(getComputerUseRetryBlocker([batch(), batch()], CLICK, JSON.stringify(INPUT))).toContain('retry blocked')

@@ -8,6 +8,7 @@ import {
   isComputerUseEffectUncertain,
   resolveComputerUseSequenceParameters
 } from '../../../../../../tools/computer_use/cua/src/nodejs/lib/action-contract'
+import { expandFocusedSteps } from '../../../../../../tools/computer_use/cua/src/nodejs/lib/computer-use-action-sequence'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -788,6 +789,40 @@ export function getComputerUseRetryBlocker(
   requestedToolInput: string
 ): string | null {
   const last = executionHistory.at(-1)
+  // Invalid batches have no executed steps to match below. Return the same
+  // correction as the device before starting a worker or disturbing a live view.
+  const act = qualifiedName === COMPUTER_USE_DEVICE_TOOL + '.' + COMPUTER_USE_FOCUSED_SEQUENCE_NAME
+  const click = qualifiedName === COMPUTER_USE_DEVICE_TOOL + '.click'
+  const request = act || click ? parseJsonRecord(requestedToolInput) : null
+  let pixelInput = click && request?.['x'] !== undefined
+  // Root required fields are checked against the callable schema by the loop.
+  if (act && request && 'target' in request) {
+    try {
+      const first = asRecord(expandFocusedSteps(request)[0])
+      pixelInput = asRecord(first?.['parameters'])?.['x'] !== undefined
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Invalid act input. No input was sent.'
+    }
+  }
+  if (act || click) {
+    for (const previous of executionHistory.slice(-AGENT_COMPUTER_USE_RECENT_ACTION_LIMIT).reverse()) {
+      if (previous.status !== 'error' || !previous.function.startsWith(COMPUTER_USE_DEVICE_TOOL + '.')) {
+        break
+      }
+      if (findNestedString(parseJsonRecord(previous.observation), 'error_code') !== 'unsupported_control_action') {
+        continue
+      }
+      // A rejected token produces no screenshot. Do not reuse older pixels
+      // or switch from a window to the desktop without fresh evidence.
+      if (pixelInput) {
+        return 'No input was sent. Observe the intended target with live=false and include_screenshot=true before using pixels. Use drag_elements for a move between two visible controls.'
+      }
+      if (previous.function === qualifiedName && previous.requestedToolInput &&
+          isDeepStrictEqual(parseJsonRecord(previous.requestedToolInput), request)) {
+        return 'Computer-use retry blocked. This control does not support the requested action. Select a listed action or obtain a fresh observation for another route.'
+      }
+    }
+  }
   // Give the caller a correction before dispatch. Never bind an element to
   // the foreground window or silently fill a missing target on its behalf.
   if (qualifiedName === COMPUTER_USE_DEVICE_TOOL + '.click' && last?.status === 'success' &&

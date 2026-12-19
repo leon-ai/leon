@@ -1187,6 +1187,64 @@ describe('CuaRuntime', () => {
     expect(JSON.parse(clicks[0]![1])).toMatchObject({ action: 'open', element_token: token, target })
   })
 
+  it.runIf(process.platform === 'darwin')('uses advertised menu actions and rejects unavailable menus before earlier steps run', async () => {
+    const win = { pid: 42, window_id: 7 }
+    const target = { kind: 'window', ...win }
+    const elements = [['AXPress'], ['AXShowMenu']].map((actions, index) => ({
+      role: 'AXCell', actions, element_token: `s00000001:${index}`
+    }))
+    const driver = createDriver({})
+    driver.callTool.mockImplementation(async (name) => ({
+      images: [], text: '', isError: false, degraded: false,
+      structuredJson: JSON.stringify(name === 'get_window_state' ? {
+        ...win, snapshot_id: 's00000001', elements, element_count: 2, tree_markdown: '[0] Item [1] Options'
+      } : { success: true })
+    }))
+    const runtime = new CuaRuntime(async () => driver as never)
+    const context = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'menus' }
+    await runtime.execute({ ...context, functionName: 'get_window_state', parameters: { ...win, include_screenshot: false } })
+    driver.callTool.mockClear()
+    const menu = (index: number): object => ({
+      action: 'click', parameters: { element_token: elements[index]!.element_token, button: 'right' }
+    })
+    const send = (steps: object[]): ReturnType<CuaRuntime['execute']> =>
+      runtime.execute({ ...context, functionName: 'act', parameters: { target, steps, capture_after: false } })
+    expect((await send([{ key: 'tab' }, menu(0)])).output).toMatchObject({
+      error_code: 'unsupported_control_action', effect: 'not_sent'
+    })
+    expect(driver.callTool).not.toHaveBeenCalled()
+    const result = await send([menu(1)])
+    expect(result.success, result.message).toBe(true)
+    expect(driver.callTool.mock.calls.filter(([name]) => name === 'click')).toHaveLength(1)
+  })
+
+  it('grounds one right-click in a matching screenshot and returns a reusable desktop target', async () => {
+    const observed = { text: '', images: [{ dataBase64: 'aW1hZ2U=', mimeType: 'image/png' }],
+      structuredJson: '{"screenshot_width":1,"screenshot_height":1}', rawJson: '{}', isError: false, degraded: false }
+    const driver = createDriver({})
+    driver.callTool.mockImplementation(async (name) => name === 'get_desktop_state' ? observed :
+      { text: '', images: [], structuredJson: '{"effect":"confirmed"}', isError: false })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const context = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'menu-pixels' }
+    const target = { kind: 'desktop', display_id: 'primary' }
+    const focus = { x: 0, y: 0, button: 'right' }
+    const act = { ...context, functionName: 'act', parameters: { target, focus } }
+    expect(new Ajv().validate(readComputerUseManifest().functions['act']!.parameters, act.parameters)).toBe(true)
+    expect((await runtime.execute(act)).success).toBe(false)
+    const view = await runtime.execute({ ...context, functionName: 'get_desktop_state', parameters: {} })
+    const result = await runtime.execute(act)
+    expect(result.success, result.message).toBe(true)
+    expect(result.output['post_action_state']).toMatchObject({ capture_target: target })
+    const clicks = driver.callTool.mock.calls.filter(([name]) => name === 'click')
+    expect(clicks).toHaveLength(1)
+    expect(JSON.parse(clicks[0]![1])).toMatchObject({ ...focus, target })
+    for (const output of [view.output, result.output]) {
+      for (const artifact of output['artifacts'] as Array<{ path: string }>) {
+        await fs.promises.rm(artifact.path, { force: true })
+      }
+    }
+  })
+
   it('rejects a misplaced argument before dispatching any earlier step', async () => {
     const driver = createDriver({})
     const runtime = new CuaRuntime(async () => driver as never)

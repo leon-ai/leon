@@ -2840,7 +2840,7 @@
       "output_schema": { "type": "object", "additionalProperties": true }
     },
     "act": {
-      "description": "Up to eight inputs on one target. Put one pixel click in focus={x,y}. For a standalone double-click use focus={x,y,count:2}.",
+      "description": "Up to eight inputs on one target. Use steps for controls or keys. For one screenshot click use focus={x,y}. Standalone non-live clicks can use count=2 or button=\"right\".",
       "progressive_guidance": "Use press_buttons for labeled buttons. On macOS prefer invoke_menu for navigation and prepare_save for Save sheets. Batch typing with known shortcuts. Names and checks refresh tokens. Use wait_for or expect for text and wait_for_title after navigation. For new dialogs, left-click a semantic control or use a key, then set_value with the same wait_for_window and each field’s name, role and value. Stop before submission.",
       "deduplicate_calls": false,
       "parameters": {
@@ -2947,7 +2947,7 @@
                       "type": "string"
                     },
                     "element_token": {
-                      "description": "Handle from the latest matching window snapshot.",
+                      "description": "Handle from the latest matching window snapshot. On macOS use right-click only when show_menu is listed.",
                       "type": "string",
                       "pattern": "^s[0-9a-f]{8}:[0-9]+$"
                     },
@@ -3107,8 +3107,13 @@
           },
           "focus": {
             "type": "object",
-            "description": "One left click in matching screenshot pixels. Omit for semantic inputs.",
+            "description": "One click in the latest matching screenshot. Omit for semantic inputs.",
             "properties": {
+              "button": {
+                "type": "string",
+                "enum": ["left", "right"],
+                "description": "Default left. Right requires a non-live screenshot without steps, expect or count. Inspect the menu next."
+              },
               "count": {
                 "type": "integer",
                 "minimum": 1,
