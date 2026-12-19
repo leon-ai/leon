@@ -10,6 +10,7 @@ const DEFAULT_RESULTS = 5
 const MAX_RESULTS = 10
 const MAX_TITLE_CHARS = 300
 const MAX_SNIPPET_CHARS = 1_200
+const MAX_OBJECTIVE_CHARS = 1_000
 const DEFAULT_PAGE_CHARS = 8_000
 const MAX_PAGE_CHARS = 16_000
 const INDEXED_ONLY = -1
@@ -35,6 +36,7 @@ interface SearchResult {
 interface SearchOptions {
   publishedAfter?: string
   publishedBefore?: string
+  objective?: string
 }
 
 interface FetchOptions {
@@ -114,7 +116,7 @@ export default class KeenableTool extends Tool {
       return { success: false, error: `Choose between 1 and ${MAX_RESULTS} results.` }
     }
 
-    const { publishedAfter, publishedBefore } = options
+    const { publishedAfter, publishedBefore, objective } = options ?? {}
     if (
       (publishedAfter !== undefined && !isPublicationDate(publishedAfter)) ||
       (publishedBefore !== undefined && !isPublicationDate(publishedBefore))
@@ -127,12 +129,22 @@ export default class KeenableTool extends Tool {
       return { success: false, error: 'publishedAfter must be on or before publishedBefore.' }
     }
 
+    if (objective !== undefined && typeof objective !== 'string') {
+      return { success: false, error: 'Use a string for objective.' }
+    }
+
+    const searchObjective = typeof objective === 'string' ? objective.trim() : ''
+    if (searchObjective.length > MAX_OBJECTIVE_CHARS) {
+      return { success: false, error: `Keep objective within ${MAX_OBJECTIVE_CHARS} characters.` }
+    }
+
     const response = await this.request('search', {
       query: searchQuery,
       max_results: resultLimit,
       snippet_max_length: MAX_SNIPPET_CHARS,
       published_after: publishedAfter,
-      published_before: publishedBefore
+      published_before: publishedBefore,
+      ...(searchObjective ? { objective: searchObjective } : {})
     })
     if (!response.success) {
       return response
