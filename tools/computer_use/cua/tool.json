@@ -3,7 +3,7 @@
   "tool_id": "cua",
   "toolkit_id": "computer_use",
   "name": "Cua Driver",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
   "progressive_guidance": "For exact text use accessibility, then the source app's Copy via copy_text, then OCR. Inspect the source tree or context menu before transcribing links. Empty trees don't rule out Copy. Zoom helps targeting.\nUse attached pixels directly, including zoom crops. Match window images to windows and desktop/menu images to desktop. Use the latest matching element_token directly without another screenshot. For modified clicks include modifier in the click parameters. Use invoke_menu for observed menu-bar paths, even if listed in a window tree.\nInput is visible and can change focus. Reuse the final observation. Check uncertain effects before retrying. Target modals separately before resuming the parent.\nResolve identities before changing collections. Never add/remove items to investigate. Keep verified work and update plans at milestones. Identify fields before edits, verify values, clarify unresolved choices and honor no-submit limits. Verify actual playback beyond titles or static progress.\nBatch predictable act inputs. Copy the full capture_target, including kind=window with pid/window_id or kind=desktop with display_id. Use {action,parameters} for each non-keyboard step. Put one pixel click in focus and semantic controls or keys in steps. Get a fresh observation for each new pixel target.",
@@ -3579,34 +3579,34 @@
   },
   "binaries": {
     "macosx-arm64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.77.0/cua-driver-rs-0.77.0-darwin-universal.tar.gz",
-      "executable": "cua-driver-rs-0.77.0-darwin-universal/CuaDriver.app/Contents/MacOS/cua-driver",
-      "sha256": "02733717e18915a8552312308d4ea1920946af0da4a2c5fbc363f5c3612a9f2e"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.78.0/cua-driver-rs-0.78.0-darwin-universal.tar.gz",
+      "executable": "cua-driver-rs-0.78.0-darwin-universal/CuaDriver.app/Contents/MacOS/cua-driver",
+      "sha256": "546c5d851bb98229ad40180dc990d00951d51564fa1e5c45d88b89d1216a8248"
     },
     "macosx-x86_64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.77.0/cua-driver-rs-0.77.0-darwin-universal.tar.gz",
-      "executable": "cua-driver-rs-0.77.0-darwin-universal/CuaDriver.app/Contents/MacOS/cua-driver",
-      "sha256": "02733717e18915a8552312308d4ea1920946af0da4a2c5fbc363f5c3612a9f2e"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.78.0/cua-driver-rs-0.78.0-darwin-universal.tar.gz",
+      "executable": "cua-driver-rs-0.78.0-darwin-universal/CuaDriver.app/Contents/MacOS/cua-driver",
+      "sha256": "546c5d851bb98229ad40180dc990d00951d51564fa1e5c45d88b89d1216a8248"
     },
     "linux-aarch64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.77.0/cua-driver-rs-0.77.0-linux-arm64-binary.tar.gz",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.78.0/cua-driver-rs-0.78.0-linux-arm64-binary.tar.gz",
       "executable": "cua-driver",
-      "sha256": "8bf5f14eea036e9cb035adac3785fcdd43ffdf4a511fd327475c9a815e49817f"
+      "sha256": "0b9a591bda3c0cc1747c5690110e4aafd774deb9fa77dcdefbac6b7a9b1cbb6d"
     },
     "linux-x86_64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.77.0/cua-driver-rs-0.77.0-linux-x86_64-binary.tar.gz",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.78.0/cua-driver-rs-0.78.0-linux-x86_64-binary.tar.gz",
       "executable": "cua-driver",
-      "sha256": "e933536b476c778008f545bdd39e08aa0274fd8d4a6e7ca5dc80bf386949efb9"
+      "sha256": "c8ae7c3c0214aac1e62a3359b42dde22d3592e1ba0befa24258f3fe21ca37888"
     },
     "win-amd64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.77.0/cua-driver-rs-0.77.0-windows-x86_64-binary.zip",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.78.0/cua-driver-rs-0.78.0-windows-x86_64-binary.zip",
       "executable": "cua-driver.exe",
-      "sha256": "d5fc949acafe8f2d758a243c106eeb41ba437eeb80e5860924a9956cd5657a54"
+      "sha256": "905f6b643f97ce0398e5193cf16018a88119ad081eb2a47c357488cb95b8a540"
     },
     "win-arm64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.77.0/cua-driver-rs-0.77.0-windows-arm64-binary.zip",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.78.0/cua-driver-rs-0.78.0-windows-arm64-binary.zip",
       "executable": "cua-driver.exe",
-      "sha256": "b901000191672d0f89db70d3474bad9881effa823f3870e4d4baecd27cb5a7f4"
+      "sha256": "2eb4bf8f7556852d76dd8116d8755f803a754771b08695c5a160da9793c6d72f"
     }
   },
   "resources": {
