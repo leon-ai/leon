@@ -7,18 +7,20 @@ import { type CuaExecutionContext as ToolExecutionContext,
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { LogHelper } from '@/helpers/log-helper'
 
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
 import {
-  COMPUTER_USE_SCREEN_CAPTURE_ACTIONS,
+  COMPUTER_USE_CAPTURE_ACTIONS,
   CUA_FOREGROUND_DELIVERY_MODE,
   CUA_POST_ACTION_WAIT_PARAMETER,
   CUA_SKIP_POST_ACTION_WAIT
 } from './constants'
 import { asRecord, hasCuaError, hasText } from './utils'
 
+const MACOS_CURSOR_MIN_VISIBLE_MS = 600
 const CUA_EXECUTABLE_TOKEN_PATTERN = /^[^"\s]+$/u
 
 /**
@@ -90,11 +92,22 @@ export class ComputerUseRuntimeManager {
   /**
    * Hides activity after a serialized call without ending reusable Cua sessions.
    */
-  public async finishExecution(profileName: string): Promise<void> {
-    const pending = this.runtimes.get(profileName)
+  public async finishExecution(input: ToolExecutionContext): Promise<void> {
+    const pending = this.runtimes.get(input.profileName)
     if (!pending) return
     const runtime = await pending.catch(() => null)
-    if (runtime) await this.hideActivityOverlays(runtime)
+    if (!runtime) {
+      return
+    }
+
+    // Count native delivery time toward the visibility floor once per batch.
+    // A cancellation must still hide the cursor before the next call.
+    const remaining = (runtime.overlayVisibleUntil ?? 0) - performance.now()
+    delete runtime.overlayVisibleUntil
+    if (remaining > 0 && !input.signal?.aborted) {
+      await delay(remaining, undefined, { signal: input.signal }).catch(() => undefined)
+    }
+    await this.hideActivityOverlays(runtime)
   }
 
   private async hideActivityOverlays(runtime: ManagedComputerUseRuntime): Promise<void> {
@@ -295,7 +308,9 @@ export class ComputerUseRuntimeManager {
     }
 
     const session = await this.ensureSession(runtime, input)
-    await this.configureActivityOverlay(runtime, input, session, action)
+    if (!COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
+      await this.configureActivityOverlay(runtime, input, session, action)
+    }
 
     return { ...managedParameters, session }
   }
@@ -334,7 +349,8 @@ export class ComputerUseRuntimeManager {
     return session
   }
 
-  private async configureActivityOverlay(
+  /** Reveal the cursor only for input that passed the window checks. */
+  public async configureActivityOverlay(
     runtime: ManagedComputerUseRuntime,
     input: ToolExecutionContext,
     session: string,
@@ -350,13 +366,16 @@ export class ComputerUseRuntimeManager {
     const enabled = this.shouldShowOverlay(input, action)
     if (visible !== enabled) {
       runtime.activityOverlaySessions.set(session, enabled)
-      await this.setActivityOverlay(runtime.driver, input, session, enabled)
+      const applied = await this.setActivityOverlay(runtime.driver, input, session, enabled)
+      if (enabled && applied && process.platform === 'darwin' && input.getDriverPath) {
+        runtime.overlayVisibleUntil = performance.now() + MACOS_CURSOR_MIN_VISIBLE_MS
+      }
     }
   }
 
   private shouldShowOverlay(input: ToolExecutionContext, action: string): boolean {
-    return !COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action) &&
-      action !== 'verify_state' && this.activityOverlayResolver(input)
+    return (COMPUTER_USE_CAPTURE_ACTIONS.has(action) || action === 'run_steps' ||
+      action === 'bring_to_front' || action === 'launch_app') && this.activityOverlayResolver(input)
   }
 
   private async setActivityOverlay(
@@ -364,9 +383,9 @@ export class ComputerUseRuntimeManager {
     input: ToolExecutionContext,
     session: string,
     enabled: boolean
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (!driver.setAgentCursorEnabled) {
-      return
+      return false
     }
 
     const result = await driver.setAgentCursorEnabled({ session, enabled })
@@ -375,7 +394,9 @@ export class ComputerUseRuntimeManager {
         source: 'log',
         message: 'The computer-use activity overlay is unavailable on this host.'
       })
+      return false
     }
+    return true
   }
 
   private async getActionCapabilities(

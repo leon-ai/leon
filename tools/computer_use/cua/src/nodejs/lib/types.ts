@@ -92,6 +92,7 @@ export interface ManagedComputerUseRuntime {
   actionsWithOptionalWait: Set<string>
   initializedSessions: Set<string>
   activityOverlaySessions: Map<string, boolean>
+  overlayVisibleUntil?: number
   /**
    * Only the conversation that started recording receives automatic evidence captures.
    */

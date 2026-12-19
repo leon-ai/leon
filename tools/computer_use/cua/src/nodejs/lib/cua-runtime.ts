@@ -375,7 +375,7 @@ export class CuaRuntime {
       } finally {
         // Keep the cursor through a batch, then hide it even on failure or when
         // the owner stopped the agent while native input was completing.
-        await this.runtimeManager.finishExecution(input.profileName)
+        await this.runtimeManager.finishExecution(input)
       }
     })
     this.executionTail = execution.then(
@@ -698,11 +698,14 @@ export class CuaRuntime {
         }
       }
       // A foreground refusal dispatches nothing. Keep the current controls for
-      // a verified recovery.
+      // a verified recovery, and reveal the cursor only after preflight.
       if (COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
         if (binding) {
           delete binding.dragPoints
           delete binding.popoverTokens
+        }
+        if (typeof actionParameters['session'] === 'string') {
+          await this.runtimeManager.configureActivityOverlay(runtime, input, actionParameters['session'], action)
         }
       }
       // Probe only on an unfiltered window observation. Pixel requests, tutorial
@@ -849,7 +852,7 @@ export class CuaRuntime {
       // Hide the input overlay before capturing evidence, not just when the
       // tool returns; its animation otherwise makes unchanged screens differ.
       const recoverObservation = actionFailed && action === 'get_window_state' && Number(settleMs) > 0
-      if (captureAfter || recoverObservation) await this.runtimeManager.finishExecution(input.profileName)
+      if (captureAfter || recoverObservation) await this.runtimeManager.finishExecution(input)
       // Wait after delivery, so an asynchronous destination can replace the
       // source window before capture. Never replay the input while waiting.
       if (captureAfter && !actionFailed && Number(settleMs) > 0) await delay(Number(settleMs))
@@ -1914,6 +1917,9 @@ export class CuaRuntime {
         { action: 'click', skipped: true, success: !message })
     }
     input.signal?.throwIfAborted()
+    if (submitted) {
+      await this.runtimeManager.finishExecution(input)
+    }
     const frame = captureAfter || message
       ? await this.executeAction(input, 'get_window_state', { pid, window_id }) : undefined
     // Keep performance counters out of model context. A submitted step may
