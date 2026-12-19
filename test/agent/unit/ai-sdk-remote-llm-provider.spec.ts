@@ -3440,6 +3440,29 @@ describe('managed llama.cpp memory budgets', () => {
       expect(plan.executionMode).toBe(LlamaCPPExecutionMode.GPU)
     })
 
+  it('keeps a Metal draft on GPU when the requested context fits with its host workspace', async () => {
+    vi.spyOn(SystemHelper, 'isMacOS').mockReturnValue(true)
+    vi.spyOn(SystemHelper, 'getInformation').mockReturnValue({
+      cpuArchitecture: CPUArchitectures.ARM64
+    } as ReturnType<typeof SystemHelper.getInformation>)
+    const metal = { ...device, name: 'MTL0' }
+    vi.spyOn(RuntimeHelper, 'runBinary').mockImplementation(async (_, flags) => {
+      if (flags.includes('--fit-print')) {
+        const fixed = flags.includes('--ctx-size') || flags.includes('-c')
+        return estimate([metal, { ...host, self: fixed ? host.self : 8_000 }])
+      }
+
+      const margin = Number(flags[flags.indexOf('--fit-target') + 1])
+      return `-c 131072 -ngl ${metal.free - margin >= metal.self ? -1 : 32}`
+    })
+
+    const plan = await resolveLlamaCPPContextPlan(server, modelArguments, undefined, 131_072, {
+      requireGPU: true, draftSizeBytes: 1_800 * 1_024 ** 2
+    })
+
+    expect(plan).toMatchObject({ contextTokens: 131_072, executionMode: LlamaCPPExecutionMode.GPU, draftOnGPU: true })
+  })
+
   it('loads a Qwen4 without a draft head using its native weight placement', async () => {
     vi.spyOn(RuntimeHelper, 'runBinary')
       .mockResolvedValueOnce(estimate([device, host]))

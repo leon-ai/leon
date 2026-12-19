@@ -111,6 +111,23 @@ describe('managed model downloads', () => {
     expect(fixture.setValue).not.toHaveBeenCalled()
   })
 
+  it('keeps a pinned text-only model without looking up its vision projector', async () => {
+    const model = 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
+    const modelPath = path.join(fixture.root, model)
+    fixture.config = Object.assign({ default: `llamacpp/${model}`, agent: '', workflow: '' }, {
+      providers: { llamacpp: { vision_enabled: false } }
+    })
+    fixture.select.mockClear()
+    fixture.findProjector.mockClear()
+    await fs.writeFile(modelPath, 'already installed weights')
+
+    await setupLocalLLM({ canInstallLocalAI: true, hasGPU: true }, { isInstalled: true })
+
+    expect(fixture.findProjector).not.toHaveBeenCalled()
+    expect(fixture.select).not.toHaveBeenCalled()
+    expect(await fs.readFile(modelPath, 'utf8')).toBe('already installed weights')
+  })
+
   it('publishes verified weights without changing another profile’s shared default', async () => {
     const previousPath = path.join(fixture.root, 'previous.gguf')
     const manifestPath = path.join(fixture.root, 'manifest.json')

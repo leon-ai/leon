@@ -259,6 +259,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
 
   private readonly modelPath: string
   private readonly configuredBaseURL: string
+  private readonly visionEnabled: boolean
   private readonly contextSize: number | undefined
   private readonly memoryReserveMiB: number | undefined
   private readonly kvCacheType: LlamaCPPKVCacheType | undefined
@@ -298,9 +299,11 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
 
     this.modelPath = resolveModelPath(this.model)
     this.configuredBaseURL = baseURL
-    this.contextSize = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp?.context_size
-    this.memoryReserveMiB = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp?.memory_reserve_mib
-    this.kvCacheType = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp?.kv_cache_type
+    const settings = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp
+    this.visionEnabled = settings?.vision_enabled !== false
+    this.contextSize = settings?.context_size
+    this.memoryReserveMiB = settings?.memory_reserve_mib
+    this.kvCacheType = settings?.kv_cache_type
     LlamaCPPLLMProvider.instanceCount += 1
   }
 
@@ -1022,7 +1025,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
           for (const observe of startup.observers) {
             observe(percentage)
           }
-        }
+        }, this.visionEnabled
       )
     }
     LlamaCPPLLMProvider.startup = startup

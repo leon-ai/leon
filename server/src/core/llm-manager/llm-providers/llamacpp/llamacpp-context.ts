@@ -594,7 +594,11 @@ async function fitLlamaCPPContext(
     ? ['--batch-size', String(options.prefillBatchTokens), '--ubatch-size', String(options.prefillBatchTokens)]
     : []
   const fitModelArguments = [...modelArguments, ...loadArguments, ...expertCacheArguments, ...batchArguments]
-  const initial = await estimateMemory(binary, fitModelArguments)
+  // A model's native maximum can inflate the host workspace and cause the
+  // fitter to offload layers that fit at the requested context.
+  const initial = await estimateMemory(binary, fixedContextTokens === undefined
+    ? fitModelArguments
+    : [...fitModelArguments, '--ctx-size', String(fixedContextTokens)])
   const devices = initial.filter((row) => row.kind === MemoryKind.Device)
   if (options.requireGPU && devices.length === 0) {
     throw new LlamaCPPBackendError('I cannot use the detected GPU with my managed llama.cpp runtime. Check its backend, runtime libraries and graphics driver before selecting a local model.')

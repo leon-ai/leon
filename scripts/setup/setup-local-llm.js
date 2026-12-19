@@ -230,6 +230,7 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
     }
 
     const config = CONFIG_MANAGER.getConfig().llm
+    const visionEnabled = config.providers?.llamacpp?.vision_enabled !== false
     const previous = readLLMManifest(LLM_MANIFEST_PATH)
     const targets = [config.workflow, config.agent, config.default].filter(Boolean)
     const explicitLocal = targets.flatMap((value) => {
@@ -242,8 +243,10 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
     if (explicitLocal.length) {
       status.pause()
       const llamaModels = explicitLocal.filter(({ provider }) => provider === LLMProviders.LlamaCPP)
-      for (const modelPath of new Set(llamaModels.map(({ model }) => model))) {
-        await restoreExistingModelVision(modelPath)
+      if (visionEnabled) {
+        for (const modelPath of new Set(llamaModels.map(({ model }) => model))) {
+          await restoreExistingModelVision(modelPath)
+        }
       }
       status.succeed('I will keep your local model.')
       return
@@ -254,7 +257,9 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
         fs.existsSync(previous.defaultInstalledLLMPath)) {
       targetPath = previous.defaultInstalledLLMPath
       status.pause()
-      await restoreExistingModelVision(targetPath)
+      if (visionEnabled) {
+        await restoreExistingModelVision(targetPath)
+      }
     } else {
       const selected = await selectLocalLLM((message) => {
         status.text = message

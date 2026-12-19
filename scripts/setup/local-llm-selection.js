@@ -420,7 +420,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability, modelId) 
       continue
     }
     const metadata = await readRepository(model.repository, undefined, endpoint)
-    const projector = readProjector(metadata, model)
+    const projector = settings?.vision_enabled !== false ? readProjector(metadata, model) : undefined
     const draft = model.draftFileName && readModelFile(metadata, model, {
       fileName: model.draftFileName, repositoryPath: model.draftFileName
     })
