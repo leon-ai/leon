@@ -6,8 +6,8 @@ import { createHash } from 'node:crypto'
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import setupLocalLLM, { downloadLocalLLM } from '@@/scripts/setup/setup-local-llm'
-import { getInstalledLocalLLMProjector, listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
+import setupLocalLLM, { downloadLocalLLM, upgradeLocalQwen4 } from '@@/scripts/setup/setup-local-llm'
+import { getInstalledLocalLLMDraft, getInstalledLocalLLMProjector, listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
 
 const fixture = await vi.hoisted(async () => {
   const fs = await import('node:fs/promises')
@@ -24,6 +24,10 @@ vi.mock('@/constants', () => ({
   LLM_MANIFEST_PATH: path.join(fixture.root, 'manifest.json'),
   LLAMACPP_RELEASE_VERSION: 'fixture-runtime',
   LLAMACPP_DEFAULT_KV_CACHE_TYPE: 'q8_0'
+}))
+vi.mock('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context', async (load) => ({
+  ...await load<typeof import('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context')>(),
+  readLlamaCPPInstallation: (): null => null
 }))
 vi.mock('@/config', () => ({ CONFIG_MANAGER: {
   getConfig: (): object => ({ llm: fixture.config }), setValue: fixture.setValue
@@ -150,6 +154,43 @@ describe('managed model downloads', () => {
 
     await fs.unlink(engramPath)
     expect(await listInstalledLLMModels(fixture.root)).not.toContain(relative)
+  })
+
+  it('switches only this profile’s Qwen4 targets after verifying the Glimmer draft and weights', async () => {
+    const previous = 'Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+    const model = 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
+    const draft = 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf'
+    const previousPath = path.join(fixture.root, previous)
+    const legacy = path.join(fixture.root, 'manifest.json')
+    const previousManifest = JSON.stringify({ defaultInstalledLLMPath: previousPath })
+    await fs.writeFile(previousPath, 'existing Qwen4 weights')
+    await fs.writeFile(legacy, previousManifest)
+    fixture.config = { default: 'llamacpp', workflow: `llamacpp/${previous}`, agent: 'openai/owner-model' }
+    fixture.setValue.mockClear()
+    fixture.select.mockResolvedValue({
+      ...selected(model),
+      repository: 'unsloth/Muse-Glimmer-1.5-30B-GGUF',
+      draft: selected(draft)
+    })
+
+    const hardware = { canInstallLocalAI: true, hasGPU: true }
+    corrupt = true
+    await expect(upgradeLocalQwen4(hardware)).rejects.toThrow('checksum')
+    expect(fixture.setValue).not.toHaveBeenCalled()
+
+    corrupt = false
+    await upgradeLocalQwen4(hardware)
+
+    const installed = getInstalledLocalLLMDraft(path.join(fixture.root, model))
+    expect(installed).toBeDefined()
+    expect(await fs.readFile(installed!.path)).toEqual(weights)
+    expect(await listInstalledLLMModels(fixture.root)).not.toContain(draft)
+    expect(fixture.setValue.mock.calls).toEqual([
+      [['llm', 'default'], `llamacpp/${model}`],
+      [['llm', 'workflow'], `llamacpp/${model}`]
+    ])
+    expect(await fs.readFile(previousPath, 'utf8')).toBe('existing Qwen4 weights')
+    expect(await fs.readFile(legacy, 'utf8')).toBe(previousManifest)
   })
 
   it('retains working weights when a replacement fails checksum verification', async () => {

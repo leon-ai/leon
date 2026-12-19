@@ -9,10 +9,10 @@ import kill from 'tree-kill'
 
 import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
 import {
-  getLocalLLMModelForFile, LLAMACPP_IMAGE_INPUTS, QWEN4_LOCAL_MODEL_ID
+  getLocalLLMModelForFile, GLIMMER_LOCAL_MODEL_ID, LLAMACPP_IMAGE_INPUTS, QWEN4_LOCAL_MODEL_ID
 } from '@/core/llm-manager/local-model-catalog'
 import {
-  getInstalledLocalLLMProjector, type ResolvedLLMTarget
+  getInstalledLocalLLMDraft, getInstalledLocalLLMProjector, type ResolvedLLMTarget
 } from '@/core/llm-manager/llm-routing'
 import { CONFIG_MANAGER } from '@/config'
 import type {
@@ -30,7 +30,7 @@ import {
 import { LogHelper } from '@/helpers/log-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 import {
-  describeLlamaCPPContextPlan, getLlamaCPPServerBinaryPath,
+  describeLlamaCPPContextPlan, getLlamaCPPDraftArguments, getLlamaCPPServerBinaryPath,
   getLlamaCPPModelArguments, resolveLlamaCPPContextPlan, type LlamaCPPKVCacheType
 } from './llamacpp-context'
 import { readCompletionAccounting, type CompletionAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
@@ -54,6 +54,8 @@ const LLAMACPP_MAX_PORT_CHECKS = 10
 const LLAMACPP_METADATA_TIMEOUT_MS = 5_000
 const LLAMACPP_CONTEXT_RESERVE_TOKENS = 64
 const LLAMACPP_SPECULATION_TYPE = 'ngram-map-k'
+const GLIMMER_SAMPLING = { temperature: 1, top_p: 0.95, top_k: 64, min_p: 0 }
+const GLIMMER_MINIMUM_REASONING = 'low'
 const QWEN4_THINKING_SAMPLING = { temperature: 1, top_p: 0.95, top_k: 20, min_p: 0 }
 const QWEN4_NON_THINKING_SAMPLING = {
   temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5
@@ -207,12 +209,30 @@ function applyLocalModelSampling(
   body: Record<string, unknown>,
   model: string
 ): Record<string, unknown> {
-  if (getLocalLLMModelForFile(path.basename(model))?.id !== QWEN4_LOCAL_MODEL_ID) {
+  const catalogModel = getLocalLLMModelForFile(path.basename(model))
+  const template = body['chat_template_kwargs'] as Record<string, unknown> | undefined
+  if (catalogModel?.id === GLIMMER_LOCAL_MODEL_ID) {
+    const requested = body['reasoning_effort'] as LLMReasoningEffort | undefined
+    // Glimmer's native template rejects "none". Minimize reasoning for
+    // structured auxiliary requests and keep the native effort in the template.
+    const configured = requested && catalogModel.reasoning.includes(requested)
+      ? requested
+      : catalogModel.defaultReasoning
+    const effort = template?.['enable_thinking'] === false || requested === 'none'
+      ? GLIMMER_MINIMUM_REASONING
+      : configured
+
+    return {
+      ...body, ...GLIMMER_SAMPLING, reasoning_effort: effort,
+      chat_template_kwargs: { ...template, reasoning_effort: effort }
+    }
+  }
+
+  if (catalogModel?.id !== QWEN4_LOCAL_MODEL_ID) {
     return body
   }
 
-  const template = body['chat_template_kwargs'] as { enable_thinking?: boolean } | undefined
-  const thinking = template?.enable_thinking !== false && body['reasoning_effort'] !== 'none'
+  const thinking = template?.['enable_thinking'] !== false && body['reasoning_effort'] !== 'none'
 
   return { ...body, ...(thinking ? QWEN4_THINKING_SAMPLING : QWEN4_NON_THINKING_SAMPLING) }
 }
@@ -1042,7 +1062,8 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     memoryReserveMiB: number | undefined,
     kvCacheType: LlamaCPPKVCacheType | undefined,
     reportLoad: ModelLoadObserver,
-    allowProjector = true
+    allowProjector = true,
+    allowDraft = true
   ): Promise<void> {
     this.contextWindowTokens = undefined
     this.reasoningEffortLevels = []
@@ -1095,11 +1116,13 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     )
     const modelArguments = getLlamaCPPModelArguments(modelPath, kvCacheType)
     const projector = allowProjector ? getInstalledLocalLLMProjector(modelPath) : undefined
+    const draft = allowDraft ? getInstalledLocalLLMDraft(modelPath) : undefined
     const contextPlan = await resolveLlamaCPPContextPlan(
       binaryPath, modelArguments, memoryReserveMiB, contextSize,
       {
         requireGPU: await SystemHelper.hasGPU(),
-        ...(projector ? { projectorSizeBytes: projector.sizeBytes } : {})
+        ...(projector ? { projectorSizeBytes: projector.sizeBytes } : {}),
+        ...(draft ? { draftSizeBytes: draft.sizeBytes } : {})
       }
     )
     const projectorEnabled = Boolean(projector && contextPlan.projectorOnGPU !== undefined)
@@ -1108,6 +1131,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
           ? ['--mmproj-device', contextPlan.devices[0]!.name]
           : ['--no-mmproj-offload'])]
       : []
+    const draftArguments = draft && contextPlan.draftOnGPU ? getLlamaCPPDraftArguments(draft.path) : []
     const message = `${contextSize === undefined ? 'Automatic' : 'Configured'} llama.cpp context | tokens=${contextPlan.contextTokens} | gpu_layers=${contextPlan.gpuLayers} | cache_mib=${contextPlan.cacheMiB} | ${describeLlamaCPPContextPlan(contextPlan)} | devices=${JSON.stringify(contextPlan.devices)}`
     LogHelper.info(message)
     this.writeServerLogLine(message)
@@ -1126,11 +1150,12 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         String(getURLPort(runtimeServerURL)),
         ...contextPlan.arguments,
         ...projectorArguments,
+        ...draftArguments,
         '--jinja',
         '--parallel',
         '1',
-        // Models with a native draft head provide their own speculation flags.
-        ...(contextPlan.arguments.includes('--spec-type')
+        // Model-specific draft strategies already supply the speculation mode.
+        ...(draftArguments.length > 0 || contextPlan.arguments.includes('--spec-type')
           ? [] : ['--spec-type', LLAMACPP_SPECULATION_TYPE])
       ],
       {
@@ -1200,9 +1225,14 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
       this.writeServerLogLine('llama-server is ready.')
     } catch (error) {
       await this.disposeSharedServer(true)
+      if (draftArguments.length > 0) {
+        LogHelper.warning(`I could not start speculative decoding. Retrying without the draft model. ${String(error)}`)
+        return this.startSharedServer(modelPath, baseURL, contextSize, memoryReserveMiB, kvCacheType,
+          reportLoad, allowProjector, false)
+      }
       if (projectorEnabled) {
         LogHelper.warning(`I could not load the vision projector. Starting the local model for text. ${String(error)}`)
-        return this.startSharedServer(modelPath, baseURL, contextSize, memoryReserveMiB, kvCacheType, reportLoad, false)
+        return this.startSharedServer(modelPath, baseURL, contextSize, memoryReserveMiB, kvCacheType, reportLoad, false, allowDraft)
       }
       throw error
     }
@@ -1281,7 +1311,10 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
         const nativeLevels = Array.isArray(reasoningEffortLevels)
           ? reasoningEffortLevels.filter((effort): effort is string => typeof effort === 'string')
           : []
-        this.reasoningEffortLevels = nativeLevels
+        const catalogModel = getLocalLLMModelForFile(path.basename(modelPath))
+        this.reasoningEffortLevels = nativeLevels.length > 0 || catalogModel?.id !== GLIMMER_LOCAL_MODEL_ID
+          ? nativeLevels
+          : catalogModel.reasoning.filter((effort) => effort !== 'auto')
 
         const capacity: unknown = props.default_generation_settings?.n_ctx
         this.contextWindowTokens = undefined

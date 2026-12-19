@@ -11,11 +11,13 @@ import { CONFIG_MANAGER } from '@/config'
 import { FileHelper } from '@/helpers/file-helper'
 import { LogHelper } from '@/helpers/log-helper'
 import {
-  getInstalledLocalLLMProjector, getLocalLLMModelIdentifier, getLocalLLMProjectorPath, readLLMManifest,
+  getInstalledLocalLLMProjector, getLocalLLMDraftPath, getLocalLLMModelIdentifier,
+  getLocalLLMProjectorPath, readLLMManifest,
   resolveConfiguredLLMTarget
 } from '@/core/llm-manager/llm-routing'
+import { getLocalLLMModelForFile, GLIMMER_LOCAL_MODEL_ID, QWEN4_LOCAL_MODEL_ID } from '@/core/llm-manager/local-model-catalog'
 import { LLMProviders } from '@/core/llm-manager/types'
-import { describeLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
+import { describeLlamaCPPContextPlan, readLlamaCPPInstallation } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 
 import inspectLocalAICapability from './local-ai-capability'
 import {
@@ -25,18 +27,18 @@ import { createSetupStatus } from './setup-status'
 
 const LLM_TARGET_KEYS = ['default', 'workflow', 'agent']
 
-async function installProjector(modelPath, { downloadURL, fileName, sizeBytes, checksum, revision }) {
-  const projector = { fileName, sizeBytes, checksum, revision }
-  const projectorPath = getLocalLLMProjectorPath(path.dirname(modelPath), projector)
-  if (!await isLocalLLMFileVerified(projectorPath, projector)) {
-    await fs.promises.mkdir(path.dirname(projectorPath), { recursive: true })
-    await FileHelper.downloadFile(downloadURL, projectorPath, {
+async function installCompanion(modelPath, { downloadURL, fileName, sizeBytes, checksum, revision }, getPath) {
+  const companion = { fileName, sizeBytes, checksum, revision }
+  const companionPath = getPath(path.dirname(modelPath), companion)
+  if (!await isLocalLLMFileVerified(companionPath, companion)) {
+    await fs.promises.mkdir(path.dirname(companionPath), { recursive: true })
+    await FileHelper.downloadFile(downloadURL, companionPath, {
       skipExisting: false,
-      sha256: projector.checksum
+      sha256: checksum
     })
   }
 
-  return projector
+  return companion
 }
 
 async function writeModelManifest(manifestPath, write) {
@@ -62,7 +64,7 @@ async function backfillProjector(modelPath) {
 
   // Publish the companion only after verification so an interrupted install
   // leaves the profile's existing language model usable.
-  const projector = await installProjector(modelPath, source)
+  const projector = await installCompanion(modelPath, source, getLocalLLMProjectorPath)
   const manifestPath = `${modelPath}.manifest.json`
   const manifest = readLLMManifest(manifestPath)
   if (manifest) {
@@ -115,10 +117,13 @@ export async function downloadLocalLLM(selected) {
   }
 
   const projector = selected.projector
-    ? await installProjector(targetPath, selected.projector)
+    ? await installCompanion(targetPath, selected.projector, getLocalLLMProjectorPath)
+    : undefined
+  const draft = selected.draft
+    ? await installCompanion(targetPath, selected.draft, getLocalLLMDraftPath)
     : undefined
   const metadata = {
-    llamaCPPVersion: LLAMACPP_RELEASE_VERSION,
+    llamaCPPVersion: readLlamaCPPInstallation()?.version ?? LLAMACPP_RELEASE_VERSION,
     defaultInstalledLLMPath: targetPath,
     repository: selected.repository,
     revision: selected.revision,
@@ -127,6 +132,7 @@ export async function downloadLocalLLM(selected) {
       shards: selected.shards.map(({ fileName, sizeBytes, checksum }) => ({ fileName, sizeBytes, checksum }))
     } : {}),
     ...(projector ? { projector } : {}),
+    ...(draft ? { draft } : {}),
     kvCacheType: selected.kvCacheType,
     ...(selected.contextPlan ? {
       contextWindowTokens: selected.contextPlan.contextTokens,
@@ -159,6 +165,54 @@ export async function downloadLocalLLM(selected) {
   }
 
   return targetPath
+}
+
+/**
+ * Identifies Qwen4 targets belonging to the active profile, including the
+ * legacy shared default when the profile still refers to it by provider name.
+ */
+export function getLocalQwen4Targets() {
+  const { llm } = CONFIG_MANAGER.getConfig()
+  const defaults = {
+    llmDirPath: LLM_DIR_PATH,
+    defaultInstalledLLMPath: readLLMManifest(LLM_MANIFEST_PATH)?.defaultInstalledLLMPath || ''
+  }
+
+  return LLM_TARGET_KEYS.filter((key) => {
+    const target = resolveConfiguredLLMTarget(llm[key], defaults)
+
+    return target.provider === LLMProviders.LlamaCPP &&
+      getLocalLLMModelForFile(path.basename(target.model))?.id === QWEN4_LOCAL_MODEL_ID
+  })
+}
+
+/**
+ * Install a fitted Glimmer build before rebinding this profile's Qwen4 targets.
+ */
+export async function upgradeLocalQwen4(hardware) {
+  const keys = getLocalQwen4Targets()
+  if (keys.length === 0) {
+    throw new Error('This profile has no Qwen4 local model to replace.')
+  }
+
+  const status = createSetupStatus('Fitting Muse Glimmer to your hardware...').start()
+  try {
+    const selected = await selectLocalLLM((message) => {
+      status.text = message
+    }, hardware, GLIMMER_LOCAL_MODEL_ID)
+    status.pause()
+    const modelPath = await downloadLocalLLM(selected)
+    const target = `${LLMProviders.LlamaCPP}/${getLocalLLMModelIdentifier(modelPath, LLM_DIR_PATH)}`
+    // The legacy shared model stays available to any other profile using it.
+    const remaining = getLocalQwen4Targets()
+    for (const key of keys.filter((candidate) => remaining.includes(candidate))) {
+      await CONFIG_MANAGER.setValue(['llm', key], target)
+    }
+    status.succeed(`Local AI: ready — ${path.basename(modelPath)}`)
+  } catch (error) {
+    status.fail('I could not switch this profile to Muse Glimmer.')
+    throw error
+  }
 }
 
 /**

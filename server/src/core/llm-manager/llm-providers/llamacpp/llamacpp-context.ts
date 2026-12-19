@@ -48,7 +48,9 @@ const EXPERT_CACHE_ALIGNMENT_MIB = 128
 const CUDA_PREFILL_BATCH_TOKENS = 2_048
 const NATIVE_DRAFT_DEPTH = 2
 const QWEN4_CACHED_EXPERT_DRAFT_DEPTH = 1
-const QWEN4_MINIMUM_RUNTIME_BUILD = 13_002
+const GLIMMER_MINIMUM_RUNTIME_BUILD = 13_489
+const DFLASH_WORKSPACE_MIB = 1_024
+const DFLASH_DEPTH = 7
 // The fit executable measures the main context only. MTP shares the model
 // weights but still needs a second context and working buffers.
 const NATIVE_DRAFT_RESERVE_MIB = 2_048
@@ -125,13 +127,13 @@ export function getLlamaCPPServerBinaryPath(): string {
 }
 
 /**
- * Excludes Qwen4 if setup recovered with an older managed release.
+ * Checks that the managed release contains the Glimmer 1.5 projector implementation.
  */
-export function supportsManagedQwen4(): boolean {
+export function supportsManagedGlimmer(): boolean {
   const version = readLlamaCPPInstallation()?.version
   const build = typeof version === 'string' ? version.match(/^b(\d+)$/)?.[1] : undefined
 
-  return build === undefined || Number(build) >= QWEN4_MINIMUM_RUNTIME_BUILD
+  return build === undefined || Number(build) >= GLIMMER_MINIMUM_RUNTIME_BUILD
 }
 
 /**
@@ -170,6 +172,14 @@ export function getLlamaCPPModelArguments(
 ): string[] {
   return ['--model', modelPath, '--flash-attn', 'on',
     '--cache-type-k', kvCacheType, '--cache-type-v', kvCacheType]
+}
+
+/**
+ * Uses the matched DFlash-2 checkpoint only after native memory fitting.
+ */
+export function getLlamaCPPDraftArguments(draftPath: string): string[] {
+  return ['--spec-type', 'draft-dflash', '--spec-draft-model', draftPath,
+    '--spec-draft-ngl', 'all', '--spec-draft-n-max', String(DFLASH_DEPTH)]
 }
 
 /**
@@ -241,6 +251,7 @@ export interface LlamaCPPContextPlan {
   executionMode: LlamaCPPExecutionMode
   gpuLayers: number
   projectorOnGPU?: boolean
+  draftOnGPU?: boolean
   cpuOffloadedModelRatio: number
   uncachedOffloadRatio: number
   expertCacheMiB: number
@@ -266,9 +277,10 @@ export function describeLlamaCPPContextPlan(plan: LlamaCPPContextPlan): string {
   const expertCache = plan.expertCacheMiB
     ? ` · expert cache ${gib(plan.expertCacheMiB)} GiB`
     : ''
+  const draft = plan.draftOnGPU ? ' · DFlash-2 on GPU' : ''
   const prefill = plan.prefillBatchTokens ? ` · prefill batch ${plan.prefillBatchTokens} tokens` : ''
 
-  return `${EXECUTION_LABELS[plan.executionMode]} execution${projector}${expertCache}${prefill}; ${allocations.join('; ')}`
+  return `${EXECUTION_LABELS[plan.executionMode]} execution${projector}${draft}${expertCache}${prefill}; ${allocations.join('; ')}`
 }
 
 async function estimateMemory(binary: string, args: string[]): Promise<MemoryRow[]> {
@@ -383,6 +395,7 @@ export async function resolveLlamaCPPContextPlan(
     requireGPU?: boolean
     minimumContextTokens?: number
     projectorSizeBytes?: number
+    draftSizeBytes?: number
     gguf?: GGUFModelArchitecture
   } = {}
 ): Promise<LlamaCPPContextPlan> {
@@ -405,9 +418,11 @@ export async function resolveLlamaCPPContextPlan(
       expertCacheMiB?: number
       prefillBatchTokens?: number
       useDraft?: boolean
+      externalDraftMiB?: number
+      allowContextFit?: boolean
     }
   ): Promise<LlamaCPPContextPlan> => {
-    const contextTokens = tuning ? minimumContextTokens : fixedContextTokens
+    const contextTokens = tuning && !tuning.allowContextFit ? minimumContextTokens : fixedContextTokens
 
     return fitLlamaCPPContext(serverBinary, modelArguments, reserveMiB, contextTokens, {
       ...options, minimumContextTokens, isQwen4, useDraft,
@@ -437,6 +452,23 @@ export async function resolveLlamaCPPContextPlan(
 
   const singleCUDA = !plan.unifiedMemory && plan.devices.length === 1 &&
     plan.devices[0]!.name.startsWith('CUDA')
+
+  // Fit the draft alongside the target and projector without reducing an
+  // explicit context or going below the preferred window for automatic plans.
+  const singleMetal = plan.unifiedMemory && plan.devices.length === 1 &&
+    plan.devices[0]!.name.startsWith('MTL')
+  if (options.draftSizeBytes && plan.executionMode === LlamaCPPExecutionMode.GPU &&
+      (singleCUDA || singleMetal)) {
+    const externalDraftMiB = Math.ceil(options.draftSizeBytes / BYTES_PER_MIB) + DFLASH_WORKSPACE_MIB
+    const minimum = fixedContextTokens ?? options.minimumContextTokens ??
+      Math.min(plan.contextTokens, PREFERRED_LOCAL_CONTEXT_TOKENS)
+    const tuned = await fit(minimum, plan.projectorOnGPU, {
+      externalDraftMiB, allowContextFit: true
+    }).catch(allowCapacityFallback)
+    if (tuned?.executionMode === LlamaCPPExecutionMode.GPU) {
+      return { ...tuned, draftOnGPU: true }
+    }
+  }
 
   if (isOrnith && singleCUDA && plan.executionMode === LlamaCPPExecutionMode.GPU) {
     // Prefer native drafts for generation. Keep language weights on the GPU
@@ -535,6 +567,7 @@ async function fitLlamaCPPContext(
     isQwen4: boolean
     expertCacheMiB?: number
     prefillBatchTokens?: number
+    externalDraftMiB?: number
   }
 ): Promise<LlamaCPPContextPlan> {
   const binary = path.join(path.dirname(serverBinary),
@@ -543,11 +576,12 @@ async function fitLlamaCPPContext(
   const hostBudget = getLlamaCPPHostMemoryBudget(reserveMiB)
   const { cacheMiB, unifiedMemory } = hostBudget
   const projectorMiB = options.projectorMiB ?? 0
-  const draftMiB = options.useDraft ? NATIVE_DRAFT_RESERVE_MIB : 0
+  const draftMiB = options.externalDraftMiB ?? (options.useDraft ? NATIVE_DRAFT_RESERVE_MIB : 0)
   const expertCacheArguments = options.expertCacheMiB
     ? ['--moe-cache-mib', String(options.expertCacheMiB)] : []
   const hostBudgetMiB = hostBudget.hostBudgetMiB -
-    (unifiedMemory || !options.projectorOnGPU ? projectorMiB : 0) - draftMiB
+    (unifiedMemory || !options.projectorOnGPU ? projectorMiB : 0) -
+    (unifiedMemory || !options.externalDraftMiB ? draftMiB : 0)
 
   if (hostBudgetMiB <= 0) {
     throw new LlamaCPPCapacityError('Not enough available RAM for the local model and its inference buffers.')

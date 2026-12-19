@@ -20,7 +20,7 @@ import {
   listLlamaCPPDevices,
   resolveLlamaCPPContextPlan,
   withLlamaCPPContextFallback,
-  supportsManagedQwen4,
+  supportsManagedGlimmer,
   LlamaCPPExecutionMode,
   LlamaCPPBackendError,
   LlamaCPPCapacityError
@@ -28,9 +28,9 @@ import {
 
 import {
   getLocalLLMModelForFile, getLocalLLMWeightFiles, LOCAL_LLM_MODELS,
-  GGUF_TOKENIZER_KEYS, QWEN4_LOCAL_MODEL_ID
+  GGUF_TOKENIZER_KEYS, GLIMMER_LOCAL_MODEL_ID
 } from '@/core/llm-manager/local-model-catalog'
-import { getLocalLLMProjectorPath, readLLMManifest } from '@/core/llm-manager/llm-routing'
+import { getLocalLLMDraftPath, getLocalLLMProjectorPath, readLLMManifest } from '@/core/llm-manager/llm-routing'
 
 const MIB_PER_GIB = 1_024
 const BYTES_PER_MIB = 1_024 * 1_024
@@ -148,14 +148,25 @@ export function rankLocalLLMPlans(candidates) {
 async function readRepository(repository, revision, endpoint) {
   const reference = revision ? `/revision/${encodeURIComponent(revision)}` : ''
   const origin = endpoint ?? await NetworkHelper.setHuggingFaceURL(MODEL_URL)
-  const url = `${origin}/api/models/${repository}${reference}?blobs=true`
-  const { data } = await axios.get(url, { timeout: METADATA_TIMEOUT_MS })
+  const read = async (base) => {
+    const url = `${base}/api/models/${repository}${reference}?blobs=true`
+    const { data } = await axios.get(url, { timeout: METADATA_TIMEOUT_MS })
+    if (typeof data.sha !== 'string' || !Array.isArray(data.siblings) ||
+        (revision && data.sha !== revision)) {
+      throw new Error(`Missing model file metadata for ${repository}.`)
+    }
 
-  if (typeof data.sha !== 'string' || !Array.isArray(data.siblings)) {
-    throw new Error(`Missing model file metadata for ${repository}.`)
+    return data
   }
 
-  return data
+  // Mirrors can lag a model release or omit its revision metadata.
+  return read(origin).catch((error) => {
+    if (origin === MODEL_URL) {
+      throw error
+    }
+
+    return read(MODEL_URL)
+  })
 }
 
 function readModelFile(metadata, model, { fileName, repositoryPath }) {
@@ -221,7 +232,7 @@ async function prepareWeightHeader(file, directory, endpoint, headerLimit, signa
   // Reject servers that ignore Range instead of downloading weights for a probe.
   const modelPath = path.join(directory, file.fileName)
   const prefixBytes = Math.min(headerLimit, file.sizeBytes)
-  const requestHeader = () => axios.get(file.downloadURL.replace(MODEL_URL, endpoint), {
+  const requestHeader = (base) => axios.get(file.downloadURL.replace(MODEL_URL, base), {
     headers: { Range: `bytes=0-${prefixBytes - 1}` },
     responseType: 'arraybuffer',
     maxContentLength: prefixBytes,
@@ -230,12 +241,13 @@ async function prepareWeightHeader(file, directory, endpoint, headerLimit, signa
     validateStatus: (status) => status === 206
   })
   // A short network outage should not invalidate every successful native fit.
-  const { data } = await requestHeader().catch(async (error) => {
-    if (signal.aborted || (error.response && error.response.status < 500 && error.response.status !== 429)) {
+  const { data } = await requestHeader(endpoint).catch(async (error) => {
+    if (signal.aborted || (endpoint === MODEL_URL && error.response &&
+        error.response.status < 500 && error.response.status !== 429)) {
       throw error
     }
 
-    return requestHeader()
+    return requestHeader(MODEL_URL)
   })
   await fs.promises.writeFile(modelPath, data)
   // Native fitting checks original file bounds without allocating weights.
@@ -286,6 +298,20 @@ async function prepareCandidateHeaders(candidate, directory, endpoint, readGgufF
   return header
 }
 
+function getLLMFitContextTokens(contextTokens, attention) {
+  const pattern = attention?.sliding_window_pattern
+  const window = attention?.sliding_window
+  if (!Array.isArray(pattern) || !pattern.length || !Number.isSafeInteger(window) || window <= 0) {
+    return contextTokens
+  }
+
+  // llmfit assumes every attention layer uses the same cache length. Give it
+  // the equivalent uniform length for ranking while llama.cpp fits the full window.
+  const slidingLayers = pattern.filter((sliding) => sliding === true).length
+  return Math.ceil(((pattern.length - slidingLayers) * contextTokens +
+    slidingLayers * Math.min(contextTokens, window)) / pattern.length)
+}
+
 async function inspectCandidate(
   candidate, { modelPath, metadata }, binary, settings, hardware, minimumContextTokens
 ) {
@@ -310,13 +336,15 @@ async function inspectCandidate(
       },
       requireGPU: hardware.hasGPU,
       minimumContextTokens,
-      projectorSizeBytes: candidate.projector?.sizeBytes
+      projectorSizeBytes: candidate.projector?.sizeBytes,
+      ...(candidate.draft ? { draftSizeBytes: candidate.draft.sizeBytes } : {})
     })
   // Match the native placement rather than attaching hypothetical GPU speed to
   // a CPU allocation. Native memory estimates remain authoritative for fit.
+  const estimateContext = getLLMFitContextTokens(contextPlan.contextTokens, modelMetadata.attention)
   const estimate = await runLLMFit([
     ...hardware.arguments,
-    'plan', candidate.modelId, '--context', String(contextPlan.contextTokens),
+    'plan', candidate.modelId, '--context', String(estimateContext),
     '--quant', candidate.llmfitQuantization, '--kv-quant', kvCacheType
   ])
   let speedEstimate = estimate.run_paths?.find((entry) =>
@@ -330,19 +358,7 @@ async function inspectCandidate(
   }
   let estimatedTPS = speedEstimate?.estimated_tps
   const cpuShare = contextPlan.cpuOffloadedModelRatio
-  const isMoE = modelMetadata.expert_count > 0
-  if (isMoE && !hardware.unifiedMemory && contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload) {
-    const gpuTPS = estimate.run_paths?.find((entry) => entry.path === LlamaCPPExecutionMode.GPU)?.estimated_tps
-    const hostShare = contextPlan.uncachedOffloadRatio
-
-    // llmfit models offload with RAM as the primary weight pool. Blend time
-    // per token using the native placement and cache coverage for this quant.
-    if (Number.isFinite(gpuTPS) && gpuTPS >= estimatedTPS && estimatedTPS > 0 &&
-        Number.isFinite(hostShare) && hostShare >= 0 && hostShare <= 1) {
-      estimatedTPS = 1 / ((1 - hostShare) / gpuTPS + hostShare / estimatedTPS)
-    }
-  }
-  if (!isMoE && contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload && cpuShare > 0) {
+  if (contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload && cpuShare > 0) {
     const gpuTPS = estimate.run_paths?.find((entry) =>
       entry.path === LlamaCPPExecutionMode.GPU && entry.feasible)?.estimated_tps
     const cpuTPS = estimate.run_paths?.find((entry) =>
@@ -368,13 +384,13 @@ async function inspectCandidate(
  * Plan a supported local model against current resources before downloading its
  * weights. Native allocation checks take precedence over catalog memory guesses.
  */
-export async function planLocalLLMs(onProgress = () => {}, capability) {
+export async function planLocalLLMs(onProgress = () => {}, capability, modelId) {
   const settings = CONFIG_MANAGER.getConfig().llm.providers?.llamacpp
   const { hostBudgetMiB, unifiedMemory } = getLlamaCPPHostMemoryBudget(settings?.memory_reserve_mib)
   const availableGiB = hostBudgetMiB / MIB_PER_GIB
   const hasGPU = capability?.hasGPU ?? await SystemHelper.hasGPU()
   const binary = getLlamaCPPServerBinaryPath()
-  const supportsQwen4 = supportsManagedQwen4()
+  const supportsGlimmer = supportsManagedGlimmer()
   // The runtime selected by setup owns the live memory budget. The general
   // hardware probe may use a different backend on the same GPU.
   let availableVRAM = 0
@@ -397,11 +413,17 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   const endpoint = await NetworkHelper.setHuggingFaceURL(MODEL_URL)
 
   for (const model of LOCAL_LLM_MODELS) {
-    if (model.id === QWEN4_LOCAL_MODEL_ID && !supportsQwen4) {
+    if (modelId && model.id !== modelId) {
+      continue
+    }
+    if (model.id === GLIMMER_LOCAL_MODEL_ID && !supportsGlimmer) {
       continue
     }
     const metadata = await readRepository(model.repository, undefined, endpoint)
     const projector = readProjector(metadata, model)
+    const draft = model.draftFileName && readModelFile(metadata, model, {
+      fileName: model.draftFileName, repositoryPath: model.draftFileName
+    })
     // Apply quant penalties on the same scale as the speed and context scores.
     const rankingQuality = 100 * model.referenceQuality / MAXIMUM_REFERENCE_QUALITY
 
@@ -422,8 +444,8 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
         modelId: model.id, name: model.name, repository: model.repository,
         ...primary, precision: precision.name,
         llmfitQuantization: precision.llmfitQuantization ?? precision.name,
-        quality: rankingQuality - precision.qualityPenalty,
-        ...(shards.length ? { shards } : {}), projector
+        quality: rankingQuality - (precision.qualityPenalty ?? 0),
+        ...(shards.length ? { shards } : {}), projector, ...(draft ? { draft } : {})
       })
     }
   }
@@ -512,10 +534,10 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   const freeBytes = disk.bavail * disk.bsize
   const available = []
   for (const candidate of rankLocalLLMPlans(plans)) {
-    const { projector } = candidate
+    const { projector, draft } = candidate
     const weightBytes = candidate.sizeBytes +
       (candidate.shards ?? []).reduce((sum, shard) => sum + shard.sizeBytes, 0)
-    let requiredBytes = weightBytes + (projector?.sizeBytes ?? 0)
+    let requiredBytes = weightBytes + (projector?.sizeBytes ?? 0) + (draft?.sizeBytes ?? 0)
     if (requiredBytes > freeBytes) {
       const installation = await resolveLocalLLMInstallation(candidate)
       if (installation.files) {
@@ -528,6 +550,11 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
         getLocalLLMProjectorPath(path.dirname(installation.targetPath), projector), projector
       )) {
         requiredBytes -= projector.sizeBytes
+      }
+      if (requiredBytes > freeBytes && draft && await isLocalLLMFileVerified(
+        getLocalLLMDraftPath(path.dirname(installation.targetPath), draft), draft
+      )) {
+        requiredBytes -= draft.sizeBytes
       }
     }
     if (requiredBytes <= freeBytes) {
@@ -544,7 +571,7 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
 /**
  * Select the highest-ranked plan that fits current memory and disk budgets.
  */
-export async function selectLocalLLM(onProgress = () => {}, capability) {
-  const [selected] = await planLocalLLMs(onProgress, capability)
+export async function selectLocalLLM(onProgress = () => {}, capability, modelId) {
+  const [selected] = await planLocalLLMs(onProgress, capability, modelId)
   return selected
 }
