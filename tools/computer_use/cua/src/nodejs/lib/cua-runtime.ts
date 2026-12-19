@@ -1494,11 +1494,45 @@ export class CuaRuntime {
       return this.failure('Frontmost window order is ambiguous. Use list_windows, then inspect the intended pid/window_id.')
     }
 
+    const front = getFrontWindow(inventory.value.filter(isVisibleWindow))
+    // An app-level search can land on a separate, empty popup surface.
+    // Resolve its AX host once. Never redirect exact window or live requests.
+    if (process.platform === 'darwin' && name && title === undefined && front === window &&
+        !hasText(window['title']) && windows.length > 1 && !parameters['since'] && parameters['live'] !== true) {
+      const host = await this.readPopoverHost(runtime, input, window).catch(() => undefined)
+      input.signal?.throwIfAborted()
+      if (isWindowId(host) && host !== window['window_id'] &&
+          windows.some((item) => item['pid'] === window['pid'] && item['window_id'] === host)) {
+        // A filtered tree drops sibling controls. A host read must never grant
+        // permission to raise the parent over the active popup.
+        return this.observeExactWindow(input, {
+          pid: window['pid'], window_id: host, include_screenshot: screenshot ?? false
+        })
+      }
+    }
     return this.observeExactWindow(input, {
       ...options,
       pid: window['pid'],
       window_id: window['window_id']
-    }, typeof title === 'string' ? title : undefined, getFrontWindow(inventory.value.filter(isVisibleWindow)))
+    }, typeof title === 'string' ? title : undefined, front)
+  }
+
+  /** Only the driver's exact popup observation can identify an AX host. */
+  private async readPopoverHost(
+    runtime: ManagedComputerUseRuntime, input: ToolExecutionContext, front: Record<string, unknown>
+  ): Promise<unknown> {
+    const args = await this.runtimeManager.prepareParameters(runtime, input, 'get_window_state', {
+      pid: front['pid'], window_id: front['window_id'], include_screenshot: false
+    })
+    const observed = await this.callDriverAction(runtime.driver, 'get_window_state', args, input.signal)
+    const popup = parseJsonRecord(observed.structuredJson) ?? parseJsonRecord(observed.rawJson)
+
+    if (popup && !hasCuaError(observed) && popup['success'] !== false && popup['status'] !== 'error' &&
+        popup['pid'] === front['pid'] && popup['window_id'] === front['window_id']) {
+      return popup['ax_host_window_id']
+    }
+
+    return undefined
   }
 
   /**
@@ -1523,14 +1557,7 @@ export class CuaRuntime {
     // A macOS popover can own the foreground while its controls belong to
     // the parent AX window. Confirm the live host without raising the parent.
     if (popoverInput && front && front['pid'] === target['pid'] && isWindowId(front['window_id']) && windows.some(matches)) {
-      const args = await this.runtimeManager.prepareParameters(runtime, input, 'get_window_state', {
-        pid: front['pid'], window_id: front['window_id'], include_screenshot: false
-      })
-      const observed = await this.callDriverAction(runtime.driver, 'get_window_state', args, input.signal)
-      const popup = parseJsonRecord(observed.structuredJson) ?? parseJsonRecord(observed.rawJson)
-      if (popup && !hasCuaError(observed) && popup['success'] !== false && popup['status'] !== 'error' &&
-          popup['pid'] === front['pid'] && popup['window_id'] === front['window_id'] &&
-          popup['ax_host_window_id'] === target['window_id']) {
+      if (await this.readPopoverHost(runtime, input, front) === target['window_id']) {
         const current = (await this.readWindowInventory(runtime, input, { on_screen_only: true })).filter(isVisibleWindow)
         const active = getFrontWindow(current)
         if (active && active['pid'] === front['pid'] && active['window_id'] === front['window_id'] && current.some(matches)) {
