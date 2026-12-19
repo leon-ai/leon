@@ -30,6 +30,7 @@ import {
   expandKeyboardStep,
   getComputerUseWindowBatch,
   isComputerUseEffectUncertain,
+  REFUSED_CONTROL_CODES,
   isFilePanelPath
 } from './action-contract'
 import {
@@ -916,9 +917,11 @@ export class CuaRuntime {
       let captureParameters: Record<string, unknown> = actionFailed && !popup
         ? { scope: 'desktop', session: actionParameters['session'] }
         : actionParameters
-      // AXOpen can report failure after navigation. Read the destination once
-      // if the same window is still in front, retaining the original error.
-      if (actionFailed && captureAfter && action === 'click' && actionParameters['action'] === 'open' &&
+      // A stale or disabled token needs a new snapshot, never a replay. As
+      // with AXOpen, keep the error and inspect only the same foreground window.
+      const refusedControl = REFUSED_CONTROL_CODES.has(structuredFailure?.code ?? result.errorCode ?? '') &&
+        hasText(actionParameters['element_token'])
+      if (actionFailed && captureAfter && action === 'click' && (actionParameters['action'] === 'open' || refusedControl) &&
           process.platform === 'darwin' && source?.['kind'] === 'window') {
         const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true }).catch(() => [])
         const front = getFrontWindow(windows.filter(isVisibleWindow))
@@ -1018,7 +1021,8 @@ export class CuaRuntime {
         }
         if (!capturedState || capturedState.result['success'] === false) {
           capturedState = await capture(captureParameters,
-            observationOptions.followNewWindow && !actionFailed && !menuAction)
+            (refusedControl && captureParameters === actionParameters) ||
+            (observationOptions.followNewWindow && !actionFailed && !menuAction))
         }
       }
       const capturedWindowId = captureParameters['window_id'] ?? asRecord(captureParameters['target'])?.['window_id']

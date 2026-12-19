@@ -2110,3 +2110,29 @@ it('continues desktop focus only with the pending live refusal and its fresh win
   }
   expect(nativeWindow(receipt({}, { ...window, window_id: 8 }), act)).toBeUndefined()
 })
+
+it('recovers focus from a refused control only on the pending window with no completed input', () => {
+  const target = { kind: 'window', pid: 42, window_id: 7 }
+  const call = createComputerUseToolCall('select', 'act')
+  call.function.arguments = JSON.stringify({
+    target, steps: [{ action: 'click', parameters: { element_token: 'previous:1' } }]
+  })
+  const error = (changes = {}, capture = target): AgentToolTranscriptMessage => ({
+    role: 'tool', toolName: call.function.name, toolCallId: call.id,
+    content: JSON.stringify({ status: 'error', data: { output: { result: {
+      success: false, error_code: 'stale_element_token', completed_action_count: 0,
+      steps: [{ action: 'click', success: false, result: { status: 'refused' } }],
+      post_action_state: {
+        ...target, capture_target: capture, snapshot_id: 'current', tree_markdown: 'Options',
+        element_count: 3, total_element_count: 3, returned_element_count: 3, truncated: false
+      }, ...changes
+    } } } })
+  })
+  expect(nativeWindow(error(), call)?.result['status']).toBe('error')
+  expect(nativeWindow(error())).toBeUndefined()
+  expect(nativeWindow(error({}, { ...target, window_id: 8 }), call)).toBeUndefined()
+  for (const invalid of [{ completed_action_count: 1 }, { error_code: 'delivery_failed' },
+    { steps: [{ action: 'click', success: false, result: { effect: 'partial' } }] }]) {
+    expect(nativeWindow(error(invalid), call)).toBeUndefined()
+  }
+})

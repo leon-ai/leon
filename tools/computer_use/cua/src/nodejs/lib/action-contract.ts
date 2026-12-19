@@ -9,6 +9,7 @@ const COMPUTER_USE_SEQUENCE_TARGET_FIELDS = [
 
 export const COMPUTER_USE_FOCUSED_SEQUENCE_NAME = 'act'
 export const LIVE_INPUT_NOT_SENT = 'live_input_not_sent'
+export const REFUSED_CONTROL_CODES = new Set(['element_disabled', 'stale_element_token'])
 export const COMPUTER_USE_BUTTONS_NAME = 'press_buttons'
 export const COMPUTER_USE_SAVE_PANEL_NAME = 'prepare_save'
 export const COMPUTER_USE_WINDOW_BATCHES = [COMPUTER_USE_BUTTONS_NAME, COMPUTER_USE_SAVE_PANEL_NAME]
