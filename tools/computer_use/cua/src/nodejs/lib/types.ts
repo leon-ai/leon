@@ -12,6 +12,7 @@ import type {
  * Supplies live owner settings from the tool instance to retained native sessions.
  */
 export interface CuaExecutionContext extends ToolExecutionContext {
+  getDriverPath?: (purpose: 'live' | 'overlay') => Promise<string>
   getSettings?: () => Record<string, unknown>
 }
 
@@ -89,7 +90,7 @@ export interface ManagedComputerUseRuntime {
   supportsExplicitClickAction: boolean
   actionsWithOptionalWait: Set<string>
   initializedSessions: Set<string>
-  activityOverlaySessions: Set<string>
+  activityOverlaySessions: Map<string, boolean>
   /**
    * Only the conversation that started recording receives automatic evidence captures.
    */

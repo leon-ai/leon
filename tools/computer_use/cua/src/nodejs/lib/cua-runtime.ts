@@ -19,6 +19,7 @@ import { LogHelper } from '@/helpers/log-helper'
 
 import { panelOutputPath, watchPanelOutput } from './file-panel-output'
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
+import type { CuaLive } from './cua/cua-live'
 import {
   COMPUTER_USE_BUTTONS_NAME,
   COMPUTER_USE_DRAG_ELEMENTS_NAME,
@@ -77,7 +78,7 @@ import {
 } from './computer-use-settings'
 import { SAVE_NAME_ID, SAVE_PANEL_ID } from './cua/automation-scripts/save-panel'
 import { assertOpenableBundle, createCuaDriverAdapter } from './cua/cua-driver-adapter'
-import { CuaDesktopSetupPendingError, CuaDesktopSetupState } from './cua/cua-desktop-setup'
+import { CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua/cua-desktop-setup'
 import {
   asRecord, getApplicationIdentity, getApplicationWindows, hasCuaError, hasText,
   parseJsonRecord, readPngDimensions
@@ -270,6 +271,7 @@ export class CuaRuntime {
   private readonly runtimeManager: ComputerUseRuntimeManager
   private readonly setOfMarkModeResolver: ComputerUseSetOfMarkModeResolver
   private executionTail: Promise<void> = Promise.resolve()
+  private live: CuaLive | undefined
 
   public constructor(
     driverFactory: ComputerUseDriverFactory = createCuaDriverAdapter,
@@ -303,6 +305,24 @@ export class CuaRuntime {
     // state must still execute serially on a shared physical computer.
     const execution = this.executionTail.then(async () => {
       try {
+        const target = asRecord(input.parameters['target'])
+        // Dropping live_view must not turn a guarded edit into native input.
+        if (target && (target['live_view'] !== undefined ||
+            (action === COMPUTER_USE_FOCUSED_SEQUENCE_NAME && this.live?.matches(input, target)))) {
+          if (action !== COMPUTER_USE_FOCUSED_SEQUENCE_NAME || !this.live ||
+              !hasText(target['live_view']) || input.parameters['finish_if_verified'] ||
+              input.parameters['capture_after'] === false || input.parameters['follow_new_window'] ||
+              input.parameters['select'] != null || input.parameters['file_panel'] != null ||
+              input.parameters['open_path'] != null) {
+            throw new Error('Observe again with live=false for this operation. No input was sent.')
+          }
+          const { steps } = prepareActionSequence(input, input.parameters, true)
+          await this.checkSequenceWindow(input, target, undefined, false)
+          return await this.live.act(input, target, steps)
+        }
+        // Native operations can invalidate the watched surface, even when
+        // the PID and window ID survive. Never reuse a view across routes.
+        await this.closeLive()
         // Direct window reads and observe must establish the same passive
         // target. Internal captures must never authorize a later activation.
         const directWindow = process.platform === 'darwin' && action === 'get_window_state' && !input.signal?.aborted &&
@@ -311,6 +331,7 @@ export class CuaRuntime {
         const operation = action === COMPUTER_USE_DRAG_ELEMENTS_NAME ? 'drag' : action
         return await this.executeAction(input, directWindow ? 'observe' : operation, input.parameters)
       } catch (error) {
+        await this.closeLive()
         return this.executionFailure(error)
       } finally {
         // Keep the cursor through a batch, then hide it even on failure or when
@@ -327,6 +348,7 @@ export class CuaRuntime {
 
   public async dispose(): Promise<void> {
     await this.executionTail
+    await this.closeLive()
     this.visualTransforms.clear()
     this.visualStateIds.clear()
     this.snapshotViews.clear()
@@ -335,6 +357,12 @@ export class CuaRuntime {
     this.openOnly = undefined
     this.sheet = undefined
     await this.runtimeManager.dispose()
+  }
+
+  private async closeLive(): Promise<void> {
+    const live = this.live
+    this.live = undefined
+    await live?.close()
   }
 
   private async executeAction(
@@ -1374,7 +1402,7 @@ export class CuaRuntime {
     if (exact) {
       // A direct ID can also refer to a covered window. Keep the inspection
       // passive and never infer permission to activate from an unknown order.
-      const windows = process.platform === 'darwin'
+      const windows = process.platform === 'darwin' || this.wantsLive(input)
         ? await this.readWindowInventory(await this.runtimeManager.get(input), input, { on_screen_only: true }).catch(() => [])
         : []
       const target = input.functionName === 'get_window_state' ? parameters : { ...options, pid, window_id: windowId }
@@ -1494,6 +1522,17 @@ export class CuaRuntime {
     return getApplicationWindows(state['windows'])
   }
 
+  /** Retain passive SDK reads for diffs, accessibility and compositor captures. */
+  private wantsLive(input: ToolExecutionContext): input is ToolExecutionContext & {
+    getDriverPath: NonNullable<ToolExecutionContext['getDriverPath']>
+    conversationSessionId: string
+  } {
+    return input.functionName === 'observe' && input.parameters['live'] !== false &&
+      !input.parameters['since'] && input.parameters['include_screenshot'] !== false &&
+      !!input.getDriverPath && !!input.conversationSessionId &&
+      !isCuaWaylandSession(process.platform, process.env)
+  }
+
   /** Binds the observation to the window resolved by this call. */
   private async observeExactWindow(
     input: ToolExecutionContext,
@@ -1501,6 +1540,31 @@ export class CuaRuntime {
     expectedTitle?: string,
     front?: Record<string, unknown>
   ): Promise<ToolRuntimeResult> {
+    const requestedPid = parameters['pid']
+    const requestedWindow = parameters['window_id']
+    if (this.wantsLive(input) && isWindowId(requestedPid) && isWindowId(requestedWindow) &&
+        front?.['pid'] === requestedPid && front['window_id'] === requestedWindow &&
+        (await this.runtimeManager.get(input)).recordingSessionId === undefined) {
+      try {
+        // Load MCP only for an eligible foreground window on the executing device.
+        const { CuaLive } = await import('./cua/cua-live')
+        const binary = await input.getDriverPath('live')
+        await this.checkSequenceWindow(input, parameters, expectedTitle, false)
+        this.forgetVisualState(input, parameters)
+        this.live = new CuaLive(
+          binary, input.profileName, input.conversationSessionId,
+          requestedPid, requestedWindow, this.artifactStore
+        )
+        return await this.live.observe(input)
+      } catch {
+        // Only the passive read can fall back. Never retry a dispatched edit.
+        await this.closeLive()
+        input.signal?.throwIfAborted()
+        input.onProgress?.({
+          source: 'log', message: 'I could not start live observation. I will read the window directly.'
+        })
+      }
+    }
     const observation = await this.executeAction({ ...input, parameters }, 'get_window_state', parameters, {
       preferAccessibility: input.functionName !== 'get_window_state' && process.platform === 'darwin' &&
         parameters['include_screenshot'] === undefined &&

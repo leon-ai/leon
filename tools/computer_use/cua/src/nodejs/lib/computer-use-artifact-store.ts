@@ -165,7 +165,7 @@ export class ComputerUseArtifactStore {
     input: ToolExecutionContext,
     action: string,
     structuredResult: Record<string, unknown> | null,
-    result: CuaToolResult,
+    result: Pick<CuaToolResult, 'images'>,
     setOfMarkMode = ComputerUseSetOfMarkMode.Auto,
     includeModelImage = true
   ): Promise<PersistedComputerUseImages> {

@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+
+import type { ToolRuntimeResult } from '@sdk/tool-runtime-types'
+import type { CuaExecutionContext } from '../types'
+import type { ComputerUseArtifactStore } from '../computer-use-artifact-store'
+import type { SequenceStep } from '../computer-use-action-sequence'
+import {
+  COMPUTER_USE_MODEL_OUTPUT_MAX_CHARS, CUA_TELEMETRY_ENABLED_ENV,
+  CUA_DISABLE_A11Y_ADVERTISE_ENV, CUA_X11_UINPUT_SAFETY_ENV, CUA_WINDOW_CHANGE_TIMEOUT_ENV
+} from '../constants'
+import { asRecord, hasText } from '../utils'
+import { MacLiveTransport } from './cua-macos-live'
+
+const LIVE_META = 'ai.cua/live'
+const BATCH_PACING_ENV = 'CUA_DRIVER_BATCH_PACING'
+const MAX_MESSAGE_BYTES = 10 * 1_024 * 1_024
+const UNSUPPORTED = 'Use observe with live=false for this action. No input was sent.'
+
+/**
+ * Translate only inputs with the same semantics in both protocols. Never
+ * drop a modifier, a precondition, or a replacement mode from a batch.
+ */
+function liveAction(step: SequenceStep): Record<string, unknown> {
+  const { action, parameters, ...checks } = step
+  const { target, name, row, ...args } = parameters
+  if (!target || Object.values(checks).some((value) => value !== undefined) ||
+      (name != null && !hasText(name))) {
+    throw new Error(UNSUPPORTED)
+  }
+
+  // Live indices belong to the current view, never to an SDK snapshot.
+  const control = hasText(name) ? { name } : row != null ? { row } : null
+
+  const fields = Object.keys(args).length
+  if (action === 'click') {
+    if (control && !fields) {
+      return { click: control }
+    }
+    if (!control && fields === 2 && Number.isInteger(args['x']) && Number.isInteger(args['y'])) {
+      return { click: { point: [args['x'], args['y']] } }
+    }
+  }
+  if (fields === 1) {
+    if (action === 'set_value' && control && typeof args['value'] === 'string') {
+      return { set: { ...control, value: args['value'] } }
+    }
+    if (action === 'type_text' && typeof args['text'] === 'string') {
+      return control ? { type: { ...control, value: args['text'] } } : { insert: args['text'] }
+    }
+    if (action === 'press_key' && !control && hasText(args['key'])) {
+      return { key: args['key'] === 'return' ? 'enter' : args['key'] }
+    }
+  }
+  throw new Error(UNSUPPORTED)
+}
+
+/**
+ * A single process-locked, turn-based window watcher. The worker serializes
+ * calls and retires this connection on any change of context or native input.
+ */
+export class CuaLive {
+  private readonly client = new Client({ name: 'leon-cua', version: '1.0.0' })
+  private view?: number
+  private handle: string | undefined
+
+  public constructor(
+    private readonly binary: string,
+    private readonly profile: string,
+    private readonly conversation: string,
+    private readonly pid: number,
+    private readonly windowId: number,
+    private readonly artifacts: ComputerUseArtifactStore
+  ) {}
+
+  /** Begin observation only after Leon has resolved a visible foreground window. */
+  public async observe(input: CuaExecutionContext): Promise<ToolRuntimeResult> {
+    // Keep the native driver's safety settings without passing the full
+    // worker environment (including credentials) to a subprocess.
+    const env: Record<string, string> = {}
+    for (const key of [
+      CUA_TELEMETRY_ENABLED_ENV, CUA_DISABLE_A11Y_ADVERTISE_ENV, CUA_X11_UINPUT_SAFETY_ENV,
+      CUA_WINDOW_CHANGE_TIMEOUT_ENV, BATCH_PACING_ENV, 'DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR',
+      'DBUS_SESSION_BUS_ADDRESS'
+    ]) {
+      const value = process.env[key]
+      if (value !== undefined) {
+        env[key] = value
+      }
+    }
+    // AppKit can acknowledge a selection while its popup is still visible.
+    // Let Cua wait for dismissal before binding the next single-use view.
+    if (process.platform === 'darwin') {
+      env[BATCH_PACING_ENV] ??= 'full'
+    }
+
+    const args = ['mcp', '--pid', String(this.pid), '--foreground']
+    const transport = process.platform === 'darwin'
+      ? new MacLiveTransport(this.binary, args, env, MAX_MESSAGE_BYTES)
+      : new StdioClientTransport({ command: this.binary, args, env, maxBufferSize: MAX_MESSAGE_BYTES })
+    await this.client.connect(transport, input.signal ? { signal: input.signal } : {})
+    return this.turn(input, [])
+  }
+
+  /** Identify a continuation even when the caller omitted the view handle. */
+  public matches(input: CuaExecutionContext, target: Record<string, unknown>): boolean {
+    return input.profileName === this.profile && input.conversationSessionId === this.conversation &&
+      target['kind'] === 'window' && target['pid'] === this.pid && target['window_id'] === this.windowId
+  }
+
+  /** Consume the exact returned view once, even if transport fails after dispatch. */
+  public async act(
+    input: CuaExecutionContext,
+    target: Record<string, unknown>,
+    steps: SequenceStep[]
+  ): Promise<ToolRuntimeResult> {
+    if (!this.handle || target['live_view'] !== this.handle || !this.matches(input, target) ||
+        target['display_id'] != null ||
+        steps.some((step) => step.parameters['target'] !== target)) {
+      throw new Error('The live view expired or belongs to another window. Observe again. No input was sent.')
+    }
+    this.handle = undefined
+    return this.turn(input, steps)
+  }
+
+  private async turn(input: CuaExecutionContext, steps: SequenceStep[]): Promise<ToolRuntimeResult> {
+    const actions = steps.map(liveAction)
+    input.signal?.throwIfAborted()
+    const result = await this.client.callTool({
+      name: 'computer',
+      arguments: actions.length ? { view: this.view, actions } : { window: this.windowId, query: input.parameters['query'] }
+    }, input.signal ? { signal: input.signal } : {}).catch((error: unknown) => {
+      if (actions.length) {
+        throw new Error('Live input may have run. Inspect the window before retrying.', { cause: error })
+      }
+      throw error
+    })
+    const meta = asRecord(result['_meta']?.[LIVE_META])
+    const view = meta?.['view']
+    const completed = meta?.['completed']
+    const sameWindow = meta?.['window'] === this.windowId
+    const ok = !result.isError && !meta?.['missing_receipt'] && completed === steps.length
+    const images = result.content.flatMap((item) => item.type === 'image'
+      ? [{ mimeType: item.mimeType, dataBase64: item.data }] : [])
+    const text = result.content.flatMap((item) => item.type === 'text' ? [item.text] : []).join('\n')
+
+    if (!sameWindow || typeof view !== 'number' || !Number.isSafeInteger(view) || !images.length ||
+        (!steps.length && !ok)) {
+      throw new Error(actions.length
+        ? 'Live input may have changed the window. Observe again before continuing.'
+        : 'Live observation could not verify the requested window.')
+    }
+    const evidence = await this.artifacts.persistImages(input, 'get_window_state', null, { images })
+    // Numeric driver IDs restart at one on each connection. Expose an opaque
+    // handle so even a fresh worker cannot accept an old view for the same PID.
+    this.handle = randomUUID()
+    this.view = view
+    const captureTarget = { kind: 'window', pid: this.pid, window_id: this.windowId, live_view: this.handle }
+    const state = {
+      // Leon can continue from the verified pixels. Live rows are scoped
+      // to this view and never constitute a complete SDK accessibility tree.
+      pid: this.pid, window_id: this.windowId,
+      visual_state_id: evidence.visualStateId, screenshot_frame_valid: true, elements_complete: false,
+      capture_target: captureTarget, source: meta?.['source'],
+      guidance: 'Copy capture_target including live_view into act.target. For [n] use parameters.row=n, exact name, or focus pixels. Observe with live=false for shortcuts, drags or dialogs.',
+      text: text.slice(0, COMPUTER_USE_MODEL_OUTPUT_MAX_CHARS)
+    }
+    const message = ok ? 'Live view updated.' : 'Live input stopped. Check completed steps before continuing.'
+    return {
+      success: ok, message,
+      output: {
+        capture_target: captureTarget,
+        ...(steps.length ? {
+          planned_action_count: steps.length, completed_action_count: completed,
+          attempted_action_count: meta?.['attempted'], missing_receipt: meta?.['missing_receipt'],
+          steps: steps.map((step, index) => ({
+            action: step.action, success: typeof completed === 'number' && index < completed
+          })),
+          post_action_state: state
+        } : { result: state }),
+        artifacts: evidence.artifacts
+      },
+      modelFiles: evidence.modelFiles
+    }
+  }
+
+  /** Closing stdio releases the native capture subscription and invalidates all views. */
+  public async close(): Promise<void> {
+    this.handle = undefined
+    await this.client.close()
+  }
+}
