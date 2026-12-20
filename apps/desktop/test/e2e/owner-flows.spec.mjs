@@ -181,7 +181,8 @@ test('uses an already running local server on the first turn without a sign-in o
 })
 
 test('uses the local desktop and browser without pairing, and respects revocation', async () => {
-  await withDesktop(test.info(), { managed: false, fixture: { devices: true, localDesktop: true } },
+  const streamTokens = []
+  await withDesktop(test.info(), { managed: false, fixture: { devices: true, localDesktop: true, streamTokens } },
     async ({ application, page, backend }) => {
       const menu = (label) => application.evaluate(({ Menu }, item) => {
         const devices = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Devices')
@@ -193,9 +194,12 @@ test('uses the local desktop and browser without pairing, and respects revocatio
       await signIn(page)
       const composer = page.getByRole('textbox', { name: 'Message Leon' })
       const submit = async (message, count) => {
+        // The feed virtualizes older turns. Only the current reply needs to be mounted.
+        const reply = `Reply to turn ${count}.`
+        streamTokens[0] = reply
         await composer.fill(message)
         await composer.press('Enter')
-        await expect(page.getByText('Hello from the fixture.', { exact: true })).toHaveCount(count)
+        await expect(page.getByText(reply, { exact: true })).toBeVisible()
       }
       const inspect = 'Use Computer Use to inspect this desktop.'
       await submit(inspect, 1)
