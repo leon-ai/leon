@@ -233,6 +233,23 @@ export async function executeActionSequence(
     ? await preparePointerBatch(context, input, batchTarget, steps) : undefined
   const dialog = prepareDialogContinuation(batchTarget, steps, focused)
   const finalStep = steps.at(-1)!
+  const window = batchTarget?.['kind'] === 'window' ? batchTarget : null
+  // A plain selection may target either copy of a native popup option.
+  // Dispatch once through the owning field, keeping the normal focus and revision checks.
+  let verifyFrontWindow = false
+  if (process.platform === 'darwin' && focused && window && steps.length === 1 && captureAfter &&
+      !parameters[COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER] && finalStep.action === 'click' &&
+      finalStep.parameters['target'] === window && Object.keys(finalStep.parameters).length === 2 &&
+      hasText(finalStep.parameters['element_token']) &&
+      Object.entries(finalStep).every(([key, value]) => key === 'parameters' || key === 'action' || value === undefined)) {
+    const binding = context.state.revisions.get(getVisualTransformKey(input, window))
+    const choice = binding?.popupChoices?.get(finalStep.parameters['element_token'])
+    if (choice) {
+      finalStep.action = 'set_value'
+      finalStep.parameters = { target: window, ...choice }
+      verifyFrontWindow = true
+    }
+  }
   // A single button or shortcut can open a new window before the old
   // one disappears. Follow only the observation, never redirect input.
   const buttons = Array.isArray(parameters['buttons'])
@@ -247,7 +264,6 @@ export async function executeActionSequence(
     return failure('follow_new_window requires capture_after and a final click or key action on an exact window without an expect or wait_for_window check. No input was sent.')
   }
   const selection = focused && Array.isArray(parameters['select']) ? parameters['select'] : undefined
-  const window = batchTarget?.['kind'] === 'window' ? batchTarget : null
   const popoverSequence = process.platform === 'darwin' && focused && window && steps.length === 2 &&
     steps[0]?.action === 'set_value' && finalStep.action === 'click' &&
     hasText(finalStep.parameters['element_token']) &&
@@ -334,7 +350,6 @@ export async function executeActionSequence(
     : buttons && steps.length > 1 && !followNewWindow ? 'window'
       : buttons || followNewWindow || folderIndex >= 0 ? 'editor' : undefined
   let folderBaseline: Set<unknown> | undefined
-  let verifyFrontWindow = false
   let verifiedElements: unknown[] | undefined
   for (const [index, step] of steps.entries()) {
     const stepAction = step.action
