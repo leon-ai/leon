@@ -107,7 +107,7 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
   const { step, memories, onRespond, busy, failed, sources = [] } = props
   const suggestion = step === 'name' ? props.suggestedName : undefined
   const acceptsText = step !== 'music' && step !== 'home' && step !== 'review'
-  const placeholder = step === 'fellows' ? 'Message Leon'
+  const placeholder = step === 'fellows' || step === 'about' ? 'Message Leon'
     : step === 'name' ? (suggestion ? 'Or type your preferred or full name' : 'Preferred or full name')
     : acceptsText ? INTRODUCTION_FIELDS[step] : 'Choose a reply above'
   const composer = <QueryInput key={props.turn ?? step} autoFocus disabled={!acceptsText || Boolean(busy)}

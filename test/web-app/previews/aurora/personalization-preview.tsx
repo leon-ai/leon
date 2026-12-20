@@ -3,7 +3,7 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import {
-  introductionFellowsQuestion, introductionNameQuestion, introductionReply, nextIntroductionStep, INTRODUCTION_OPENING, INTRODUCTION_QUESTIONS,
+  introductionFellowsQuestion, introductionQuestion, introductionReply, nextIntroductionStep, INTRODUCTION_OPENING,
   HOME_MESSAGE, type IntroductionDetails, type IntroductionStep
 } from '../../../../bridges/runtime/contracts/onboarding'
 import { AMBIENT_CONDITIONS_QUERY_KEY } from '@/data/ambient-conditions'
@@ -99,7 +99,7 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName }: {
   const greeting = step === 'music' && details.name ? 'Nice to meet you, ' + details.name + '.\n\n' : ''
   const question = mode === 'finished' ? HOME_MESSAGE : mode === 'review' ? review
     : step === 'fellows' ? introductionFellowsQuestion(SOURCES.map(({ fellow }) => fellow), searched)
-    : step === 'name' ? introductionNameQuestion(suggestedName) : greeting + INTRODUCTION_QUESTIONS[step]
+    : greeting + introductionQuestion(step, details, suggestedName)
 
   useLayoutEffect(() => {
     const preview = dialog.current!
@@ -147,7 +147,10 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName }: {
           setSearched(true)
           setTurns([...turns, { question, answer }])
           return
-        } else if (step !== 'music' && step !== 'home') {
+        } else if (step === 'about') {
+          // Simulate one reply with multiple facts without sending preview text to a model.
+          next = { family: 'My sister Mia', email: 'alex@example.com', ...next }
+        } else if (step === 'name' || step === 'city') {
           next[step] = answer
         }
       }

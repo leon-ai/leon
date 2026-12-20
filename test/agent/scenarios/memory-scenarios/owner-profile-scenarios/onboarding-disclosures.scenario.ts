@@ -68,13 +68,16 @@ const scenario: RealAgentScenario = {
       assert.equal(readSetup().draft?.city, undefined)
       const response = await respond(readSetup(), { step: 'city', action: 'reply',
         answer: 'I live in Shanghai. I am just visiting Paris this weekend. My hobby is painting.' }, false)
-      assert.equal(response?.step, 'family')
-      await respond(readSetup(), { step: 'family', action: 'skip' }, false)
-      const review = await respond(readSetup(), { step: 'email', action: 'skip' }, false)
+      assert.equal(response?.step, 'about')
+      const review = await respond(readSetup(), {
+        step: 'about', action: 'reply', answer: 'My sister is Mia. My email is sam@example.com.'
+      }, false)
       assert.equal(review?.step, 'review')
       assert.equal(review.details?.city, 'Shanghai')
       assert.match(review.details.interest ?? '', /painting/i)
       assert.match(review.details.work ?? '', /illustrator/i)
+      assert.match(review.details.family ?? '', /Mia/)
+      assert.equal(review.details.email, 'sam@example.com')
       assert.deepEqual(readOwnerProfileSync(), initial)
 
       await respond(readSetup(), { step: 'review', action: 'confirm',

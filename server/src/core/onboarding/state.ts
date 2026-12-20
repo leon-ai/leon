@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 
 import { getProfilePaths } from '../profile-runtime/profile-paths'
 import { FileHelper } from '@/helpers/file-helper'
-import type { Introduction, IntroductionStep, IntroductionDetails, IntroductionSource } from '@@/bridges/runtime/contracts/onboarding'
+import {
+  INTRODUCTION_TOPICS, type Introduction, type IntroductionStep, type IntroductionDetails, type IntroductionSource
+} from '@@/bridges/runtime/contracts/onboarding'
 
 export interface SetupState {
   sessionId: string
@@ -35,7 +37,14 @@ export function hasOnboarding(profile?: string): boolean {
 
 /** Read state in the authenticated request's profile. */
 export function readSetup(): SetupState {
-  return JSON.parse(fs.readFileSync(filename(), 'utf8')) as SetupState
+  const state = JSON.parse(fs.readFileSync(filename(), 'utf8')) as SetupState
+  // An update can interrupt one of the formerly separate personal questions.
+  for (const key of ['step', 'resumeStep'] as const) {
+    if (state[key] && Object.hasOwn(INTRODUCTION_TOPICS, state[key])) {
+      state[key] = 'about'
+    }
+  }
+  return state
 }
 
 /** Keep progress recoverable after a restart. */

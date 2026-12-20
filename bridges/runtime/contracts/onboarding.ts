@@ -28,18 +28,34 @@ export const INTRODUCTION_QUESTIONS = {
   music: 'Let’s get cozy. May I put on a little music?',
   fellows: 'May I search your notes and messages to get to know you?',
   city: 'Which city do you call home? I’ll use it for local weather and Vibes.',
-  work: 'What do you spend your days working on?',
-  interest: 'What’s something you’d love to spend more time on?',
-  family: 'Is there anyone important in your life you’d like me to know about?',
-  email: 'Is there an email address you’d like me to remember?',
+  about: 'I’d love to know a little more about you. 😊 Share as much or as little as you like.',
   review: 'Here’s what I picked up. What would you like me to remember?',
   home: 'I’m ready when you are. Shall we go home?'
 }
+export const INTRODUCTION_TOPICS = {
+  work: 'What you do or what you’re working on',
+  interest: 'What you love doing in your free time',
+  family: 'Who’s close to your heart, pets included 🐾',
+  email: 'An email address you’d like me to remember'
+} satisfies Partial<Record<IntroductionField, string>>
+
+function remainingTopics(details: IntroductionDetails): string[] {
+  return Object.entries(INTRODUCTION_TOPICS)
+    .filter(([field]) => !(field in details))
+    .map(([, label]) => '- ' + label)
+}
+
 /**
- * Only suggest a name. The owner's reply determines what goes in the profile.
+ * Keep the invitation in sync with details already offered or found by AI fellows.
  */
-export function introductionNameQuestion(suggestion?: string): string {
-  return suggestion ? 'Should I call you ' + suggestion + '?' : INTRODUCTION_QUESTIONS.name
+export function introductionQuestion(step: IntroductionStep, details: IntroductionDetails, suggestion?: string): string {
+  if (step === 'name') {
+    return suggestion ? 'Should I call you ' + suggestion + '?' : INTRODUCTION_QUESTIONS.name
+  }
+  if (step === 'about') {
+    return INTRODUCTION_QUESTIONS.about + '\n\n' + remainingTopics(details).join('\n')
+  }
+  return INTRODUCTION_QUESTIONS[step]
 }
 
 /**
@@ -91,6 +107,13 @@ export function introductionReply(step: IntroductionStep, input: IntroductionRes
   return input.action === 'confirm' && Object.keys(input.details).length ? 'Save these details' : 'Skip'
 }
 
+/**
+ * A fellow search can fill in the next question while the conversation is paused.
+ */
+export function introductionAnswered(step: IntroductionStep, details: IntroductionDetails): boolean {
+  return step === 'about' ? remainingTopics(details).length === 0 : step in details
+}
+
 /** Skip questions answered earlier in the conversation. */
 export function nextIntroductionStep(step: IntroductionStep, details: IntroductionDetails): IntroductionStep {
   const order = Object.keys(INTRODUCTION_QUESTIONS) as IntroductionStep[]
@@ -98,7 +121,7 @@ export function nextIntroductionStep(step: IntroductionStep, details: Introducti
     if (next === 'review' && !Object.keys(details).length) {
       continue
     }
-    if (!(next in details)) {
+    if (!introductionAnswered(next, details)) {
       return next
     }
   }

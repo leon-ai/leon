@@ -5,7 +5,9 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import { expect, it } from 'vitest'
 
-import { introductionFellowsQuestion, introductionReply, nextIntroductionStep } from '@@/bridges/runtime/contracts/onboarding'
+import {
+  introductionFellowsQuestion, introductionQuestion, introductionReply, nextIntroductionStep
+} from '@@/bridges/runtime/contracts/onboarding'
 import { listFellowNotes, createFellowSearch, MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
 import { checkedDetail, readPersonalization } from '@/core/onboarding/personalization'
 
@@ -32,10 +34,19 @@ it('names the available fellows and preserves free-form replies', () => {
   expect(introductionReply('fellows', { action: 'reply', answer: question })).toBe(question)
 })
 
-it('avoids asking twice and skips the review when nothing was disclosed', () => {
-  expect(nextIntroductionStep('fellows', { city: 'Oslo', work: 'artist' })).toBe('interest')
-  expect(nextIntroductionStep('email', {})).toBe('home')
-  expect(nextIntroductionStep('email', { name: 'Sam' })).toBe('review')
+it('invites one reply covering only topics that are still open', () => {
+  expect(nextIntroductionStep('fellows', {})).toBe('city')
+  const details = { city: 'Oslo', work: 'artist', interest: 'gardening' }
+  const next = nextIntroductionStep('fellows', details)
+  expect(next).toBe('about')
+  const invitation = introductionQuestion(next, details)
+  expect(invitation).toContain('close to your heart')
+  expect(invitation).toContain('email address')
+  expect(invitation).not.toContain('working on')
+  expect(invitation).not.toContain('free time')
+  expect(nextIntroductionStep(next, {})).toBe('home')
+  expect(nextIntroductionStep(next, { name: 'Sam' })).toBe('review')
+  expect(nextIntroductionStep('fellows', { ...details, family: 'Mia', email: 'sam@example.com' })).toBe('review')
 })
 
 it('imports only selected local notes, separates profiles and rejects replaced files', async () => {

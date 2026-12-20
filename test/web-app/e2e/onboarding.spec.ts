@@ -226,10 +226,10 @@ test('setup retries an invalid key and opens the first conversation without repl
       const id = introductionReplyId(turn++)
       history.push({ who: 'owner', messageId: id, message: body.answer ?? 'Skip', sentAt: Date.now(), isAddedToHistory: true })
       messageId = id + ':leon'
-      step = ({ name: 'music', music: 'city', city: 'interest', interest: 'home' } as Record<string, string>)[step]!
+      step = ({ name: 'music', music: 'city', city: 'about', about: 'home' } as Record<string, string>)[step]!
     }
     history.push({
-      who: 'leon', messageId, message: pending ? 'Question about **' + step + '**' : 'Welcome home.',
+      who: 'leon', messageId, message: pending ? 'Next step **' + step + '**' : 'Welcome home.',
       sentAt: Date.now(), isAddedToHistory: true
     })
     return route.fulfill({ json: { introduction: pending ? { ...introduction, step, turn } : null } })
@@ -277,7 +277,7 @@ test('setup retries an invalid key and opens the first conversation without repl
   await expect(answers.last()).toContainText('personal AI should belong to you')
   await expect(page.getByLabel('Message Leon')).toHaveCount(0)
   await expect(answers).toHaveCount(3, { timeout: 8_000 })
-  await expect(answers.last()).toContainText('Question about name')
+  await expect(answers.last()).toContainText('Next step name')
   await expect(arrivals).toHaveCount(3)
   await page.reload()
   await expect(answers).toHaveCount(3, { timeout: 5_000 })
@@ -304,14 +304,14 @@ test('setup retries an invalid key and opens the first conversation without repl
   await expect(arrivals).toHaveCount(0)
   await page.reload()
   await page.getByRole('radio', { name: 'Skip', exact: true }).click()
-  await expect(feed).toContainText('Question about city')
+  await expect(feed).toContainText('Next step city')
   await expect(sidebar).toHaveCount(0)
   const original = await feed.elementHandle()
   const skip = feed.getByRole('radio', { name: 'Skip', exact: true })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await composer.fill('Unsent city')
   await skip.click()
-  await expect(arrivals).toContainText('Question about interest')
+  await expect(arrivals).toContainText('Next step about')
   await expect(composer).toHaveValue('')
   await skip.click()
   await page.getByRole('radio', { name: 'Let’s go home' }).click()

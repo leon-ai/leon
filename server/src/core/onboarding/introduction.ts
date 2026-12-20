@@ -1,7 +1,7 @@
 import {
-  HOME_MESSAGE, INTRODUCTION_OPENING, INTRODUCTION_QUESTIONS, INTRODUCTION_FIELDS, INTRODUCTION_REPLY_LIMIT,
+  HOME_MESSAGE, INTRODUCTION_OPENING, INTRODUCTION_FIELDS, INTRODUCTION_REPLY_LIMIT,
   introductionFellowsQuestion, introductionReply, introductionReplyId,
-  introductionNameQuestion, nextIntroductionStep, type Introduction, type IntroductionStep,
+  introductionAnswered, introductionQuestion, nextIntroductionStep, type Introduction, type IntroductionStep,
   type IntroductionField, type IntroductionResponse, type IntroductionDetails
 } from '@@/bridges/runtime/contracts/onboarding'
 import { CONVERSATION_LOGGER, POST_TURN_MAINTENANCE_QUEUE } from '@/core'
@@ -49,7 +49,7 @@ export async function meet(state: SetupState): Promise<Introduction> {
     if (suggestion) {
       state.suggestedName = suggestion
     }
-    await message(state, 'leon', 'introduction-name-leon', introductionNameQuestion(suggestion))
+    await message(state, 'leon', 'introduction-name-leon', introductionQuestion('name', {}, suggestion))
     await saveSetup(state)
     recordOnboarding({ step: 'personalization', outcome: 'started' })
   }
@@ -154,7 +154,7 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
         !draft[field] && field !== 'name' && (field !== 'fullName' || draft.name))
       const result = await interpretIntroduction(step, value, {
         ...(notes && { search: await createFellowSearch(input.sources, options.environment, progress), fields }),
-        question: history.at(-1)?.message || INTRODUCTION_QUESTIONS[step],
+        question: history.at(-1)?.message || introductionQuestion(step, draft, state.suggestedName),
         recent: history.slice(0, -1).map((entry) => entry.who + ': ' + entry.message),
         ...(local && !notes && { findSources: async (): Promise<number> => {
           searched = true
@@ -171,8 +171,8 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
         added = true
       }
       reply = result.reply
-      retry = !notes && !result.skip && (step === 'fellows'
-        ? !added : !draft[step as IntroductionField] && !(step === 'name' && draft.fullName))
+      retry = !notes && !result.skip && (step === 'fellows' || step === 'about'
+        ? !added : !introductionAnswered(step, draft) && !(step === 'name' && draft.fullName))
     }
   } else if (input.action !== 'skip' && !(step === 'music' && input.action === 'reply')) {
     throw new Error('Unexpected response.')
@@ -191,7 +191,7 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
     }
     if (step === 'fellows' && next !== step && state.resumeStep) {
       const resume = state.resumeStep
-      next = resume in draft ? nextIntroductionStep(resume, draft) : resume
+      next = introductionAnswered(resume, draft) ? nextIntroductionStep(resume, draft) : resume
       delete state.resumeStep
     }
     if (next === 'fellows' && step !== 'fellows') {
@@ -208,7 +208,7 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
   if (next !== 'name' && state.resumeStep !== 'name') {
     delete state.suggestedName
   }
-  let question = next === 'name' ? introductionNameQuestion(state.suggestedName) : INTRODUCTION_QUESTIONS[next]
+  let question = introductionQuestion(next, draft, state.suggestedName)
   if (next === 'fellows' && state.sources?.length && (searched || step !== next)) {
     const names = [...new Set(state.sources.map((source) => source.fellow))]
     question = introductionFellowsQuestion(names, searched)

@@ -1366,7 +1366,7 @@ test('onboarding lets the owner cancel a local model download and start again', 
   await expect(view.getByRole('button', { name: 'Meet Leon' })).toBeVisible({ timeout: 8_000 })
 })
 
-test('personalization keeps only confirmed details through individual skips, undo and review', async ({ page }) => {
+test('personalization groups unanswered topics and keeps only confirmed details', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/aurora.html')
   await page.getByRole('button', { name: 'Onboarding', exact: true }).click()
@@ -1404,10 +1404,11 @@ test('personalization keeps only confirmed details through individual skips, und
   await feed.getByRole('radio', { name: 'Yes, take a look' }).click()
   await view.getByLabel('Message Leon').fill('Oslo')
   await press('Send message')
-  for (const question of ['important in your life', 'email address']) {
-    await expect(feed.locator('.final-answer-body').last()).toContainText(question)
-    await feed.getByRole('radio', { name: 'Skip' }).click()
-  }
+  const topics = feed.locator('.final-answer-body').last().getByRole('listitem')
+  await expect(topics).toHaveCount(2)
+  await expect(topics.first()).toContainText('close to your heart')
+  await expect(topics.last()).toContainText('email address')
+  await feed.getByRole('radio', { name: 'Skip' }).click()
   await expect(feed).not.toContainText('I saved your details')
   await expect(view.getByRole('textbox', { name: 'Work' })).toHaveValue('illustration')
   await expect(view.getByRole('textbox', { name: 'Hobbies' })).toHaveValue('planning a garden')
