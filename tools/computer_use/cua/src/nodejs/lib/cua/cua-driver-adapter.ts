@@ -3,7 +3,7 @@ import type {
   ComputerUseDriver
 } from '../types'
 import { NativePointerMode } from '../types'
-import { installCursorTheme } from './cursor-theme'
+import { installCursorTheme } from './cua-cursor-theme'
 import { attachMacActions } from './macos/applications'
 import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua-desktop-setup'
 import { CuaWaylandCaptureAdapter } from './linux/wayland-capture'
@@ -17,7 +17,7 @@ import {
 } from '../constants'
 import { resolveComputerUseActivityOverlay } from '../computer-use-settings'
 import { shouldUseCuaSafeX11Input } from '../computer-use-coordinate-mapper'
-import { connectDesktopPointer } from '../desktop-pointer'
+import { connectDesktopPointer } from '../cua-desktop-pointer'
 
 const CUA_MAX_SESSION_TTL_SECONDS = 28_800n
 const CUA_MAX_IDLE_TTL_SECONDS = 1_800n

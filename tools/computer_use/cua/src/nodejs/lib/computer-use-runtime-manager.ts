@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { LogHelper } from '@/helpers/log-helper'
 
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
-import { startCuaSession } from './cua/cursor-theme'
+import { startCuaSession } from './cua/cua-cursor-theme'
 import {
   COMPUTER_USE_CAPTURE_ACTIONS,
   CUA_FOREGROUND_DELIVERY_MODE,
