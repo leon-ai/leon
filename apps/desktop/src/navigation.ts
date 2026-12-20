@@ -133,9 +133,11 @@ export function configurePermissions(clientSession: Session, window: BrowserWind
       callback(false)
       return
     }
+    const devices = requested.includes('video') && requested.includes('audio')
+      ? 'camera and microphone' : requested.includes('video') ? 'camera' : 'microphone'
     void dialog.showMessageBox(window, { type: 'question', buttons: ['Allow', 'Don’t allow'],
       defaultId: 1, cancelId: 1, title: 'Leon',
-      message: `May I use your ${requested.includes('video') ? 'camera' : 'microphone'}?` })
+      message: `May I use your ${devices}?` })
       .then(({ response }) => {
         const allowed = response === 0 && trusted(contents, details.requestingUrl)
         if (allowed) {
