@@ -14,6 +14,12 @@ import type {
 export interface CuaExecutionContext extends ToolExecutionContext {
   getDriverPath?: (purpose: 'live' | 'overlay') => Promise<string>
   getSettings?: () => Record<string, unknown>
+  getPointerHost?: () => Promise<string | undefined>
+}
+
+export enum NativePointerMode {
+  Fallback = 'fallback',
+  Exclusive = 'exclusive'
 }
 
 export interface ComputerUseDriver extends Pick<
@@ -21,6 +27,8 @@ export interface ComputerUseDriver extends Pick<
   'callTool' | 'isAvailable' | 'listToolsJson' | 'shutdown'
 > {
   readonly desktopSetup?: import('./cua/cua-desktop-setup').CuaDesktopSetupState
+  nativePointer?: NativePointerMode
+  moveAgentPointer?: (session: string, x: number, y: number) => Promise<CuaToolResult>
   supportsPostActionCapture?: boolean
   localizeFolderTitle?(title: string, signal?: AbortSignal): Promise<string | null>
   readNewDocumentButton?(pid: number, signal?: AbortSignal): Promise<string | null>
@@ -109,6 +117,8 @@ export interface ComputerUseImageDimensions {
 export interface ComputerUseImageTransform {
   source: ComputerUseImageDimensions
   model: ComputerUseImageDimensions
+  windowBounds?: Record<string, unknown>
+  desktopScale?: number
   captureId?: string
   artifactPath?: string
   // Local desktop crops map back to the full desktop without native zoom state.

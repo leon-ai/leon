@@ -4,6 +4,7 @@ import type { ToolRuntimeProgress } from '@sdk/tool-runtime-types'
 import { ToolRuntimeLifetime } from '@bridge/tool-runtime-types'
 import { LEON_PROFILE_NAME } from '@/leon-roots'
 import { CuaRuntime } from './lib/cua-runtime'
+import { PointerHost } from './lib/pointer-host'
 import { COMPUTER_USE_OPEN_APP_NAME } from './lib/action-contract'
 import { CuaDesktopSetup } from './lib/cua/cua-desktop-setup'
 import { createCuaDriverAdapter } from './lib/cua/cua-driver-adapter'
@@ -20,6 +21,7 @@ export default class CuaTool extends Tool {
   public get toolkit(): string { return 'computer_use' }
   public get description(): string { return 'Observe and operate graphical desktop applications with Cua.' }
 
+  private readonly pointerHost = new PointerHost()
   private readonly desktopSetup = new CuaDesktopSetup(() => this.getResourcePath(GNOME_RESOURCE))
   private readonly runtime = new CuaRuntime((input) => createCuaDriverAdapter(input, this.desktopSetup))
 
@@ -33,6 +35,7 @@ export default class CuaTool extends Tool {
    */
   private async invoke(action: string, parameters: Record<string, unknown>): Promise<Record<string, unknown>> {
     const context = this.executionContext
+    const profileName = context?.profileName ?? LEON_PROFILE_NAME
     const activity = {
       ...(context?.signal ? { signal: context.signal } : {}),
       onProgress: (progress: ToolRuntimeProgress): void => {
@@ -44,7 +47,8 @@ export default class CuaTool extends Tool {
       toolkitId: this.toolkit, toolId: this.toolName, functionName: action,
       parameters: context?.functionName === action && Object.keys(context.parameters).length
         ? context.parameters : Object.fromEntries(Object.entries(parameters).filter(([, value]) => value != null)),
-      profileName: context?.profileName ?? LEON_PROFILE_NAME,
+      profileName,
+      getPointerHost: () => this.pointerHost.start(profileName),
       conversationSessionId: context?.conversationSessionId ?? process.env['LEON_SESSION_ID'] ?? null,
       ...activity,
       getDriverPath: async (purpose) => {
@@ -72,7 +76,13 @@ export default class CuaTool extends Tool {
   /**
    * Hide native overlays and release retained sessions on worker shutdown.
    */
-  public async dispose(): Promise<void> { await this.runtime.dispose() }
+  public async dispose(): Promise<void> {
+    try {
+      await this.runtime.dispose()
+    } finally {
+      await this.pointerHost.close()
+    }
+  }
 
   /**
    * Execute list apps through the retained Cua runtime.

@@ -1,9 +1,10 @@
 import { build } from 'esbuild'
-import { mkdir, readdir } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
+import { buildPointer } from './build-pointer.mjs'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-await mkdir(new URL('../.generated/src/', import.meta.url), { recursive: true })
+await buildPointer()
 const files = (await readdir(new URL('../src/', import.meta.url)))
   .filter((name) => name.endsWith('.ts') && name !== 'types.ts')
 

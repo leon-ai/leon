@@ -69,7 +69,7 @@ export class CuaLive {
   private readonly client = new Client({ name: 'leon-cua', version: '1.0.0' })
   private readonly wayland = isCuaWaylandSession(process.platform, process.env)
   private view?: number
-  public frame?: { key: string, longEdge: number }
+  public frame?: { key: string, longEdge: number, width: number, height: number }
   public refusedPoint = false
   private handle: string | undefined
 
@@ -185,7 +185,7 @@ export class CuaLive {
     const image = images.at(-1)
     if (image?.mimeType === 'image/png') {
       const { width, height } = readPngDimensions(Buffer.from(image.dataBase64.slice(0, 32), 'base64'))
-      this.frame = { key: getVisualTransformKey(input, captureTarget), longEdge: Math.max(width, height) }
+      this.frame = { key: getVisualTransformKey(input, captureTarget), longEdge: Math.max(width, height), width, height }
     }
     const state = {
       // Leon can continue from the verified pixels. Live rows are scoped

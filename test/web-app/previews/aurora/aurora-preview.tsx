@@ -40,7 +40,8 @@ const COLLECTIONS = [
   { value: 'connection', label: 'Connections' }, { value: 'generated', label: 'Generated UI' },
   { value: 'answer', label: 'Answer preview' }, { value: 'feed', label: 'Feed' },
   { value: 'startup', label: 'Desktop startup' }, { value: 'onboarding', label: 'Onboarding' },
-  { value: 'updates', label: 'Updates' }, { value: 'icons', label: 'Icons' },
+  { value: 'updates', label: 'Updates' }, { value: 'computer-use', label: 'Computer use' },
+  { value: 'icons', label: 'Icons' },
   { value: 'logo', label: 'Logo usage' }, { value: 'sounds', label: 'Sounds' },
   { value: 'files', label: 'Files' }, { value: 'markdown', label: 'Markdown' }
 ] as const
@@ -66,6 +67,7 @@ const ChartWidget = lazy(() => import('@/components/aurora-answer/chart-widget')
 const StartupPreview = lazy(() => import('./startup-preview'))
 const OnboardingPreview = lazy(() => import('./onboarding-preview'))
 const UpdatesPreview = lazy(() => import('./updates-preview'))
+const ComputerUsePreview = lazy(() => import('./computer-use-preview'))
 const FeedPreview = lazy(() => import('./feed-preview'))
 const SoundsPreview = lazy(() => import('./sounds-preview'))
 const IconsPreview = lazy(() => import('./icons-preview'))
@@ -446,6 +448,7 @@ function App() {
   const searchable = kind === 'component' || kind === 'widget' || kind === 'generated'
   const content = kind === 'startup' ? <StartupPreview /> : kind === 'onboarding' ? <OnboardingPreview />
     : kind === 'updates' ? <UpdatesPreview /> : kind === 'feed' ? <FeedPreview /> : kind === 'files' ? <FilesPreview />
+    : kind === 'computer-use' ? <ComputerUsePreview />
     : kind === 'markdown' ? <MarkdownPreview /> : kind === 'icons' ? <IconsPreview />
       : kind === 'logo' ? <LogoPreview /> : kind === 'sounds' ? <SoundsPreview /> : null
 

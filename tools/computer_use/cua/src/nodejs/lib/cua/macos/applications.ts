@@ -1,4 +1,4 @@
-import type { ComputerUseDriver } from '../../types'
+import type { ComputerUseDriver, CuaToolResult } from '../../types'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { findApplicationPaths } from './automation/application-names'
@@ -39,6 +39,13 @@ async function openRegisteredApplication(bundleId: string, signal?: AbortSignal)
  * Only the macOS adapter provides LaunchServices and AppKit actions.
  */
 export function attachMacActions(driver: ComputerUseDriver): void {
+  if (driver.nativePointer) {
+    // Desktop hovers and scrolls bypass the macOS agent cursor. Untargeted
+    // moves address only the overlay. Never forward the input's scope.
+    driver.moveAgentPointer = (session, x, y): Promise<CuaToolResult> => {
+      return driver.callTool('move_cursor', JSON.stringify({ session, x, y }))
+    }
+  }
   driver.findApplicationPaths = findApplicationPaths
   driver.openRegisteredApplication = openRegisteredApplication
   driver.readSavedDocument = readSavedDocument

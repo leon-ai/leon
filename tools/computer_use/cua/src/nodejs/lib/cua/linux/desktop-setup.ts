@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { execa } from 'execa'
+import { isWaylandSession as isCuaWaylandSession } from '@@/bridges/runtime/nodejs/desktop-pointer'
 import { parseJsonRecord } from '../../utils'
 import {
   approveWindowExtension,
@@ -39,21 +40,7 @@ export enum CuaDesktopSetupState {
   ActivationPending = 'activation_pending'
 }
 
-/**
- * Detects Wayland without mistaking its XWayland DISPLAY for an X11 session.
- */
-export function isCuaWaylandSession(
-  platform: NodeJS.Platform,
-  environment: NodeJS.ProcessEnv
-): boolean {
-  if (platform !== 'linux') {
-    return false
-  }
-  const sessionType = environment['XDG_SESSION_TYPE']?.trim().toLowerCase()
-  return sessionType === 'wayland' || (
-    !sessionType && Boolean(environment['WAYLAND_DISPLAY']?.trim())
-  )
-}
+export { isCuaWaylandSession }
 
 /**
  * Prepares local Cua dependencies on demand; remote drivers own their setup.

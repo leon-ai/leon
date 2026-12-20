@@ -1,4 +1,4 @@
-import { ComputerUseTextInputMethod, ComputerUseTextInputMode, ComputerUseZoomPurpose } from './types'
+import { ComputerUseTextInputMethod, ComputerUseTextInputMode, ComputerUseZoomPurpose, NativePointerMode } from './types'
 import type { CuaExecutionContext as ToolExecutionContext,
   CapturedComputerUseState,
   ComputerUseDriver,
@@ -80,6 +80,7 @@ import {
 import { getVisualTransformKey, mapComputerUseCoordinateToSource } from './computer-use-coordinate-mapper'
 import { ComputerUseResultCompactor } from './computer-use-result-compactor'
 import { ComputerUseRuntimeManager } from './computer-use-runtime-manager'
+import { connectDesktopPointer, getPointerEvent } from './desktop-pointer'
 import { getComputerUseSetOfMarkKey } from './computer-use-set-of-mark'
 import {
   resolveComputerUseActivityOverlay,
@@ -91,6 +92,7 @@ import { linuxAppSuggestions } from './cua/linux/application-launcher'
 import { assertOpenableBundle } from './cua/macos/applications'
 import { verifyWindowsFrame } from './cua/windows/capture'
 import { createCuaDriverAdapter } from './cua/cua-driver-adapter'
+import { startCuaSession } from './cua/cursor-theme'
 import {
   CuaDesktopSetupPendingError, CuaDesktopSetupState, CuaWindowAccessError, isCuaWaylandSession
 } from './cua/cua-desktop-setup'
@@ -263,6 +265,21 @@ function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
   return { cancel, pressable, textFields, pickers }
 }
 
+function windowBounds(
+  windows: Record<string, unknown>[],
+  target: Record<string, unknown>
+): Record<string, unknown> | null {
+  const match = windows.find((item) => item['pid'] === target['pid'] &&
+    item['window_id'] === target['window_id'] && isVisibleWindow(item))
+  return asRecord(match?.['bounds'])
+}
+
+function verifyPointerBounds(before: Record<string, unknown> | null, after: Record<string, unknown> | null): void {
+  if (!before || !after || ['x', 'y', 'width', 'height'].some((key) => before[key] !== after[key])) {
+    throw new Error('The target window moved or resized. Observe again. No input was sent.')
+  }
+}
+
 export { COMPUTER_USE_ACTION_NAMES } from './constants'
 export {
   calculateComputerUseModelImageDimensions,
@@ -308,7 +325,7 @@ export class CuaRuntime {
     driverFactory: ComputerUseDriverFactory = createCuaDriverAdapter,
     preferredApplicationsResolver: PreferredApplicationsResolver =
       resolvePreferredApplications,
-    activityOverlayResolver: ComputerUseActivityOverlayResolver =
+    private readonly activityOverlayResolver: ComputerUseActivityOverlayResolver =
       resolveComputerUseActivityOverlay,
     setOfMarkModeResolver: ComputerUseSetOfMarkModeResolver =
       resolveComputerUseSetOfMarkMode
@@ -348,13 +365,33 @@ export class CuaRuntime {
             throw new Error('Observe again with live=false for this operation. No input was sent.')
           }
           const { steps } = prepareActionSequence(input, input.parameters, true)
-          await this.checkSequenceWindow(input, target, undefined, false)
+          const front = await this.checkSequenceWindow(input, target, undefined, false)
+          const frame = this.live.frame
           const previousRefusal = this.live.refusedPoint
-          const receipt = await this.live.act(input, target, steps)
-          if (previousRefusal && this.live.refusedPoint) {
-            return await this.refreshRefusedWindow(input, target, receipt)
+          // Only macOS Live has no native overlay. Project from the original
+          // image before delivery, while this live view still owns the frame.
+          const first = steps[0]
+          const event = process.platform === 'darwin' && first?.action === 'click' &&
+            frame && this.activityOverlayResolver(input)
+            ? getPointerEvent('click', first.parameters, frame, asRecord(front['bounds'])) : undefined
+          const pointer = event ? await connectDesktopPointer(input) : undefined
+          try {
+            if (event && pointer) {
+              await pointer.move(event)
+              const current = await this.checkSequenceWindow(input, target, undefined, false)
+              verifyPointerBounds(asRecord(front['bounds']), asRecord(current['bounds']))
+            }
+            const receipt = await this.live.act(input, target, steps)
+            if (receipt.success) {
+              await pointer?.finish()
+            }
+            if (previousRefusal && this.live.refusedPoint) {
+              return await this.refreshRefusedWindow(input, target, receipt)
+            }
+            return receipt
+          } finally {
+            pointer?.close()
           }
-          return receipt
         }
         // Native operations can invalidate the watched surface, even when
         // the PID and window ID survive. Never reuse a view across routes.
@@ -483,6 +520,7 @@ export class CuaRuntime {
 
     const startedAt = performance.now()
     const timings: Record<string, number> = {}
+    let pointer: Awaited<ReturnType<typeof connectDesktopPointer>>
     try {
       const captureOption = parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER]
       const activatesWindow = action === 'bring_to_front'
@@ -595,6 +633,8 @@ export class CuaRuntime {
         this.rememberVisualState(this.visualTransforms, key, {
           ...(transform.captureId ? { captureId: transform.captureId } : {}),
           source: crop.source, model: { width: crop.width, height: crop.height },
+          desktopScale: transform.desktopScale,
+          windowBounds: transform.windowBounds,
           sourceOffset: crop.sourceOffset
         })
         return {
@@ -756,13 +796,45 @@ export class CuaRuntime {
       }
       // A foreground refusal dispatches nothing. Keep the current controls for
       // a verified recovery, and reveal the cursor only after preflight.
+      const pointerTarget = source ?? actionParameters
+      let pointerBounds: Record<string, unknown> | null = null
+      let pointerEvent
       if (COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
+        const transform = this.visualTransforms.get(getVisualTransformKey(input, actionParameters))
+        const element = hasText(token) ? binding?.dragPoints?.get(token) : undefined
+        if (input.getDriverPath && runtime.driver.nativePointer !== NativePointerMode.Exclusive &&
+            !runtime.driver.desktopSetup && !recording && !popoverInput &&
+            transform && !transform.fromZoom && (element || action === 'drag' || actionParameters['x'] != null) &&
+            this.activityOverlayResolver(input)) {
+          pointer = await connectDesktopPointer(input)
+          if (pointer && isWindowId(pointerTarget['window_id'])) {
+            // Use the current origin, including for legacy pid/window_id
+            // actions. A resized capture no longer defines the same scale.
+            const windows = foreground ?? await this.readWindowInventory(runtime, input, { on_screen_only: true })
+              .catch(() => [])
+            pointerBounds = windowBounds(windows, pointerTarget)
+            const captured = transform.windowBounds
+            if (captured && (captured['width'] !== pointerBounds?.['width'] ||
+                captured['height'] !== pointerBounds?.['height'])) {
+              pointerBounds = null
+            }
+          }
+          if (pointer) {
+            pointerEvent = getPointerEvent(action, actionParameters, transform.source, pointerBounds, element)
+            if (!pointerEvent) {
+              pointer.close()
+              pointer = undefined
+            }
+          }
+        }
         if (binding) {
           delete binding.dragPoints
           delete binding.popoverTokens
         }
         if (typeof actionParameters['session'] === 'string') {
-          await this.runtimeManager.configureActivityOverlay(runtime, input, actionParameters['session'], action)
+          await this.runtimeManager.configureActivityOverlay(
+            runtime, input, actionParameters['session'], action, actionParameters, !!pointer, transform?.desktopScale
+          )
         }
       }
       // Probe only on an unfiltered window observation. Pixel requests, tutorial
@@ -783,6 +855,16 @@ export class CuaRuntime {
       }
       if (observationOptions.gnomeClick && !windowOnly) {
         throw new Error('GNOME window access is unavailable. No click was sent.')
+      }
+      if (pointer && pointerEvent && !sheetEdit && !picker) {
+        await pointer.move(pointerEvent)
+        input.signal?.throwIfAborted()
+        if (pointerBounds) {
+          const current = foreground
+            ? [await this.checkSequenceWindow(input, pointerTarget, undefined, false)]
+            : await this.readWindowInventory(runtime, input, { on_screen_only: true })
+          verifyPointerBounds(pointerBounds, windowBounds(current, pointerTarget))
+        }
       }
       let result = observationOptions.gnomeClick
         ? await clickGnomeControl(
@@ -842,6 +924,13 @@ export class CuaRuntime {
         structuredResult?.['screenshot_frame_valid'] === false &&
         hasWindowTree(structuredResult, actionParameters)
       const actionFailed = driverFailed || (structuredFailure !== null && !treeOnly)
+      if (pointer) {
+        if (actionFailed) {
+          pointer.close()
+        } else if (!sheetEdit && !picker) {
+          await pointer.finish()
+        }
+      }
 
       let menuPaths: Promise<string[][]> | undefined
       if (!actionFailed && action === 'get_window_state' && structuredResult) {
@@ -884,7 +973,7 @@ export class CuaRuntime {
         input,
         action,
         actionParameters,
-        persistedImages.transform, structuredResult
+        persistedImages.transform, structuredResult, compactedResult?.result
       )
       this.rememberVisualStateId(
         input,
@@ -1291,6 +1380,7 @@ export class CuaRuntime {
       if (COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(action)) this.forgetVisualState(input, parameters)
       return this.executionFailure(error)
     } finally {
+      pointer?.close()
       // Keep stage timings in diagnostic logs; the agent already tracks total
       // tool and model latency, including turns interrupted by the owner.
       LogHelper.debug(`Computer-use ${action} timings (ms): ${JSON.stringify({
@@ -2708,7 +2798,7 @@ export class CuaRuntime {
     target: Record<string, unknown>,
     title?: string,
     wait = true
-  ): Promise<void> {
+  ): Promise<Record<string, unknown>> {
     const runtime = await this.runtimeManager.get(input)
     const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
     do {
@@ -2719,7 +2809,9 @@ export class CuaRuntime {
           (title !== undefined && front['focused'] === false)) {
         throw new Error('The target window lost foreground or became ambiguous. Inspect it before continuing.')
       }
-      if (title === undefined || front['title'] === title) return
+      if (title === undefined || front['title'] === title) {
+        return front
+      }
       if (!wait) break
       await delay(COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, undefined, { signal: input.signal })
     } while (performance.now() < deadline)
@@ -3228,17 +3320,14 @@ export class CuaRuntime {
       const session = parameters['session']
       // Catalog-only actions use Cua's implicit transport session. They can
       // expire while named-session actions continue, and cannot accept a label.
-      const sessionResult = await driver.callTool(
-        'start_session',
-        JSON.stringify(typeof session === 'string' ? { session } : {})
-      )
+      const sessionResult = await startCuaSession(driver, typeof session === 'string' ? session : undefined)
       if (hasCuaError(sessionResult) || this.resultCompactor.getStructuredFailure(
         parseJsonRecord(sessionResult.structuredJson) || parseJsonRecord(sessionResult.rawJson)
       )) {
         return sessionResult
       }
       if (typeof session === 'string') {
-        await this.runtimeManager.restoreActivityOverlay(driver, input, session, action)
+        await this.runtimeManager.restoreActivityOverlay(driver, input, session)
       }
       result = await this.callDriverAction(driver, action, parameters, input.signal)
     }
@@ -3601,7 +3690,8 @@ export class CuaRuntime {
     action: string,
     parameters: Record<string, unknown>,
     transform: ComputerUseImageTransform | null,
-    state: Record<string, unknown> | null
+    state: Record<string, unknown> | null,
+    compacted?: Record<string, unknown>
   ): void {
     if (action !== 'get_window_state' && action !== 'get_desktop_state' && action !== 'zoom') return
     if (!transform) {
@@ -3611,6 +3701,13 @@ export class CuaRuntime {
     }
 
     if (hasText(state?.['capture_id'])) transform.captureId = state['capture_id']
+    const scale = state?.['scale_factor']
+    if (action === 'get_desktop_state' && typeof scale === 'number' && Number.isFinite(scale) && scale > 0) {
+      transform.desktopScale = scale
+    }
+    if (action === 'get_window_state') {
+      transform.windowBounds = asRecord(state?.['window_bounds'] ?? compacted?.['window_bounds']) ?? undefined
+    }
     this.rememberVisualState(
       this.visualTransforms,
       getVisualTransformKey(input, parameters),

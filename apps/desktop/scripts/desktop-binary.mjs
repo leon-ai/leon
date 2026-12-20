@@ -1,6 +1,7 @@
-import { access, readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+
+import { installedElectron as resolveElectron } from '../../../bridges/runtime/nodejs/installed-electron.js'
 
 /** Locate the unpacked executable recorded by the Desktop build on this platform. */
 export async function desktopBinary(root, diagnostics = false) {
@@ -17,17 +18,7 @@ export async function desktopBinary(root, diagnostics = false) {
   return { binary, build }
 }
 
-/**
- * Locate the installed binary without triggering Electron's automatic download.
- */
-export async function installedElectron() {
-  const directory = path.dirname(createRequire(import.meta.url).resolve('electron/package.json'))
-  try {
-    const executable = await readFile(path.join(directory, 'path.txt'), 'utf8')
-    const binary = path.join(process.env.ELECTRON_OVERRIDE_DIST_PATH || path.join(directory, 'dist'), executable.trim())
-    await access(binary)
-    return binary
-  } catch (error) {
-    throw new Error('Install Electron first with pnpm --filter leon-desktop build:diagnostics.', { cause: error })
-  }
+/** Resolve this checkout's Desktop dependency. */
+export function installedElectron() {
+  return resolveElectron(path.dirname(import.meta.dirname))
 }

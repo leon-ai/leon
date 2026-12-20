@@ -2,8 +2,10 @@ import type {
   CuaExecutionContext as ToolExecutionContext,
   ComputerUseDriver
 } from '../types'
+import { NativePointerMode } from '../types'
+import { installCursorTheme } from './cursor-theme'
 import { attachMacActions } from './macos/applications'
-import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState } from './cua-desktop-setup'
+import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua-desktop-setup'
 import { CuaWaylandCaptureAdapter } from './linux/wayland-capture'
 
 import {
@@ -15,6 +17,7 @@ import {
 } from '../constants'
 import { resolveComputerUseActivityOverlay } from '../computer-use-settings'
 import { shouldUseCuaSafeX11Input } from '../computer-use-coordinate-mapper'
+import { connectDesktopPointer } from '../desktop-pointer'
 
 const CUA_MAX_SESSION_TTL_SECONDS = 28_800n
 const CUA_MAX_IDLE_TTL_SECONDS = 1_800n
@@ -41,7 +44,8 @@ export async function createCuaDriverAdapter(
   // operator override; tool-call arguments cannot shorten focus protection.
   process.env[CUA_WINDOW_CHANGE_TIMEOUT_ENV] ??=
     String(COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS)
-  if (shouldUseCuaSafeX11Input(process.platform, process.env)) {
+  const safeX11 = shouldUseCuaSafeX11Input(process.platform, process.env)
+  if (safeX11) {
     // Cua currently keys its MPX/uinput crash guard to KDE; apply its XTEST
     // fallback to every local X11 session because the X server is shared.
     process.env[CUA_X11_UINPUT_SAFETY_ENV] = 'true'
@@ -57,22 +61,43 @@ export async function createCuaDriverAdapter(
       maxIdleTtlSeconds: CUA_MAX_IDLE_TTL_SECONDS
     }
   }
-  // macOS requires an AppKit main thread to render the cursor. Keep the
-  // same authorization policy and let the SDK own the child over stdio.
+  // The in-process SDK disables the renderer. The SDK's private worker
+  // owns the native event loop and exits when its stdio connection closes.
   let driver: ComputerUseDriver | undefined
-  if (process.platform === 'darwin' && input.getDriverPath && resolveComputerUseActivityOverlay(input)) {
+  // Keep GNOME's consent, capture and input inside the configured driver.
+  // Starting a second worker would lose the compositor session.
+  const overlay = input.getDriverPath && setup === CuaDesktopSetupState.Ready &&
+    !isCuaWaylandSession(process.platform, process.env) && resolveComputerUseActivityOverlay(input)
+  // X11 input forcibly re-enables the native cursor. Use the headless SDK
+  // when Desktop owns rendering so the two pointers cannot overlap.
+  const desktop = overlay && safeX11
+    ? await connectDesktopPointer(input) : undefined
+  desktop?.close()
+  if (input.getDriverPath && overlay && !desktop) {
     try {
       const binaryPath = await input.getDriverPath('overlay')
+      await installCursorTheme(binaryPath, input)
       input.signal?.throwIfAborted()
+
+      const environment = [CUA_TELEMETRY_ENABLED_ENV, CUA_WINDOW_CHANGE_TIMEOUT_ENV].map((name) => ({
+        name, value: process.env[name]!
+      }))
+      if (safeX11) {
+        // The worker filters KDE_FULL_SESSION. Cua also checks desktop
+        // session tokens for the same XTEST fallback on X11.
+        const desktop = process.env['DESKTOP_SESSION']
+        environment.push({ name: 'DESKTOP_SESSION', value: desktop ? `${desktop}:KDE` : 'KDE' })
+      }
       driver = CuaDriver.createPrivateWorker({
         binaryPath,
         hostBundleId: CUA_HOST_BUNDLE_ID,
         configuredDriver: options,
-        environment: [CUA_TELEMETRY_ENABLED_ENV, CUA_WINDOW_CHANGE_TIMEOUT_ENV].map((name) => ({
-          name, value: process.env[name]!
-        })),
+        environment,
         inheritStderr: false
       }) as unknown as ComputerUseDriver
+      // Keep an existing X11 worker on its native path if Desktop opens
+      // halfway through the session. Input would reveal both cursors.
+      driver.nativePointer = safeX11 ? NativePointerMode.Exclusive : NativePointerMode.Fallback
     } catch {
       input.signal?.throwIfAborted()
       input.onProgress?.({
