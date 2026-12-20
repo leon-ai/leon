@@ -144,7 +144,8 @@ export async function buildRuntime({ source = process.cwd(), output, development
     await create({
       file: archive,
       cwd: payload,
-      gzip: true,
+      // Keep the release archive format but skip compression for local setup.
+      gzip: development ? { level: 0 } : true,
       portable: true,
       strict: true,
       filter: (_name, info) => 'isSymbolicLink' in info && !info.isSymbolicLink()

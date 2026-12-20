@@ -49,8 +49,11 @@ async function setupPorts() {
   }
 }
 
-async function buildDesktop(mode) {
+async function buildWeb(mode) {
   await run('vite', ['build', '--mode', mode, '--config', 'apps/web/vite.config.ts', '--outDir', webDist, '--logLevel', 'warn'])
+}
+
+async function buildDesktop() {
   const args = ['apps/desktop/scripts/build.mjs', '--diagnostics', '--webDist', webDist]
   if (personalization) {
     args.push('--previewDir', previewDir)
@@ -63,9 +66,20 @@ async function packageSetup(serverDist) {
   const { default: buildServer } = await import('../build-server.js')
   await buildServer({ isolatedOutput: serverDist })
   controller.signal.throwIfAborted()
-  await buildDesktop('setup-preview')
+  await buildWeb('setup-preview')
   console.info('Packaging the local Leon server…')
-  return buildRuntime({ output, development: { serverDist, webDist } })
+  // Both builds read the same web bundle. Wait for both before cleaning up, even on failure.
+  const [runtime, desktopBuild] = await Promise.allSettled([
+    buildRuntime({ output, development: { serverDist, webDist } }),
+    buildDesktop()
+  ])
+  if (runtime.status === 'rejected') {
+    throw runtime.reason
+  }
+  if (desktopBuild.status === 'rejected') {
+    throw desktopBuild.reason
+  }
+  return runtime.value
 }
 
 async function startSetup(asset) {
@@ -160,7 +174,8 @@ try {
     await previewPersonalization({
       home, buildHome, sourceProfile, ports: await setupPorts(),
       launch: async (origin) => {
-        await buildDesktop('personalization-preview')
+        await buildWeb('personalization-preview')
+        await buildDesktop()
         await openDesktop(undefined, origin)
       }
     })
