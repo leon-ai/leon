@@ -200,9 +200,7 @@ export function useConnectionSetup(sessionId: string, provider: string, initialA
           if (!authorizationPopup) {
             throw new Error(CONNECTION_SETUP_MESSAGES.actionError)
           }
-          if (authorizationPopup.external) {
-            setWaitingInBrowser(true)
-          }
+          setWaitingInBrowser(true)
           const outcome = await authorizationPopup.authorize(result.authorization_url, abort.signal)
             .finally(() => setWaitingInBrowser(false))
           if (!isCurrent()) {
