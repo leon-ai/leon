@@ -19,7 +19,7 @@ import {
   listLlamaCPPDevices,
   resolveLlamaCPPContextPlan,
   withLlamaCPPContextFallback,
-  supportsManagedQwen4,
+  getManagedLlamaCPPBuild,
   LlamaCPPExecutionMode,
   LlamaCPPBackendError,
   LlamaCPPCapacityError
@@ -27,12 +27,13 @@ import {
 
 import {
   getLocalLLMModelForFile, getLocalLLMWeightFiles, LOCAL_LLM_MODELS,
-  GGUF_TOKENIZER_KEYS, QWEN4_LOCAL_MODEL_ID
+  GGUF_TOKENIZER_KEYS, GLIMMER_LOCAL_MODEL_ID
 } from '@/core/llm-manager/local-model-catalog'
-import { getLocalLLMProjectorPath, readLLMManifest } from '@/core/llm-manager/llm-routing'
+import { getLocalLLMDraftPath, getLocalLLMProjectorPath, readLLMManifest } from '@/core/llm-manager/llm-routing'
 
 const MIB_PER_GIB = 1_024
 const BYTES_PER_MIB = 1_024 * 1_024
+const BYTES_PER_GIB = BYTES_PER_MIB * MIB_PER_GIB
 const INSPECTION_TIMEOUT_MS = 60_000
 const METADATA_TIMEOUT_MS = 30_000
 const GGUF_HEADER_PREFIX_BYTES = 12 * BYTES_PER_MIB
@@ -41,12 +42,12 @@ const ENGRAM_HEADER_PREFIX_BYTES = 64 * 1_024
 const HEADER_PREFETCH_BATCH_SIZE = 3
 const MODEL_URL = 'https://huggingface.co'
 const LLMFIT_MODELS_PATH = path.join(CODEBASE_PATH, 'scripts/setup/llmfit/local-llmfit-models.json')
-const MAXIMUM_REFERENCE_QUALITY = Math.max(...LOCAL_LLM_MODELS.map(({ referenceQuality }) => referenceQuality))
-const ROI_WEIGHTS = { quality: 0.7, speed: 0.1, context: 0.15, headroom: 0.05 }
-// Decode estimates are a usability filter, not a benchmark: once replies are
-// interactive, additional speed should not dominate model capability.
-const MINIMUM_INTERACTIVE_TPS = 10
-const TARGET_INTERACTIVE_TPS = 20
+const ROI_WEIGHTS = { quality: 0.55, prefill: 0.15, decode: 0.10, context: 0.15, headroom: 0.05 }
+// Smoothly taper the benefit of extra throughput once a 10K prompt takes
+// around ten seconds and generation is comfortably interactive.
+const PREFILL_TPS_SCALE = 400
+const DECODE_TPS_SCALE = 20
+const METAL_REFERENCE_BANDWIDTH_GBPS = 307
 
 async function runLLMFit(args) {
   const binary = path.join(LLMFIT_INSTALL_PATH,
@@ -112,12 +113,10 @@ export async function resolveLocalLLMInstallation(selected, signal) {
 }
 
 /**
- * Prefer interactive plans, then balance capability, speed and usable context.
+ * Rank fitting plans by capability, prompt processing, generation and usable resources.
  * Planning estimates do not guarantee measured accuracy or inference latency.
  */
 export function rankLocalLLMPlans(candidates) {
-  const hasInteractivePlan = candidates.some((candidate) =>
-    candidate.estimatedTPS >= MINIMUM_INTERACTIVE_TPS)
   const maximumContext = Math.max(PREFERRED_LOCAL_CONTEXT_TOKENS,
     ...candidates.map((candidate) => candidate.contextPlan.contextTokens))
 
@@ -126,20 +125,16 @@ export function rankLocalLLMPlans(candidates) {
     // maximum does not make a smaller fitted window less useful than its peers'.
     const context = Math.log2(1 + candidate.contextPlan.contextTokens / PREFERRED_LOCAL_CONTEXT_TOKENS) /
       Math.log2(1 + maximumContext / PREFERRED_LOCAL_CONTEXT_TOKENS)
-    const speed = 1 - Math.exp(-candidate.estimatedTPS / TARGET_INTERACTIVE_TPS)
+    const prefill = 1 - Math.exp(-(candidate.estimatedPrefillTPS ?? 0) / PREFILL_TPS_SCALE)
+    const decode = 1 - Math.exp(-candidate.estimatedTPS / DECODE_TPS_SCALE)
     const score = candidate.quality * ROI_WEIGHTS.quality +
-      100 * speed * ROI_WEIGHTS.speed +
+      100 * prefill * ROI_WEIGHTS.prefill +
+      100 * decode * ROI_WEIGHTS.decode +
       100 * context * ROI_WEIGHTS.context +
       100 * candidate.contextPlan.headroomRatio * ROI_WEIGHTS.headroom
 
     return { ...candidate, score }
   }).sort((first, second) =>
-    // If every plan is slow, retain the fastest fallback. Otherwise a useful
-    // CPU/GPU split can compete on quality without an absolute placement veto.
-    (hasInteractivePlan
-      ? Number(second.estimatedTPS >= MINIMUM_INTERACTIVE_TPS) -
-        Number(first.estimatedTPS >= MINIMUM_INTERACTIVE_TPS)
-      : second.estimatedTPS - first.estimatedTPS) ||
     second.score - first.score ||
     first.sizeBytes - second.sizeBytes)
 }
@@ -147,14 +142,26 @@ export function rankLocalLLMPlans(candidates) {
 async function readRepository(repository, revision, endpoint, signal) {
   const reference = revision ? `/revision/${encodeURIComponent(revision)}` : ''
   const origin = endpoint ?? await NetworkHelper.setHuggingFaceURL(MODEL_URL)
-  const url = `${origin}/api/models/${repository}${reference}?blobs=true`
-  const { data } = await axios.get(url, { timeout: METADATA_TIMEOUT_MS, signal })
+  const read = async (base) => {
+    const url = `${base}/api/models/${repository}${reference}?blobs=true`
+    const { data } = await axios.get(url, { timeout: METADATA_TIMEOUT_MS, signal })
+    if (typeof data.sha !== 'string' || !Array.isArray(data.siblings) ||
+        (revision && data.sha !== revision)) {
+      throw new Error(`Missing model file metadata for ${repository}.`)
+    }
 
-  if (typeof data.sha !== 'string' || !Array.isArray(data.siblings)) {
-    throw new Error(`Missing model file metadata for ${repository}.`)
+    return data
   }
 
-  return data
+  // Mirrors can lag a model release or omit its revision metadata.
+  return read(origin).catch((error) => {
+    signal?.throwIfAborted()
+    if (origin === MODEL_URL) {
+      throw error
+    }
+
+    return read(MODEL_URL)
+  })
 }
 
 function readModelFile(metadata, model, { fileName, repositoryPath }) {
@@ -220,7 +227,7 @@ async function prepareWeightHeader(file, directory, endpoint, headerLimit, signa
   // Reject servers that ignore Range instead of downloading weights for a probe.
   const modelPath = path.join(directory, file.fileName)
   const prefixBytes = Math.min(headerLimit, file.sizeBytes)
-  const requestHeader = () => axios.get(file.downloadURL.replace(MODEL_URL, endpoint), {
+  const requestHeader = (base) => axios.get(file.downloadURL.replace(MODEL_URL, base), {
     headers: { Range: `bytes=0-${prefixBytes - 1}` },
     responseType: 'arraybuffer',
     maxContentLength: prefixBytes,
@@ -229,12 +236,13 @@ async function prepareWeightHeader(file, directory, endpoint, headerLimit, signa
     validateStatus: (status) => status === 206
   })
   // A short network outage should not invalidate every successful native fit.
-  const { data } = await requestHeader().catch(async (error) => {
-    if (signal.aborted || (error.response && error.response.status < 500 && error.response.status !== 429)) {
+  const { data } = await requestHeader(endpoint).catch(async (error) => {
+    if (signal.aborted || (endpoint === MODEL_URL && error.response &&
+        error.response.status < 500 && error.response.status !== 429)) {
       throw error
     }
 
-    return requestHeader()
+    return requestHeader(MODEL_URL)
   })
   await fs.promises.writeFile(modelPath, data)
   // Native fitting checks original file bounds without allocating weights.
@@ -285,6 +293,40 @@ async function prepareCandidateHeaders(candidate, directory, endpoint, readGgufF
   return header
 }
 
+function getLLMFitContextTokens(contextTokens, attention) {
+  const pattern = attention?.sliding_window_pattern
+  const window = attention?.sliding_window
+  if (!Array.isArray(pattern) || !pattern.length || !Number.isSafeInteger(window) || window <= 0) {
+    return contextTokens
+  }
+
+  // llmfit assumes every attention layer uses the same cache length. Give it
+  // the equivalent uniform length for ranking while llama.cpp fits the full window.
+  const slidingLayers = pattern.filter((sliding) => sliding === true).length
+  return Math.ceil(((pattern.length - slidingLayers) * contextTokens +
+    slidingLayers * Math.min(contextTokens, window)) / pattern.length)
+}
+
+/**
+ * Read the GPU prompt rate once per family. Only llmfit info exposes it.
+ */
+async function getGPUPrefillTPS(model, hardware) {
+  const info = await runLLMFit([...hardware.arguments, 'info', model.id])
+  const estimate = info.models?.find((entry) => entry.name === model.id)
+  if (Number.isFinite(estimate?.prefill_tps) && estimate.prefill_tps > 0) {
+    return estimate.prefill_tps
+  }
+
+  // Metal can report bandwidth without a compute estimate. Scale the
+  // measured family baseline only on that backend.
+  const bandwidth = estimate?.estimate_basis?.gpu_bandwidth_gbps
+  if (info.system?.backend === 'Metal' && Number.isFinite(bandwidth) && bandwidth > 0) {
+    return model.metalPrefillTPS * bandwidth / METAL_REFERENCE_BANDWIDTH_GBPS
+  }
+
+  return undefined
+}
+
 async function inspectCandidate(
   candidate, { modelPath, metadata }, binary, settings, hardware, minimumContextTokens
 ) {
@@ -309,13 +351,23 @@ async function inspectCandidate(
       },
       requireGPU: hardware.hasGPU,
       minimumContextTokens,
-      projectorSizeBytes: candidate.projector?.sizeBytes
+      projectorSizeBytes: candidate.projector?.sizeBytes,
+      ...(candidate.draft ? { draftSizeBytes: candidate.draft.sizeBytes } : {})
     })
+  // Automatic Muse selection needs the target and its drafter on the GPU.
+  // Explicitly selected models can still run without speculation.
+  if (candidate.modelId === GLIMMER_LOCAL_MODEL_ID &&
+      (!contextPlan.draftOnGPU || contextPlan.executionMode !== LlamaCPPExecutionMode.GPU ||
+        contextPlan.contextTokens < (settings?.context_size ?? PREFERRED_LOCAL_CONTEXT_TOKENS))) {
+    throw new LlamaCPPCapacityError('Muse needs room for GPU drafting at the requested context.')
+  }
+
   // Match the native placement rather than attaching hypothetical GPU speed to
   // a CPU allocation. Native memory estimates remain authoritative for fit.
+  const estimateContext = getLLMFitContextTokens(contextPlan.contextTokens, modelMetadata.attention)
   const estimate = await runLLMFit([
     ...hardware.arguments,
-    'plan', candidate.modelId, '--context', String(contextPlan.contextTokens),
+    'plan', candidate.modelId, '--context', String(estimateContext),
     '--quant', candidate.llmfitQuantization, '--kv-quant', kvCacheType
   ])
   let speedEstimate = estimate.run_paths?.find((entry) =>
@@ -329,21 +381,16 @@ async function inspectCandidate(
   }
   let estimatedTPS = speedEstimate?.estimated_tps
   const cpuShare = contextPlan.cpuOffloadedModelRatio
-  const isMoE = modelMetadata.expert_count > 0
-  if (isMoE && !hardware.unifiedMemory && contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload) {
-    const gpuTPS = estimate.run_paths?.find((entry) => entry.path === LlamaCPPExecutionMode.GPU)?.estimated_tps
+  const gpuTPS = estimate.run_paths?.find((entry) => entry.path === LlamaCPPExecutionMode.GPU)?.estimated_tps
+  const offloaded = contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload
+  if (offloaded && modelMetadata.expert_count > 0 && !hardware.unifiedMemory) {
+    // Only uncached experts need host work on each token.
     const hostShare = contextPlan.uncachedOffloadRatio
-
-    // llmfit models offload with RAM as the primary weight pool. Blend time
-    // per token using the native placement and cache coverage for this quant.
     if (Number.isFinite(gpuTPS) && gpuTPS >= estimatedTPS && estimatedTPS > 0 &&
         Number.isFinite(hostShare) && hostShare >= 0 && hostShare <= 1) {
       estimatedTPS = 1 / ((1 - hostShare) / gpuTPS + hostShare / estimatedTPS)
     }
-  }
-  if (!isMoE && contextPlan.executionMode === LlamaCPPExecutionMode.CPUOffload && cpuShare > 0) {
-    const gpuTPS = estimate.run_paths?.find((entry) =>
-      entry.path === LlamaCPPExecutionMode.GPU && entry.feasible)?.estimated_tps
+  } else if (offloaded && !modelMetadata.expert_count && cpuShare > 0) {
     const cpuTPS = estimate.run_paths?.find((entry) =>
       entry.path === LlamaCPPExecutionMode.CPUOnly && entry.feasible)?.estimated_tps
     if (!Number.isFinite(gpuTPS) || gpuTPS <= 0 || !Number.isFinite(cpuTPS) || cpuTPS <= 0) {
@@ -359,14 +406,25 @@ async function inspectCandidate(
     throw new Error(`Missing throughput estimate for ${candidate.fileName}.`)
   }
 
-  return { ...candidate, kvCacheType, maximumContextTokens: Math.min(maximumContextTokens,
+  // Scale the GPU estimate down for partial offload using the slowdown
+  // observed in llmfit's two execution paths.
+  let estimatedPrefillTPS
+  if (contextPlan.executionMode === LlamaCPPExecutionMode.GPU) {
+    estimatedPrefillTPS = candidate.gpuPrefillTPS
+  } else if (offloaded && candidate.gpuPrefillTPS && gpuTPS > 0) {
+    estimatedPrefillTPS = candidate.gpuPrefillTPS * Math.min(1, estimatedTPS / gpuTPS)
+  }
+
+  return { ...candidate, kvCacheType, estimatedPrefillTPS, maximumContextTokens: Math.min(maximumContextTokens,
     settings?.context_size ?? maximumContextTokens), contextPlan, estimatedTPS }
 }
 
-/** Include every split weight and the optional vision file in the installation size. */
+/**
+ * Count every weight shard and companion file in the installation size.
+ */
 export function localModelSizeBytes(candidate) {
   return candidate.sizeBytes + (candidate.shards ?? []).reduce((sum, file) => sum + file.sizeBytes, 0) +
-    (candidate.projector?.sizeBytes ?? 0)
+    (candidate.projector?.sizeBytes ?? 0) + (candidate.draft?.sizeBytes ?? 0)
 }
 
 /**
@@ -379,12 +437,12 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
   const availableGiB = hostBudgetMiB / MIB_PER_GIB
   const hasGPU = capability?.hasGPU ?? await SystemHelper.hasGPU()
   const binary = getLlamaCPPServerBinaryPath()
-  const supportsQwen4 = supportsManagedQwen4()
+  const runtimeBuild = getManagedLlamaCPPBuild()
   // The runtime selected by setup owns the live memory budget. The general
   // hardware probe may use a different backend on the same GPU.
   let availableVRAM = 0
   if (hasGPU) {
-    const devices = await listLlamaCPPDevices(binary, signal).catch(() => [])
+    const devices = await listLlamaCPPDevices(binary, { signal }).catch(() => [])
     signal?.throwIfAborted()
     const memory = devices.map(({ freeMiB }) => freeMiB).filter((freeMiB) => freeMiB !== null)
     availableVRAM = memory.length > 0
@@ -400,17 +458,29 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
   ] }
   const candidates = []
   const weightBudgetMiB = hostBudgetMiB + (unifiedMemory ? 0 : availableVRAM * MIB_PER_GIB)
+
+  onProgress('Fetching local model metadata...')
   const endpoint = await NetworkHelper.setHuggingFaceURL(MODEL_URL)
 
   for (const model of LOCAL_LLM_MODELS) {
-    if (model.id === QWEN4_LOCAL_MODEL_ID && !supportsQwen4) {
+    if ((!hasGPU && model.id === GLIMMER_LOCAL_MODEL_ID) ||
+        (runtimeBuild !== undefined && runtimeBuild < (model.minimumRuntimeBuild ?? 0))) {
       continue
     }
     signal?.throwIfAborted()
     const metadata = await readRepository(model.repository, undefined, endpoint, signal)
-    const projector = readProjector(metadata, model)
-    // Apply quant penalties on the same scale as the speed and context scores.
-    const rankingQuality = 100 * model.referenceQuality / MAXIMUM_REFERENCE_QUALITY
+    const projector = settings?.vision_enabled !== false ? readProjector(metadata, model) : undefined
+    const draft = model.draftFileName && readModelFile(metadata, model, {
+      fileName: model.draftFileName, repositoryPath: model.draftFileName
+    })
+    if (model.id === GLIMMER_LOCAL_MODEL_ID && !draft) {
+      continue
+    }
+
+    // Older llmfit builds may only support the per-precision plan query.
+    const gpuPrefillTPS = hasGPU
+      ? await getGPUPrefillTPS(model, hardware).catch(() => undefined)
+      : undefined
 
     for (const precision of model.precisions) {
       const files = getLocalLLMWeightFiles(model, precision.name).map((file) =>
@@ -429,8 +499,8 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
         modelId: model.id, name: model.name, repository: model.repository,
         ...primary, precision: precision.name,
         llmfitQuantization: precision.llmfitQuantization ?? precision.name,
-        quality: rankingQuality - precision.qualityPenalty,
-        ...(shards.length ? { shards } : {}), projector
+        quality: model.referenceQuality - (precision.qualityPenalty ?? 0), gpuPrefillTPS,
+        ...(shards.length ? { shards } : {}), projector, ...(draft ? { draft } : {})
       })
     }
   }
@@ -461,8 +531,6 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
 
     if (prepared.length > 0) {
       onProgress('Checking whether a shorter context fits...')
-    } else {
-      onProgress('Fetching local model metadata...')
     }
     pendingHeaders = prefetchHeaders(0)
     for (let offset = 0; offset < candidates.length; offset += HEADER_PREFETCH_BATCH_SIZE) {
@@ -520,9 +588,12 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
   await fs.promises.mkdir(LLM_DIR_PATH, { recursive: true })
   const disk = await fs.promises.statfs(LLM_DIR_PATH)
   const freeBytes = disk.bavail * disk.bsize
+  const free = (freeBytes / BYTES_PER_GIB).toFixed(1)
   const available = []
+  const skipped = new Map()
+
   for (const candidate of rankLocalLLMPlans(plans)) {
-    const { projector } = candidate
+    const { projector, draft } = candidate
     let requiredBytes = localModelSizeBytes(candidate)
     if (requiredBytes > freeBytes) {
       const installation = await resolveLocalLLMInstallation(candidate, signal)
@@ -537,15 +608,46 @@ export async function planLocalLLMs(onProgress = () => {}, capability, signal) {
       )) {
         requiredBytes -= projector.sizeBytes
       }
+      if (requiredBytes > freeBytes && draft && await isLocalLLMFileVerified(
+        getLocalLLMDraftPath(path.dirname(installation.targetPath), draft), draft, signal
+      )) {
+        requiredBytes -= draft.sizeBytes
+      }
     }
     if (requiredBytes <= freeBytes) {
       available.push(candidate)
+    } else if (available.length === 0) {
+      // Only higher-ranked options explain the selection. Count the files
+      // still needed after checking the cache, including model companions.
+      const precisions = skipped.get(candidate.name) ?? []
+      const size = (requiredBytes / BYTES_PER_GIB).toFixed(1)
+      const shortfall = size === free
+        ? `, short by ${Math.ceil((requiredBytes - freeBytes) / BYTES_PER_MIB)} MiB`
+        : ''
+
+      precisions.push(`${candidate.precision} (${size} GiB${shortfall})`)
+      skipped.set(candidate.name, precisions)
     }
   }
 
-  if (available.length === 0) {
-    throw Object.assign(new Error('I do not have enough free disk space to install a supported local model while keeping existing models.'), { code: 'ENOSPC' })
+  if (skipped.size === 0) {
+    return available
   }
+
+  const requirements = Array.from(skipped, ([name, precisions]) =>
+    `  ${name} · ${precisions.join(', ')}`
+  ).join('\n')
+
+  if (available.length === 0) {
+    throw Object.assign(new Error(
+      'I do not have enough free disk space to install a supported local model. ' +
+      `I have ${free} GiB free. These are the space requirements after checking my cache.\n${requirements}`
+    ), { code: 'ENOSPC' })
+  }
+
+  available[0].diskNotice = `I skipped these higher-ranked options because I have only ${free} GiB free on disk. ` +
+    `Sizes exclude files I can reuse.\n${requirements}`
+
   return available
 }
 

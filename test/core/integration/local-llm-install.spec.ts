@@ -7,7 +7,10 @@ import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import setupLocalLLM, { downloadLocalLLM } from '@@/scripts/setup/setup-local-llm'
-import { getInstalledLocalLLMProjector, getLocalLLMModelIdentifier, listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
+import { localModelSizeBytes } from '@@/scripts/setup/local-llm-selection'
+import {
+  getInstalledLocalLLMDraft, getInstalledLocalLLMProjector, getLocalLLMModelIdentifier, listInstalledLLMModels
+} from '@/core/llm-manager/llm-routing'
 
 const fixture = await vi.hoisted(async () => {
   const fs = await import('node:fs/promises')
@@ -25,6 +28,10 @@ vi.mock('@/constants', () => ({
   LLM_MANIFEST_PATH: path.join(fixture.root, 'manifest.json'),
   LLAMACPP_RELEASE_VERSION: 'fixture-runtime',
   LLAMACPP_DEFAULT_KV_CACHE_TYPE: 'q8_0'
+}))
+vi.mock('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context', async (load) => ({
+  ...await load<typeof import('@/core/llm-manager/llm-providers/llamacpp/llamacpp-context')>(),
+  readLlamaCPPInstallation: (): null => null
 }))
 vi.mock('@/config', () => ({ CONFIG_MANAGER: {
   getConfig: (): object => ({ llm: fixture.config }), setValue: fixture.setValue
@@ -75,8 +82,8 @@ function selected(fileName: string): Record<string, unknown> {
     checksum: createHash('sha256').update(weights).digest('hex'),
     repository: 'publisher/fixture', revision: 'pinned-revision',
     estimatedTPS: 25, score: 90, kvCacheType: 'q4_0',
-    contextPlan: { contextTokens: 65_536, estimatedMiB: 8_000,
-      hostBudgetMiB: 12_000,
+    contextPlan: { arguments: [], contextTokens: 65_536, estimatedMiB: 8_000,
+      hostTotalMiB: 24_576, hostAvailableMiB: 16_384, hostBudgetMiB: 12_000,
       hostEstimatedMiB: 8_000, devices: [], executionMode: 'cpu_only', gpuLayers: 0 }
   }
 }
@@ -106,6 +113,23 @@ describe('managed model downloads', () => {
     expect(await listInstalledLLMModels(fixture.root)).toEqual([model])
     expect(fixture.select).not.toHaveBeenCalled()
     expect(fixture.setValue).not.toHaveBeenCalled()
+  })
+
+  it('keeps a pinned text-only model without looking up its vision projector', async () => {
+    const model = 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
+    const modelPath = path.join(fixture.root, model)
+    fixture.config = Object.assign({ default: `llamacpp/${model}`, agent: '', workflow: '' }, {
+      providers: { llamacpp: { vision_enabled: false } }
+    })
+    fixture.select.mockClear()
+    fixture.findProjector.mockClear()
+    await fs.writeFile(modelPath, 'already installed weights')
+
+    await setupLocalLLM({ canInstallLocalAI: true, hasGPU: true }, { isInstalled: true })
+
+    expect(fixture.findProjector).not.toHaveBeenCalled()
+    expect(fixture.select).not.toHaveBeenCalled()
+    expect(await fs.readFile(modelPath, 'utf8')).toBe('already installed weights')
   })
 
   it('publishes verified weights without changing another profile’s shared default', async () => {
@@ -183,6 +207,32 @@ describe('managed model downloads', () => {
     })
     expect([...transferred]).toEqual([second])
     expect(await listInstalledLLMModels(fixture.root)).toContain(getLocalLLMModelIdentifier(installed, fixture.root))
+  })
+
+  it('installs the matching Glimmer drafter without exposing it as a language model', async () => {
+    const model = 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'
+    const draft = 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf'
+    corrupt = false
+
+    const plan = {
+      ...selected(model),
+      repository: 'unsloth/Muse-Glimmer-1.5-30B-GGUF',
+      draft: selected(draft)
+    }
+    const transfers = new Map<string, string>()
+    const modelPath = await downloadLocalLLM(plan, {
+      onProgress: ({ fileName, kind }: { fileName: string, kind: string }) => transfers.set(fileName, kind)
+    })
+
+    expect(localModelSizeBytes(plan)).toBe(weights.length * 2)
+    expect([...transfers]).toEqual([[model, 'weights'], [draft, 'draft']])
+
+    const installed = getInstalledLocalLLMDraft(modelPath)
+    expect(installed).toBeDefined()
+    expect(await fs.readFile(installed!.path)).toEqual(weights)
+    const models = await listInstalledLLMModels(fixture.root)
+    expect(models).toContain(model)
+    expect(models).not.toContain(draft)
   })
 
   it('retains working weights when a replacement fails checksum verification', async () => {

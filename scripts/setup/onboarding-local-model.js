@@ -3,13 +3,18 @@ import { classifySetupFailure } from '@/core/onboarding/failure'
 import { getLocalLLMModelIdentifier } from '@/core/llm-manager/llm-routing'
 import { LlamaCPPCapacityError } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 
-import inspectLocalAICapability from './local-ai-capability'
+import inspectLocalAICapability, { supportsManagedLlamaCPPPlatform } from './local-ai-capability'
 import { localModelSizeBytes, selectLocalLLM } from './local-llm-selection'
 import setupLlamaCPP from './setup-llama-cpp'
 import setupLLMFit from './setup-llmfit'
 import { downloadLocalLLM } from './setup-local-llm'
 
 const CONFIRM_TIMEOUT_MS = 15 * 60_000
+const INSTALL_OPERATIONS = {
+  weights: 'installing the model weights',
+  vision: 'installing the vision file',
+  draft: 'installing the draft model'
+}
 const controller = new AbortController()
 const { signal } = controller
 const confirmation = Promise.withResolvers()
@@ -43,6 +48,13 @@ function step(label) {
 
 async function install() {
   step('Checking memory and graphics hardware...')
+  if (!supportsManagedLlamaCPPPlatform()) {
+    report({
+      stage: 'failed',
+      message: 'I need Apple Silicon to set up a local model on macOS. Please choose another connection.'
+    }, 'model_unavailable')
+    return
+  }
   const capability = await inspectLocalAICapability()
   if (!capability.canInstallLocalAI) {
     throw new LlamaCPPCapacityError('Unsupported hardware')
@@ -61,7 +73,7 @@ async function install() {
   signal.throwIfAborted()
   report({
     stage: 'recommended', name: selected.name, precision: selected.precision,
-    sizeBytes: localModelSizeBytes(selected), vision: Boolean(selected.projector)
+    sizeBytes: localModelSizeBytes(selected), vision: Boolean(selected.projector), draft: Boolean(selected.draft)
   })
 
   // Release native libraries if setup is abandoned at the confirmation screen.
@@ -78,12 +90,14 @@ async function install() {
   // A single transfer can emit thousands of chunks between two UI updates.
   operation = 'checking existing model files'
   let lastPercent = -1
+  let lastFile
   const target = await downloadLocalLLM(selected, {
     signal,
     onProgress(file) {
       const percent = Math.floor(100 * file.downloadedBytes / file.sizeBytes)
-      if (percent !== lastPercent) {
-        operation = file.kind === 'vision' ? 'installing the vision file' : 'installing the model weights'
+      if (file.fileName !== lastFile || percent !== lastPercent) {
+        operation = INSTALL_OPERATIONS[file.kind]
+        lastFile = file.fileName
         lastPercent = percent
         report({ stage: 'downloading', ...file })
       }

@@ -1,9 +1,11 @@
 import type { CuaExecutionContext as ToolExecutionContext } from '../types'
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 
 import { execa } from 'execa'
+import { asRecord, parseJsonRecord } from '../utils'
 
 const WAYLAND_ENV = 'CUA_DRIVER_RS_ENABLE_WAYLAND'
 const GNOME_DESKTOP = 'gnome'
@@ -15,6 +17,54 @@ const GNOME_VERSION_PATTERN = /\b(\d+)\.\d+/
 const SETTINGS_SCHEMA = 'org.gnome.shell'
 const ENABLED_EXTENSIONS_KEY = 'enabled-extensions'
 const EMPTY_STRING_ARRAY = '@as []'
+const PERMISSION_TIMEOUT_MS = 15_000
+
+enum MacPermission {
+  Accessibility = 'Accessibility',
+  ScreenRecording = 'Screen Recording',
+  DirectCapture = 'direct capture'
+}
+
+/**
+ * Resolve the signed app enclosing the managed Contents/MacOS executable.
+ * The SDK cache may itself be reached through a symlink.
+ */
+export function macDriverBundle(binary: string): string {
+  const bundle = path.resolve(fs.realpathSync(binary), '../../..')
+  if (path.extname(bundle) !== '.app') {
+    throw new Error('Cua Live requires the macOS application bundle.')
+  }
+  return bundle
+}
+
+/**
+ * Use the permission host from the pinned driver. Its public permissions
+ * command targets /Applications, which may contain a different installation.
+ */
+async function macPermissions(
+  bundle: string, args: string[], signal?: AbortSignal
+): Promise<Record<string, unknown>> {
+  // The app only accepts an existing private file in its own temp directory.
+  const file = path.join(os.tmpdir(), `cua-driver-permissions-${randomUUID()}.json`)
+  await fs.promises.writeFile(file, '', { flag: 'wx', mode: 0o600 })
+  try {
+    await execa('/usr/bin/open', [
+      '-n', '-W', '-g', bundle, '--args', '__permissions-host-request',
+      '--result-file', file, ...args
+    ], {
+      extendEnv: false, env: { TMPDIR: os.tmpdir() },
+      timeout: PERMISSION_TIMEOUT_MS, ...(signal ? { cancelSignal: signal } : {})
+    })
+    const result = parseJsonRecord(await fs.promises.readFile(file, 'utf8'))
+    const status = asRecord(result?.['structuredContent'])
+    if (!status || asRecord(status['source'])?.['attribution'] !== 'driver-daemon') {
+      throw new Error('I could not verify the permission status of Cua Driver.')
+    }
+    return status
+  } finally {
+    await fs.promises.unlink(file)
+  }
+}
 
 export enum CuaDesktopSetupState {
   Ready = 'ready',
@@ -40,6 +90,8 @@ export function isCuaWaylandSession(
  */
 export class CuaDesktopSetup {
   private installation: Promise<void> | undefined
+  private captureReady = false
+  private readonly requested = new Set<MacPermission>()
 
   public constructor(
     private readonly getResources: () => Promise<string> = async () => {
@@ -50,6 +102,45 @@ export class CuaDesktopSetup {
     private readonly dataHome: string = environment['XDG_DATA_HOME'] ||
       path.join(os.homedir(), '.local', 'share')
   ) {}
+
+  /**
+   * Request one missing grant at a time during Live setup. Only macOS can
+   * approve it. Never repeat a declined prompt on every observation.
+   */
+  public async ensureLive(
+    binary: string,
+    input: Pick<ToolExecutionContext, 'onProgress' | 'signal'>
+  ): Promise<void> {
+    if (this.platform !== 'darwin' || this.captureReady) {
+      return
+    }
+    const bundle = macDriverBundle(binary)
+    let status = await macPermissions(bundle, ['--status-only'], input.signal)
+    let missing: MacPermission | undefined
+
+    if (status['accessibility'] === false) {
+      missing = MacPermission.Accessibility
+    } else if (status['screen_recording'] === false) {
+      missing = MacPermission.ScreenRecording
+    } else if (status['accessibility'] && status['screen_recording'] && !status['direct_capture_verification']) {
+      missing = MacPermission.DirectCapture
+    }
+
+    if (missing && !this.requested.has(missing)) {
+      input.signal?.throwIfAborted()
+      this.requested.add(missing)
+      input.onProgress?.({
+        source: 'log', message: `I need ${missing} access for Cua Driver. Please review the macOS prompt.`
+      })
+      const args = missing === MacPermission.DirectCapture ? ['--probe-direct-capture'] : []
+      status = await macPermissions(bundle, args, input.signal)
+    }
+    if (!status['accessibility'] || !status['screen_recording'] ||
+        !(status['direct_capture_verification'] || status['screen_recording_capturable'])) {
+      throw new Error('Cua Driver access is pending.')
+    }
+    this.captureReady = true
+  }
 
   /**
    * Installs missing GNOME support and checks activation independently of files.

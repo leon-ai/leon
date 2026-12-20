@@ -26,10 +26,11 @@ interface LLMManifest {
   revision?: string
   sha256?: string
   shards?: { fileName: string, sizeBytes: number, checksum: string }[]
-  projector?: LocalLLMProjector
+  projector?: LocalLLMCompanion
+  draft?: LocalLLMCompanion
 }
 
-export interface LocalLLMProjector {
+export interface LocalLLMCompanion {
   fileName: string
   sizeBytes: number
   checksum: string
@@ -42,6 +43,7 @@ const LOCAL_PROVIDERS = new Set<LLMProviders>([
 ])
 const GGUF_EXTENSION = '.gguf'
 const PROJECTOR_DIRECTORY = 'projectors'
+const DRAFT_DIRECTORY = 'drafts'
 const SHA256_PATTERN = /^[a-f\d]{64}$/i
 
 /**
@@ -67,7 +69,7 @@ export async function listInstalledLLMModels(llmDirPath: string): Promise<string
       if (entry.isFile() && path.extname(entry.name).toLowerCase() === GGUF_EXTENSION) {
         return [entry.name]
       }
-      if (!entry.isDirectory() || entry.name === PROJECTOR_DIRECTORY) {
+      if (!entry.isDirectory() || (entry.name === PROJECTOR_DIRECTORY || entry.name === DRAFT_DIRECTORY)) {
         return []
       }
 
@@ -120,38 +122,58 @@ export function readLLMManifest(llmManifestPath: string): LLMManifest | null {
  */
 export function getLocalLLMProjectorPath(
   modelDirectory: string,
-  projector: LocalLLMProjector
+  projector: LocalLLMCompanion
 ): string {
   return path.join(modelDirectory, PROJECTOR_DIRECTORY, projector.checksum, projector.fileName)
 }
 
 /**
- * Resolves the verified companion recorded for this managed weight file.
+ * Keeps DFlash weights out of the language model picker.
  */
-export function getInstalledLocalLLMProjector(
-  modelPath: string
+export function getLocalLLMDraftPath(modelDirectory: string, draft: LocalLLMCompanion): string {
+  return path.join(modelDirectory, DRAFT_DIRECTORY, draft.checksum, draft.fileName)
+}
+
+/**
+ * Resolves the installed image encoder for a managed language model.
+ */
+export function getInstalledLocalLLMProjector(modelPath: string): { path: string, sizeBytes: number } | undefined {
+  return getInstalledLocalLLMCompanion(modelPath, 'projector')
+}
+
+/**
+ * Resolves the installed DFlash weights for the matching target model.
+ */
+export function getInstalledLocalLLMDraft(modelPath: string): { path: string, sizeBytes: number } | undefined {
+  return getInstalledLocalLLMCompanion(modelPath, 'draft')
+}
+
+function getInstalledLocalLLMCompanion(
+  modelPath: string, kind: 'projector' | 'draft'
 ): { path: string, sizeBytes: number } | undefined {
   const model = getLocalLLMModelForFile(path.basename(modelPath))
   const manifest = readLLMManifest(`${modelPath}.manifest.json`)
-  const projector = manifest?.projector
-  if (!manifest?.repository || !projector ||
-      (model && (manifest.repository !== model.repository || projector.fileName !== model.projectorFileName)) ||
-      typeof projector.fileName !== 'string' || path.basename(projector.fileName) !== projector.fileName ||
-      path.extname(projector.fileName) !== GGUF_EXTENSION || typeof projector.checksum !== 'string' ||
-      !SHA256_PATTERN.test(projector.checksum) ||
-      !Number.isSafeInteger(projector.sizeBytes) || projector.sizeBytes <= 0) {
+  const companion = manifest?.[kind]
+  const expectedFilename = kind === 'projector' ? model?.projectorFileName : model?.draftFileName
+  if (!manifest?.repository || !companion ||
+      (model && (manifest.repository !== model.repository || companion.fileName !== expectedFilename)) ||
+      (kind === 'draft' && (!expectedFilename || manifest.revision !== companion.revision)) ||
+      typeof companion.fileName !== 'string' || path.basename(companion.fileName) !== companion.fileName ||
+      path.extname(companion.fileName) !== GGUF_EXTENSION || typeof companion.checksum !== 'string' ||
+      !SHA256_PATTERN.test(companion.checksum) ||
+      !Number.isSafeInteger(companion.sizeBytes) || companion.sizeBytes <= 0) {
     return undefined
   }
 
-  const projectorPath = getLocalLLMProjectorPath(path.dirname(modelPath), projector)
-
+  const resolvePath = kind === 'projector' ? getLocalLLMProjectorPath : getLocalLLMDraftPath
+  const companionPath = resolvePath(path.dirname(modelPath), companion)
   try {
-    const stat = fs.statSync(projectorPath)
-    if (stat.isFile() && stat.size === projector.sizeBytes) {
-      return { path: projectorPath, sizeBytes: stat.size }
+    const stat = fs.statSync(companionPath, { throwIfNoEntry: false })
+    if (stat?.isFile() && stat.size === companion.sizeBytes) {
+      return { path: companionPath, sizeBytes: stat.size }
     }
   } catch {
-    // Unavailable companions leave the language model usable.
+    // An inaccessible companion leaves the language model usable.
   }
 
   return undefined

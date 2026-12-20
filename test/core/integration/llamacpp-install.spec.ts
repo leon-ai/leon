@@ -19,7 +19,7 @@ const fixture = await vi.hoisted(async () => {
   return {
     root: await fs.mkdtemp(path.join(os.tmpdir(), 'leon-llamacpp-install-')),
     platform: 'win32', architecture: 'x64', endpoint: '', devices: true, fitterDevices: true,
-    cudaFitterUsesVulkan: false, runtimeStatus: 200, corruptedAsset: '',
+    cudaFitterUsesVulkan: false, runtimeStatus: 200, corruptedAsset: '', probeTimeMs: 0,
     downloads: [] as string[], extractions: [] as string[], runs: [] as string[],
     succeed: vi.fn(), fail: vi.fn(), warning: vi.fn()
   }
@@ -56,7 +56,7 @@ vi.mock('@/helpers/system-helper', async (load) => {
       hasGPU: (): boolean => false,
       getGraphicsComputeAPI: (): string => 'cpu',
       getGPUDeviceNames: (): string[] => [],
-      getTotalVRAM: (): number => 0,
+      getTotalVRAM: (): number => fixture.platform === 'darwin' ? 16 : 0,
       getNvidiaGPUInfo: (): object => ({ names: ['Fixture NVIDIA GPU'], totalVRAM: 16 }),
       canSupportLocalLLM: (total: number): boolean => total > 0
     })
@@ -89,8 +89,14 @@ vi.mock('@/helpers/runtime-helper', async (load) => {
 
   return { RuntimeHelper: class extends actual.RuntimeHelper {
     // Portable subprocess fixtures stand in for platform-specific native binaries.
-    static override async runBinary(binary: string, args: string[]): Promise<string> {
+    static override async runBinary(
+      binary: string, args: string[], options: { timeoutMs: number }
+    ): Promise<string> {
       fixture.runs.push(binary)
+      if (args.includes('--list-devices') && fixture.probeTimeMs > options.timeoutMs) {
+        throw Object.assign(new Error('Device probe exited'), { killed: true })
+      }
+
       const { stdout } = await execa(process.execPath, [binary, ...args], {
         env: {
           LEON_TEST_LLAMA_DEVICES: String(fixture.devices),
@@ -149,11 +155,13 @@ let libraries: Buffer
 let linuxCuda: Buffer
 let linuxVulkan: Buffer
 let linuxLibraries: Buffer
+let macMetal: Buffer
 const server = createServer((request, response) => {
   const asset = request.url ?? ''
   const runtime = asset.startsWith('/cudart-')
   const original = asset.endsWith('.zip') ? (runtime ? libraries : binaries)
-    : (runtime ? linuxLibraries : asset.includes('-cuda-') ? linuxCuda : linuxVulkan)
+    : asset.includes('-macos-') ? macMetal
+      : (runtime ? linuxLibraries : asset.includes('-cuda-') ? linuxCuda : linuxVulkan)
   const body = asset === `/${fixture.corruptedAsset}`
     ? Buffer.concat([original, Buffer.from('unexpected bytes')]) : original
   response.writeHead(runtime ? fixture.runtimeStatus : 200, { 'content-length': body.length })
@@ -206,13 +214,16 @@ beforeAll(async () => {
   const linuxCudaRoot = path.join(fixture.root, 'linux-cuda')
   const linuxVulkanRoot = path.join(fixture.root, 'linux-vulkan')
   const linuxLibraryRoot = path.join(fixture.root, 'linux-runtime-libraries')
+  const macMetalRoot = path.join(fixture.root, 'macos-metal')
   await writeBinaries(linuxCudaRoot, '')
   await writeBinaries(linuxVulkanRoot, '', 'Vulkan')
+  await writeBinaries(macMetalRoot, '', 'MTL')
   await fs.mkdir(linuxLibraryRoot)
   await fs.writeFile(path.join(linuxLibraryRoot, LINUX_CUDA_LIBRARY), 'runtime library fixture')
   linuxCuda = await packLinux(linuxCudaRoot)
   linuxVulkan = await packLinux(linuxVulkanRoot)
   linuxLibraries = await packLinux(linuxLibraryRoot)
+  macMetal = await packLinux(macMetalRoot)
 
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -236,6 +247,7 @@ beforeEach(async () => {
   fixture.extractions = []
   fixture.runs = []
   fixture.corruptedAsset = ''
+  fixture.probeTimeMs = 0
 
   const pin = (body: Buffer): { sha256: string } => ({ sha256: createHash('sha256').update(body).digest('hex') })
   await fs.writeFile(versionsPath, JSON.stringify({
@@ -249,8 +261,7 @@ beforeEach(async () => {
       [BinaryFolderNames.LinuxARM64]: {
         cuda: pin(linuxCuda), cudaRuntime: pin(linuxLibraries), vulkan: pin(linuxVulkan)
       },
-      [BinaryFolderNames.MacOS64Bit]: { metal: pin(linuxVulkan) },
-      [BinaryFolderNames.MacOSARM64]: { metal: pin(linuxVulkan) }
+      [BinaryFolderNames.MacOSARM64]: { metal: pin(macMetal) }
     }
   }))
 })
@@ -376,6 +387,7 @@ describe('managed llama.cpp installation', () => {
 
   it.each(['linux', 'darwin'])('refuses to reuse or publish a %s runtime without its detected GPU', async (platform) => {
     fixture.platform = platform
+    fixture.architecture = platform === 'darwin' ? 'arm64' : 'x64'
     fixture.devices = false
     await writeBinaries(binaryDirectory, '')
     await fs.writeFile(manifestPath, JSON.stringify({
@@ -392,6 +404,41 @@ describe('managed llama.cpp installation', () => {
     }
     expect(await readInstalledDirectory()).toBe(binaryDirectory)
     expect(fixture.succeed).not.toHaveBeenCalled()
+  })
+
+  it('skips managed local AI on Intel Macs without downloading a runtime', async () => {
+    fixture.platform = 'darwin'
+    fixture.architecture = 'x64'
+    const { default: inspect } = await import('@@/scripts/setup/local-ai-capability')
+    const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
+
+    expect((await inspect()).canInstallLocalAI).toBe(false)
+    await expect(setup({ hasGPU: true, graphicsComputeAPI: 'metal' })).resolves.toBe(false)
+    expect(fixture.downloads).toHaveLength(0)
+  })
+
+  it('allows cold Metal initialization to finish before publishing the runtime', async () => {
+    fixture.platform = 'darwin'
+    fixture.architecture = 'arm64'
+    fixture.probeTimeMs = 45_000
+    const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
+
+    await expect(setup({ hasGPU: true, graphicsComputeAPI: 'metal' })).resolves.toBe(true)
+    expect(fixture.downloads.map((url) => path.basename(url))).toEqual([
+      'llama-fixture-release-bin-macos-arm64.tar.gz'
+    ])
+    expect(await fs.stat(manifestPath)).toBeDefined()
+  })
+
+  it('reports which probe timed out and leaves the staged runtime unpublished', async () => {
+    fixture.platform = 'darwin'
+    fixture.architecture = 'arm64'
+    fixture.probeTimeMs = 61_000
+    const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
+
+    await expect(setup({ hasGPU: true, graphicsComputeAPI: 'metal' }))
+      .rejects.toThrow('llama-server. The check timed out after 60 seconds')
+    await expect(fs.stat(manifestPath)).rejects.toHaveProperty('code', 'ENOENT')
   })
 
   it.each([

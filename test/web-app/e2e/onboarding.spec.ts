@@ -358,8 +358,10 @@ test('local setup waits for approval and follows each file through a reload befo
   await page.getByRole('radio', { name: 'Run a local model' }).click()
   await expect(page.getByRole('list', { name: 'Execution plan' }).getByRole('listitem'))
     .toHaveText(['Assessing Example Q8_0...', 'Assessing Example Q4_K_M...'])
-  localJob.progress = { stage: 'recommended', name: 'Example', precision: 'Q4_K_M', sizeBytes: 6_000_000_000, vision: true }
-  await expect(page.getByText(/6 GB including the vision file/)).toBeVisible()
+  localJob.progress = {
+    stage: 'recommended', name: 'Example', precision: 'Q4_K_M', sizeBytes: 6_000_000_000, vision: true, draft: true
+  }
+  await expect(page.getByText(/6 GB including the vision file and draft model/)).toBeVisible()
   expect(approved).toBe(false)
   await page.getByRole('button', { name: 'Download model' }).click()
   await expect(page.getByText('25%')).toBeVisible()
@@ -371,6 +373,9 @@ test('local setup waits for approval and follows each file through a reload befo
   localJob.progress = { stage: 'downloading', kind: 'vision', fileName: 'vision.gguf', downloadedBytes: 3, sizeBytes: 4 }
   await expect(page.getByRole('progressbar', { name: 'Downloading vision file' })).toBeVisible()
   await expect(page.getByText('75%')).toBeVisible()
+  localJob.progress = { stage: 'downloading', kind: 'draft', fileName: 'draft.gguf', downloadedBytes: 1, sizeBytes: 2 }
+  await expect(page.getByRole('progressbar', { name: 'Downloading draft model' })).toBeVisible()
+  await expect(page.getByText('50%')).toBeVisible()
   expect(activated).toBe('')
   localJob.progress = { stage: 'installed', model: 'example/part-1.gguf' }
   await expect(page.getByRole('button', { name: 'Meet Leon' })).toBeVisible()

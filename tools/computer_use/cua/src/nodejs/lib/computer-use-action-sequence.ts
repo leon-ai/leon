@@ -16,16 +16,23 @@ const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value', 'aut
 const ACT_STEP_FIELDS = new Set([
   'action', 'parameters', 'wait_for_folder_sheet', 'wait_for_window', 'wait_for_title', 'wait_for', 'expect'
 ])
-const ACT_FOCUS_PARAMETERS = new Set(['x', 'y', 'expect', 'settle_ms'])
+const PIXEL_CLICK_PARAMETERS = new Set(['x', 'y', 'count', 'button'])
+const ACT_FOCUS_PARAMETERS = new Set([...PIXEL_CLICK_PARAMETERS, 'expect', 'settle_ms'])
 
 /** Semantic targets need a fresh snapshot, even if an earlier token is still available. */
 export function hasSequenceSelector(parameters: Record<string, unknown>): boolean {
   return hasText(parameters['name']) || hasText(parameters['automation_id'])
 }
 
-export interface OpenOnlyControls {
+/** A rejected native action cannot be retried against the same snapshot. */
+export class UnsupportedControlActionError extends Error {}
+
+export interface ObservedControls {
   window: string
-  tokens: Set<string>
+  openOnly: Set<string>
+  withoutMenu: Set<string>
+  disabled: Set<string>
+  customActions: boolean
 }
 
 export type SequenceStep = Record<string, unknown> & {
@@ -87,23 +94,82 @@ export function resolveSettleMs(value: unknown): number {
   return Math.min(Number(settleMs), COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS)
 }
 
-// Focused input uses a single observed target. Expand it before applying
-// the same checks as a general action sequence.
-function expandFocusedSteps(
-  input: ToolExecutionContext,
+function isBatchTarget(target: Record<string, unknown> | null): boolean {
+  if (target?.['kind'] === 'desktop') {
+    return hasText(target['display_id']) && target['live_view'] == null &&
+      target['pid'] == null && target['window_id'] == null
+  }
+  return target?.['kind'] === 'window' && target['display_id'] == null &&
+    Number.isSafeInteger(target['pid']) && Number(target['pid']) > 0 &&
+    Number.isSafeInteger(target['window_id']) && Number(target['window_id']) > 0
+}
+
+/** Check token actions before dispatch, including the first step of a batch. */
+export function checkControlAction(parameters: Record<string, unknown>, controls?: ObservedControls): void {
+  const token = parameters['element_token']
+  if (hasText(token) && controls?.disabled.has(token)) {
+    throw new UnsupportedControlActionError('This control was disabled in the last snapshot. Inspect its enabled siblings and listed custom actions or observe again after the prerequisite changes. No input was sent.')
+  }
+  if (hasText(token) && controls?.withoutMenu.has(token) &&
+      (parameters['button'] === 'right' || parameters['action'] === 'show_menu')) {
+    throw new UnsupportedControlActionError('This element does not advertise show_menu. For an intended custom action use its exact listed name as parameters.action. To drag, observe this window with live=false and include_screenshot=true, then use drag_elements with fresh tokens. No input was sent.')
+  }
+}
+
+/**
+ * Check the focused input contract before dispatch and again on the device.
+ * Only the device has the current window's native control capabilities.
+ */
+export function expandFocusedSteps(
   parameters: Record<string, unknown>,
-  openOnly?: OpenOnlyControls
+  controls?: ObservedControls
 ): unknown[] {
   const target = asRecord(parameters['target'])
-  const focus = asRecord(parameters['focus'])
+  let focus = asRecord(parameters['focus'])
   const steps = parameters['steps'] ?? []
-  if (!target || !Array.isArray(steps) || (parameters['focus'] != null &&
+  if (!target || !isBatchTarget(target) || !Array.isArray(steps)) {
+    throw new Error('Copy the exact capture_target with window pid and window_id or desktop display_id. Use an array for steps. No input was sent.')
+  }
+  if (parameters['focus'] != null &&
       (!focus || !Number.isFinite(focus['x']) || !Number.isFinite(focus['y']) ||
         Object.keys(focus).some((key) => !ACT_FOCUS_PARAMETERS.has(key)) ||
-        (focus['expect'] !== undefined && !hasText(focus['expect']))))) {
-    throw new Error('act requires an exact shared target and at most one focus={x,y}. No input was sent.')
+        (focus['expect'] !== undefined && !hasText(focus['expect'])))) {
+    throw new Error('Use one focus with screenshot x and y, optional button, count, expect or settle_ms. No input was sent.')
   }
   const expanded = steps.map(expandKeyboardStep)
+
+  // A leading point can be expressed as focus without moving any input.
+  // Keep the live handle and require plain text at the resulting focus.
+  const [first, ...rest] = expanded
+  const point = asRecord(first?.['parameters'])
+  const next = rest[0]
+  const text = asRecord(next?.['parameters'])
+  const plainTyping = rest.length === 1 && next?.['action'] === 'type_text' &&
+    text && Object.keys(text).length === 1 && hasText(text['text']) &&
+    Object.entries(next).every(([key, value]) => key === 'action' || key === 'parameters' || value === undefined)
+  const keysOnly = rest.every((step) => step?.['action'] === 'press_key')
+  if (!focus && first?.['action'] === 'click' && Object.keys(first).length === 2 && point &&
+      Number.isFinite(point['x']) && Number.isFinite(point['y']) &&
+      Object.keys(point).every((key) => PIXEL_CLICK_PARAMETERS.has(key)) &&
+      ((target['live_view'] == null && keysOnly) ||
+        (Object.keys(point).length === 2 && (!rest.length || plainTyping)))) {
+    focus = point
+    expanded.shift()
+  }
+
+  // A menu changes the input surface. Inspect it before sending another action.
+  const button = focus?.['button']
+  if (button !== undefined && button !== 'left' && !(button === 'right' &&
+      target['live_view'] == null && !expanded.length && focus?.['count'] === undefined &&
+      focus?.['expect'] === undefined && parameters['capture_after'] !== false)) {
+    throw new Error('Use button="right" alone in focus on a non-live screenshot, without count, expect or steps. Inspect the menu before continuing. No input was sent.')
+  }
+  const count = focus?.['count']
+  if (count !== undefined && (target['live_view'] != null ||
+      (count !== 1 && !(count === 2 && expanded.length === 0)))) {
+    throw new Error('Use count=2 only for a standalone double-click outside live views. No input was sent.')
+  }
+
   for (const [index, step] of expanded.entries()) {
     const stepParameters = asRecord(step?.['parameters'])
     if (!stepParameters || typeof step?.['action'] !== 'string' ||
@@ -117,13 +183,17 @@ function expandFocusedSteps(
     if (step['action'] === 'click' && hasText(token) &&
         (stepParameters['action'] ?? 'press') === 'press' && (stepParameters['button'] ?? 'left') === 'left' &&
         (stepParameters['count'] ?? 1) === 1 &&
-        openOnly?.window === getVisualTransformKey(input, target) &&
-        openOnly.tokens.has(token)) {
+        controls?.openOnly.has(token)) {
       throw new Error('This control advertises only open. No input was sent. For navigation prefer invoke_menu with wait_for_title. If opening the control is intended, use {action:"click", parameters:{action:"open", element_token}}.')
     }
-    if (stepParameters['x'] != null || stepParameters['y'] != null ||
-        resolveComputerUseSequenceParameters(stepParameters, target) === stepParameters) {
-      throw new Error('act steps use the shared target and semantic controls or keys. Put pixels only in focus={x,y}. No input was sent.')
+    if (step['action'] === 'click') {
+      checkControlAction(stepParameters, controls)
+    }
+    if (stepParameters['x'] != null || stepParameters['y'] != null) {
+      throw new Error('Put the first click in focus={x,y} and omit it from steps. For typing use steps=[{text:"…"}]. Observe again before another pixel click. No input was sent.')
+    }
+    if (resolveComputerUseSequenceParameters(stepParameters, target) === stepParameters) {
+      throw new Error('Use the shared target on act. Omit target and window or display IDs inside steps. No input was sent.')
     }
   }
 
@@ -163,9 +233,12 @@ export function prepareActionSequence(
   input: ToolExecutionContext,
   parameters: Record<string, unknown>,
   focused: boolean,
-  openOnly?: OpenOnlyControls
+  controls?: ObservedControls
 ): { batchTarget: Record<string, unknown> | null, steps: SequenceStep[] } {
-  const steps = focused ? expandFocusedSteps(input, parameters, openOnly) : parameters['steps']
+  const batchTarget = asRecord(parameters['target'])
+  const observed = batchTarget && controls?.window === getVisualTransformKey(input, batchTarget)
+    ? controls : undefined
+  const steps = focused ? expandFocusedSteps(parameters, observed) : parameters['steps']
   const limit = focused && Array.isArray(parameters['buttons'])
     ? COMPUTER_USE_BUTTON_SEQUENCE_LIMIT : COMPUTER_USE_ACTION_SEQUENCE_LIMIT
   if (!Array.isArray(steps) || steps.length === 0 || steps.length > limit) {
@@ -174,13 +247,7 @@ export function prepareActionSequence(
     )
   }
 
-  const batchTarget = asRecord(parameters['target'])
-  if (parameters['target'] != null && (!batchTarget || !(
-    (batchTarget['kind'] === 'window' &&
-      Number.isSafeInteger(batchTarget['pid']) && Number(batchTarget['pid']) > 0 &&
-      Number.isSafeInteger(batchTarget['window_id']) && Number(batchTarget['window_id']) > 0) ||
-    (batchTarget['kind'] === 'desktop' && hasText(batchTarget['display_id']))
-  ))) {
+  if (!focused && parameters['target'] != null && !isBatchTarget(batchTarget)) {
     throw new Error('A batch target must identify an exact observed window or desktop display.')
   }
 
@@ -215,6 +282,11 @@ export function prepareActionSequence(
         throw new Error('Use one key per press_key, modifiers and a key for hotkey, or text for type_text.')
       }
       const named = hasSequenceSelector(stepParameters)
+      const row = stepParameters['row']
+      if (row != null && (!focused || !hasText(batchTarget?.['live_view']) ||
+          !Number.isSafeInteger(row) || Number(row) < 0 || named || stepParameters['element_token'] != null)) {
+        throw new Error('A row requires its live view and cannot be combined with other selectors.')
+      }
       const title = step['wait_for_title']
       if (title !== undefined && (!focused || !hasText(title) || batchTarget?.['kind'] !== 'window')) {
         throw new Error('wait_for_title requires act with an exact window and a nonempty title.')
@@ -250,7 +322,7 @@ export function prepareActionSequence(
         throw new Error('A fresh named lookup or check invalidates earlier tokens and pixels. Use exact names or focused keyboard input after it.')
       }
       if (step['action'] === 'set_value' &&
-          (typeof stepParameters['value'] !== 'string' || (!named && !hasText(stepParameters['element_token'])))) {
+          (typeof stepParameters['value'] !== 'string' || (!named && row == null && !hasText(stepParameters['element_token'])))) {
         throw new Error('set_value requires value and a current element_token or exact name.')
       }
       refreshed ||= readsState || hasText(step['expect'])

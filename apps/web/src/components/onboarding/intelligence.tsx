@@ -20,6 +20,11 @@ import { modelProviders, type ModelProvider } from '@/data/model-catalog'
 import { SetupPlan } from './setup-plan'
 
 const FIND_MODEL = 'recommend'
+const DOWNLOAD_LABELS = {
+  weights: 'Downloading model',
+  vision: 'Downloading vision file',
+  draft: 'Downloading draft model'
+}
 const SCROLL_HINT_BASE_MS = 740
 const SCROLL_HINT_PER_PAGE_MS = 110
 const SCROLL_HINT_MAX_MS = 1_600
@@ -100,14 +105,15 @@ export function ConnectionPanel({
     }))} />}
     {screen.stage === 'recommended' && <p>
       I recommend this model for your computer. It takes {formatBytes(screen.sizeBytes)}
-      {screen.vision ? ' including the vision file' : ''}.
+      {screen.vision && ' including the vision file'}
+      {screen.draft && (screen.vision ? ' and draft model' : ' including the draft model')}.
     </p>}
     {screen.stage === 'confirm' && <p>{screen.description}</p>}
     {screen.stage === 'authorizing' && <p role="status">I’m waiting for you to finish signing in through your browser...</p>}
     {screen.stage === 'checking' && <p role="status">{screen.message}</p>}
     {screen.stage === 'downloading' && <>
       <p>{screen.fileName} · {formatBytes(screen.sizeBytes)}</p>
-      <Progress label={screen.kind === 'vision' ? 'Downloading vision file' : 'Downloading model'}
+      <Progress label={DOWNLOAD_LABELS[screen.kind]}
         value={screen.downloadedBytes} max={screen.sizeBytes} />
     </>}
     {screen.stage === 'failed' && <p role="alert">{screen.message}</p>}

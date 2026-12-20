@@ -63,6 +63,76 @@ describe('repeated successful UI observations', () => {
   const block = (history: ExecutionRecord[], next = history.at(-1)!): string | null =>
     getComputerUseRetryBlocker(history, next.function, next.requestedToolInput!)
 
+  it('keeps distinct token navigation focused but stops returning through the same controls', () => {
+    const target = { kind: 'window', pid: 41, window_id: 12 }
+    const press = (token: string, snapshot: string, tree: string, changes = {}): ExecutionRecord =>
+      observation('computer_use.cua.act', {
+        target, steps: [{ action: 'click', parameters: { element_token: token } }]
+      }, {
+        steps: [{ action: 'click', success: true, result: { effect: 'unverifiable' } }],
+        post_action_state: {
+          ...target, snapshot_id: snapshot, tree_markdown: tree, truncated: false, element_count: 4,
+          returned_element_count: 4, total_element_count: 4, ...changes
+        }
+      })
+    const path = (prefix: string, changes = {}): ExecutionRecord[] => [
+      press(prefix + '0:2', prefix + '1', 'Overview'),
+      press(prefix + '1:3', prefix + '2', 'Options', changes),
+      press(prefix + '2:1', prefix + '3', 'Selection')
+    ]
+    const first = [...path('a'), press('a3:2', 'a4', 'Edit'), read()]
+    const repeat = [...first, ...path('b')]
+    const same = press('b3:2', 'b4', 'Edit')
+    expect(getComputerUseConvergence(path('a'))).toBeNull()
+    expect(getComputerUseConvergence(path('a', { truncated: true }))).not.toBeNull()
+    expect(getComputerUseConvergence(path('a', { tree_markdown: 'Selection' }))).not.toBeNull()
+    expect(block(repeat, same)).toContain('same screens')
+    expect(block(repeat, press('b3:1', 'b4', 'Review'))).toBeNull()
+    for (const change of [{ window_id: 42 }, { truncated: true }, { tree_markdown: 'New options' }]) {
+      expect(block([...first, ...path('b', change)], same)).toBeNull()
+    }
+    expect(block([...first, click(), ...path('b')], same)).toBeNull()
+  })
+
+  it('keeps expired native tokens and live view handles separate on the same window', () => {
+    const target = { kind: 'window', pid: 41, window_id: 12 }
+    const press = (parameters: object, window = target): ExecutionRecord =>
+      observation('computer_use.cua.act', { target: window, steps: [{ action: 'click', parameters }] }, {})
+    const live = { ...target, live_view: 'watch' }
+    const old = { element_token: 'old:3' }
+    const native = read({ snapshot_id: 'new', invalidated_snapshot_ids: ['old'] })
+    const watch = read({ capture_target: live })
+    expect(block([native], press(old))).toContain('expired')
+    expect(block([native], press({ element_token: 'new:3' }))).toBeNull()
+    expect(block([watch], press(old))).toContain('live=false')
+    expect(block([watch], press({ row: 3 }, live))).toBeNull()
+    expect(block([watch], press(old, { ...target, pid: 99 }))).toBeNull()
+  })
+
+  it('stops alternating refused steps across unchanged snapshots but allows a changed window', () => {
+    const observe = (snapshot: string, tree = 'Editor'): ExecutionRecord => read({
+      snapshot_id: snapshot, tree_markdown: tree, returned_element_count: 4,
+      total_element_count: 4, element_count: 4, truncated: false
+    })
+    const refused = (index: number, snapshot: string): ExecutionRecord => ({
+      function: 'computer_use.cua.act',
+      status: 'error',
+      requestedToolInput: JSON.stringify({
+        target: { kind: 'window', pid: 41, window_id: 12 },
+        steps: [{ action: 'click', parameters: { element_token: `${snapshot}:${index}` } }]
+      }),
+      observation: JSON.stringify({ data: { output: { result: {
+        steps: [{ action: 'click', success: false, error_code: 'foreground_changed' }]
+      } } } })
+    })
+    const attempts = [observe('old'), refused(1, 'old'), refused(2, 'old')]
+    expect(block(attempts, refused(1, 'old'))).toContain('foreground')
+    expect(block([...attempts, observe('new')], refused(1, 'new'))).toContain('foreground')
+    expect(block([...attempts, observe('new')], refused(3, 'new'))).toBeNull()
+    expect(block([...attempts, observe('new', 'Other editor')], refused(1, 'new'))).toBeNull()
+    expect(block([...attempts, observation('computer_use.cua.bring_to_front', window, {})], refused(1, 'old'))).toBeNull()
+  })
+
   it('requests the exact observed window for a token-only click without retargeting old input', () => {
     const token = { element_token: 's00000001:12' }
     const state = read({ snapshot_id: 's00000001' })
@@ -397,6 +467,102 @@ describe('computer-use retry guard', () => {
     expect(buildComputerUseConvergenceHint([sequence])).toContain('sequence')
     expect(buildComputerUseConvergenceHint([sequence])).not.toContain('same visual state')
     expect(buildComputerUseConvergenceHint([batch()])).toBeNull()
+  })
+
+  it('bounds refused points across changing frames while leaving fresh native input available', () => {
+    const name = 'computer_use.cua.act'
+    const window = { kind: 'window', pid: 42, window_id: 7 }
+    const focus = { x: 60, y: 30 }
+    const attempt = (view: string, next: string): ExecutionRecord => ({
+      function: name, status: 'error',
+      requestedToolInput: JSON.stringify({ target: { ...window, live_view: view }, focus, steps: [{ text: 'Find' }] }),
+      observation: JSON.stringify({ data: { output: { result: {
+        error_code: 'live_input_not_sent', attempted_action_count: 0, completed_action_count: 0, missing_receipt: false,
+        steps: [{ action: 'click', success: false }, { action: 'type_text', success: false }],
+        post_action_state: { ...window, visual_state_id: next, capture_target: { ...window, live_view: next } }
+      } } } })
+    })
+    const history = [attempt('first', 'second'), attempt('second', 'third')]
+    const current = { ...window, live_view: 'third' }
+    const check = (target: object, point = focus): string | null =>
+      getComputerUseRetryBlocker(history, name, JSON.stringify({ target, focus: point }))
+    expect(check(current)).toContain('live=false')
+    expect(check(window)).toBeNull()
+    expect(check({ ...current, window_id: 8 })).toBeNull()
+    expect(check(current, { x: 360, y: 250 })).toBeNull()
+  })
+
+  it('accepts a leading click and plain typing on the current view without reusing a refused view', () => {
+    const name = 'computer_use.cua.act'
+    const win = { kind: 'window', pid: 42, window_id: 7 }
+    const current = { ...win, live_view: 'current' }
+    const click = { action: 'click', parameters: { x: 50, y: 30 } }
+    const type = { action: 'type_text', parameters: { text: 'Search terms' } }
+    const request = (target: object, steps: object[]): string => JSON.stringify({ target, steps })
+    const failed: ExecutionRecord = {
+      function: name, status: 'error',
+      requestedToolInput: request({ ...win, live_view: 'old' }, [click]),
+      observation: JSON.stringify({ data: { output: { result: {
+        error_code: 'live_input_not_sent', post_action_state: { capture_target: current }
+      } } } })
+    }
+    expect(getComputerUseRetryBlocker([failed], name, failed.requestedToolInput!)).toContain('expired')
+    for (const steps of [[click], [click, type], [click, { text: 'Search terms' }]]) {
+      expect(getComputerUseRetryBlocker([failed], name, request(current, steps))).toBeNull()
+      expect(getComputerUseRetryBlocker([], name, request(win, steps))).toBeNull()
+    }
+    for (const steps of [
+      [type, click], [click, click], [{ ...click, expect: 'Title' }, type],
+      [click, { ...type, parameters: { ...type.parameters, element_token: 'other' } }],
+      [click, { ...type, parameters: { ...type.parameters, mode: 'replace' } }]
+    ]) {
+      expect(getComputerUseRetryBlocker([], name, request(current, steps))).toContain('No input was sent')
+    }
+  })
+
+  it('rejects unsafe pixel menus before dispatch and allows standalone grounded requests', () => {
+    const name = 'computer_use.cua.act'
+    const focus = { x: 4, y: 8, button: 'right' }
+    const check = (args: object): string | null =>
+      getComputerUseRetryBlocker([], name, JSON.stringify({ target: TARGET, ...args }))
+    expect(check({ focus })).toBeNull()
+    expect(check({ steps: [{ action: 'click', parameters: focus }] })).toBeNull()
+    for (const args of [
+      { focus, steps: [{ key: 'return' }] }, { focus: { ...focus, count: 2 } },
+      { focus: { ...focus, extra: true } }, { focus, target: { kind: 'desktop' } },
+      { focus, target: { kind: 'window', pid: 42, window_id: 7, live_view: 'active' } }
+    ]) {
+      expect(check(args)).toContain('No input was sent')
+    }
+  })
+
+  it('blocks repeated unsupported controls even when no batch step ran', () => {
+    const name = 'computer_use.cua.act'
+    const target = { kind: 'window', pid: 42, window_id: 7 }
+    const menu = (token: string): string => JSON.stringify({
+      target, steps: [{ action: 'click', parameters: { element_token: token, button: 'right' } }]
+    })
+    const failed: ExecutionRecord = {
+      function: name, requestedToolInput: menu('first'), status: 'error',
+      observation: JSON.stringify({ error_code: 'unsupported_control_action', effect: 'not_sent' })
+    }
+    expect(getComputerUseRetryBlocker([failed], name, menu('first'))).toContain('retry blocked')
+    expect(getComputerUseRetryBlocker([failed], name, menu('second'))).toBeNull()
+    const pixels = JSON.stringify({ target: TARGET, focus: { x: 20, y: 30, button: 'right' } })
+    expect(getComputerUseRetryBlocker([failed], name, pixels)).toContain('Observe')
+    expect(getComputerUseRetryBlocker([failed, batch()], name, pixels)).toBeNull()
+  })
+
+  it('requests a non-live window capture before dragging tokens from a tree or live view', () => {
+    const win = { pid: 42, window_id: 7 }
+    const drag = JSON.stringify({ ...win, from_element_token: 'view:1', to_element_token: 'view:2' })
+    const check = (state: object): string | null => getComputerUseRetryBlocker([{
+      function: 'computer_use.cua.observe', status: 'success',
+      observation: JSON.stringify({ data: { output: { result: { ...win, ...state } } } })
+    }], 'computer_use.cua.drag_elements', drag)
+    expect(check({ snapshot_id: 'view' })).toContain('live=false')
+    expect(check({ capture_target: { live_view: 'active' } })).toContain('live=false')
+    expect(check({ snapshot_id: 'view', screenshot_frame_valid: true })).toBeNull()
   })
 
   it('includes clicks inside executed and proposed batches', () => {

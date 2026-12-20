@@ -26,6 +26,7 @@ const MAX_PORT = 65_535
 const REMOTE_DEBUGGING_SETTINGS_URL = 'chrome://inspect/#remote-debugging'
 
 const COMMAND_TIMEOUT_MS = 60_000
+const DISCOVERY_TIMEOUT_MS = 10_000
 const MAX_OUTPUT_BYTES = 1_048_576
 const MAX_OUTPUT_PREVIEW_CHARACTERS = 16_000
 const SOURCE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url))
@@ -48,12 +49,14 @@ enum BrowserSetupState {
 interface BrowserSetupFacts {
   settings_path?: string
   user_data_dir?: string
+  available_user_data_dirs?: string[]
   settings_url?: string
   owner_steps: string[]
 }
 
 type BrowserCommandOptions = Pick<Options, 'input' | 'cwd' | 'timeout' | 'maxBuffer'> & {
   env: NodeJS.ProcessEnv
+  executable?: string
   reject: false
 }
 
@@ -231,40 +234,80 @@ export class BrowserUseTool extends Tool {
   }
 
   /**
-   * Resolve only the configured browser; never launch or copy an owner's profile.
+   * Let Browser Use check live profiles and stale port files before binding the daemon.
    */
-  private async resolveBrowserEndpoint(): Promise<string> {
+  private async discoverBrowser(env: NodeJS.ProcessEnv): Promise<string[]> {
+    const result = await this.command([
+      '-I', '-X', 'utf8', path.join(SOURCE_DIRECTORY, 'lib', 'browser-discovery.py')
+    ], {
+      executable: RuntimeHelper.resolveProjectPythonBinPath(SOURCE_DIRECTORY),
+      env,
+      timeout: DISCOVERY_TIMEOUT_MS,
+      reject: false
+    })
+
+    if (result.exitCode !== 0 || result.timedOut) {
+      throw new BrowserReadinessError(
+        `Browser discovery failed: ${result.stderr || result.shortMessage || 'No result'}`
+      )
+    }
+
+    return JSON.parse(result.stdout)
+  }
+
+  /**
+   * An explicit choice always wins, even if the selected browser is unavailable.
+   */
+  private async resolveBrowserEndpoint(env: NodeJS.ProcessEnv): Promise<string> {
     const settings = ToolkitConfig.loadToolSettings(this.toolkit, this.toolName, {}, true)
     const settingsPath = this.getSettingsPath()
-    const configurationRequired = (message: string): BrowserSetupRequiredError => new BrowserSetupRequiredError(
-      message,
-      BrowserSetupState.ConfigurationRequired,
-      {
+    const configurationRequired = (message: string, profiles?: string[]): BrowserSetupRequiredError =>
+      new BrowserSetupRequiredError(message, BrowserSetupState.ConfigurationRequired, {
         settings_path: settingsPath,
+        ...(profiles ? { available_user_data_dirs: profiles } : {}),
         owner_steps: ['Choose the Chromium browser to use if the owner preference is not already known.']
-      }
-    )
-    if (typeof settings['cdp_endpoint'] === 'string' && settings['cdp_endpoint'].trim()) {
-      let endpoint: URL
-      try {
-        endpoint = new URL(settings['cdp_endpoint'].trim())
-        if (!['http:', 'https:', 'ws:', 'wss:'].includes(endpoint.protocol)) throw new Error()
-      } catch {
+      })
+    const configuredEndpoint = settings['cdp_endpoint']
+
+    if (configuredEndpoint != null && typeof configuredEndpoint !== 'string') {
+      throw configurationRequired('cdp_endpoint must be an HTTP or WebSocket debugging endpoint.')
+    }
+    if (configuredEndpoint?.trim()) {
+      const endpoint = URL.parse(configuredEndpoint.trim())
+      if (!endpoint || !['http:', 'https:', 'ws:', 'wss:'].includes(endpoint.protocol)) {
         throw configurationRequired('cdp_endpoint must be an HTTP or WebSocket debugging endpoint.')
       }
+
       return endpoint.href
     }
 
-    if (typeof settings['user_data_dir'] !== 'string' || !path.isAbsolute(settings['user_data_dir'])) {
-      throw configurationRequired(
-        `Set user_data_dir to the chosen browser's absolute user data directory, or set cdp_endpoint, in ${settingsPath}.`
-      )
+    let directory = settings['user_data_dir']
+    if (directory == null || (typeof directory === 'string' && !directory.trim())) {
+      const profiles = await this.discoverBrowser(env)
+
+      if (!profiles.length) {
+        throw this.createBrowserConnectionError(
+          'I could not find an open Chromium browser with remote debugging enabled.',
+          BrowserSetupState.RemoteDebuggingRequired
+        )
+      }
+      if (profiles.length > 1) {
+        throw configurationRequired(
+          'I found multiple browsers and could not identify a unique system default.', profiles
+        )
+      }
+
+      directory = profiles[0]
+    }
+
+    if (typeof directory !== 'string' || !path.isAbsolute(directory)) {
+      throw configurationRequired('user_data_dir must be an absolute browser data directory.')
     }
 
     try {
       // Chromium publishes this endpoint after the owner enables remote debugging.
       // Reading it does not read cookies, clone the profile, or change browser settings.
-      const content = await fs.readFile(path.join(settings['user_data_dir'], 'DevToolsActivePort'), 'utf8')
+      const content = await fs.readFile(path.join(directory, 'DevToolsActivePort'), 'utf8')
       const [rawPort, socketPath] = content.trim().split('\n').map((line) => line.trim())
       const port = Number(rawPort)
       if (!Number.isInteger(port) || port <= 0 || port > MAX_PORT || !socketPath?.startsWith('/')) {
@@ -273,26 +316,27 @@ export class BrowserUseTool extends Tool {
       return `ws://127.0.0.1:${port}${socketPath}`
     } catch {
       throw this.createBrowserConnectionError(
-        'The configured browser has no discoverable debugging endpoint.',
+        'The selected browser has no discoverable debugging endpoint.',
         BrowserSetupState.RemoteDebuggingRequired,
         {
           settings_path: settingsPath,
-          user_data_dir: settings['user_data_dir']
+          user_data_dir: directory
         }
       )
     }
   }
 
   private async environment(): Promise<NodeJS.ProcessEnv> {
-    const endpoint = await this.resolveBrowserEndpoint()
     const environment: NodeJS.ProcessEnv = {
       ...CLI_ENVIRONMENT,
       ...await prepareBrowserUseEnvironment(this.getSettingsPath()),
       // The shared daemon tracks tabs per conversation, independently of the host shell.
-      BH_OWNER: process.env['LEON_SESSION_ID'] || 'default',
-      BU_CDP_WS: endpoint.startsWith('ws') ? endpoint : '',
-      BU_CDP_URL: endpoint.startsWith('http') ? endpoint : ''
+      BH_OWNER: process.env['LEON_SESSION_ID'] || 'default'
     }
+    const endpoint = await this.resolveBrowserEndpoint(environment)
+    environment['BU_CDP_WS'] = endpoint.startsWith('ws') ? endpoint : ''
+    environment['BU_CDP_URL'] = endpoint.startsWith('http') ? endpoint : ''
+
     const endpointPath = path.join(environment['BH_RUNTIME_DIR']!, 'endpoint')
     let previousEndpoint = ''
     try { previousEndpoint = await fs.readFile(endpointPath, 'utf8') } catch {
@@ -541,8 +585,9 @@ export class BrowserUseTool extends Tool {
       throw new Error('Browser execution canceled.')
     }
 
-    const child = execa<BrowserCommandOptions>(CLI_PATH, args, {
-      ...options,
+    const { executable = CLI_PATH, ...commandOptions } = options
+    const child = execa<BrowserCommandOptions>(executable, args, {
+      ...commandOptions,
       env: { ...RuntimeHelper.getManagedNodeEnvironment(), ...options.env }
     })
 

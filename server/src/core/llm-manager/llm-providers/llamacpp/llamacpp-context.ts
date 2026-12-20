@@ -48,16 +48,17 @@ const EXPERT_CACHE_ALIGNMENT_MIB = 128
 const CUDA_PREFILL_BATCH_TOKENS = 2_048
 const NATIVE_DRAFT_DEPTH = 2
 const QWEN4_CACHED_EXPERT_DRAFT_DEPTH = 1
-const QWEN4_MINIMUM_RUNTIME_BUILD = 13_002
+const DFLASH_WORKSPACE_MIB = 1_024
+const DFLASH_DEPTH = 7
 // The fit executable measures the main context only. MTP shares the model
 // weights but still needs a second context and working buffers.
 const NATIVE_DRAFT_RESERVE_MIB = 2_048
+const NATIVE_DRAFT_TYPE = 'draft-mtp'
 const QWEN4_ENGRAM_OVERRIDE = 'per_layer_token_embd=CPU'
 const MAXIMUM_PROMPT_CACHE_MIB = 8 * MIB_PER_GIB
 const CONTEXT_ALIGNMENT = 256
 const ESTIMATION_TIMEOUT_MS = 30_000
-// The first native launch can take much longer than a warm probe, especially on macOS.
-export const LLAMACPP_PROBE_TIMEOUT_MS = 60_000
+const DEVICE_LIST_TIMEOUT_MS = 10_000
 const DEVICE_LIST_HEADER = 'Available devices:'
 const DEVICE_LINE = /^(\S+): .+$/
 const DEVICE_FREE_MEMORY = /\((?:\d+(?:\.\d+)?) MiB, (\d+(?:\.\d+)?) MiB free\)$/
@@ -126,24 +127,27 @@ export function getLlamaCPPServerBinaryPath(): string {
 }
 
 /**
- * Excludes Qwen4 if setup recovered with an older managed release.
+ * Read the managed build number for model compatibility checks. Custom builds may omit it.
  */
-export function supportsManagedQwen4(): boolean {
+export function getManagedLlamaCPPBuild(): number | undefined {
   const version = readLlamaCPPInstallation()?.version
   const build = typeof version === 'string' ? version.match(/^b(\d+)$/)?.[1] : undefined
 
-  return build === undefined || Number(build) >= QWEN4_MINIMUM_RUNTIME_BUILD
+  return build === undefined ? undefined : Number(build)
 }
 
 /**
  * Read actual devices from a native binary, excluding backend startup logs.
  */
-export async function listLlamaCPPDevices(binary: string, signal?: AbortSignal): Promise<{
+export async function listLlamaCPPDevices(
+  binary: string,
+  { timeoutMs = DEVICE_LIST_TIMEOUT_MS, signal }: { timeoutMs?: number, signal?: AbortSignal } = {}
+): Promise<{
   id: string
   freeMiB: number | null
 }[]> {
   const output = await RuntimeHelper.runBinary(binary, ['--list-devices'], {
-    timeoutMs: LLAMACPP_PROBE_TIMEOUT_MS, ...(signal && { signal })
+    timeoutMs, ...(signal && { signal })
   })
   const lines = output.split('\n').map((line) => line.trim())
   const header = lines.indexOf(DEVICE_LIST_HEADER)
@@ -174,9 +178,19 @@ export function getLlamaCPPModelArguments(
 }
 
 /**
+ * Uses the matched DFlash-2 checkpoint only after native memory fitting.
+ */
+export function getLlamaCPPDraftArguments(draftPath: string): string[] {
+  return ['--spec-type', 'draft-dflash', '--spec-draft-model', draftPath,
+    '--spec-draft-ngl', 'all', '--spec-draft-n-max', String(DFLASH_DEPTH)]
+}
+
+/**
  * Budget current host availability after reserving system and prompt-cache memory.
  */
 export function getLlamaCPPHostMemoryBudget(reserveMiB?: number): {
+  totalMiB: number
+  availableMiB: number
   hostBudgetMiB: number
   cacheMiB: number
   unifiedMemory: boolean
@@ -194,7 +208,8 @@ export function getLlamaCPPHostMemoryBudget(reserveMiB?: number): {
     throw new LlamaCPPCapacityError('Not enough available RAM to load a local model while retaining the memory reserve.')
   }
 
-  return { hostBudgetMiB, cacheMiB,
+  return {
+    totalMiB, availableMiB, hostBudgetMiB, cacheMiB,
     unifiedMemory: SystemHelper.isMacOS() &&
       SystemHelper.getInformation().cpuArchitecture === CPUArchitectures.ARM64 }
 }
@@ -221,6 +236,8 @@ interface GGUFModelArchitecture {
  */
 export interface LlamaCPPDeviceAllocation {
   name: string
+  totalMiB: number
+  availableMiB: number
   estimatedMiB: number
   budgetMiB: number
   modelMiB: number
@@ -234,6 +251,8 @@ export interface LlamaCPPDeviceAllocation {
 export interface LlamaCPPContextPlan {
   arguments: string[]
   contextTokens: number
+  hostTotalMiB: number
+  hostAvailableMiB: number
   hostBudgetMiB: number
   cacheMiB: number
   estimatedMiB: number
@@ -242,6 +261,7 @@ export interface LlamaCPPContextPlan {
   executionMode: LlamaCPPExecutionMode
   gpuLayers: number
   projectorOnGPU?: boolean
+  draftOnGPU?: boolean
   cpuOffloadedModelRatio: number
   uncachedOffloadRatio: number
   expertCacheMiB: number
@@ -253,13 +273,24 @@ export interface LlamaCPPContextPlan {
 /**
  * Describe the execution path and each physical memory budget independently.
  */
-export function describeLlamaCPPContextPlan(plan: LlamaCPPContextPlan): string {
+export function describeLlamaCPPContextPlan(
+  plan: LlamaCPPContextPlan, separator = '; '
+): string {
   const gib = (mib: number): string => (mib / MIB_PER_GIB).toFixed(1)
+  const memory = (
+    label: string, total: number, available: number, budget: number, estimated: number
+  ): string => {
+    return `${label} (GiB) · ${gib(total)} total · ${gib(available)} available · ` +
+      `${gib(available - budget)} reserved · ${gib(budget)} budget · ${gib(estimated)} estimated`
+  }
   const allocations = [
-    `${plan.unifiedMemory ? 'shared RAM' : 'RAM'} ${gib(plan.hostEstimatedMiB)}/${gib(plan.hostBudgetMiB)} GiB`,
-    ...plan.devices.map((device) =>
-      `${device.name} ${gib(device.estimatedMiB)}/${gib(device.budgetMiB)} GiB`
-    )
+    memory(
+      plan.unifiedMemory ? 'Shared RAM' : 'RAM', plan.hostTotalMiB, plan.hostAvailableMiB,
+      plan.hostBudgetMiB, plan.hostEstimatedMiB
+    ),
+    ...plan.devices.map((device) => memory(
+      device.name, device.totalMiB, device.availableMiB, device.budgetMiB, device.estimatedMiB
+    ))
   ]
   const projector = plan.projectorOnGPU === undefined ? '' :
     ` · vision projector on ${plan.projectorOnGPU ? 'GPU' : 'CPU'}`
@@ -267,9 +298,13 @@ export function describeLlamaCPPContextPlan(plan: LlamaCPPContextPlan): string {
   const expertCache = plan.expertCacheMiB
     ? ` · expert cache ${gib(plan.expertCacheMiB)} GiB`
     : ''
+  const draft = plan.draftOnGPU ? ' · DFlash-2 on GPU' :
+    plan.arguments.includes(NATIVE_DRAFT_TYPE) ? ' · MTP drafting' : ''
   const prefill = plan.prefillBatchTokens ? ` · prefill batch ${plan.prefillBatchTokens} tokens` : ''
 
-  return `${EXECUTION_LABELS[plan.executionMode]} execution${projector}${expertCache}${prefill}; ${allocations.join('; ')}`
+  const execution = `${EXECUTION_LABELS[plan.executionMode]} execution${projector}${draft}${expertCache}${prefill}`
+
+  return [execution, ...allocations].join(separator)
 }
 
 async function estimateMemory(binary: string, args: string[]): Promise<MemoryRow[]> {
@@ -384,6 +419,7 @@ export async function resolveLlamaCPPContextPlan(
     requireGPU?: boolean
     minimumContextTokens?: number
     projectorSizeBytes?: number
+    draftSizeBytes?: number
     gguf?: GGUFModelArchitecture
   } = {}
 ): Promise<LlamaCPPContextPlan> {
@@ -406,9 +442,11 @@ export async function resolveLlamaCPPContextPlan(
       expertCacheMiB?: number
       prefillBatchTokens?: number
       useDraft?: boolean
+      externalDraftMiB?: number
+      allowContextFit?: boolean
     }
   ): Promise<LlamaCPPContextPlan> => {
-    const contextTokens = tuning ? minimumContextTokens : fixedContextTokens
+    const contextTokens = tuning && !tuning.allowContextFit ? minimumContextTokens : fixedContextTokens
 
     return fitLlamaCPPContext(serverBinary, modelArguments, reserveMiB, contextTokens, {
       ...options, minimumContextTokens, isQwen4, useDraft,
@@ -438,6 +476,23 @@ export async function resolveLlamaCPPContextPlan(
 
   const singleCUDA = !plan.unifiedMemory && plan.devices.length === 1 &&
     plan.devices[0]!.name.startsWith('CUDA')
+
+  // Fit the draft alongside the target and projector without reducing an
+  // explicit context or going below the preferred window for automatic plans.
+  const singleMetal = plan.unifiedMemory && plan.devices.length === 1 &&
+    plan.devices[0]!.name.startsWith('MTL')
+  if (options.draftSizeBytes && plan.executionMode === LlamaCPPExecutionMode.GPU &&
+      (singleCUDA || singleMetal)) {
+    const externalDraftMiB = Math.ceil(options.draftSizeBytes / BYTES_PER_MIB) + DFLASH_WORKSPACE_MIB
+    const minimum = fixedContextTokens ?? options.minimumContextTokens ??
+      Math.min(plan.contextTokens, PREFERRED_LOCAL_CONTEXT_TOKENS)
+    const tuned = await fit(minimum, plan.projectorOnGPU, {
+      externalDraftMiB, allowContextFit: true
+    }).catch(allowCapacityFallback)
+    if (tuned?.executionMode === LlamaCPPExecutionMode.GPU) {
+      return { ...tuned, draftOnGPU: true }
+    }
+  }
 
   if (isOrnith && singleCUDA && plan.executionMode === LlamaCPPExecutionMode.GPU) {
     // Prefer native drafts for generation. Keep language weights on the GPU
@@ -536,19 +591,20 @@ async function fitLlamaCPPContext(
     isQwen4: boolean
     expertCacheMiB?: number
     prefillBatchTokens?: number
+    externalDraftMiB?: number
   }
 ): Promise<LlamaCPPContextPlan> {
   const binary = path.join(path.dirname(serverBinary),
     SystemHelper.isWindows() ? 'llama-fit-params.exe' : 'llama-fit-params')
-  const totalMiB = Math.floor(SystemHelper.getTotalRAM() * MIB_PER_GIB)
   const hostBudget = getLlamaCPPHostMemoryBudget(reserveMiB)
-  const { cacheMiB, unifiedMemory } = hostBudget
+  const { totalMiB, availableMiB, cacheMiB, unifiedMemory } = hostBudget
   const projectorMiB = options.projectorMiB ?? 0
-  const draftMiB = options.useDraft ? NATIVE_DRAFT_RESERVE_MIB : 0
+  const draftMiB = options.externalDraftMiB ?? (options.useDraft ? NATIVE_DRAFT_RESERVE_MIB : 0)
   const expertCacheArguments = options.expertCacheMiB
     ? ['--moe-cache-mib', String(options.expertCacheMiB)] : []
   const hostBudgetMiB = hostBudget.hostBudgetMiB -
-    (unifiedMemory || !options.projectorOnGPU ? projectorMiB : 0) - draftMiB
+    (unifiedMemory || !options.projectorOnGPU ? projectorMiB : 0) -
+    (unifiedMemory || !options.externalDraftMiB ? draftMiB : 0)
 
   if (hostBudgetMiB <= 0) {
     throw new LlamaCPPCapacityError('Not enough available RAM for the local model and its inference buffers.')
@@ -559,7 +615,11 @@ async function fitLlamaCPPContext(
     ? ['--batch-size', String(options.prefillBatchTokens), '--ubatch-size', String(options.prefillBatchTokens)]
     : []
   const fitModelArguments = [...modelArguments, ...loadArguments, ...expertCacheArguments, ...batchArguments]
-  const initial = await estimateMemory(binary, fitModelArguments)
+  // A model's native maximum can inflate the host workspace and cause the
+  // fitter to offload layers that fit at the requested context.
+  const initial = await estimateMemory(binary, fixedContextTokens === undefined
+    ? fitModelArguments
+    : [...fitModelArguments, '--ctx-size', String(fixedContextTokens)])
   const devices = initial.filter((row) => row.kind === MemoryKind.Device)
   if (options.requireGPU && devices.length === 0) {
     throw new LlamaCPPBackendError('I cannot use the detected GPU with my managed llama.cpp runtime. Check its backend, runtime libraries and graphics driver before selecting a local model.')
@@ -621,6 +681,8 @@ async function fitLlamaCPPContext(
       const deviceAllocations = rows.filter((row) => row.kind === MemoryKind.Device)
         .map((row) => ({
           name: row.name,
+          totalMiB: row.total!,
+          availableMiB: row.free!,
           estimatedMiB: row.self,
           budgetMiB: Math.max(0, row.free! - deviceReserve(row)),
           modelMiB: row.model,
@@ -649,7 +711,7 @@ async function fitLlamaCPPContext(
           ...(options.useDraft
             // Shorter drafts limit the extra expert work when some weights
             // remain on the host and verified tokens use the device cache.
-            ? ['--spec-type', 'draft-mtp', '--spec-draft-n-max',
+            ? ['--spec-type', NATIVE_DRAFT_TYPE, '--spec-draft-n-max',
                 String(options.expertCacheMiB ? QWEN4_CACHED_EXPERT_DRAFT_DEPTH : NATIVE_DRAFT_DEPTH),
                 '--spec-draft-type-k', modelArguments[modelArguments.indexOf('--cache-type-k') + 1]!,
                 '--spec-draft-type-v', modelArguments[modelArguments.indexOf('--cache-type-v') + 1]!]
@@ -657,6 +719,8 @@ async function fitLlamaCPPContext(
           '--fit', 'off', '--cache-ram', String(cacheMiB)
         ],
         contextTokens, hostBudgetMiB, cacheMiB,
+        hostTotalMiB: totalMiB,
+        hostAvailableMiB: availableMiB,
         estimatedMiB: rows.reduce((total, row) => total + row.self, 0),
         hostEstimatedMiB: hostMiB,
         devices: deviceAllocations,

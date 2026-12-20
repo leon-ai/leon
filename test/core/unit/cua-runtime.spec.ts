@@ -16,9 +16,10 @@ import { expandComputerUseSequenceSteps } from '@@/tools/computer_use/cua/src/no
 import { panelOutputPath, watchPanelOutput } from '@@/tools/computer_use/cua/src/nodejs/lib/file-panel-output'
 import { createComputerUseSetOfMarkPlan } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-set-of-mark'
 import CuaTool from '@@/tools/computer_use/cua/src/nodejs/cua-tool'
-import { ComputerUseSetOfMarkMode } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
+import { ComputerUseSetOfMarkMode, type SheetFocus } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
 
 const PROFILE_NAME = 'computer-use-test'
+const HAS_NATIVE_SHEETS = process.platform === 'darwin'
 const PORTABLE_INPUT_SCHEMA_UNSUPPORTED_KEYWORDS = new Set([
   'allOf',
   'anyOf',
@@ -388,12 +389,15 @@ describe('CuaRuntime', () => {
     )
   })
 
+  // Only the macOS driver can verify focus and retry writes in native sheets.
   it.each([
-    'token', 'named setter', 'token setter', 'stale token', 'wrong field',
-    'lost focus', 'focus moved', 'wrong window', 'unchanged value', 'ambiguous field',
-    'wrong setter', 'menu setter', 'missing frame', 'document',
-    ...(process.platform === 'darwin' ? ['refused write', 'ignored write'] : [])
-  ])('guards native sheet retries with fresh field evidence (%s)', async (scenario) => {
+    'document', 'menu setter', 'token setter', 'token',
+    ...(HAS_NATIVE_SHEETS ? [
+      'named setter', 'stale token', 'wrong field', 'lost focus', 'focus moved',
+      'wrong window', 'unchanged value', 'ambiguous field', 'wrong setter', 'missing frame',
+      'refused write', 'ignored write'
+    ] : [])
+  ])('uses native sheet retries only with verified field evidence (%s)', async (scenario) => {
     const win = { pid: 42, window_id: 7 }
     const frame = { x: 10, y: 20, w: 120, h: 24 }
     const target = { kind: 'window', ...win }
@@ -405,13 +409,13 @@ describe('CuaRuntime', () => {
     let value = 'Untitled'
     let selected = false
     let reads = 0
-    const driver = Object.assign(createDriver({}), {
+    const driver = Object.assign(createDriver({}), HAS_NATIVE_SHEETS ? {
       replaceSheetValue,
-      readSheetFocus: async () => sheet && scenario !== 'lost focus' ? {
+      readSheetFocus: async (): Promise<SheetFocus | null> => sheet && scenario !== 'lost focus' ? {
         ...frame, y: selected && scenario === 'focus moved' ? 50 : frame.y,
         start: 0, length: selected ? value.length : 0
       } : null
-    })
+    } : {})
     driver.listToolsJson.mockResolvedValue(JSON.stringify({
       tools: ['type_text', 'hotkey', 'click'].map((name) => ({
         name, inputSchema: { properties: { delivery_mode: {} } }
@@ -482,11 +486,11 @@ describe('CuaRuntime', () => {
       expect(writes).toEqual([])
       return
     }
-    if (scenario === 'menu setter') {
+    if (scenario === 'menu setter' || (scenario === 'token setter' && !HAS_NATIVE_SHEETS)) {
       expect(writes.map(([name]) => name)).toEqual(['set_value', 'press_key'])
       return
     }
-    if (!sheet) {
+    if (!sheet || !HAS_NATIVE_SHEETS) {
       expect(writes.map(([name]) => name)).toEqual(['click', 'hotkey', 'type_text', 'press_key'])
       expect(JSON.parse(sent![1]).delivery_mode).toBe('foreground')
       return
@@ -1134,11 +1138,16 @@ describe('CuaRuntime', () => {
       toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'controls',
       functionName: 'get_window_state', parameters: { ...win, include_screenshot: false }
     })
-    expect(view.output['result']).toMatchObject({ input_hint: expect.stringContaining(hint) })
+    expect(view.success, view.message).toBe(true)
+    if (process.platform === 'darwin') {
+      expect(view.output['result']).toMatchObject({ input_hint: expect.stringContaining(hint) })
+    } else {
+      expect(view.output['result']).not.toHaveProperty('input_hint')
+    }
     expect(driver.callTool.mock.calls.map(([name]) => name)).toEqual(['start_session', 'get_window_state'])
   })
 
-  it('does not silently press or open a control that only advertises open', async () => {
+  it.runIf(process.platform === 'darwin')('does not silently press or open a control that only advertises open', async () => {
     const win = { pid: 42, window_id: 7 }
     const target = { kind: 'window', ...win }
     const token = 's00000001:1'
@@ -1176,6 +1185,133 @@ describe('CuaRuntime', () => {
     const clicks = driver.callTool.mock.calls.filter(([name]) => name === 'click')
     expect(clicks).toHaveLength(1)
     expect(JSON.parse(clicks[0]![1])).toMatchObject({ action: 'open', element_token: token, target })
+  })
+
+  it.runIf(process.platform === 'darwin')('captures a window with only system controls but preserves useful accessibility views', async () => {
+    const win = { pid: 42, window_id: 7 }
+    const driver = Object.assign(createDriver({}), { readSheetFocus: async () => null })
+    const elements: object[] = ['AXWindow', 'AXGroup', 'AXButton', 'AXMenuBar', 'AXMenuBarItem'].map((role) => ({ role }))
+    const reads: boolean[] = []
+    driver.callTool.mockImplementation(async (name, raw) => {
+      const capture = name === 'get_window_state' && JSON.parse(raw).include_screenshot === true
+      if (name === 'get_window_state') {
+        reads.push(capture)
+      }
+      const state = name === 'list_apps'
+        ? { apps: [{ name: 'Player', pid: win.pid, active: true, running: true }] }
+        : name === 'list_windows'
+          ? { windows: [{ ...win, is_on_screen: true, app_name: 'Player' }] }
+          : { ...win, elements, snapshot_id: 'view', element_count: elements.length, tree_markdown: 'Window' }
+      return { images: capture ? [{ mimeType: 'image/png', dataBase64: 'aW1hZ2U=' }] : [],
+        text: '', isError: false, degraded: false, structuredJson: JSON.stringify(state) }
+    })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const input = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'player',
+      functionName: 'open_app', parameters: { app_name: 'Player' } }
+    const view = await runtime.execute(input)
+    expect(view.success, view.message).toBe(true)
+    expect(view.output['result']).toMatchObject({ input_hint: expect.stringContaining('focus={x,y}') })
+    expect(view.modelFiles).toHaveLength(1)
+    elements.push({ role: 'AXButton', label: 'Play' })
+    const accessible = await runtime.execute(input)
+    expect(accessible.output['result']).toMatchObject({ input_hint: expect.stringContaining('press_buttons') })
+    expect(reads).toEqual([false, true, false])
+    for (const output of [view.output, accessible.output]) {
+      for (const artifact of output['artifacts'] as Array<{ path: string }>) {
+        await fs.promises.rm(artifact.path, { force: true })
+      }
+    }
+    await runtime.dispose()
+  })
+
+  it.runIf(process.platform === 'darwin')('uses advertised menu actions and rejects unavailable menus before earlier steps run', async () => {
+    const win = { pid: 42, window_id: 7 }
+    const target = { kind: 'window', ...win }
+    const elements = [['AXPress'], ['AXShowMenu']].map((actions, index) => ({
+      role: 'AXCell', actions, element_token: `s00000001:${index}`
+    }))
+    const driver = createDriver({})
+    driver.callTool.mockImplementation(async (name) => ({
+      images: [], text: '', isError: false, degraded: false,
+      structuredJson: JSON.stringify(name === 'get_window_state' ? {
+        ...win, snapshot_id: 's00000001', elements, element_count: 2, tree_markdown: '[0] Item [1] Options'
+      } : { success: true })
+    }))
+    const runtime = new CuaRuntime(async () => driver as never)
+    const context = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'menus' }
+    await runtime.execute({ ...context, functionName: 'get_window_state', parameters: { ...win, include_screenshot: false } })
+    driver.callTool.mockClear()
+    const menu = (index: number): object => ({
+      action: 'click', parameters: { element_token: elements[index]!.element_token, button: 'right' }
+    })
+    const send = (steps: object[]): ReturnType<CuaRuntime['execute']> =>
+      runtime.execute({ ...context, functionName: 'act', parameters: { target, steps, capture_after: false } })
+    expect((await send([{ key: 'tab' }, menu(0)])).output).toMatchObject({
+      error_code: 'unsupported_control_action', effect: 'not_sent'
+    })
+    expect(driver.callTool).not.toHaveBeenCalled()
+    const result = await send([menu(1)])
+    expect(result.success, result.message).toBe(true)
+    expect(driver.callTool.mock.calls.filter(([name]) => name === 'click')).toHaveLength(1)
+  })
+
+  it.runIf(process.platform === 'darwin')('requests drag geometry only until the exact window has two usable points', async () => {
+    const win = { pid: 42, window_id: 7 }
+    const elements = [0, 1].map((x) => ({
+      role: 'AXCell', element_token: `view:${x}`, screenshot_frame: { x, y: 0, w: 1, h: 1 }
+    }))
+    const driver = createDriver({})
+    driver.callTool.mockImplementation(async (name, raw) => {
+      const capture = name === 'get_window_state' && JSON.parse(raw).include_screenshot
+      return {
+        images: capture ? [{ dataBase64: 'aW1hZ2U=', mimeType: 'image/png' }] : [],
+        text: '', isError: false, degraded: false,
+        structuredJson: JSON.stringify({
+          ...win, snapshot_id: 'view', ui_tree_revision: 1, tree_markdown: '[0] Source [1] Destination',
+          elements: [{ role: 'AXTable' }, ...elements], element_count: 3,
+          screenshot_frame_valid: true, screenshot_width: 2, screenshot_height: 1
+        })
+      }
+    })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const read = (capture: boolean): ReturnType<CuaRuntime['execute']> => runtime.execute({
+      toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'drag-points',
+      functionName: 'get_window_state', parameters: { ...win, include_screenshot: capture }
+    })
+    const tree = await read(false)
+    const frame = await read(true)
+    expect(tree.output['result']).toMatchObject({ input_hint: expect.stringContaining('live=false') })
+    expect(frame.output['result']).toMatchObject({ input_hint: expect.stringContaining('drag_elements now') })
+    for (const artifact of frame.output['artifacts'] as Array<{ path: string }>) {
+      await fs.promises.rm(artifact.path, { force: true })
+    }
+  })
+
+  it('grounds one right-click in a matching screenshot and returns a reusable desktop target', async () => {
+    const observed = { text: '', images: [{ dataBase64: 'aW1hZ2U=', mimeType: 'image/png' }],
+      structuredJson: '{"screenshot_width":1,"screenshot_height":1}', rawJson: '{}', isError: false, degraded: false }
+    const driver = createDriver({})
+    driver.callTool.mockImplementation(async (name) => name === 'get_desktop_state' ? observed :
+      { text: '', images: [], structuredJson: '{"effect":"confirmed"}', isError: false })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const context = { toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME, conversationSessionId: 'menu-pixels' }
+    const target = { kind: 'desktop', display_id: 'primary' }
+    const focus = { x: 0, y: 0, button: 'right' }
+    const act = { ...context, functionName: 'act', parameters: { target, focus } }
+    expect(new Ajv().validate(readComputerUseManifest().functions['act']!.parameters, act.parameters)).toBe(true)
+    expect((await runtime.execute(act)).success).toBe(false)
+    const view = await runtime.execute({ ...context, functionName: 'get_desktop_state', parameters: {} })
+    const result = await runtime.execute(act)
+    expect(result.success, result.message).toBe(true)
+    expect(result.output['post_action_state']).toMatchObject({ capture_target: target })
+    const clicks = driver.callTool.mock.calls.filter(([name]) => name === 'click')
+    expect(clicks).toHaveLength(1)
+    expect(JSON.parse(clicks[0]![1])).toMatchObject({ ...focus, target })
+    for (const output of [view.output, result.output]) {
+      for (const artifact of output['artifacts'] as Array<{ path: string }>) {
+        await fs.promises.rm(artifact.path, { force: true })
+      }
+    }
   })
 
   it('rejects a misplaced argument before dispatching any earlier step', async () => {
@@ -1274,15 +1410,37 @@ describe('CuaRuntime', () => {
     }
   )
 
+  it.skipIf(process.platform !== 'darwin')('identifies the row that owns a nested button', async () => {
+    const target = { pid: 42, window_id: 7 }
+    const elements = [
+      { role: 'AXTable', element_index: 0 },
+      { role: 'AXCell', element_index: 1, parent_index: 0 },
+      { role: 'AXCell', element_index: 2, parent_index: 0 },
+      { role: 'AXGroup', element_index: 3, parent_index: 2 },
+      { role: 'AXButton', element_index: 4, parent_index: 3 }
+    ]
+    const driver = createDriver({ text: '', images: [], isError: false, structuredJson: JSON.stringify({
+      ...target, elements, tree_markdown: 'AXTable', snapshot_id: 's00000001', returned_element_count: elements.length
+    }) })
+    const runtime = new CuaRuntime(async () => driver as never)
+    const read = await runtime.execute({ toolkitId: 'computer_use', toolId: 'cua', profileName: PROFILE_NAME,
+      conversationSessionId: 'row', functionName: 'get_window_state', parameters: target })
+    expect(read.output['result']).toMatchObject({ input_hint: expect.stringContaining('[4] belongs to [2]') })
+    await runtime.dispose()
+  })
+
   it.skipIf(process.platform !== 'darwin').each([
     'hosted', 'ordinary', 'wrong host', 'wrong app', 'ambiguous', 'focus lost', 'stale token',
-    'outside popover', 'multiple popovers', 'keyboard', 'pixel', 'failed probe'
+    'outside popover', 'multiple popovers', 'keyboard', 'pixel', 'failed probe',
+    'cancel after refusal', 'unadvertised cancel', 'wrong cancel token'
   ])('keeps foreground checks for a hosted popover (%s)', async (scenario) => {
     const parent = { pid: 42, window_id: 7, is_on_screen: true, z_index: 1 }
     const popup = { ...parent, pid: scenario === 'wrong app' ? 43 : 42, window_id: 8, z_index: scenario === 'ambiguous' ? 1 : 2 }
     const token = 's00000001:3'
+    const cancel = 's00000001:1'
     const elements = [
-      { role: 'AXPopover', element_index: 1 },
+      { role: 'AXPopover', element_index: 1, element_token: cancel,
+        actions: scenario === 'unadvertised cancel' ? [] : ['AXCancel'] },
       { role: 'AXGroup', element_index: 2, parent_index: 1 },
       { role: 'AXButton', element_index: 3, parent_index: scenario === 'outside popover' ? 0 : 2,
         element_token: token, actions: ['AXPress'] }
@@ -1290,7 +1448,8 @@ describe('CuaRuntime', () => {
     if (scenario === 'multiple popovers') elements.push({ role: 'AXPopover', element_index: 4 })
     const driver = Object.assign(createDriver({}), { readSheetFocus: async () => null })
     driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [
-      { name: 'click', inputSchema: { properties: { ui_tree_revision: {}, delivery_mode: {} } } }
+      { name: 'click', inputSchema: { properties: { ui_tree_revision: {}, delivery_mode: {}, session: {}, action: {} } } },
+      { name: 'press_key', inputSchema: { properties: { session: {} } } }
     ] }))
     let observed = false
     let probes = 0
@@ -1320,6 +1479,26 @@ describe('CuaRuntime', () => {
     const read = await runtime.execute({ ...context, functionName: 'observe',
       parameters: { pid: target.pid, window_id: target.window_id, include_screenshot: false } })
     expect(read.success, read.message).toBe(true)
+    if (scenario === 'cancel after refusal' || scenario === 'unadvertised cancel' || scenario === 'wrong cancel token') {
+      const blocked = await runtime.execute({ ...context, functionName: 'act',
+        parameters: { target, steps: [{ key: 'escape' }] } })
+      expect(blocked.output['error_code']).toBe('foreground_changed')
+      expect(driver.setAgentCursorEnabled).not.toHaveBeenCalledWith(expect.objectContaining({ enabled: true }))
+
+      const parameters = { element_token: scenario === 'wrong cancel token' ? token : cancel, action: 'cancel' }
+      const dismissed = await runtime.execute({ ...context, functionName: 'act',
+        parameters: { target, steps: [{ action: 'click', parameters }], capture_after: false } })
+      const sent = driver.callTool.mock.calls.filter(([name]) => ['click', 'press_key', 'bring_to_front'].includes(name))
+      const allowed = scenario === 'cancel after refusal'
+      expect(dismissed.success).toBe(allowed)
+      expect(sent).toHaveLength(allowed ? 1 : 0)
+      if (allowed) {
+        expect(JSON.parse(sent[0]![1])).toMatchObject({ target, ...parameters, ui_tree_revision: 12 })
+        expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([true, false])
+      }
+      await runtime.dispose()
+      return
+    }
     const action = scenario === 'keyboard' ? 'press_key' : 'click'
     const parameters = scenario === 'keyboard' ? { key: 'escape' } : scenario === 'pixel' ? { x: 20, y: 30 }
       : { element_token: scenario === 'stale token' ? 's00000000:3' : token }
@@ -1373,7 +1552,7 @@ describe('CuaRuntime', () => {
     }
   )
 
-  it('starts image preparation while matching menu labels for an identified window', async () => {
+  it('prepares images alongside menu lookup only on macOS', async () => {
     const { ComputerUseArtifactStore } = await import('@@/tools/computer_use/cua/src/nodejs/lib/computer-use-artifact-store')
     let reading = false
     let overlapped = false
@@ -1383,12 +1562,12 @@ describe('CuaRuntime', () => {
     })
     const win = { pid: 42, window_id: 7 }
     const driver = Object.assign(createDriver({}), {
-      readMenuPaths: async () => {
+      readMenuPaths: vi.fn(async () => {
         reading = true
         await Promise.resolve()
         reading = false
         return [['Go', 'Folder'], ['File', 'Other']]
-      }
+      })
     })
     driver.listToolsJson.mockResolvedValue(JSON.stringify({ tools: [] }))
     driver.callTool.mockImplementation(async () => ({
@@ -1403,7 +1582,14 @@ describe('CuaRuntime', () => {
       toolkitId: 'computer_use', toolId: 'cua', functionName: 'observe', profileName: PROFILE_NAME,
       conversationSessionId: 'parallel-read', parameters: { ...win, include_screenshot: true }
     })
+    expect(result.success, result.message).toBe(true)
+    expect(persist).toHaveBeenCalledOnce()
     persist.mockRestore()
+    if (process.platform !== 'darwin') {
+      expect(driver.readMenuPaths).not.toHaveBeenCalled()
+      expect(result.output['result']).not.toHaveProperty('menu_paths')
+      return
+    }
     expect(overlapped).toBe(true)
     expect(result.output['result']).toMatchObject({ menu_paths: [['Go', 'Folder']] })
   })

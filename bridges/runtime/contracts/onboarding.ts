@@ -130,8 +130,8 @@ export interface OnboardingStatus {
 export type LocalModelProgress =
   | { stage: 'fitting', steps: string[] }
   | { stage: 'checking', message: string }
-  | { stage: 'recommended', name: string, precision: string, sizeBytes: number, vision: boolean }
-  | { stage: 'downloading', kind: 'weights' | 'vision', fileName: string, sizeBytes: number, downloadedBytes: number }
+  | { stage: 'recommended', name: string, precision: string, sizeBytes: number, vision: boolean, draft?: boolean }
+  | { stage: 'downloading', kind: 'weights' | 'vision' | 'draft', fileName: string, sizeBytes: number, downloadedBytes: number }
   | { stage: 'installed', model: string }
   | { stage: 'failed', message: string }
 

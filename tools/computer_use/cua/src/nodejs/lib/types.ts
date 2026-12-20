@@ -12,6 +12,7 @@ import type {
  * Supplies live owner settings from the tool instance to retained native sessions.
  */
 export interface CuaExecutionContext extends ToolExecutionContext {
+  getDriverPath?: (purpose: 'live' | 'overlay') => Promise<string>
   getSettings?: () => Record<string, unknown>
 }
 
@@ -29,6 +30,7 @@ export interface ComputerUseDriver extends Pick<
     textDigest?: string
     homeRelativePath?: string
   } | null>
+  popoverTimes?: typeof import('./cua/automation-scripts/popover-time').popoverTimes
   readSheetFocus?(pid: number, signal?: AbortSignal, savePanel?: Record<string, unknown>): Promise<SheetFocus | null>
   replaceSheetValue?(pid: number, focus: SheetFocus, previous: string, value: string, signal?: AbortSignal): Promise<void>
   findApplicationPaths?(name: string, paths: string[], signal?: AbortSignal): Promise<string[]>
@@ -89,7 +91,8 @@ export interface ManagedComputerUseRuntime {
   supportsExplicitClickAction: boolean
   actionsWithOptionalWait: Set<string>
   initializedSessions: Set<string>
-  activityOverlaySessions: Set<string>
+  activityOverlaySessions: Map<string, boolean>
+  overlayVisibleUntil?: number
   /**
    * Only the conversation that started recording receives automatic evidence captures.
    */

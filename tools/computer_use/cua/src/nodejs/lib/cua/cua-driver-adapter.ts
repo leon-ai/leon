@@ -11,6 +11,7 @@ import { readNewDocumentButton } from './automation-scripts/new-document'
 import { waitForTableRows } from './automation-scripts/table-rows'
 import { readSavedDocument } from './automation-scripts/saved-document'
 import { readSheetFocus, replaceSheetValue } from './automation-scripts/sheet-focus'
+import { popoverTimes } from './automation-scripts/popover-time'
 import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua-desktop-setup'
 import { CuaWaylandCaptureAdapter } from './cua-wayland-capture'
 
@@ -21,10 +22,12 @@ import {
   CUA_WINDOW_CHANGE_TIMEOUT_ENV,
   COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS
 } from '../constants'
+import { resolveComputerUseActivityOverlay } from '../computer-use-settings'
 import { shouldUseCuaSafeX11Input } from '../computer-use-coordinate-mapper'
 
 const CUA_MAX_SESSION_TTL_SECONDS = 28_800n
 const CUA_MAX_IDLE_TTL_SECONDS = 1_800n
+const CUA_HOST_BUNDLE_ID = 'ai.getleon.desktop'
 const MACOS_OPEN_PATH = '/usr/bin/open'
 const MACOS_OPEN_TIMEOUT_MS = 5_000
 const CUA_PERMISSION_HOST_BUNDLE_IDS = new Set(['com.trycua.driver', 'com.trycua.driver.local'])
@@ -81,11 +84,35 @@ export async function createCuaDriverAdapter(
       maxIdleTtlSeconds: CUA_MAX_IDLE_TTL_SECONDS
     }
   }
-  const driver = CuaDriver.createConfigured(options) as unknown as ComputerUseDriver
+  // macOS requires an AppKit main thread to render the cursor. Keep the
+  // same authorization policy and let the SDK own the child over stdio.
+  let driver: ComputerUseDriver | undefined
+  if (process.platform === 'darwin' && input.getDriverPath && resolveComputerUseActivityOverlay(input)) {
+    try {
+      const binaryPath = await input.getDriverPath('overlay')
+      input.signal?.throwIfAborted()
+      driver = CuaDriver.createPrivateWorker({
+        binaryPath,
+        hostBundleId: CUA_HOST_BUNDLE_ID,
+        configuredDriver: options,
+        environment: [CUA_TELEMETRY_ENABLED_ENV, CUA_WINDOW_CHANGE_TIMEOUT_ENV].map((name) => ({
+          name, value: process.env[name]!
+        })),
+        inheritStderr: false
+      }) as unknown as ComputerUseDriver
+    } catch {
+      input.signal?.throwIfAborted()
+      input.onProgress?.({
+        source: 'log', message: 'I could not start the cursor host. I will continue without the overlay.'
+      })
+    }
+  }
+  driver ??= CuaDriver.createConfigured(options) as unknown as ComputerUseDriver
   if (process.platform === 'darwin') {
     driver.findApplicationPaths = findApplicationPaths
     driver.openRegisteredApplication = openRegisteredApplication
     driver.readSavedDocument = readSavedDocument
+    driver.popoverTimes = popoverTimes
     driver.readSheetFocus = readSheetFocus
     driver.replaceSheetValue = replaceSheetValue
     driver.localizeFolderTitle = localizeFolderTitle

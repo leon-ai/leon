@@ -11,11 +11,12 @@ import { CONFIG_MANAGER } from '@/config'
 import { FileHelper } from '@/helpers/file-helper'
 import { LogHelper } from '@/helpers/log-helper'
 import {
-  getInstalledLocalLLMProjector, getLocalLLMModelIdentifier, getLocalLLMProjectorPath, readLLMManifest,
+  getInstalledLocalLLMProjector, getLocalLLMDraftPath, getLocalLLMModelIdentifier,
+  getLocalLLMProjectorPath, readLLMManifest,
   resolveConfiguredLLMTarget
 } from '@/core/llm-manager/llm-routing'
 import { LLMProviders } from '@/core/llm-manager/types'
-import { describeLlamaCPPContextPlan } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
+import { describeLlamaCPPContextPlan, readLlamaCPPInstallation } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-context'
 
 import inspectLocalAICapability from './local-ai-capability'
 import {
@@ -37,16 +38,16 @@ function transfer(file, kind, { signal, onProgress } = {}) {
   }
 }
 
-async function installProjector(modelPath, file, options) {
+async function installCompanion(modelPath, file, getPath, kind, options = {}) {
   const { downloadURL, fileName, sizeBytes, checksum, revision } = file
-  const projector = { fileName, sizeBytes, checksum, revision }
-  const projectorPath = getLocalLLMProjectorPath(path.dirname(modelPath), projector)
-  if (!await isLocalLLMFileVerified(projectorPath, projector, options?.signal)) {
-    await fs.promises.mkdir(path.dirname(projectorPath), { recursive: true })
-    await FileHelper.downloadFile(downloadURL, projectorPath, transfer(file, 'vision', options))
+  const companion = { fileName, sizeBytes, checksum, revision }
+  const companionPath = getPath(path.dirname(modelPath), companion)
+  if (!await isLocalLLMFileVerified(companionPath, companion, options.signal)) {
+    await fs.promises.mkdir(path.dirname(companionPath), { recursive: true })
+    await FileHelper.downloadFile(downloadURL, companionPath, transfer(file, kind, options))
   }
 
-  return projector
+  return companion
 }
 
 async function writeModelManifest(manifestPath, write) {
@@ -72,7 +73,7 @@ async function backfillProjector(modelPath) {
 
   // Publish the companion only after verification so an interrupted install
   // leaves the profile's existing language model usable.
-  const projector = await installProjector(modelPath, source)
+  const projector = await installCompanion(modelPath, source, getLocalLLMProjectorPath, 'vision')
   const manifestPath = `${modelPath}.manifest.json`
   const manifest = readLLMManifest(manifestPath)
   if (manifest) {
@@ -123,11 +124,14 @@ export async function downloadLocalLLM(selected, options = {}) {
   }
 
   const projector = selected.projector
-    ? await installProjector(targetPath, selected.projector, options)
+    ? await installCompanion(targetPath, selected.projector, getLocalLLMProjectorPath, 'vision', options)
+    : undefined
+  const draft = selected.draft
+    ? await installCompanion(targetPath, selected.draft, getLocalLLMDraftPath, 'draft', options)
     : undefined
   options.signal?.throwIfAborted()
   const metadata = {
-    llamaCPPVersion: LLAMACPP_RELEASE_VERSION,
+    llamaCPPVersion: readLlamaCPPInstallation()?.version ?? LLAMACPP_RELEASE_VERSION,
     defaultInstalledLLMPath: targetPath,
     repository: selected.repository,
     revision: selected.revision,
@@ -136,6 +140,7 @@ export async function downloadLocalLLM(selected, options = {}) {
       shards: selected.shards.map(({ fileName, sizeBytes, checksum }) => ({ fileName, sizeBytes, checksum }))
     } : {}),
     ...(projector ? { projector } : {}),
+    ...(draft ? { draft } : {}),
     kvCacheType: selected.kvCacheType,
     ...(selected.contextPlan ? {
       contextWindowTokens: selected.contextPlan.contextTokens,
@@ -152,6 +157,7 @@ export async function downloadLocalLLM(selected, options = {}) {
       devices: selected.contextPlan.devices
     } : {}),
     estimatedTPS: selected.estimatedTPS,
+    estimatedPrefillTPS: selected.estimatedPrefillTPS,
     plannerScore: selected.score
   }
   const manifestPath = `${targetPath}.manifest.json`
@@ -185,6 +191,7 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
     }
 
     const config = CONFIG_MANAGER.getConfig().llm
+    const visionEnabled = config.providers?.llamacpp?.vision_enabled !== false
     const previous = readLLMManifest(LLM_MANIFEST_PATH)
     const targets = [config.workflow, config.agent, config.default].filter(Boolean)
     const explicitLocal = targets.flatMap((value) => {
@@ -197,8 +204,10 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
     if (explicitLocal.length) {
       status.pause()
       const llamaModels = explicitLocal.filter(({ provider }) => provider === LLMProviders.LlamaCPP)
-      for (const modelPath of new Set(llamaModels.map(({ model }) => model))) {
-        await restoreExistingModelVision(modelPath)
+      if (visionEnabled) {
+        for (const modelPath of new Set(llamaModels.map(({ model }) => model))) {
+          await restoreExistingModelVision(modelPath)
+        }
       }
       status.succeed('I will keep your local model.')
       return
@@ -209,15 +218,30 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
         fs.existsSync(previous.defaultInstalledLLMPath)) {
       targetPath = previous.defaultInstalledLLMPath
       status.pause()
-      await restoreExistingModelVision(targetPath)
+      if (visionEnabled) {
+        await restoreExistingModelVision(targetPath)
+      }
     } else {
       const selected = await selectLocalLLM((message) => {
         status.text = message
       }, hardware)
       status.pause()
       const context = selected.contextPlan.contextTokens.toLocaleString('en-US')
-      const speed = selected.estimatedTPS.toFixed(1)
-      console.info(`I selected ${selected.name} ${selected.precision}: ${context} tokens; ${describeLlamaCPPContextPlan(selected.contextPlan)}; estimated decode ${speed} tokens/s.`)
+      const prefill = selected.estimatedPrefillTPS
+        ? `prompt processing ${Math.round(selected.estimatedPrefillTPS)} tokens/s, `
+        : ''
+      const speed = `${prefill}decode ${selected.estimatedTPS.toFixed(1)} tokens/s`
+      const plan = describeLlamaCPPContextPlan(selected.contextPlan, '\n  ')
+
+      if (selected.diskNotice) {
+        console.info(selected.diskNotice)
+      }
+      console.info(`I selected ${selected.name} ${selected.precision} with ${context} tokens of context.`)
+      if (!selected.contextPlan.unifiedMemory && hardware.totalVRAM > 0) {
+        console.info(`I detected ${hardware.totalVRAM.toFixed(1)} GiB of VRAM. The figures below show what llama.cpp can use.`)
+      }
+      console.info(`  ${plan}\n  Estimated ${speed}`)
+
       targetPath = await downloadLocalLLM(selected)
       status.start()
     }

@@ -2069,3 +2069,70 @@ it('recovers a failed batch only with its own fresh window and preserves the err
     expect(nativeWindow(receipt({ ...frame, ...invalid }), call)).toBeUndefined()
   }
 })
+
+it('continues desktop focus only with the pending live refusal and its fresh window image', async () => {
+  const window = { kind: 'window', pid: 42, window_id: 7 }
+  const observe = createComputerUseToolCall('view', 'observe')
+  const act = createComputerUseToolCall('point', 'act')
+  act.function.arguments = JSON.stringify({ target: { ...window, live_view: 'old' }, focus: { x: 90, y: 50 } })
+  const history: AgentToolTranscriptMessage[] = [
+    { role: 'user', content: 'Select the item.' },
+    { role: 'assistant', content: '', toolCalls: [observe] },
+    { role: 'tool', toolCallId: observe.id, toolName: observe.function.name,
+      content: JSON.stringify({ status: 'success', data: { output: { result: {
+        ...window, snapshot_id: 'initial', tree_markdown: 'Item', element_count: 1
+      } } } }) }
+  ]
+  const loop = new DesktopInteractionLoop()
+  await loop.next(history, [], { isRecoveryAttempt: false }, async () => ({ toolCalls: [act] }), () => {})
+  const receipt = (change: Record<string, unknown> = {}, capture = window): AgentToolTranscriptMessage => ({
+    role: 'tool', toolCallId: act.id, toolName: act.function.name,
+    files: [{ mediaType: 'image/png', dataBase64: 'ZnJhbWU=' }],
+    content: JSON.stringify({ status: 'error', data: { output: { result: {
+      success: false, error_code: 'live_input_not_sent', attempted_action_count: 0,
+      completed_action_count: 0, missing_receipt: false, steps: [{ action: 'click', success: false }],
+      post_action_state: { ...window, capture_target: capture, visual_state_id: 'current', screenshot_frame_valid: true },
+      ...change
+    } } } })
+  })
+  const fallback = receipt()
+  history.push({ role: 'assistant', content: '', toolCalls: [act] }, fallback)
+  await loop.next(history, [], { isRecoveryAttempt: false }, async (view, options) => {
+    expect(options.interactionFocus).toBe('desktop')
+    expect(view).toContain(fallback)
+    return { textContent: 'Checking the updated window.' }
+  }, () => {})
+  expect(nativeWindow(fallback)).toBeUndefined()
+  const refreshed = { ...window, live_view: 'fresh' }
+  expect(nativeWindow(receipt({}, refreshed), act)?.result['status']).toBe('error')
+  for (const invalid of [{ attempted_action_count: 1 }, { completed_action_count: 1 }, { missing_receipt: true }]) {
+    expect(nativeWindow(receipt(invalid), act)).toBeUndefined()
+  }
+  expect(nativeWindow(receipt({}, { ...window, window_id: 8 }), act)).toBeUndefined()
+})
+
+it('recovers focus from a refused control only on the pending window with no completed input', () => {
+  const target = { kind: 'window', pid: 42, window_id: 7 }
+  const call = createComputerUseToolCall('select', 'act')
+  call.function.arguments = JSON.stringify({
+    target, steps: [{ action: 'click', parameters: { element_token: 'previous:1' } }]
+  })
+  const error = (changes = {}, capture = target): AgentToolTranscriptMessage => ({
+    role: 'tool', toolName: call.function.name, toolCallId: call.id,
+    content: JSON.stringify({ status: 'error', data: { output: { result: {
+      success: false, error_code: 'stale_element_token', completed_action_count: 0,
+      steps: [{ action: 'click', success: false, result: { status: 'refused' } }],
+      post_action_state: {
+        ...target, capture_target: capture, snapshot_id: 'current', tree_markdown: 'Options',
+        element_count: 3, total_element_count: 3, returned_element_count: 3, truncated: false
+      }, ...changes
+    } } } })
+  })
+  expect(nativeWindow(error(), call)?.result['status']).toBe('error')
+  expect(nativeWindow(error())).toBeUndefined()
+  expect(nativeWindow(error({}, { ...target, window_id: 8 }), call)).toBeUndefined()
+  for (const invalid of [{ completed_action_count: 1 }, { error_code: 'delivery_failed' },
+    { steps: [{ action: 'click', success: false, result: { effect: 'partial' } }] }]) {
+    expect(nativeWindow(error(invalid), call)).toBeUndefined()
+  }
+})

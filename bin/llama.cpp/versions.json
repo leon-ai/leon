@@ -1,53 +1,48 @@
 {
-  "llama.cpp": "b13002",
+  "llama.cpp": "b13489",
   "binaries": {
     "linux-aarch64": {
       "cuda": {
-        "sha256": "c0df3e4f798c1705780bc27f5faa8a650adbd0ba3c3bca0bc786b8a4c7d5b025"
+        "sha256": "1a125829df41146b169c491c5dcd9042af08946028b2a90bf67bcacefbed370c"
       },
       "cudaRuntime": {
-        "sha256": "5ba8edd606e9da63bc21d27eff1580230c1bdefff58a960049c73c5c320d6793"
+        "sha256": "de68363e73cb1d6c5b1d86ca61ceedc9ffd269448a82f6de96300a4309259dc7"
       },
       "vulkan": {
-        "sha256": "04af621411ceb32ac87e8c754ed18c60812ff7e1f35f707a8e1431d2ab7ec522"
+        "sha256": "5dd185dc55ab3db7c278bc2d0350fa5c18c581465ce3d0806cc68a949852666b"
       }
     },
     "linux-x86_64": {
       "cpu": {
-        "sha256": "8d88cbbc5b1b9aa4071163146145c8099e3fb920c9b95dcb8c2efabc1f3a0bbf"
+        "sha256": "80644bc12ebec962006cc863ffa85656ea457238023c82dc5a9a810970e72584"
       },
       "cuda": {
-        "sha256": "12aa55a7011aa37c88c930a0b990caa56f3a9e1748c90a7e6a7df8a15fef2914"
+        "sha256": "fd516abf3b9074d71195a0f6c920f7b2649a1aebcbc7e4a7c2cf6d7389d00dfe"
       },
       "cudaRuntime": {
-        "sha256": "7de28d03b83699b938857a14202398a1de6ad3ff879ba603896ee85b4a337fe9"
+        "sha256": "9d438ae3f734860ef512a60695941c4094c5822a3f393c43c159011cd8bf67d6"
       },
       "vulkan": {
-        "sha256": "a29daa218a0d97d88371fbac51d4ec51be214bd6a807f77a3d18e497b825b3d1"
+        "sha256": "273b092ba7299bb968ffe004798f441852861f528af8000c79830cde172c7714"
       }
     },
     "macosx-arm64": {
       "metal": {
-        "sha256": "b5bed83367d570b3ba97f44b72c0b7a3a91d1d1200ee6d6036282cf1e4fb6d5d"
-      }
-    },
-    "macosx-x86_64": {
-      "metal": {
-        "sha256": "9e630704fcb0068dc318f77877b11535bb88c19a200cbc74133d541fa8badb25"
+        "sha256": "c0693550a7d4fb29dea809dbc8ff76a7b3ea582229b7c1f16d79e354eead0649"
       }
     },
     "win-amd64": {
       "cpu": {
-        "sha256": "1828900b9eb96130717f720291b344f5936c8c233ed94523dd680af0d8140f23"
+        "sha256": "1ab2ff207bf1edd28c5703a7a006075deb8a50667a0bc90b6472772863bfa8a2"
       },
       "cuda": {
-        "sha256": "edbc0052f5fdb4e4c79d65a47a4eccdd0556128d88b4675f16b69e687364eb40"
+        "sha256": "9b5fdb49b571acef613ba2bbb1db9afb2a803bbfcec23a2272cfdf360063feb0"
       },
       "cudaRuntime": {
         "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
       },
       "vulkan": {
-        "sha256": "3729ce9cdafa2d819e2c9cdbbcec3332666170201ce9d6924d84e99046dc124d"
+        "sha256": "62464300050f537e665986b54210ea7018cb3069a632ad09218221598a8649eb"
       }
     }
   }

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@trycua/cua-driver": "0.76.2"
+    "@modelcontextprotocol/client": "2.4.0",
+    "@trycua/cua-driver": "0.79.0"
   }
 }
