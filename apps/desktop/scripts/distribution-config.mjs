@@ -56,8 +56,8 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
     linux: {
       target: release ? ['AppImage', 'deb'] : ['dir'],
       category: 'Utility',
-      // Linux installers need a raster source for their icon theme entries.
-      icon,
+      // Linux docks add space around the icon, so give the frame most of the canvas.
+      icon: path.join(root, 'packaging/icons/linux.png'),
       syncDesktopName: true
     }
   }

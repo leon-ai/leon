@@ -461,6 +461,10 @@ createServer((_request, response) => response.end(JSON.stringify({ authenticated
     assert.ok(await until(() => coreReady(`http://127.0.0.1:${port}`), 'detached server readiness'))
     const first = await controlCore(service.configuration)
     assert.ok(first?.pid)
+    if (process.platform === 'linux') {
+      const name = await readFile(`/proc/${first.pid}/comm`, 'utf8')
+      assert.equal(name.trim(), 'leon-service')
+    }
     const reopened = await createCoreService({ home, codebase: codebase + path.sep + 'server' + path.sep + '..', node: process.execPath,
       pnpm: process.execPath, profile: 'fixture' })
     await reopened.start()

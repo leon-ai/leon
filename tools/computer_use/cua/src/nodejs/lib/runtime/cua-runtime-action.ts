@@ -114,6 +114,7 @@ export async function executeDriverAction(
       if (binding) {
         delete binding.dragPoints
         delete binding.popoverTokens
+        delete binding.popupChoices
       }
       if (typeof actionParameters['session'] === 'string') {
         await context.runtimeManager.configureActivityOverlay(

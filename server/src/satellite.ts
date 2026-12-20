@@ -1,24 +1,16 @@
 import { API_VERSION } from '@/constants'
-import { uploadSatelliteDeliverables } from '@/core/satellite/satellite-deliverables'
 import os from 'node:os'
 import { once } from 'node:events'
 
 import { io } from 'socket.io-client'
 
-import {
-  TOOLKIT_REGISTRY,
-  TOOL_EXECUTOR,
-  CONTEXT_MANAGER,
-  TOOL_WORKER_MANAGER
-} from '@/core'
+import ToolkitRegistry from '@/core/tool-manager/toolkit-registry'
+import { createDesktopSatelliteExecution } from '@/core/satellite/desktop-satellite-execution'
 import {
   SATELLITE_EVENTS,
   SATELLITE_PROTOCOL_VERSION,
-  SATELLITE_MAX_MESSAGE_BYTES,
   type SatelliteErrorPayload,
-  type SatelliteToolInvocation,
-  type SatelliteToolCancellation,
-  type SatelliteArtifactBundle,
+  type SatelliteToolProgressPayload,
   type SatelliteToolResultPayload
 } from '@/core/satellite/types'
 import {
@@ -26,13 +18,10 @@ import {
   readStoredProfileToken
 } from '@/core/profile-runtime/profile-auth'
 import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
-import { runWithConversationSession } from '@/core/session-manager/session-context'
 import { LEON_PROFILE_NAME } from '@/leon-roots'
 import { LogHelper } from '@/helpers/log-helper'
 import { NetworkHelper } from '@/helpers/network-helper'
-import type { ToolExecutionResult } from '@/core/tool-manager/tool-executor'
 import { buildSatelliteProcessTitle } from '@/core/satellite/satellite-process-title'
-import { collectSatelliteArtifacts, getSatelliteArtifactRoot } from '@/core/satellite/satellite-artifacts'
 import { SATELLITE_CONTEXT_REFRESH_MS } from '@/core/satellite/satellite-context'
 import { runOnSatellite } from '@/core/satellite/device-context'
 import {
@@ -46,26 +35,7 @@ const REMOTE_URL_ARGUMENT = '--url'
 const PROFILE_TOKEN_ARGUMENT = '--token'
 const DEVICE_ID_ARGUMENT = '--device-id'
 const DEFAULT_SATELLITE_NAME = 'Leon Satellite'
-const activeInvocations = new Map<string, AbortController>()
-const activePreparations = new Map<string, AbortController>()
-
-function buildSatelliteToolError(
-  invocation: SatelliteToolInvocation,
-  error: unknown
-): ToolExecutionResult {
-  return {
-    status: 'error',
-    message: error instanceof Error ? error.message : String(error),
-    data: {
-      tool_id: invocation.input.toolId,
-      toolkit_id: invocation.input.toolkitId || null,
-      function_name: invocation.input.functionName || null,
-      input: invocation.input.toolInput || null,
-      parsed_input: invocation.input.parsedInput || null,
-      output: {}
-    }
-  }
-}
+let closeExecution: (() => Promise<void>) | undefined
 
 function getArgumentValue(argumentName: string): string {
   const argumentIndex = process.argv.indexOf(argumentName)
@@ -118,17 +88,20 @@ async function startSatellite(): Promise<void> {
   const localProfile = grant ? LEON_PROFILE_NAME : credential.profileName
   process.title = buildSatelliteProcessTitle(localProfile, deviceId)
 
+  const core = grant ? undefined : await import('@/core')
+  const registry = core?.TOOLKIT_REGISTRY ?? new ToolkitRegistry()
+
   await runWithProfileContext(
     { profileName: localProfile },
     async () => {
-      await TOOLKIT_REGISTRY.load()
+      await registry.load()
     }
   )
 
   const manifest = runWithProfileContext({ profileName: localProfile }, () =>
     runOnSatellite(() => deviceCredential
-      ? TOOLKIT_REGISTRY.getPairedDeviceManifest(grant?.tools)
-      : TOOLKIT_REGISTRY.getSatelliteManifest())
+      ? registry.getPairedDeviceManifest(grant?.tools)
+      : registry.getSatelliteManifest())
   )
   const hostname = grant && new URL(remoteURL).hostname
   const localDesktop = hostname && (
@@ -138,19 +111,23 @@ async function startSatellite(): Promise<void> {
     auth: deviceCredential ? {} : { token: credential.value },
     // Fastify forwards upgrades from secondary loopback listeners, but not Socket.IO polling.
     ...(localDesktop ? { transports: ['websocket', 'polling'], tryAllTransports: true } : {}),
-    reconnection: true
+    reconnection: true,
+    autoConnect: false
   })
 
   let refreshingContext = false
   const publishContext = async (): Promise<void> => {
-    if (deviceCredential || !socket.connected || refreshingContext) return
+    if (!core || !socket.connected || refreshingContext) {
+      return
+    }
+
     refreshingContext = true
     const connectionId = socket.id
     try {
       await runWithProfileContext({ profileName: credential.profileName }, async () => {
-        const filenames = runOnSatellite(() => TOOLKIT_REGISTRY.getSatelliteManifest())
+        const filenames = runOnSatellite(() => registry.getSatelliteManifest())
           .flatMap((toolkit) => toolkit.context_files || [])
-        const snapshot = await CONTEXT_MANAGER.getDeviceDiscoverySnapshot(filenames)
+        const snapshot = await core.CONTEXT_MANAGER.getDeviceDiscoverySnapshot(filenames)
         if (socket.connected && socket.id === connectionId) socket.emit(SATELLITE_EVENTS.context, snapshot)
       })
     } catch (error) {
@@ -162,17 +139,29 @@ async function startSatellite(): Promise<void> {
   const contextTimer = setInterval(() => void publishContext(), SATELLITE_CONTEXT_REFRESH_MS)
   contextTimer.unref()
 
-  socket.on(SATELLITE_EVENTS.cancelTool, ({ invocationId, interruptOnly }: SatelliteToolCancellation) => {
-    activeInvocations.get(invocationId)?.abort()
-    if (!interruptOnly) {
-      activePreparations.get(invocationId)?.abort()
+  const onProgress = (payload: SatelliteToolProgressPayload): void => {
+    const { progress } = payload
+    const transport = progress.stream || progress.phase || progress.downloads?.length ? socket : socket.volatile
+    transport.emit(SATELLITE_EVENTS.toolProgress, payload)
+  }
+  const onResult = (payload: SatelliteToolResultPayload): void => {
+    if (socket.connected) {
+      socket.emit(SATELLITE_EVENTS.toolResult, payload)
     }
-  })
-  socket.on('disconnect', () => {
-    // A reconnect must not resume desktop work whose caller has disconnected.
-    for (const controller of activeInvocations.values()) controller.abort()
-    for (const controller of activePreparations.values()) controller.abort()
-  })
+  }
+  const execution = grant
+    ? createDesktopSatelliteExecution({ localProfile, manifest, onProgress, onResult })
+    : (await import('@/core/satellite/satellite-executor')).createSatelliteExecutor({
+      localProfile,
+      remote: { url: remoteURL, baseURL: `${remoteURL.replace(/\/$/, '')}/api/${API_VERSION}`, token: credential.value },
+      onProgress, onResult
+    })
+  closeExecution = execution.close
+  if (isShuttingDown) {
+    await closeExecution()
+    socket.disconnect()
+    return
+  }
 
   socket.on('connect', () => {
     void runWithProfileContext(
@@ -186,7 +175,7 @@ async function startSatellite(): Promise<void> {
             name: DEFAULT_SATELLITE_NAME,
             platform: process.platform
           },
-          toolkits: deviceCredential ? manifest : runOnSatellite(() => TOOLKIT_REGISTRY.getSatelliteManifest())
+          toolkits: deviceCredential ? manifest : runOnSatellite(() => registry.getSatelliteManifest())
         })
       }
     )
@@ -203,103 +192,10 @@ async function startSatellite(): Promise<void> {
     )
   })
 
-  socket.on(
-    SATELLITE_EVENTS.invokeTool,
-    async (invocation: SatelliteToolInvocation) => {
-      if (activeInvocations.has(invocation.invocationId)) return
-      const controller = new AbortController()
-      const preparationController = new AbortController()
-      activeInvocations.set(invocation.invocationId, controller)
-      activePreparations.set(invocation.invocationId, preparationController)
-      let result: ToolExecutionResult
-      let artifacts: SatelliteArtifactBundle | undefined
-      let timing: SatelliteToolResultPayload['timing']
-      const startedAt = performance.now()
-
-      try {
-        if (deviceCredential && !manifest.some((toolkit) =>
-          toolkit.id === invocation.input.toolkitId &&
-          Boolean(invocation.input.functionName && Object.hasOwn(
-            toolkit.tools[invocation.input.toolId]?.functions ?? {}, invocation.input.functionName
-          ))
-        )) {
-          throw new Error('This tool function is outside the device grant.')
-        }
-        result = await runWithProfileContext(
-          { profileName: localProfile },
-          async () => {
-            const execute = (): Promise<ToolExecutionResult> =>
-              runOnSatellite(() => TOOL_EXECUTOR.executeTool({
-                ...invocation.input,
-                deferArtifactDelivery: true,
-                ...(!deviceCredential ? { leonService: {
-                  baseURL: `${remoteURL.replace(/\/$/, '')}/api/${API_VERSION}`,
-                  token: credential.value
-                } } : {}),
-                signal: controller.signal,
-                retainedSignal: preparationController.signal,
-                onProgress: (progress) => {
-                  const transport = progress.stream || progress.phase || progress.downloads?.length ? socket : socket.volatile
-                  transport.emit(SATELLITE_EVENTS.toolProgress, {
-                    invocationId: invocation.invocationId,
-                    progress
-                  })
-                }
-              }))
-
-            return invocation.conversationSessionId
-              ? runWithConversationSession(
-                  { sessionId: invocation.conversationSessionId },
-                  execute
-                )
-              : execute()
-          }
-        )
-        const executedAt = performance.now()
-        if (invocation.conversationSessionId && !controller.signal.aborted) {
-          if (!deviceCredential) {
-            result = await uploadSatelliteDeliverables({
-              result,
-              root: getSatelliteArtifactRoot(credential.profileName, invocation.conversationSessionId),
-              sessionId: invocation.conversationSessionId,
-              remoteURL,
-              token: credential.value,
-              signal: controller.signal
-            })
-          }
-          artifacts = await collectSatelliteArtifacts(
-            getSatelliteArtifactRoot(localProfile, invocation.conversationSessionId), result
-          ).catch((error: unknown) => {
-            throw new Error(`Satellite artifact transfer failed; the action may have executed, do not replay it blindly: ${String(error)}`)
-          })
-        }
-        timing = { executionMs: executedAt - startedAt, artifactPreparationMs: performance.now() - executedAt }
-      } catch (error) {
-        result = buildSatelliteToolError(invocation, error)
-      } finally {
-        activeInvocations.delete(invocation.invocationId)
-        activePreparations.delete(invocation.invocationId)
-      }
-
-      const payload: SatelliteToolResultPayload = {
-        invocationId: invocation.invocationId,
-        result,
-        ...(timing ? { timing } : {}),
-        ...(artifacts ? { artifacts } : {})
-      }
-
-      if (Buffer.byteLength(JSON.stringify(payload)) > SATELLITE_MAX_MESSAGE_BYTES) {
-        // Report the limit without dropping the connection or retrying the input.
-        payload.result = buildSatelliteToolError(invocation,
-          new Error('Satellite result exceeds the transport limit. The action may have executed; do not replay it blindly.'))
-        delete payload.artifacts
-      }
-
-      if (socket.connected && !controller.signal.aborted) {
-        socket.emit(SATELLITE_EVENTS.toolResult, payload)
-      }
-    }
-  )
+  socket.on(SATELLITE_EVENTS.cancelTool, execution.cancel)
+  socket.on(SATELLITE_EVENTS.invokeTool, execution.invoke)
+  // A reconnect cannot take ownership of an invocation from the old transport.
+  socket.on('disconnect', execution.abort)
 
   socket.on(SATELLITE_EVENTS.error, (error: SatelliteErrorPayload) => {
     if (grant && process.connected) {
@@ -314,6 +210,7 @@ async function startSatellite(): Promise<void> {
     LogHelper.title('Satellite')
     LogHelper.error(`Connection failed: ${error.message}`)
   })
+  socket.connect()
 }
 
 process.title = 'leon-satellite'
@@ -326,8 +223,7 @@ const shutDown = async (): Promise<void> => {
   }
 
   isShuttingDown = true
-  for (const controller of activeInvocations.values()) controller.abort()
-  await TOOL_WORKER_MANAGER.dispose()
+  await closeExecution?.()
   process.exit(0)
 }
 

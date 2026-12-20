@@ -102,6 +102,13 @@ export class ToolWorkerManager {
   }
 
   /**
+   * Keeps an execution runtime alive while tool calls or retained resources own workers.
+   */
+  public isIdle(): boolean {
+    return this.workers.size === 0 && this.tails.size === 0
+  }
+
+  /**
    * Drain active calls and release workers on both the server and Satellite.
    */
   public async dispose(): Promise<void> {

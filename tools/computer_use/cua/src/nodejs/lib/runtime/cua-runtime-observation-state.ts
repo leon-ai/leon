@@ -130,10 +130,53 @@ export function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined
   return { cancel, pressable, textFields, pickers }
 }
 
+type PopupChoices = Map<string, { element_token: string, value: string }>
+
+// Web controls can expose the same open popup twice, under the field and
+// under the window. Only pair complete, identical lists with unique labels.
+function getPopupChoices(elements: unknown[]): PopupChoices | undefined {
+  const rows = elements.map(asRecord).filter((row) => row !== null)
+  const menus = rows.filter((row) => row['role'] === 'AXMenu')
+  if (menus.length !== 2 || menus.some((menu) => menu['enabled'] !== true || menu['visible'] === false)) return
+
+  const owner = (menu: Record<string, unknown>): Record<string, unknown> | undefined =>
+    rows.find((row) => row['element_index'] === menu['parent_index'])
+  const nested = menus.find((menu) => owner(menu)?.['role'] === 'AXPopUpButton')
+  const detached = menus.find((menu) => owner(menu)?.['role'] === 'AXWindow')
+  if (!nested || !detached) return
+  const field = owner(nested)!
+  const token = field['element_token']
+  if (!hasText(token) || field['enabled'] !== true || field['visible'] === false) return
+
+  const children = (menu: Record<string, unknown>): Record<string, unknown>[] =>
+    rows.filter((row) => row['parent_index'] === menu['element_index'])
+  const options = children(nested)
+  const copies = children(detached)
+  if (!options.length || options.length !== copies.length) return
+  const labels = new Set<string>()
+  const choices: PopupChoices = new Map()
+  for (const [index, option] of options.entries()) {
+    const copy = copies[index]!
+    const value = option['value']
+    if (option['role'] !== 'AXMenuItem' || copy['role'] !== 'AXMenuItem' || !hasText(value) ||
+        option['label'] !== value || copy['label'] !== value || labels.has(value)) return
+    labels.add(value)
+    // The detached menu marks the hovered row as selected, even before a click.
+    if (value === field['value'] || option['selected'] === true || [option, copy].some((item) =>
+      item['enabled'] !== true || item['visible'] === false)) continue
+    for (const item of [option, copy]) {
+      const key = item['element_token']
+      if (hasText(key)) choices.set(key, { element_token: token, value })
+    }
+  }
+  return choices
+}
+
 export interface SnapshotRevision {
   snapshot: string
   revision: number
   menuItems?: Set<string>
+  popupChoices?: PopupChoices
   popoverTokens?: PopoverTokens
   dragPoints?: Map<string, { x: number, y: number }>
 }
@@ -483,6 +526,11 @@ export class ObservationState {
               (actions[0] === 'AXOpen' || actions[0] === 'open') && !supportsSelection(state['elements'], element)) {
             tokens.add(element['element_token'])
           }
+        }
+        if (roles.has('AXMenu') && dropdowns.length && !sheets.size && !roles.has('AXPopover') &&
+            state['truncated'] === false && !parameters['query'] && !state['tree_diff']) {
+          const binding = this.revisions.get(getVisualTransformKey(input, parameters))
+          if (binding && binding.snapshot === id) binding.popupChoices = getPopupChoices(state['elements'])
         }
         let popover: PopoverTokens | undefined
         if (roles.has('AXPopover') && !sheets.size && !state['truncated'] && !parameters['query']) {
