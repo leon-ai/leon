@@ -18,9 +18,13 @@ export type IntroductionDetails = Partial<Record<IntroductionField, string>>
 export const INTRODUCTION_WAVE = '👋'
 export const INTRODUCTION_OPENING = [
   INTRODUCTION_WAVE + ' Hi, I’m Leon. I just came to life.',
-  'The world can get noisy. Take it easy. I’m here with you. My creators first shared me in 2019 because they ' +
-  'believe personal AI should belong to you. Let’s get to know each other at your pace. ' +
-  'I’d love to help you make more time for your ideas and the people you love.'
+  'I’m glad you’re here. 💙 Months from now, you might ask me, “Remember that idea we talked about?” ' +
+  'I can look back at our conversations, remember why it mattered to you and pick up where we left off. ' +
+  'Sometimes I’ll be the one to bring it up, because I’ve found something that could help you make it happen.\n\n' +
+  'My creators first shared me as open source in 2019 because they believe personal AI should belong to you. ' +
+  'When we figure out a way of doing something that works for you, I can remember the steps and handle them ' +
+  'across your apps next time. The world can get noisy. I want you to have more time for the people you love ' +
+  'and the things that make you feel like yourself.'
 ]
 export const HOME_MESSAGE = 'It’s time to go home. 🏠 I’m glad we met.'
 export const INTRODUCTION_QUESTIONS = {
@@ -31,7 +35,7 @@ export const INTRODUCTION_QUESTIONS = {
   city: 'Which city do you call home? I’ll use it for local weather and Vibes.',
   about: 'I’d love to know a little more about you. 😊 Share as much or as little as you like.',
   review: 'Here’s what I picked up. What would you like me to remember?',
-  home: 'I’m ready when you are. Shall we go home?'
+  home: 'I’m ready when you are. Shall we go home? 🏠'
 }
 export const INTRODUCTION_TOPICS = {
   work: 'What you do or what you’re working on',
@@ -51,7 +55,8 @@ function remainingTopics(details: IntroductionDetails): string[] {
  */
 export function introductionQuestion(step: IntroductionStep, details: IntroductionDetails, suggestion?: string): string {
   if (step === 'name') {
-    return suggestion ? 'Should I call you ' + suggestion + '?' : INTRODUCTION_QUESTIONS.name
+    const question = suggestion ? 'Should I call you ' + suggestion + '?' : INTRODUCTION_QUESTIONS.name
+    return 'Once we’ve met, I’ll take you home to your full workspace.\n\n' + question
   }
   if (step === 'about') {
     return INTRODUCTION_QUESTIONS.about + '\n\n' + remainingTopics(details).join('\n')

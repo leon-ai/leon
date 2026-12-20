@@ -274,6 +274,7 @@ test('setup retries an invalid key and opens the first conversation without repl
   await expect(hand).toHaveCSS('animation-name', 'introduction-wave')
   await expect(hand).toHaveCSS('animation-iteration-count', '1')
   await expect(answers).toHaveCount(2)
+  await expect(answers.last().locator('p')).toHaveCount(2)
   await expect(answers.last()).toContainText('personal AI should belong to you')
   await expect(page.getByLabel('Message Leon')).toHaveCount(0)
   await expect(answers).toHaveCount(3, { timeout: 8_000 })
