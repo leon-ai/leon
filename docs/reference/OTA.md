@@ -2,7 +2,7 @@
 
 Leon Desktop installs the Leon server separately. **Web app updates ship with the server.** Desktop updates include Electron.
 
-[Desktop installers and automatic Desktop updates](RELEASING.md#desktop-delivery) are disabled until release signing and installation checks pass.
+[Desktop installers and automatic Desktop updates](RELEASING.md#desktop-delivery) remain disabled until the installation and upgrade checks pass.
 
 | Case | Steps |
 | --- | --- |
@@ -24,6 +24,6 @@ If setup or startup fails, Leon keeps the previous server version. Profiles and 
 
 ## How Leon checks for updates
 
-The server and Desktop check [`updates-main`](https://github.com/leon-ai/leon/releases/tag/updates-main) at startup and roughly every two hours. Alpha through stable use the same feed. Desktop verifies the signed installer URLs and checksums before downloading. A server protocol change needs a matching Desktop update. An update is required only when Desktop or the server falls below its own [minimum supported version](RELEASING.md#version-and-release-notes).
+The server and Desktop check [`updates-main`](https://github.com/leon-ai/leon/releases/tag/updates-main) at startup and roughly every two hours. Alpha through stable use the same feed. Desktop verifies Leon’s signature over the installer URLs and checksums before downloading. This also protects updates for explicitly unsigned Windows pre-alphas. Windows may still warn about or block the installer. A server protocol change needs a matching Desktop update. An update is required only when Desktop or the server falls below its own [minimum supported version](RELEASING.md#version-and-release-notes).
 
 For source installs, run `pnpm start` from a clean checkout that can fast-forward, then choose **Update Leon**. [External servers](DESKTOP.md#server-compatibility) are updated by their operator.

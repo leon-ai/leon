@@ -97,3 +97,17 @@ test('Apple release signing requires a readable P-256 private key without exposi
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('only the exact approved Windows pre-alpha can ship without a publisher', async () => {
+  const version = '2.0.0-alpha.0.7'
+  const check = (candidate, tag, overrides = {}) => checkReleaseSigning({
+    platform: 'win32', arch: 'x64', version: candidate, env: { LEON_UNSIGNED_WINDOWS_TAG: tag, ...overrides }
+  })
+
+  await check(version, `v${version}`)
+  await assert.rejects(check(version, 'v2.0.0-alpha.0.6'), /exact pre-alpha/)
+  await assert.rejects(check(version, `v${version}`, { SIGNPATH_TEST_CERTIFICATE: 'yes' }), /signing policy/)
+  for (const other of ['2.0.0-alpha.1', '2.0.0-beta.0', '2.0.0', '2.0.0-alpha.0.7+dev']) {
+    await assert.rejects(check(other, `v${other}`), /exact pre-alpha/)
+  }
+})

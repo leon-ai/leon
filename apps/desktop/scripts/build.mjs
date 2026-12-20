@@ -27,6 +27,7 @@ const { values: { diagnostics, release, webDist, previewDir } } = parseArgs({
     release: { type: 'boolean', default: false }
   }
 })
+const manifest = JSON.parse(await readFile(path.join(REPOSITORY, 'package.json'), 'utf8'))
 const signing = {}
 
 if (previewDir && (!diagnostics || !webDist)) {
@@ -37,7 +38,7 @@ if (release) {
   if (diagnostics) {
     throw new Error('Release packaging requires a non-diagnostic build.')
   }
-  await checkReleaseSigning()
+  await checkReleaseSigning({ version: manifest.version })
 }
 if (release && process.platform === 'darwin') {
   // Keep signing credentials out of the compiler and Electron installer processes.
@@ -47,7 +48,6 @@ if (release && process.platform === 'darwin') {
   }
 }
 
-const manifest = JSON.parse(await readFile(path.join(REPOSITORY, 'package.json'), 'utf8'))
 const desktop = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'))
 const output = path.join(ROOT, 'dist', diagnostics ? 'diagnostics' : 'release')
 const artifacts = path.join(ROOT, '.artifacts')
@@ -216,7 +216,7 @@ async function buildDesktop() {
       await rm(buildPath, { force: true })
     }
     Object.assign(process.env, signing)
-    if (release && process.platform === 'win32') {
+    if (release && process.platform === 'win32' && !process.env.LEON_UNSIGNED_WINDOWS_TAG) {
       const { prepareWindowsSigning } = await import('./windows-signing.mjs')
       await prepareWindowsSigning(config, directory)
     }

@@ -6,6 +6,7 @@ import semver from 'semver'
 import YAML from 'yaml'
 
 import { REQUIRED_RUNTIME_PLATFORMS, UPDATE_FEED_TAG, releaseDownloadURL } from '../../../bridges/runtime/contracts/distribution.js'
+import { allowsUnsignedWindows } from '../../../scripts/distribution/release-version.js'
 import { desktopFeedDigest } from '../../../scripts/distribution/runtime.js'
 import { fileDigest } from './file-digest.mjs'
 
@@ -42,7 +43,7 @@ export function desktopMetadataName(platform) {
  * Validate every native receipt before creating the product draft. Feed files
  * point at immutable product assets and are kept out of the versioned release.
  */
-export async function collectDesktopAssets(directory, verified, output, repository, title) {
+export async function collectDesktopAssets(directory, verified, output, repository, title, approvedTag) {
   const { version, tag } = verified
   assert(semver.valid(version) && tag === `v${version}`, 'Invalid desktop release version')
   const repositoryURL = `https://github.com/${repository}`
@@ -54,6 +55,7 @@ export async function collectDesktopAssets(directory, verified, output, reposito
   const desktopUpdates = {}
   const downloads = new Map()
   const names = new Set()
+  const unsignedWindows = allowsUnsignedWindows(version, approvedTag)
 
   for (const folder of await readdir(directory, { withFileTypes: true })) {
     if (!folder.isDirectory()) {
@@ -68,7 +70,11 @@ export async function collectDesktopAssets(directory, verified, output, reposito
     assert.equal(receipt.runId, verified.runId)
     assert(REQUIRED_RUNTIME_PLATFORMS.includes(platform) && !downloads.has(platform), 'Unexpected or duplicated platform')
     assert.equal(receipt.installedAndRelaunched, true, 'Installation and update checks are required')
-    assert(platform.startsWith('linux-') || receipt.signed === true, 'Native signing verification is required')
+    if (platform === 'win32-x64') {
+      assert.equal(receipt.signed, !unsignedWindows, 'Windows signature does not match the approved release policy')
+    } else if (platform.startsWith('darwin-')) {
+      assert.equal(receipt.signed, true, 'Native signing verification is required')
+    }
     assert(platform !== 'darwin-arm64' || receipt.notarized === true, 'macOS notarization is required')
 
     const metadataName = desktopMetadataName(platform)
@@ -128,5 +134,5 @@ export async function collectDesktopAssets(directory, verified, output, reposito
     return [...feeds.keys()]
   }
 
-  return { assets, desktopUpdates, downloads, writeFeeds }
+  return { assets, desktopUpdates, downloads, writeFeeds, unsignedWindows }
 }

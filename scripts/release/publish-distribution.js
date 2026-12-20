@@ -23,7 +23,8 @@ const PLATFORM_NAMES = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
  * Link only files in this release. Server-only versions label their archives
  * explicitly so owners can distinguish them from Desktop installers.
  */
-function downloadTable(repository, verified, downloads) {
+export function downloadTable(repository, verified, builds) {
+  const { downloads, unsignedWindows } = builds ?? {}
   const base = releaseDownloadURL(`https://github.com/${repository}`, verified.tag)
   const rows = [
     `| Platform | Architecture | ${downloads ? 'Download Leon Desktop' : 'Download Leon server'} |`,
@@ -41,6 +42,9 @@ function downloadTable(repository, verified, downloads) {
     rows.push(`| ${PLATFORM_NAMES[os]} | ${architecture} | ${links.join('<br>')} |`)
   }
 
+  if (unsignedWindows) {
+    rows.push('', '> **Windows:** This installer is unsigned while we wait for our signing certificate. Windows may warn you or block installation.')
+  }
   return rows.join('\n')
 }
 
@@ -148,14 +152,15 @@ export async function publishDistribution({ publicKey } = {}) {
   assert(content.title && notes.trim() && Number.isFinite(Date.parse(content.date)), 'Incomplete release notes')
   const desktop = desktopDirectory ? await import('../../apps/desktop/scripts/publish-release.mjs') : null
   const builds = desktop
-    ? await desktop.collectDesktopAssets(desktopDirectory, verified, directory, repository, content.title)
+    ? await desktop.collectDesktopAssets(desktopDirectory, verified, directory, repository, content.title,
+      process.env.LEON_UNSIGNED_WINDOWS_TAG)
     : null
   const runtimeFiles = await collectRuntimeAssets(process.env.LEON_RUNTIME_ASSETS, verified, directory, {
     signingKey, publicKey, desktopUpdates: builds?.desktopUpdates, release: { title: content.title, date: content.date, notes,
       ...(content.requiredUpdateReason && { requiredUpdateReason: content.requiredUpdateReason,
         server: content.server, desktop: content.desktop }) }
   })
-  const { assets, downloads } = builds ?? { assets: [], downloads: null }
+  const assets = builds?.assets ?? []
   const feeds = builds ? await builds.writeFeeds(await read(RUNTIME_RELEASE_ASSET)) : []
   const files = [path.join(directory, RELEASE_ASSET_NAME), evaluationFile, ...runtimeFiles, ...assets]
   const names = files.map((file) => path.basename(file))
@@ -166,7 +171,7 @@ export async function publishDistribution({ publicKey } = {}) {
   const githubBody = path.join(directory, 'github-release.md')
   if (!published) {
     const githubNotes = await fs.readFile(path.join(directory, 'github-notes.md'), 'utf8')
-    await fs.writeFile(githubBody, `${downloadTable(repository, verified, downloads)}\n\n${githubNotes}`)
+    await fs.writeFile(githubBody, `${downloadTable(repository, verified, builds)}\n\n${githubNotes}`)
     if (existing) {
       assert(existing.assets.every(({ name }) => names.includes(name)), 'Unexpected assets in the release draft')
     } else {

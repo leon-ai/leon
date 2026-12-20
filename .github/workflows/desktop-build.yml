@@ -25,6 +25,9 @@ on:
         default: false
   workflow_call:
     inputs:
+      unsigned-windows:
+        type: boolean
+        default: false
       package-linux:
         type: boolean
         default: false
@@ -152,6 +155,26 @@ jobs:
             apps/desktop/dist/release/leon-desktop-*.AppImage
             apps/desktop/dist/release/leon-desktop-*.deb
             apps/desktop/dist/release/latest-linux*.yml
+            apps/desktop/dist/release/desktop-verification.json
+      - name: Package and verify the approved unsigned Windows pre-alpha
+        if: runner.os == 'Windows' && inputs.unsigned-windows
+        env:
+          LEON_UNSIGNED_WINDOWS_TAG: ${{ vars.LEON_UNSIGNED_WINDOWS_TAG }}
+        run: |
+          if ($env:GITHUB_REF -cne "refs/tags/$env:LEON_UNSIGNED_WINDOWS_TAG") { throw 'Unexpected release tag' }
+          pnpm --filter leon-desktop exec node scripts/build.mjs --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node apps/desktop/scripts/verify-release.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        if: runner.os == 'Windows' && inputs.unsigned-windows
+        with: &windows-release
+          name: desktop-release-win32-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            apps/desktop/dist/release/leon-desktop-*.exe
+            apps/desktop/dist/release/leon-desktop-*.exe.blockmap
+            apps/desktop/dist/release/latest.yml
             apps/desktop/dist/release/desktop-verification.json
       - name: Retain owner-flow diagnostics
         if: failure()
@@ -337,12 +360,4 @@ jobs:
         run: node apps/desktop/scripts/verify-release.mjs
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !inputs.test-windows }}
-        with:
-          name: desktop-release-win32-x64
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            apps/desktop/dist/release/leon-desktop-*.exe
-            apps/desktop/dist/release/leon-desktop-*.exe.blockmap
-            apps/desktop/dist/release/latest.yml
-            apps/desktop/dist/release/desktop-verification.json
+        with: *windows-release

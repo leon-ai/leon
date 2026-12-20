@@ -2,14 +2,17 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { generateKeyPairSync } from 'node:crypto'
+import YAML from 'yaml'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { RELEASE_ASSET_NAME, formatReleaseNotes, selectPreviousDistribution,
   validateReleaseContent, type PublishedDistribution, type ReleaseContent } from '../../../scripts/release/release-content'
 import { parseReleaseNotes } from '@/core/ota/release-notes'
 
-import { createRuntimeReceipts } from '../../fixtures/distribution'
-import { listRuntimeReleases, readRuntimeFeed } from '../../../scripts/distribution/runtime.js'
+import { collectDesktopAssets } from '../../../apps/desktop/scripts/publish-release.mjs'
+import { downloadTable } from '../../../scripts/release/publish-distribution.js'
+import { createDesktopReceipts, createRuntimeReceipts } from '../../fixtures/distribution'
+import { listRuntimeReleases, readRuntimeFeed, verifyDesktopFeed } from '../../../scripts/distribution/runtime.js'
 import { isGitHubPrerelease, isMainVersion, requiredUpdateReason } from '../../../scripts/distribution/release-version.js'
 import { verifyRuntimeManifest } from '../../../scripts/distribution/signatures.js'
 import { collectRuntimeAssets } from '../../../scripts/distribution/collect-assets.js'
@@ -101,7 +104,7 @@ describe('release distribution content', () => {
 })
 
 
-describe('verified server runtime publication', () => {
+describe('verified release publication', () => {
   let directory: string
   const pair = generateKeyPairSync('ed25519')
   const keys = {
@@ -117,6 +120,34 @@ describe('verified server runtime publication', () => {
     if (directory) {
       await fs.rm(directory, { recursive: true, force: true })
     }
+  })
+
+  it('warns about an approved unsigned Windows installer while authenticating the update', async () => {
+    await prepare()
+    const desktop = path.join(directory, 'desktop')
+    const candidate = { ...verified, tag: `v${VERSION}` }
+    const repository = 'fixture/leon'
+    const release = { title: content.title, date: content.date, notes: formatReleaseNotes(content) }
+    const collect = (approvedTag: string): ReturnType<typeof collectDesktopAssets> => collectDesktopAssets(desktop, candidate, directory,
+      repository, content.title, approvedTag)
+
+    await createDesktopReceipts(desktop, verified)
+    await fs.writeFile(path.join(directory, 'release-notes.md'), release.notes)
+    const receipt = path.join(desktop, 'win32-x64', 'desktop-verification.json')
+    const windows = JSON.parse(await fs.readFile(receipt, 'utf8'))
+    await fs.writeFile(receipt, JSON.stringify({ ...windows, signed: false }))
+    await expect(collect('')).rejects.toThrow('Windows signature')
+    const builds = await collect(candidate.tag)
+    expect(downloadTable(repository, candidate, builds)).toContain('installer is unsigned')
+    await fs.rm(desktop, { recursive: true })
+    await collectRuntimeAssets(directory, verified, directory, { ...keys, desktopUpdates: builds.desktopUpdates, release })
+    await builds.writeFeeds(JSON.parse(await fs.readFile(path.join(directory, RUNTIME_RELEASE_ASSET), 'utf8')))
+    const metadata = YAML.parse(await fs.readFile(path.join(directory, 'latest.yml'), 'utf8'))
+    const verify = (): ReturnType<typeof verifyDesktopFeed> => verifyDesktopFeed(`https://github.com/${repository}`, metadata, 'win32-x64', keys.publicKey)
+
+    expect(verify().release).toEqual(release)
+    metadata.files[0].sha512 = 'changed'
+    expect(verify).toThrow('signed release')
   })
 
   it('combines only checksummed archives verified for the exact release workflow', async () => {

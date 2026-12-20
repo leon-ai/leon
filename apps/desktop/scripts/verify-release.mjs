@@ -7,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { desktopMetadataName } from './publish-release.mjs'
+import { allowsUnsignedWindows } from '../../../scripts/distribution/release-version.js'
 import { verifyInstallation } from './verify-install.mjs'
 import { fileDigest } from './file-digest.mjs'
 import { YAML } from '../.generated/runtime/bootstrap-runtime.mjs'
@@ -22,7 +23,9 @@ assert.equal(BUILD.arch, process.arch)
 const output = path.dirname(BUILD.output)
 const metadataName = desktopMetadataName(`${process.platform}-${process.arch}`)
 const metadataPath = path.join(output, metadataName)
-if (process.platform === 'win32') {
+const unsignedWindows = process.platform === 'win32' &&
+  allowsUnsignedWindows(BUILD.version, process.env.LEON_UNSIGNED_WINDOWS_TAG)
+if (process.platform === 'win32' && !unsignedWindows) {
   const { acceptWindowsInstaller } = await import('./windows-signing.mjs')
   await acceptWindowsInstaller(metadataPath)
 }
@@ -88,6 +91,17 @@ if (process.platform === 'darwin') {
   }
 } else if (process.platform === 'win32') {
   const installer = metadata.path
+  if (unsignedWindows) {
+    assert(!process.env.SIGNPATH_TEST_CERTIFICATE && !process.env.SIGNPATH_PUBLISHER)
+    const config = YAML.parse(await readFile(path.join(BUILD.output, 'resources/app-update.yml'), 'utf8'))
+    assert(config.publisherName == null, 'Unsigned Windows updates must not be pinned to a test publisher')
+    // Refuse accidentally test-signed payloads even in the unsigned job.
+    for (const file of [path.join(output, installer), path.join(BUILD.output, BUILD.executableName + '.exe')]) {
+      await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        'if ((Get-AuthenticodeSignature -LiteralPath $env:LEON_EXE).Status -ne \'NotSigned\') { exit 1 }'],
+      { env: { ...process.env, LEON_EXE: file } })
+    }
+  }
   assert.deepEqual(files.map(({ name }) => name).sort(), [metadataName, installer, `${installer}.blockmap`].sort())
 } else if (process.platform === 'linux') {
   const image = metadata.files.find(({ url }) => url.endsWith('.AppImage'))
@@ -118,6 +132,7 @@ if (process.platform === 'win32' && process.env.SIGNPATH_TEST_CERTIFICATE) {
 
 const receipt = { version: manifest.version, feedURL: BUILD.feedURL, platform: `${process.platform}-${process.arch}`,
   commit: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null,
-  installedAndRelaunched: true, signed: process.platform !== 'linux', notarized: process.platform === 'darwin', files }
+  installedAndRelaunched: true, signed: process.platform !== 'linux' && !unsignedWindows,
+  notarized: process.platform === 'darwin', files }
 await writeFile(path.join(output, 'desktop-verification.json'), JSON.stringify(receipt, null, 2) + '\n')
 console.log(`Verified ${receipt.platform}: ${files.length} distribution files`)

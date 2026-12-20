@@ -28,6 +28,16 @@ export function isGitHubPrerelease(version) {
 }
 
 /**
+ * An exception names one reviewed pre-alpha tag. Never infer permission from
+ * missing signing credentials or a failed signing request.
+ */
+export function allowsUnsignedWindows(version, approvedTag) {
+  const stage = semver.prerelease(version)
+  return approvedTag === `v${version}` && isMainVersion(version) && isGitHubPrerelease(version) &&
+    stage?.length === 3 && stage[0] === 'alpha' && stage[1] === 0
+}
+
+/**
  * Only signed main releases may require a restart. Each component evaluates
  * its own installed version, independently of Desktop protocol compatibility.
  * @param {{server?: {minimumSupportedVersion?: string}, desktop?: {minimumSupportedVersion?: string}, requiredUpdateReason?: string}} release

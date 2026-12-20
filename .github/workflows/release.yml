@@ -53,7 +53,8 @@ jobs:
     with:
       package-linux: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
       sign-macos: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
-      sign-windows: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
+      sign-windows: ${{ vars.LEON_RELEASE_DESKTOP == 'true' && vars.LEON_UNSIGNED_WINDOWS_TAG != github.ref_name }}
+      unsigned-windows: ${{ vars.LEON_RELEASE_DESKTOP == 'true' && vars.LEON_UNSIGNED_WINDOWS_TAG == github.ref_name }}
 
   quick-evals:
     name: Quick Evals
@@ -128,6 +129,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEON_RELEASE_OUTPUT: ${{ runner.temp }}/leon-release
           LEON_RUNTIME_ASSETS: ${{ runner.temp }}/leon-runtimes
+          LEON_UNSIGNED_WINDOWS_TAG: ${{ vars.LEON_UNSIGNED_WINDOWS_TAG }}
           LEON_RUNTIME_SIGNING_KEY: ${{ secrets.LEON_RUNTIME_SIGNING_KEY }}
         run: node scripts/release/publish-distribution.js
 

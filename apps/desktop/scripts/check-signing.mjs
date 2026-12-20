@@ -3,6 +3,7 @@ import { createPrivateKey } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
 import { REQUIRED_RUNTIME_PLATFORMS } from '../../../bridges/runtime/contracts/distribution.js'
+import { allowsUnsignedWindows } from '../../../scripts/distribution/release-version.js'
 
 export const MAC_CREDENTIALS = [
   'CSC_LINK',
@@ -20,6 +21,7 @@ export const MAC_CREDENTIALS = [
 export async function checkReleaseSigning({
   platform = process.platform,
   arch = process.arch,
+  version,
   env = process.env
 } = {}) {
   if (platform === 'linux') {
@@ -31,6 +33,13 @@ export async function checkReleaseSigning({
   if (platform === 'win32') {
     // The SignPath API token belongs exclusively to the signing action.
     assert.equal(arch, 'x64', 'Windows releases support x64 only')
+    if (env.LEON_UNSIGNED_WINDOWS_TAG) {
+      assert(allowsUnsignedWindows(version, env.LEON_UNSIGNED_WINDOWS_TAG),
+        'Unsigned Windows builds require approval for this exact pre-alpha tag')
+      assert(!env.SIGNPATH_PUBLISHER && !env.SIGNPATH_TEST_CERTIFICATE,
+        'Unsigned builds cannot use a signing policy')
+      return
+    }
     assert(env.SIGNPATH_PUBLISHER?.trim(), 'SIGNPATH_PUBLISHER is required for Windows update verification')
     return
   }
