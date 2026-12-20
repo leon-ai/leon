@@ -6,6 +6,7 @@ import { LLMProviderIcon } from '@/components/llm-provider-icon'
 import {
   modelProviders,
   type ModelChoice,
+  type ModelOption,
   type ModelProvider,
   type ModelSettings
 } from '@/data/model-catalog'
@@ -33,7 +34,16 @@ interface ModelSelectorProps {
   binding?: ReturnType<typeof useComposerModel>
 }
 
-function readModelHistory(storageKey: string, providers: readonly ModelProvider[]): ModelChoice[] {
+interface ModelHistoryEntry {
+  provider: string
+  model: string
+  settings?: { reasoning: string, speed: string }
+}
+
+/**
+ * Reads profile preferences before the live model catalog is available.
+ */
+function readModelHistory(storageKey: string): ModelHistoryEntry[] {
   try {
     const stored: unknown = JSON.parse(
       window.localStorage.getItem(storageKey) ?? '[]'
@@ -43,34 +53,45 @@ function readModelHistory(storageKey: string, providers: readonly ModelProvider[
       return []
     }
 
-    const choices: ModelChoice[] = []
+    const entries: ModelHistoryEntry[] = []
 
     for (const target of stored) {
-      if (target === null || typeof target !== 'object') {
+      if (target === null || typeof target !== 'object' ||
+        typeof target.provider !== 'string' || typeof target.model !== 'string' ||
+        entries.some((entry) => entry.provider === target.provider && entry.model === target.model)) {
         continue
       }
 
-      const provider = providers.find((candidate) => candidate.id === target.provider)
-      const model = provider?.models.find((candidate) => candidate.model === target.model)
-      const alreadyIncluded = choices.some((choice) =>
-        choice.provider.id === provider?.id && choice.model.model === model?.model
-      )
-
-      // Stored IDs can outlive catalog entries; never restore stale options.
-      if (provider !== undefined && model !== undefined && !alreadyIncluded) {
-        choices.push({ provider, model })
-      }
-
-      if (choices.length === MAXIMUM_MODEL_HISTORY) {
+      const { reasoning, speed } = target.settings ?? {}
+      entries.push({
+        provider: target.provider,
+        model: target.model,
+        ...(typeof reasoning === 'string' && typeof speed === 'string' ? { settings: { reasoning, speed } } : {})
+      })
+      if (entries.length === MAXIMUM_MODEL_HISTORY) {
         break
       }
     }
 
-    return choices
+    return entries
   } catch {
     // Blocked storage and invalid browser data must not prevent model selection.
     return []
   }
+}
+
+/**
+ * Falls back to model defaults when saved settings are missing or unsupported.
+ */
+function getRememberedSettings(entry: ModelHistoryEntry | undefined, model: ModelOption): ModelSettings | undefined {
+  const reasoning = model.reasoning.find((option) => option === entry?.settings?.reasoning)
+  const speed = model.speed.find((option) => option === entry?.settings?.speed)
+
+  return reasoning !== undefined && speed !== undefined ? { reasoning, speed } : undefined
+}
+
+function matchesModel(entry: ModelHistoryEntry, choice: ModelChoice): boolean {
+  return entry.provider === choice.provider.id && entry.model === choice.model.model
 }
 
 function getInitialChoice(): ModelChoice {
@@ -110,45 +131,52 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
     return [...catalog.filter((item) => item.id !== provider.id), provider]
   }, [binding?.providers, binding?.selection])
   const [panel, setPanel] = useState(SelectorPanel.Closed)
-  const [modelHistory, setModelHistory] = useState(() => readModelHistory(storageKey, providers))
+  const [modelHistory, setModelHistory] = useState(() => readModelHistory(storageKey))
   const [localChoice, setChoice] = useState(() => getInitialChoice())
   const provider = providers.find((item) => item.id === binding?.selection?.provider)
   const model = provider?.models.find((item) => item.model === binding?.selection?.model)
   const choice = provider && model ? { provider, model } : localChoice
-  const [settingsByModel, setSettingsByModel] = useState<Record<string, ModelSettings>>({})
-  const targetKey = `${choice.provider.id}/${choice.model.model}`
-  const settings = binding?.selection?.settings ?? settingsByModel[targetKey] ?? DEFAULT_SETTINGS
-  const recentModels = modelHistory.filter((recent) =>
-    recent.provider.id !== choice.provider.id || recent.model.model !== choice.model.model
-  ).slice(0, MAXIMUM_RECENT_MODELS)
+  const settings = binding?.selection?.settings ??
+    getRememberedSettings(modelHistory.find((entry) => matchesModel(entry, choice)), choice.model) ??
+    DEFAULT_SETTINGS
+  const recentModels = modelHistory.flatMap((entry) => {
+    const provider = providers.find((candidate) => candidate.id === entry.provider)
+    const model = provider?.models.find((candidate) => candidate.model === entry.model)
+
+    if (provider === undefined || model === undefined || matchesModel(entry, choice)) {
+      return []
+    }
+
+    return [{ provider, model, settings: getRememberedSettings(entry, model) }]
+  }).slice(0, MAXIMUM_RECENT_MODELS)
 
   useEffect(() => {
     try {
-      saveWebPreference(storageKey, JSON.stringify(
-        modelHistory.map((recent) => ({
-          provider: recent.provider.id,
-          model: recent.model.model
-        }))
-      ))
+      saveWebPreference(storageKey, JSON.stringify(modelHistory))
     } catch {
       // Keep this tab's history usable when browser storage is unavailable.
     }
   }, [modelHistory, storageKey])
 
-  function chooseModel(next: ModelChoice): void {
-    setChoice(next)
-    binding?.update(next)
-    setModelHistory((current) => {
-      // The initially active model also becomes a recent when switching away.
-      const previous = current.length === 0 ? [choice] : current
+  function rememberModel(next: ModelChoice, nextSettings: ModelSettings, switched = false): void {
+    setModelHistory((current) => [
+      { provider: next.provider.id, model: next.model.model, settings: nextSettings },
+      // The initial model and its settings become a recent when switching away.
+      ...(switched ? [{ provider: choice.provider.id, model: choice.model.model, settings }] : []),
+      ...current.filter((entry) => !matchesModel(entry, next) && (!switched || !matchesModel(entry, choice)))
+    ].slice(0, MAXIMUM_MODEL_HISTORY))
+  }
 
-      return [
-        next,
-        ...previous.filter((recent) =>
-          recent.provider.id !== next.provider.id || recent.model.model !== next.model.model
-        )
-      ].slice(0, MAXIMUM_MODEL_HISTORY)
-    })
+  function chooseModel(next: ModelChoice, remembered?: ModelSettings): void {
+    if (next.provider.id === choice.provider.id && next.model.model === choice.model.model) {
+      return
+    }
+
+    const nextSettings = binding?.update(next, remembered) ?? remembered ??
+      getRememberedSettings(modelHistory.find((entry) => matchesModel(entry, next)), next.model) ??
+      DEFAULT_SETTINGS
+    setChoice(next)
+    rememberModel(next, nextSettings, true)
   }
 
   function changePanel(target: SelectorPanel, open: boolean): void {
@@ -173,14 +201,13 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
         disabled={disabled}
         open={panel === SelectorPanel.Models}
         onOpenChange={(open) => changePanel(SelectorPanel.Models, open)}
-        content={(close, open) => (
+        content={(_close, open) => (
           <ModelSelectorMenu
             choice={choice}
             providers={providers}
             recentModels={recentModels}
             open={open}
             onChoose={chooseModel}
-            onClose={close}
           />
         )}
       >
@@ -217,11 +244,9 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
           }
         }}
         onChange={(next) => {
-          binding?.update(choice, { ...settings, ...next })
-          setSettingsByModel((current) => ({
-            ...current,
-            [targetKey]: { ...(current[targetKey] ?? DEFAULT_SETTINGS), ...next }
-          }))
+          const nextSettings = { ...settings, ...next }
+          binding?.update(choice, nextSettings)
+          rememberModel(choice, nextSettings)
         }}
       />
     </div>

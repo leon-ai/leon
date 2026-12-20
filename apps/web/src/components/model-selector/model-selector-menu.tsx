@@ -18,7 +18,8 @@ import {
   modelProviders,
   type ModelChoice,
   type ModelOption,
-  type ModelProvider
+  type ModelProvider,
+  type ModelSettings
 } from '@/data/model-catalog'
 import { createSearchIndex, searchIndex } from '@/utils/search'
 import { getListNavigationIndex } from '@/utils/list-navigation'
@@ -40,6 +41,7 @@ interface PickerOption {
   key: string
   provider: ModelProvider
   model?: ModelOption
+  settings?: ModelSettings | undefined
 }
 
 interface PickerSection {
@@ -58,10 +60,9 @@ type PickerRow = PickerOption | PickerSection | PickerSeparator
 interface ModelSelectorMenuProps {
   choice: ModelChoice
   providers?: readonly ModelProvider[]
-  recentModels: readonly ModelChoice[]
+  recentModels: readonly (ModelChoice & { settings?: ModelSettings | undefined })[]
   open: boolean
-  onChoose: (choice: ModelChoice) => void
-  onClose: () => void
+  onChoose: (choice: ModelChoice, settings?: ModelSettings) => void
 }
 
 /**
@@ -79,8 +80,7 @@ export function ModelSelectorMenu({
   providers = modelProviders,
   recentModels,
   open,
-  onChoose,
-  onClose
+  onChoose
 }: ModelSelectorMenuProps) {
   const [provider, setProvider] = useState<ModelProvider | null>(null)
   const [query, setQuery] = useState('')
@@ -111,7 +111,8 @@ export function ModelSelectorMenu({
           kind: PickerRowKind.Model,
           key: `recent/${choice.provider.id}/${choice.model.model}`,
           provider: choice.provider,
-          model: choice.model
+          model: choice.model,
+          settings: choice.settings
         })),
         {
           kind: PickerRowKind.Separator,
@@ -192,8 +193,8 @@ export function ModelSelectorMenu({
       return
     }
 
-    onChoose({ provider: row.provider, model: row.model })
-    onClose()
+    onChoose({ provider: row.provider, model: row.model }, row.settings)
+    setActiveIndex(-1)
   }
 
   function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): void {

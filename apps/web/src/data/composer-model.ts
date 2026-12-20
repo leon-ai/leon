@@ -12,8 +12,9 @@ import type { ConversationSession } from './sessions'
 export interface ComposerModelBinding {
   selection: ModelSelection | undefined
   providers: readonly ModelProvider[] | undefined
+  loading: boolean
   pending: boolean
-  update: (choice: ModelChoice, settings?: ModelSettings) => void
+  update: (choice: ModelChoice, settings?: ModelSettings) => ModelSettings
   profile: string
   hasChanges: boolean
 }
@@ -40,21 +41,21 @@ export function useComposerModel(sessionId?: string, currentSelection?: ModelSel
         method: 'PATCH', body: JSON.stringify({ provider: next.provider, model: next.model, ...next.settings })
       }
     ),
-    onSuccess: ({ selection: saved, session }) => {
+    onSuccess: ({ selection: saved, session }, next) => {
       if (sessionId) {
         queryClient.setQueryData<CachedConversation>(conversationQueryOptions(profile, sessionId).queryKey, (previous) => previous ? {
           ...previous, pages: previous.pages.map((page) => ({ ...page, selection: saved, session }))
         } : previous)
       }
-      setDraft((current) => current?.target === saved.target &&
-        JSON.stringify(current.settings) === JSON.stringify(saved.settings) ? undefined : current)
+      // An earlier save can finish while a newer selection is still queued.
+      setDraft((current) => current === next ? undefined : current)
     },
-    onError: () => {
-      setDraft(undefined)
+    onError: (_error, next) => {
+      setDraft((current) => current === next ? undefined : current)
     }
   })
 
-  function update(choice: ModelChoice, settings?: ModelSettings): void {
+  function update(choice: ModelChoice, settings?: ModelSettings): ModelSettings {
     const target = `${choice.provider.id}/${choice.model.model}`
     const session = sessionId
       ? queryClient.getQueryData<CachedConversation>(conversationQueryOptions(profile, sessionId).queryKey)?.pages[0]?.session
@@ -71,11 +72,14 @@ export function useComposerModel(sessionId?: string, currentSelection?: ModelSel
     if (sessionId) {
       mutation.mutate(next)
     }
+
+    return next.settings
   }
 
   return {
     selection,
     providers: catalog.data?.providers,
+    loading: catalog.isPending,
     pending: catalog.isPending || mutation.isPending,
     update,
     profile,

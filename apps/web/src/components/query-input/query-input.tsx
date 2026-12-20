@@ -547,7 +547,7 @@ export function QueryInput({
             readOnly
           />
           <div ref={actionsRef} className="query-input-actions">
-            {!guided && <ModelSelector disabled={disabled || busy || Boolean(model?.pending)} {...(model ? { binding: model } : {})} />}
+            {!guided && <ModelSelector key={model?.profile} disabled={disabled || busy || Boolean(model?.loading)} {...(model ? { binding: model } : {})} />}
             <Button
               className="button-composer query-input-submit"
               type={onStop ? 'button' : 'submit'}
