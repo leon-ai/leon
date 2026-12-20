@@ -1,0 +1,77 @@
+@use '../loader/loader'
+
+.computer-use-pointer,
+.computer-use-trail
+  --pointer-blue: var(--color-palette-blue)
+  position: absolute
+  top: 0
+  left: 0
+  pointer-events: none
+
+.computer-use-trail
+  width: 100%
+  height: 100%
+
+.computer-use-pointer
+  --pointer-size: 20px
+  display: grid
+  place-items: center
+  width: var(--pointer-size)
+  height: var(--pointer-size)
+  border-radius: 50%
+  box-shadow: 0 0 14px color-mix(in srgb, var(--pointer-blue) 45%, transparent)
+
+  &::after
+    content: ''
+    position: absolute
+    inset: 0
+    border-radius: inherit
+    background: radial-gradient(circle, var(--color-accent-contrast) 1.5px, transparent 2px) var(--pointer-blue)
+
+  .loader
+    position: absolute
+    --loader-size: calc(var(--pointer-size) * 3.1)
+
+    // Echo the loader's two waves with one last blue pulse.
+    &::after
+      content: ''
+      position: absolute
+      inset: 0
+      box-sizing: border-box
+      border-radius: 50%
+
+  .loader-indicator::before,
+  .loader-indicator::after,
+  .loader::after
+    animation: none
+    opacity: 0
+    border-radius: 50%
+    color: var(--pointer-blue)
+    background: color-mix(in srgb, currentColor 58%, transparent)
+    border: 2px solid currentColor
+
+  .loader-indicator::after
+    color: var(--color-accent-pink)
+
+  @media (prefers-reduced-motion: no-preference)
+    &.is-clicking
+      &::after
+        animation: computer-use-press 420ms ease-out
+
+      .loader-indicator::before,
+      .loader-indicator::after,
+      .loader::after
+        animation: loader-indicator-pulse 600ms ease-out
+
+      .loader-indicator::after
+        animation-delay: 125ms
+
+      .loader::after
+        animation-delay: 250ms
+
+@keyframes computer-use-press
+  28%
+    transform: scale(.64)
+
+  62%
+    transform: scale(1.12)

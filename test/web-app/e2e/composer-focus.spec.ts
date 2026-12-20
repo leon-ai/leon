@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import { WebPreferenceKey } from '../../../bridges/runtime/contracts/desktop-client'
 import type { SessionStatus } from '../../../apps/web/src/data/sessions'
 
 import { setFixtureTheme, test, expect, SESSION_URL, SESSION_ID, OTHER_SESSION_ID, LATEST_ANSWER, expectTrailingSelection } from './fixtures'
@@ -591,13 +592,15 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(trigger).toBeVisible()
     await expect.poll(() => ui.sessions.find((session) => session.id === SESSION_ID)?.modelTarget)
       .toBe('llamacpp/fixture-9b.gguf')
+    await expect(popup).toBeVisible()
+    await expectTrailingSelection(popup.getByRole('option', { name: 'Fixture 9B', exact: true }))
 
     const settingsTrigger = page.getByRole('button', { name: /^Model settings,/ })
     const settings = page.getByRole('dialog', { name: 'Model settings', exact: true })
     const high = settings.getByRole('radio', { name: 'High', exact: true })
     const extraHigh = settings.getByRole('radio', { name: 'Extra high', exact: true })
     await expect(settingsTrigger).toHaveAccessibleName(/Reasoning: High,/)
-    await settingsTrigger.click()
+    await settingsTrigger.hover()
     await expect(high).toBeChecked()
     await expect(settings.getByRole('radio')).toHaveText(['Low', 'High', 'Extra high', 'Off'])
     await expect(settings.getByRole('radiogroup', { name: 'Service tier', exact: true })).toHaveCount(0)
@@ -613,13 +616,74 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(extraHigh).toBeChecked()
     await high.click()
     await expect(settingsTrigger).toHaveAccessibleName(/Reasoning: High,/)
-    await trigger.click()
+    await expect(settings).toBeVisible()
+    await trigger.hover()
     await popup.getByRole('combobox', { name: 'Search models', exact: true }).fill('fixture-9b')
     await expect(popup.getByRole('option', { name: 'Fixture 9B llama.cpp', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(trigger).toBeFocused()
   })
 }
+
+test('restores recent reasoning and service tier across conversations after a reload', async ({ page, ui }) => {
+  const provider = ui.models.providers[0]!
+  const model = { ...provider.models[0]!, model: 'fixture-model', label: 'Fixture model' }
+  ui.models.providers = [{ ...provider, models: [...provider.models, model] }]
+  ui.models.defaults[`${provider.id}/${model.model}`] = { reasoning: 'high', speed: 'normal' }
+  await page.addInitScript(({ key, value }) => {
+    if (localStorage.getItem(key) === null) {
+      localStorage.setItem(key, value)
+    }
+  }, {
+    key: `${WebPreferenceKey.RecentModels}.${ui.profile}`,
+    value: JSON.stringify([{ provider: provider.id, model: model.model }])
+  })
+
+  // Hold the first selection save while changing both settings in the open controls.
+  const save = Promise.withResolvers<void>()
+  const modelEndpoint = `**/sessions/${SESSION_ID}/model`
+  await page.route(modelEndpoint, async (route) => {
+    await save.promise
+    await route.fallback()
+  }, { times: 1 })
+
+  const trigger = page.getByRole('button', { name: /^Choose model, current:/ })
+  const settingsTrigger = page.getByRole('button', { name: /^Model settings,/ })
+  const popup = page.getByRole('dialog', { name: 'Choose a model', exact: true })
+  const settings = page.getByRole('dialog', { name: 'Model settings', exact: true })
+  const recentModel = popup.getByRole('option', { name: model.label, exact: true })
+
+  await page.goto(SESSION_URL)
+  await trigger.click()
+  const firstSave = page.waitForRequest(modelEndpoint)
+  const finalSave = page.waitForResponse((response) => response.url().endsWith('/model') &&
+    response.ok() && response.request().postDataJSON().speed === 'fast')
+  try {
+    await recentModel.click()
+    expect((await firstSave).postDataJSON()).toMatchObject({ reasoning: 'high', speed: 'normal' })
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    await expect(popup).toBeVisible()
+    await settingsTrigger.hover()
+    await expect(settings.getByRole('radio', { name: 'High', exact: true })).toBeChecked()
+    await expect(settings.getByRole('radio', { name: 'Normal', exact: true })).toBeChecked()
+    await settings.getByRole('radio', { name: 'Low', exact: true }).click()
+    await settings.getByRole('radio', { name: 'Fast', exact: true }).click()
+  } finally {
+    save.resolve()
+  }
+  expect((await finalSave).request().postDataJSON()).toMatchObject({ reasoning: 'low', speed: 'fast' })
+
+  await page.goto(`/session/${OTHER_SESSION_ID}`)
+  await trigger.click()
+  await expect(popup.getByText('Recently used models', { exact: true })).toBeVisible()
+  const restored = page.waitForResponse((response) => response.url().endsWith(`/${OTHER_SESSION_ID}/model`) && response.ok())
+  await recentModel.click()
+  expect((await restored).request().postDataJSON()).toMatchObject({ reasoning: 'low', speed: 'fast' })
+  await expect(popup).toBeVisible()
+  await settingsTrigger.hover()
+  await expect(settings.getByRole('radio', { name: 'Low', exact: true })).toBeChecked()
+  await expect(settings.getByRole('radio', { name: 'Fast', exact: true })).toBeChecked()
+})
 
 test('shares keyboard navigation across virtual model results and reasoning/service-tier choices', async ({ page, ui }) => {
   const provider = ui.models.providers[0]!
@@ -660,6 +724,10 @@ test('shares keyboard navigation across virtual model results and reasoning/serv
   expect(await search.evaluate((field: HTMLInputElement) => field.selectionStart)).toBe(0)
   await search.press('ArrowDown')
   await search.press('Enter')
+  await expect(popup).toBeVisible()
+  await expect(search).toBeFocused()
+  await expectTrailingSelection(popup.getByRole('option', { name: 'Model 12 OpenAI', exact: true }))
+  await search.press('Escape')
   await expect(popup).toBeHidden()
   await expect(page.getByRole('button', { name: 'Choose model, current: OpenAI, Model 12', exact: true })).toBeFocused()
   const settingsTrigger = page.getByRole('button', { name: /^Model settings,/ })

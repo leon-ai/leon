@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { userInfo } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
-import type { ComputerUseDriver } from '../../types'
+import type { ComputerUseDriver } from '../../../types'
 import { MACOS_ACCESSIBILITY, runAutomationScript } from './automation'
 
 // A closed sheet leaves the document title visible, but the title alone

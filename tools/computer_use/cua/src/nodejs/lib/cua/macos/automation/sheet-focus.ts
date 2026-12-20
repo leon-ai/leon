@@ -1,5 +1,5 @@
-import { COMPUTER_USE_WINDOW_MAX_DEPTH } from '../../constants'
-import type { SheetFocus } from '../../types'
+import { COMPUTER_USE_WINDOW_MAX_DEPTH } from '../../../constants'
+import type { SheetFocus } from '../../../types'
 import { MACOS_ACCESSIBILITY, runAutomationScript } from './automation'
 import { MACOS_SAVE_PANEL } from './save-panel'
 

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { execa } from 'execa'
 import { ReadBuffer, serializeMessage, type JSONRPCMessage, type Transport } from '@modelcontextprotocol/client'
 
-import { macDriverBundle } from './cua-desktop-setup'
+import { macDriverBundle } from './permissions'
 
 /**
  * LaunchServices makes the signed app responsible for its own capture grants.

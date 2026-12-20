@@ -13,8 +13,11 @@ import {
 import { LIVE_INPUT_NOT_SENT } from '../action-contract'
 import { getVisualTransformKey } from '../computer-use-coordinate-mapper'
 import { asRecord, hasText, readPngDimensions } from '../utils'
-import { MacLiveTransport } from './cua-macos-live'
+import { isCuaWaylandSession, WAYLAND_ENV } from './cua-desktop-setup'
+import { MacLiveTransport } from './macos/live'
 
+const WAYLAND_SOURCE = 'Mutter'
+const PREVIEW_RESOURCE = 'cua://live/preview'
 const LIVE_META = 'ai.cua/live'
 const BATCH_PACING_ENV = 'CUA_DRIVER_BATCH_PACING'
 const MAX_MESSAGE_BYTES = 10 * 1_024 * 1_024
@@ -64,8 +67,9 @@ function liveAction(step: SequenceStep): Record<string, unknown> {
  */
 export class CuaLive {
   private readonly client = new Client({ name: 'leon-cua', version: '1.0.0' })
+  private readonly wayland = isCuaWaylandSession(process.platform, process.env)
   private view?: number
-  public frame?: { key: string, longEdge: number }
+  public frame?: { key: string, longEdge: number, width: number, height: number }
   public refusedPoint = false
   private handle: string | undefined
 
@@ -86,7 +90,7 @@ export class CuaLive {
     for (const key of [
       CUA_TELEMETRY_ENABLED_ENV, CUA_DISABLE_A11Y_ADVERTISE_ENV, CUA_X11_UINPUT_SAFETY_ENV,
       CUA_WINDOW_CHANGE_TIMEOUT_ENV, BATCH_PACING_ENV, 'DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR',
-      'DBUS_SESSION_BUS_ADDRESS'
+      'DBUS_SESSION_BUS_ADDRESS', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', WAYLAND_ENV
     ]) {
       const value = process.env[key]
       if (value !== undefined) {
@@ -104,7 +108,16 @@ export class CuaLive {
       ? new MacLiveTransport(this.binary, args, env, MAX_MESSAGE_BYTES)
       : new StdioClientTransport({ command: this.binary, args, env, maxBufferSize: MAX_MESSAGE_BYTES })
     await this.client.connect(transport, input.signal ? { signal: input.signal } : {})
-    return this.turn(input, [])
+    const observation = await this.turn(input, [])
+
+    if (this.wayland) {
+      // The driver reads changed frames only while the preview has a subscriber.
+      await this.client.subscribeResource(
+        { uri: PREVIEW_RESOURCE },
+        input.signal ? { signal: input.signal } : {}
+      )
+    }
+    return observation
   }
 
   /** Identify a continuation even when the caller omitted the view handle. */
@@ -149,6 +162,14 @@ export class CuaLive {
       ? [{ mimeType: item.mimeType, dataBase64: item.data }] : [])
     const text = result.content.flatMap((item) => item.type === 'text' ? [item.text] : []).join('\n')
 
+    if (this.wayland && meta?.['source'] !== WAYLAND_SOURCE) {
+      if (actions.length && meta?.['attempted'] === 0 && meta['missing_receipt'] === false) {
+        throw new Error('The GNOME window watch ended. Observe again. No input was sent.')
+      }
+      throw new Error(actions.length
+        ? 'The GNOME window watch ended. Inspect the window before retrying input.'
+        : 'Native GNOME window observation is unavailable.')
+    }
     if (!sameWindow || typeof view !== 'number' || !Number.isSafeInteger(view) || !images.length ||
         (!steps.length && !ok)) {
       throw new Error(actions.length
@@ -164,7 +185,7 @@ export class CuaLive {
     const image = images.at(-1)
     if (image?.mimeType === 'image/png') {
       const { width, height } = readPngDimensions(Buffer.from(image.dataBase64.slice(0, 32), 'base64'))
-      this.frame = { key: getVisualTransformKey(input, captureTarget), longEdge: Math.max(width, height) }
+      this.frame = { key: getVisualTransformKey(input, captureTarget), longEdge: Math.max(width, height), width, height }
     }
     const state = {
       // Leon can continue from the verified pixels. Live rows are scoped

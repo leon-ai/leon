@@ -1,4 +1,4 @@
-import { COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, COMPUTER_USE_WINDOW_MAX_ELEMENTS } from '../../constants'
+import { COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, COMPUTER_USE_WINDOW_MAX_ELEMENTS } from '../../../constants'
 import { MACOS_ACCESSIBILITY, runAutomationScript } from './automation'
 
 // Only sample row counts in a single-window app. A fresh Cua observation

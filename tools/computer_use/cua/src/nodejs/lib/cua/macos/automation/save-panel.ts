@@ -1,5 +1,9 @@
-import { COMPUTER_USE_DIALOG_POLL_INTERVAL_MS } from '../../constants'
+import { COMPUTER_USE_DIALOG_POLL_INTERVAL_MS } from '../../../constants'
 
+// AppKit identifiers are independent of the application and UI language.
+export const OPEN_PANEL_ID = 'open-panel'
+export const FOLDER_SHEET_ID = 'GoToWindow'
+export const FOLDER_FIELD_ID = 'PathTextField'
 export const SAVE_PANEL_ID = 'save-panel'
 export const SAVE_NAME_ID = 'saveAsNameTextField'
 

@@ -1,20 +1,104 @@
+import { inflateSync } from 'node:zlib'
+
 import { execa } from 'execa'
 
-import { COMPUTER_USE_COORDINATE_FIELDS, COMPUTER_USE_SCREEN_CAPTURE_ACTIONS, CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE } from '../constants'
-import { getFfmpegBinaryPath } from '../ffmpeg'
-import type { ComputerUseDriver, CuaToolResult } from '../types'
-import { asRecord, hasCuaError, parseJsonRecord, readPngDimensions } from '../utils'
+import {
+  COMPUTER_USE_CAPTURE_ACTIONS, COMPUTER_USE_COORDINATE_FIELDS, COMPUTER_USE_VISUAL_STATE_LIMIT,
+  COMPUTER_USE_SCREEN_CAPTURE_ACTIONS, CUA_BACKGROUND_DELIVERY_MODE, CUA_GNOME_CAPTURE_UNAVAILABLE,
+  CUA_SURFACE_IDENTITY_UNPROVEN, CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE
+} from '../../constants'
+import { gnomeControls } from './gnome/controls'
+import { CuaDesktopSetupState } from './desktop-setup'
+import { getFfmpegBinaryPath } from '../../ffmpeg'
+import type { ComputerUseDriver, CuaToolResult } from '../../types'
+import { asRecord, hasCuaError, hasText, hasWindowTree, parseJsonRecord, readPngDimensions } from '../../utils'
 
 const DISPLAY_SERVICE = 'org.gnome.Mutter.DisplayConfig'
 const DISPLAY_PATH = '/org/gnome/Mutter/DisplayConfig'
 const COMMAND_TIMEOUT_MS = 5_000
 const IMAGE_BUFFER_LIMIT = 32 * 1_024 * 1_024
+const PNG_CHUNK_START = 8
+const PNG_CHUNK_OVERHEAD = 12
+const PNG_RGBA = 6
+const PNG_RGBA_BYTES = 4
+const FOCUS_RESTORE_FAILURE = 'the input was sent, but the prior focus could not be restored'
+const WINDOW_IDENTITY_UNPROVEN = 'accessibility_window_identity_unproven'
+const WINDOW_INPUT_HINT = 'No element tokens are available. Never use visual_state_id or a previous row as a token.'
+const MENU_INPUT_HINT = 'The dropdown is open. A highlight or preview is not a selection. Use act with one click by exact name and role "menu item". Verify the closed dropdown value before reporting completion.'
 const LOGICAL_LAYOUT_MODE = 1
 const X11_WINDOWS_ONLY = 'x11_windows_only'
+// Only activation actions can take the SDK's AT-SPI click route. A passive
+// row can otherwise fall through to X11, which cannot address a Wayland window.
+const ACTIVATION_ACTIONS = new Set([
+  'click', 'clickancestor', 'activate', 'press', 'invoke', 'toggle', 'open', 'jump', 'dodefault'
+])
+const CHECKABLE_ROLES = new Set(['check box', 'checkbox', 'radio button', 'toggle button'])
 // Matches Cua's zoom crop, whose origin also drives from_zoom input.
 const ZOOM_PADDING = 0.2
+const ACCESSIBILITY_ACTIONS = new Set([
+  'start_session', 'end_session', 'list_apps', 'list_windows', 'launch_app'
+])
+const ACCESSIBILITY_ONLY = 'I can only inspect accessibility controls or use a current control token on this GNOME session.'
+const UNAVAILABLE_TREE = 'I could not verify accessibility controls for this window. Check whether the app exposes its interface to assistive technology.'
 
 interface Rectangle { x: number, y: number, width: number, height: number }
+
+/**
+ * Match the driver's activation verbs, including GTK's namespaced actions.
+ */
+function canActivate(element: Record<string, unknown>): boolean {
+  const actions = element['actions']
+  const role = element['role']
+
+  return element['enabled'] !== false && Array.isArray(actions) && actions.some((action) => {
+    const verb = hasText(action) ? action.split('.').at(-1)?.toLowerCase() : undefined
+
+    return !!verb && (ACTIVATION_ACTIONS.has(verb) ||
+      ((verb === 'check' || verb === 'uncheck') && hasText(role) && CHECKABLE_ROLES.has(role)))
+  })
+}
+
+/**
+ * Cua returns non-interlaced 8-bit PNGs. For a fully transparent RGBA
+ * frame every filtered alpha byte is zero, since all PNG predictors
+ * use only preceding values of the same channel. Opaque black is valid.
+ */
+export function isTransparentWindow(image: Buffer): boolean {
+  const { width, height } = readPngDimensions(image)
+  if (image[25] !== PNG_RGBA) {
+    return false
+  }
+
+  const stride = width * PNG_RGBA_BYTES + 1
+  const size = stride * height
+  if (image[24] !== 8 || image[28] !== 0 || !width || !height || size > IMAGE_BUFFER_LIMIT) {
+    throw new Error('Unsupported GNOME window image.')
+  }
+
+  const chunks: Buffer[] = []
+  let offset = PNG_CHUNK_START
+  while (offset + PNG_CHUNK_OVERHEAD <= image.length) {
+    const length = image.readUInt32BE(offset)
+    if (image.toString('ascii', offset + 4, offset + 8) === 'IDAT') {
+      chunks.push(image.subarray(offset + 8, offset + 8 + length))
+    }
+    offset += length + PNG_CHUNK_OVERHEAD
+  }
+  const pixels = inflateSync(Buffer.concat(chunks), { maxOutputLength: size })
+  if (pixels.length !== size) {
+    throw new Error('Incomplete GNOME window image.')
+  }
+
+  for (let row = 0; row < size; row += stride) {
+    for (let alpha = row + PNG_RGBA_BYTES; alpha < row + stride; alpha += PNG_RGBA_BYTES) {
+      if (pixels[alpha] !== 0) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
 export interface GnomeCaptureLayout {
   width: number
   height: number
@@ -136,6 +220,7 @@ function getZoomCrop(
 export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
   public readonly setAgentCursorEnabled?: NonNullable<ComputerUseDriver['setAgentCursorEnabled']>
   private readonly observedLayouts = new Map<string, GnomeCaptureLayout>()
+  private readonly windowSnapshots = new Map<string, { id: string, clickable: Set<string> }>()
   private readonly windowCaptures = new Map<string, {
     bounds: Rectangle
     layout: GnomeCaptureLayout
@@ -144,9 +229,11 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
 
   public constructor(
     private readonly driver: ComputerUseDriver,
-    private readonly getLayout = readLayout
+    private readonly getLayout = readLayout,
+    public readonly desktopSetup = CuaDesktopSetupState.Gnome
   ) {
-    if (driver.setAgentCursorEnabled) {
+    if ((desktopSetup === CuaDesktopSetupState.Gnome || desktopSetup === CuaDesktopSetupState.GnomeLive) &&
+        driver.setAgentCursorEnabled) {
       this.setAgentCursorEnabled = driver.setAgentCursorEnabled.bind(driver)
     }
   }
@@ -155,17 +242,196 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
   public listToolsJson(): Promise<string> { return this.driver.listToolsJson() }
   public shutdown(): Promise<void> {
     this.observedLayouts.clear()
+    this.windowSnapshots.clear()
     this.windowCaptures.clear()
     return this.driver.shutdown()
   }
   public uniffiDestroy(): void { this.driver.uniffiDestroy() }
 
+  /**
+   * Keep discovery and exact accessibility reads available without invoking
+   * a screenshot, a cursor overlay or input bound only to desktop focus.
+   */
+  private async accessibilityCall(
+    name: string,
+    args: Record<string, unknown>,
+    argumentsJson: string
+  ): Promise<CuaToolResult> {
+    const treeRequest = name === 'get_window_state' && args['include_screenshot'] !== true &&
+      args['screenshot_out_file'] === undefined && args['include_accessibility_tree'] !== false
+
+    if (treeRequest) {
+      const result = await this.driver.callTool(name, JSON.stringify({
+        ...args, include_screenshot: false
+      }))
+      const state = parseJsonRecord(result.structuredJson) ?? parseJsonRecord(result.rawJson)
+
+      if (hasCuaError(result)) {
+        return result
+      }
+      if (!result.degraded && hasWindowTree(state, args)) {
+        return result
+      }
+    } else {
+      const pixel = COMPUTER_USE_COORDINATE_FIELDS[name]?.some((key) => args[key] != null)
+      const semantic = (name === 'click' || name === 'set_value') &&
+        hasText(args['element_token']) && !pixel
+
+      // The host usually requests foreground delivery. Without a compositor
+      // focus proof the driver must use only the token's accessibility action.
+      if (semantic && args['delivery_mode'] !== undefined) {
+        return this.driver.callTool(name, JSON.stringify({
+          ...args, delivery_mode: CUA_BACKGROUND_DELIVERY_MODE
+        }))
+      }
+      if (semantic || ACCESSIBILITY_ACTIONS.has(name)) {
+        return this.driver.callTool(name, argumentsJson)
+      }
+    }
+
+    const text = treeRequest ? UNAVAILABLE_TREE : ACCESSIBILITY_ONLY
+
+    return {
+      isError: true, errorCode: CUA_GNOME_CAPTURE_UNAVAILABLE, text,
+      rawJson: JSON.stringify({ text }), degraded: true, images: []
+    }
+  }
+
+  /**
+   * Only the SDK's current window-scoped snapshot can authorize tokens.
+   * Application-wide rows and PNG hashes do not identify controls.
+   */
+  private async windowCall(name: string, args: Record<string, unknown>, argumentsJson: string): Promise<CuaToolResult> {
+    const target = asRecord(args['target']) ?? args
+    const key = JSON.stringify([args['session'], target['pid'], target['window_id']])
+    const snapshot = this.windowSnapshots.get(key)
+    for (const field of ['element_token', 'from_element_token', 'to_element_token']) {
+      const token = args[field]
+      if (hasText(token) && (!snapshot || !token.startsWith(snapshot.id + ':'))) {
+        throw new Error('This token does not belong to the latest window observation. Use the exact control name or observe again. No input was sent.')
+      }
+      if (name === 'click' && hasText(token) && !snapshot?.clickable.has(token)) {
+        throw new Error('This control has no verified accessibility click. Use focus={x,y} on its visible position in the latest window screenshot. No input was sent.')
+      }
+    }
+    if (name === 'end_session') {
+      this.windowSnapshots.clear()
+    }
+    if (name === 'get_window_state') {
+      this.windowSnapshots.delete(key)
+    }
+
+    // Inspect structured actions from the same snapshot as the visible rows.
+    const markdown = name === 'get_window_state' && args['include_accessibility_tree'] !== false &&
+      (args['tree_format'] ?? 'markdown') === 'markdown'
+    const result = await this.driver.callTool(
+      name,
+      markdown ? JSON.stringify({ ...args, tree_format: 'both' }) : argumentsJson
+    )
+    // Cua distinguishes a completed delivery with failed cleanup from a
+    // failed delivery. Only the former can safely advance to observation.
+    if (COMPUTER_USE_CAPTURE_ACTIONS.has(name) && hasCuaError(result) &&
+        result.text === FOCUS_RESTORE_FAILURE) {
+      const receipt = {
+        input_sent: true, focus_restored: false, effect: 'unverifiable',
+        summary: 'I sent the input but could not restore the previous focus. Inspect the active window before continuing. Do not resend the input.'
+      }
+      return {
+        isError: false, text: receipt.summary, images: [], degraded: false,
+        structuredJson: JSON.stringify(receipt), rawJson: JSON.stringify(receipt)
+      }
+    }
+    if (name !== 'get_window_state' || hasCuaError(result)) {
+      return result
+    }
+
+    const state = parseJsonRecord(result.structuredJson)
+    if (!state || state['pid'] !== target['pid'] || state['window_id'] !== target['window_id']) {
+      return result
+    }
+    if (hasText(state['degraded_reason']) && state['degraded_reason'].startsWith(WINDOW_IDENTITY_UNPROVEN)) {
+      // Never offer sibling windows' controls, even as numbered Markdown.
+      delete state['snapshot_id']
+      delete state['tree_markdown']
+      delete state['tree_diff']
+      delete state['observations']
+      delete state['focused_element']
+      const frame = asRecord(await gnomeControls(state).catch(() => null))
+      const controls = frame?.['controls']
+      const dropdowns = frame?.['dropdowns']
+      if (Array.isArray(dropdowns) && dropdowns.length) {
+        state['gnome_dropdowns'] = dropdowns
+      }
+      const query = hasText(args['query']) ? args['query'].toLowerCase() : ''
+      const elements = Array.isArray(controls) ? controls.filter((control) =>
+        hasText(control?.label) && control.label.toLowerCase().includes(query)
+      ).map(({ label, role, dropdown }) => ({
+        label, role, actions: ['click'], gnome_frame_title: state['window_title'], dropdown
+      })) : []
+      state['elements'] = elements
+      state['elements_complete'] = false
+      state['element_count'] = elements.length
+      state['total_element_count'] = elements.length
+      state['returned_element_count'] = elements.length
+      state['tree_format'] = 'elements'
+      state['input_hint'] = elements.length
+        ? 'Only the listed controls were verified in the focused window. Click by exact name. ' + WINDOW_INPUT_HINT
+        : WINDOW_INPUT_HINT
+      if (Array.isArray(dropdowns) && dropdowns.some((item) => item.expanded)) {
+        state['input_hint'] = MENU_INPUT_HINT
+        state['selection_pending'] = true
+      }
+      return { ...result, text: '', structuredJson: JSON.stringify(state), rawJson: JSON.stringify(state) }
+    }
+    if (!result.degraded && hasText(state['snapshot_id']) && !state['degraded']) {
+      if (this.windowSnapshots.size >= COMPUTER_USE_VISUAL_STATE_LIMIT) {
+        this.windowSnapshots.delete(this.windowSnapshots.keys().next().value!)
+      }
+      const elements = Array.isArray(state['elements']) ? state['elements'] : []
+      const clickable = new Set<string>()
+      for (const element of elements) {
+        if (hasText(element?.element_token) && canActivate(element)) {
+          clickable.add(element.element_token)
+        }
+      }
+      this.windowSnapshots.set(key, { id: state['snapshot_id'], clickable })
+    }
+    if (markdown && hasText(state['tree_markdown'])) {
+      delete state['elements']
+      state['tree_format'] = 'markdown'
+      if (result.images.length && !state['input_hint']) {
+        state['input_hint'] = 'Use a token only for a control with an activation action. For passive rows or scroll-only items, use focus={x,y} on the visible control in this window image.'
+      }
+      const json = JSON.stringify(state)
+      return { ...result, structuredJson: json, rawJson: json }
+    }
+    return result
+  }
+
   public async callTool(name: string, argumentsJson: string): Promise<CuaToolResult> {
     const args = parseJsonRecord(argumentsJson) || {}
 
+    if (this.desktopSetup === CuaDesktopSetupState.AccessibilityOnly) {
+      return this.accessibilityCall(name, args, argumentsJson)
+    }
+
+    const windowOnly = this.desktopSetup === CuaDesktopSetupState.GnomeWindows
+    const invoke = (): Promise<CuaToolResult> => windowOnly
+      ? this.windowCall(name, args, argumentsJson)
+      : this.driver.callTool(name, argumentsJson)
+    if (windowOnly && (name === 'get_desktop_state' || name === 'start_recording' ||
+        name === 'move_cursor' || name === 'health_report' || args['scope'] === 'desktop' ||
+        asRecord(args['target'])?.['kind'] === 'desktop')) {
+      const text = 'I can inspect individual GNOME windows only. Use observe with an exact window target.'
+      return {
+        isError: true, errorCode: 'window_required', text,
+        rawJson: JSON.stringify({ text }), degraded: false, images: []
+      }
+    }
+
     if (name === 'get_window_state' && args['include_screenshot'] === false &&
         args['screenshot_out_file'] === undefined) {
-      return this.driver.callTool(name, argumentsJson)
+      return invoke()
     }
 
     const session = String(args['session'] || '')
@@ -182,7 +448,7 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
           if (JSON.parse(key)[0] === session) this.windowCaptures.delete(key)
         }
       }
-      return this.driver.callTool(name, argumentsJson)
+      return invoke()
     }
 
     const layout = await this.getLayout()
@@ -205,17 +471,31 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
       this.windowCaptures.delete(target)
     }
 
-    const result = await this.driver.callTool(name, argumentsJson)
+    const result = await invoke()
     if (hasCuaError(result) || !result.images.length) return result
 
     const state = parseJsonRecord(result.structuredJson)
     if (!state) throw new Error('Cua capture has no coordinate metadata.')
 
     const image = result.images.at(-1)!
-    // A stage-based WinRects capture can have the expected dimensions but
-    // crop physical pixels at logical offsets. Use a normalized desktop crop
-    // unless the stage has one unscaled, unrotated output.
-    const needsDesktopCrop = name !== 'get_desktop_state' && !layout.unscaledSingleMonitor
+    if (windowOnly && isTransparentWindow(Buffer.from(image.dataBase64, 'base64'))) {
+      this.windowCaptures.delete(target)
+      const failure = {
+        code: CUA_SURFACE_IDENTITY_UNPROVEN,
+        reason: 'GNOME returned a fully transparent window. I cannot use these pixels. Use a verified named control or a keyboard shortcut.'
+      }
+      state['screenshot_frame_valid'] = false
+      state['screenshot_error'] = failure
+      return {
+        ...result, text: failure.reason, images: [],
+        structuredJson: JSON.stringify(state), rawJson: JSON.stringify(state)
+      }
+    }
+    // With an actor-capable helper the SDK already returns a logical
+    // window frame. Keep those pixels on scaled and mixed-DPI displays.
+    const windowFrame = name === 'get_window_state' && state['coordinate_frame'] === 'window' &&
+      state['screenshot_frame_valid'] === true && hasText(state['capture_id'])
+    const needsDesktopCrop = !windowOnly && name !== 'get_desktop_state' && !windowFrame && !layout.unscaledSingleMonitor
     let desktop = result
     let crop: Rectangle | undefined
     let windowCapture: { bounds: Rectangle, scale: number } | undefined
@@ -281,7 +561,7 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
         return overlaps && (typeof entry['z_index'] !== 'number' ||
           typeof window?.['z_index'] !== 'number' || entry['z_index'] > window['z_index'])
       }) || []
-      if (overlapping.length) {
+      if (overlapping.length && !(windowOnly && windowFrame)) {
         const failure = {
           code: CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE,
           detail: 'Another window covers this GNOME desktop crop. It cannot be presented as an image of the requested window.',

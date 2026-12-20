@@ -17,6 +17,7 @@ import { createDesktopState } from './state.js'
 import { loadClientURL } from './startup.js'
 import { HIDE_WINDOW_MENU_ID, installPasteMenu, pasteAttachments } from './paste.js'
 import { createDesktopDevice } from './device.js'
+import { serveComputerUsePointer } from './computer-use-pointer.js'
 import { SetupPhase } from './progress.js'
 import type { Session } from 'electron'
 import type { Gateway } from './gateway.js'
@@ -393,6 +394,9 @@ async function showClient(server: string): Promise<void> {
     onDiagnosticPaste: diagnostics ? (): Promise<void> => pasteAttachments(window, gateway, { diagnostic: true,
       paths: configuration.clipboard_files ?? [] }) : undefined })
   window = createWindow(clientSession)
+  if (!diagnostics) {
+    void serveComputerUsePointer(window).catch(console.error)
+  }
   const painted = background ? undefined : once(window, 'ready-to-show')
   if (device && bootstrapController) {
     const localDevice = device

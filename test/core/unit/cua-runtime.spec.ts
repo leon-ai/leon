@@ -1627,7 +1627,7 @@ describe('CuaRuntime', () => {
     }
   })
 
-  it('runs a mechanical sequence with one final capture by default', async () => {
+  it('keeps the pointer hidden during a keyboard sequence with one final capture', async () => {
     const successfulResult = {
       text: 'Done.',
       images: [],
@@ -1687,7 +1687,7 @@ describe('CuaRuntime', () => {
     expect(JSON.parse(String(typing[1]))).toMatchObject({
       target: { kind: 'window', pid: 42, window_id: 7 }, text: 'Leon'
     })
-    expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([true, false])
+    expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([false, false])
     expect(driver.setAgentCursorEnabled.mock.invocationCallOrder[1])
       .toBeLessThan(driver.callTool.mock.invocationCallOrder.at(-1)!)
     expect(result).toMatchObject({

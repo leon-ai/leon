@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { LogHelper } from '@/helpers/log-helper'
 
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
+import { startCuaSession } from './cua/cua-cursor-theme'
 import {
   COMPUTER_USE_CAPTURE_ACTIONS,
   CUA_FOREGROUND_DELIVERY_MODE,
@@ -20,8 +21,21 @@ import {
 } from './constants'
 import { asRecord, hasCuaError, hasText } from './utils'
 
-const MACOS_CURSOR_MIN_VISIBLE_MS = 600
+const CURSOR_MIN_VISIBLE_MS = 600
+// Cua colors motion effects from the numeric session suffix. Its ninth
+// palette entry is blue, independent of the conversation's identity.
+const CUA_BLUE_PALETTE_SLOT = 9
 const CUA_EXECUTABLE_TOKEN_PATTERN = /^[^"\s]+$/u
+
+function hasPointerTarget(action: string, parameters: Record<string, unknown>): boolean {
+  if (action === 'run_steps') {
+    const steps = parameters['steps']
+    return Array.isArray(steps) && steps.some((step) => asRecord(step)?.['tool'] === 'click')
+  }
+  return COMPUTER_USE_CAPTURE_ACTIONS.has(action) &&
+    (action === 'drag' || hasText(parameters['element_token']) ||
+      (Number.isFinite(parameters['x']) && Number.isFinite(parameters['y'])))
+}
 
 /**
  * Owns persistent driver instances and host-managed runtime parameters.
@@ -100,14 +114,16 @@ export class ComputerUseRuntimeManager {
       return
     }
 
-    // Count native delivery time toward the visibility floor once per batch.
-    // A cancellation must still hide the cursor before the next call.
+    await this.waitForOverlay(runtime, input)
+    await this.hideActivityOverlays(runtime)
+  }
+
+  private async waitForOverlay(runtime: ManagedComputerUseRuntime, input: ToolExecutionContext): Promise<void> {
     const remaining = (runtime.overlayVisibleUntil ?? 0) - performance.now()
     delete runtime.overlayVisibleUntil
     if (remaining > 0 && !input.signal?.aborted) {
       await delay(remaining, undefined, { signal: input.signal }).catch(() => undefined)
     }
-    await this.hideActivityOverlays(runtime)
   }
 
   private async hideActivityOverlays(runtime: ManagedComputerUseRuntime): Promise<void> {
@@ -133,14 +149,16 @@ export class ComputerUseRuntimeManager {
   public async restoreActivityOverlay(
     driver: ComputerUseDriver,
     input: ToolExecutionContext,
-    session: string,
-    action: string
+    session: string
   ): Promise<void> {
+    // A Desktop-rendered action must keep the native overlay hidden even
+    // if the session expired between preflight and input.
+    const runtime = await this.get(input)
     await this.setActivityOverlay(
       driver,
       input,
       session,
-      this.shouldShowOverlay(input, action)
+      runtime.activityOverlaySessions.get(session) ?? false
     )
   }
 
@@ -309,7 +327,7 @@ export class ComputerUseRuntimeManager {
 
     const session = await this.ensureSession(runtime, input)
     if (!COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
-      await this.configureActivityOverlay(runtime, input, session, action)
+      await this.configureActivityOverlay(runtime, input, session, action, managedParameters)
     }
 
     return { ...managedParameters, session }
@@ -327,15 +345,13 @@ export class ComputerUseRuntimeManager {
     // One stable hidden label resumes Cua state throughout the conversation.
     const sessionSource =
       input.conversationSessionId || `${input.profileName}:unscoped`
-    const session = `leon-${createHash('sha256')
+    const conversationKey = createHash('sha256')
       .update(sessionSource)
-      .digest('hex')
-      .slice(0, 12)}`
+      .digest('base64url')
+      .slice(0, 10)
+    const session = `leon-${conversationKey}-${CUA_BLUE_PALETTE_SLOT}`
     if (!runtime.initializedSessions.has(session)) {
-      const sessionResult = await runtime.driver.callTool(
-        'start_session',
-        JSON.stringify({ session })
-      )
+      const sessionResult = await startCuaSession(runtime.driver, session)
       if (hasCuaError(sessionResult)) {
         throw new Error(
           sessionResult.text ||
@@ -354,28 +370,46 @@ export class ComputerUseRuntimeManager {
     runtime: ManagedComputerUseRuntime,
     input: ToolExecutionContext,
     session: string,
-    action: string
+    action: string,
+    parameters: Record<string, unknown>,
+    desktop = false,
+    desktopScale?: number
   ): Promise<void> {
     const visible = runtime.activityOverlaySessions.get(session)
-    if (!runtime.driver.setAgentCursorEnabled || visible) {
+    if (!runtime.driver.setAgentCursorEnabled) {
       return
     }
 
-    // Named inputs can begin with a passive lookup. Let the first input
-    // reveal the cursor, then keep it through the rest of this batch.
-    const enabled = this.shouldShowOverlay(input, action)
+    // Cua otherwise places a keyboard-only action at the last mouse point,
+    // even if that point belonged to another application.
+    const enabled = !desktop && hasPointerTarget(action, parameters) && this.activityOverlayResolver(input)
+    if (visible && !enabled) {
+      // A keyboard step or an observation can follow a pointer step in the
+      // same batch. Let the last glide finish before hiding its surface.
+      await this.waitForOverlay(runtime, input)
+    }
     if (visible !== enabled) {
       runtime.activityOverlaySessions.set(session, enabled)
       const applied = await this.setActivityOverlay(runtime.driver, input, session, enabled)
-      if (enabled && applied && process.platform === 'darwin' && input.getDriverPath) {
-        runtime.overlayVisibleUntil = performance.now() + MACOS_CURSOR_MIN_VISIBLE_MS
+      if (!applied) {
+        runtime.activityOverlaySessions.set(session, false)
+        return
       }
     }
-  }
-
-  private shouldShowOverlay(input: ToolExecutionContext, action: string): boolean {
-    return (COMPUTER_USE_CAPTURE_ACTIONS.has(action) || action === 'run_steps' ||
-      action === 'bring_to_front' || action === 'launch_app') && this.activityOverlayResolver(input)
+    if (enabled && input.getDriverPath) {
+      const { x, y } = parameters
+      const target = asRecord(parameters['target'])
+      if (runtime.driver.moveAgentPointer && !runtime.recordingSessionId &&
+          (parameters['scope'] === 'desktop' || (target?.['kind'] === 'desktop' && target['display_id'] === 'primary')) &&
+          (action === 'move_cursor' || action === 'scroll') && desktopScale &&
+          typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
+        // The public action uses screenshot pixels, the overlay uses screen points.
+        await runtime.driver.moveAgentPointer(session, x / desktopScale, y / desktopScale)
+          .catch(() => undefined)
+        input.signal?.throwIfAborted()
+      }
+      runtime.overlayVisibleUntil = performance.now() + CURSOR_MIN_VISIBLE_MS
+    }
   }
 
   private async setActivityOverlay(

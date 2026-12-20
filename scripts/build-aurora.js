@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url'
 
 import { execa } from 'execa'
 
+import { buildPointer } from '../apps/desktop/scripts/build-pointer.mjs'
+
 import { LogHelper } from '@/helpers/log-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 
@@ -37,6 +39,8 @@ export default async function buildAurora(options = {}) {
       stdio: quiet ? 'ignore' : 'inherit'
     })
   }
+
+  await buildPointer()
 
   if (!quiet) {
     LogHelper.success('Aurora: ready')

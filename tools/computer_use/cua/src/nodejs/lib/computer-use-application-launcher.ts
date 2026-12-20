@@ -1,6 +1,7 @@
 import type { CuaExecutionContext as ToolExecutionContext, ComputerUseDriver, CuaToolResult  } from './types'
 import path from 'node:path'
 
+import { linuxAppNames } from './cua/linux/application-launcher'
 import { COMPUTER_USE_LAUNCH_WINDOW_RETRY_DELAYS_MS } from './constants'
 import { getApplicationWindows, hasText, parseJsonRecord } from './utils'
 
@@ -27,6 +28,10 @@ export async function matchRegisteredApplications(
   const normalized = requested.trim().toLowerCase()
   const matches = apps.filter((app) => String(app[selector] ?? '').toLowerCase() === normalized)
   if (selector === 'bundle_id') return matches
+
+  if (process.platform === 'linux' && !matches.length) {
+    return apps.filter((app) => linuxAppNames(app).includes(normalized))
+  }
 
   const owners = new Set(windows.filter((window) =>
     hasText(window['app_name']) && window['app_name'].trim().toLowerCase() === normalized

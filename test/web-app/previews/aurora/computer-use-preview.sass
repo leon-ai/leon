@@ -1,0 +1,23 @@
+.computer-use-preview
+  h2
+    font-weight: var(--font-weight-semi-bold)
+
+  p
+    color: var(--color-text-secondary)
+    font-size: var(--font-size-sm)
+
+.computer-use-stage
+  position: relative
+  display: block
+  width: 100%
+  height: clamp(240px, 46vw, 360px)
+  overflow: hidden
+  padding: 0
+  border: 1px solid var(--color-border)
+  border-radius: var(--border-radius-lg)
+  background: radial-gradient(circle, var(--color-border) 1px, transparent 1px) center / 20px 20px var(--color-surface)
+  cursor: crosshair
+
+  &:focus-visible
+    outline: 2px solid var(--color-accent)
+    outline-offset: 3px

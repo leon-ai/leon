@@ -10,7 +10,7 @@ import {
   CuaWaylandCaptureAdapter,
   normalizeGnomeCapture,
   parseGnomeCaptureLayout
-} from '@@/tools/computer_use/cua/src/nodejs/lib/cua/cua-wayland-capture'
+} from '@@/tools/computer_use/cua/src/nodejs/lib/cua/linux/wayland-capture'
 import type { ComputerUseDriver, CuaToolResult } from '@@/tools/computer_use/cua/src/nodejs/lib/types'
 import { ComputerUseArtifactStore } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-artifact-store'
 
