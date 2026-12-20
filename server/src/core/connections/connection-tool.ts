@@ -8,7 +8,7 @@ const MAXIMUM_CREDENTIAL_LENGTH = 4_096
 /**
  * Exposes the connection service without browser-specific machinery.
  */
-export function createConnectionSetupTool(providers: string[]): OpenAITool | undefined {
+export function createConnectionSetupTool(providers: string[], method?: 'oauth' | 'api_key'): OpenAITool | undefined {
   if (providers.length === 0) {
     return undefined
   }
@@ -22,7 +22,7 @@ export function createConnectionSetupTool(providers: string[]): OpenAITool | und
         type: 'object',
         properties: {
           provider: { type: 'string', enum: providers },
-          method: { type: 'string', enum: ['api_key', 'oauth'] },
+          method: { type: 'string', enum: method ? [method] : ['api_key', 'oauth'] },
           credentials: {
             type: 'object',
             additionalProperties: { type: 'string' }

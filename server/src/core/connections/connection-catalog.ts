@@ -4,6 +4,8 @@ import { CONFIG_MANAGER } from '@/config'
 import { TOOLKIT_REGISTRY } from '@/core'
 import { OAUTH_APPLICATION_STORE } from './connection-store'
 import { getPreferredConnectionMethod } from '@@/aurora/src/contracts/connection-setup'
+import { PROFILE_RUNTIME_MANAGER } from '@/core/profile-runtime/profile-runtime-manager'
+import { OAUTH_ATTEMPT_TIMEOUT_MS } from '@@/bridges/runtime/contracts/oauth-popup'
 
 /**
  * Limits runtime credentials to the fields declared by the tool.
@@ -221,6 +223,54 @@ export async function getConnectionCatalog(callback?: {
   ))
 }
 
+type ConnectionMethod = Awaited<ReturnType<typeof getConnectionSetup>>['methods'][number]
+
+type PublicMethod = Omit<ConnectionMethod, 'settings'> & { required_fields: string[] }
+interface AssistedSetup {
+  provider: string
+  methods: PublicMethod[]
+}
+
+function describeMethod({ settings, ...method }: ConnectionMethod): PublicMethod {
+  return { ...method, required_fields: Object.keys(settings) }
+}
+
+// A card click and its owner message arrive in separate requests. Only the
+// matching message in this profile and session can claim the card's context.
+type PendingSetups = Map<string, { utterance: string, setup: AssistedSetup, expiry: NodeJS.Timeout }>
+
+function pendingSetups(): PendingSetups {
+  return PROFILE_RUNTIME_MANAGER.getService('assisted-connection-setups', () => new Map())
+}
+
+/**
+ * Pass the selected application's public setup facts to the next owner turn.
+ */
+export function requestAssistedSetup(
+  sessionId: string, utterance: string, provider: string, method: ConnectionMethod
+): void {
+  const pending = pendingSetups()
+  clearTimeout(pending.get(sessionId)?.expiry)
+  const expiry = setTimeout(() => pending.delete(sessionId), OAUTH_ATTEMPT_TIMEOUT_MS).unref()
+  pending.set(sessionId, { utterance, setup: { provider, methods: [describeMethod(method)] }, expiry })
+}
+
+/**
+ * Consume the card once. Ordinary chat and catalog searches cannot start setup.
+ */
+export function takeAssistedSetup(sessionId: string, utterance: string): AssistedSetup | undefined {
+  const pending = pendingSetups()
+  const request = pending.get(sessionId)
+  if (!request || request.utterance !== utterance) {
+    return
+  }
+
+  clearTimeout(request.expiry)
+  pending.delete(sessionId)
+
+  return request.setup
+}
+
 /**
  * Gives the agent current setup facts without configured credentials or tokens.
  */
@@ -239,10 +289,7 @@ export async function getConnectionRequirements(
           tool.toolkit_id,
           tool.tool_id
         ),
-        methods: tool.methods.map(({ settings, ...method }) => ({
-          ...method,
-          required_fields: Object.keys(settings)
-        }))
+        methods: tool.methods.map(describeMethod)
       }
     } catch {
       // A removed tool or malformed settings must not discard the paused task.

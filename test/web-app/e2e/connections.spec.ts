@@ -185,6 +185,13 @@ test('sends guided setup through ordinary owner commands and retains retry ident
   await page.reload()
   await expect(card.getByText('You can follow setup progress in the conversation.', { exact: true })).toBeVisible()
   await expect(card.getByLabel('Client ID', { exact: true })).toBeVisible()
+  view = connectionPreviewView(preview, 'oauth', Step.Choice, true)
+  await ui.emit([{
+    type: 'session_changed', sequence: 1, session_id: SESSION_ID, turn_id: commands[0]!.id,
+    response_id: null, created_at: Date.now(), data: { is_running: false }
+  }])
+  await expect(card.getByLabel('Client ID', { exact: true })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Connect TickTick', exact: true })).toBeEnabled()
   expect(commands).toHaveLength(2)
 })
 

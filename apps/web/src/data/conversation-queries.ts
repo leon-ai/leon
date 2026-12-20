@@ -3,6 +3,7 @@ import { infiniteQueryOptions, useInfiniteQuery, useMutation, type InfiniteData,
   type UseInfiniteQueryOptions, type UseInfiniteQueryResult, type UseMutationResult } from '@tanstack/react-query'
 
 import { notifyDesktopTurnCompleted } from './desktop-notifications'
+import { ConnectionSetupStep, type ConnectionSetupView } from '../../../../aurora/src/contracts/connection-setup'
 import { queryClient } from '@/query-client'
 import { useToast } from '@/components/toast'
 import { canPrefetch, prefetchModule } from '@/utils/prefetch'
@@ -456,6 +457,12 @@ export function useConversationEvents(sessionId: string | undefined, snapshot: C
         })
         if (event.type === 'session_changed' && event.data['is_running'] === false) {
           void queryClient.invalidateQueries({ queryKey: key, exact: true })
+          // The agent can save application settings while the owner stays in chat.
+          void queryClient.invalidateQueries({
+            queryKey: ['connection-setup', profile, sessionId],
+            predicate: ({ state }) =>
+              (state.data as { view: ConnectionSetupView } | undefined)?.view.state.step === ConnectionSetupStep.Assisted
+          })
         }
         if (event.type === 'final_answer' || event.type === 'metrics' && event.data['background'] === true) {
           void queryClient.invalidateQueries({ queryKey: ['previous-turn-context', profile, sessionId] })
