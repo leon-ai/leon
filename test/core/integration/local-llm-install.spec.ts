@@ -78,8 +78,8 @@ function selected(fileName: string): Record<string, unknown> {
     checksum: createHash('sha256').update(weights).digest('hex'),
     repository: 'publisher/fixture', revision: 'pinned-revision',
     estimatedTPS: 25, score: 90, kvCacheType: 'q4_0',
-    contextPlan: { contextTokens: 65_536, estimatedMiB: 8_000,
-      hostBudgetMiB: 12_000,
+    contextPlan: { arguments: [], contextTokens: 65_536, estimatedMiB: 8_000,
+      hostTotalMiB: 24_576, hostAvailableMiB: 16_384, hostBudgetMiB: 12_000,
       hostEstimatedMiB: 8_000, devices: [], executionMode: 'cpu_only', gpuLayers: 0 }
   }
 }

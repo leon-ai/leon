@@ -100,6 +100,44 @@ afterAll(async () => {
 })
 
 describe('local model selection', () => {
+  it('reports disk requirements only for higher-ranked options that cannot be installed', async () => {
+    const gib = 1_024 ** 3
+    const disk = await fs.statfs(fixture.root)
+    const get = fixture.get.getMockImplementation()!
+
+    vi.spyOn(fs, 'statfs').mockResolvedValue({ ...disk, bsize: gib, bavail: 2 })
+    fixture.get.mockImplementation(async (url: string, options?: { responseType?: string }) => {
+      const result = await get(url, options)
+
+      for (const file of result.data.siblings ?? []) {
+        if (file.rfilename === 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf') {
+          file.size = 3 * gib
+        }
+        if (file.rfilename === 'mmproj-Ornith-1.5-9B-BF16.gguf') {
+          file.size = 4 * gib
+        }
+      }
+
+      return result
+    })
+
+    const selected = await selectLocalLLM()
+
+    expect(selected.name).toBe('Qwen4-35B-A3B')
+    expect(selected.diskNotice).toContain('2.0 GiB free')
+    expect(selected.diskNotice).toContain('Muse-Glimmer-1.5-30B')
+    expect(selected.diskNotice).toContain('UD-Q4_K_XL (3.0 GiB)')
+    expect(selected.diskNotice).not.toContain('Ornith')
+  })
+
+  it('reports the shortfall when free and required space round to the same GiB value', async () => {
+    const disk = await fs.statfs(fixture.root)
+
+    vi.spyOn(fs, 'statfs').mockResolvedValue({ ...disk, bavail: 0 })
+
+    await expect(selectLocalLLM()).rejects.toThrow('short by 1 MiB')
+  })
+
   it('evaluates original precision through metadata and cleans up all planning files', async () => {
     await selectLocalLLM()
     expect(fixture.read.mock.calls.some(([url]) => url.includes('-BF16.gguf'))).toBe(true)

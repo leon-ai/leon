@@ -3669,10 +3669,16 @@ describe('managed llama.cpp memory budgets', () => {
       .mockResolvedValueOnce(estimate([{ ...device, self: 10_000 }, host]))
 
     const plan = await resolveLlamaCPPContextPlan(server, modelArguments)
+    const description = describeLlamaCPPContextPlan(plan)
+
     expect(plan.executionMode).toBe(LlamaCPPExecutionMode.GPU)
     expect(plan.headroomRatio).toBeCloseTo(1 - 10_000 / (12_288 - 1_639))
-    expect(describeLlamaCPPContextPlan(plan)).toContain('RAM 1.0/14.8 GiB')
-    expect(describeLlamaCPPContextPlan(plan)).toContain('GPU0 9.8/10.4 GiB')
+    expect(description).toContain(
+      'RAM (GiB) · 32.0 total · 20.0 available · 5.2 reserved · 14.8 budget · 1.0 estimated'
+    )
+    expect(description).toContain(
+      'GPU0 (GiB) · 16.0 total · 12.0 available · 1.6 reserved · 10.4 budget · 9.8 estimated'
+    )
   })
 
   it('rejects an explicit context that cannot preserve host headroom instead of shrinking it', async () => {

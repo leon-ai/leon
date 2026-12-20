@@ -222,7 +222,17 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
         ? `prompt processing ${Math.round(selected.estimatedPrefillTPS)} tokens/s, `
         : ''
       const speed = `${prefill}decode ${selected.estimatedTPS.toFixed(1)} tokens/s`
-      console.info(`I selected ${selected.name} ${selected.precision}: ${context} tokens; ${describeLlamaCPPContextPlan(selected.contextPlan)}; estimated ${speed}.`)
+      const plan = describeLlamaCPPContextPlan(selected.contextPlan, '\n  ')
+
+      if (selected.diskNotice) {
+        console.info(selected.diskNotice)
+      }
+      console.info(`I selected ${selected.name} ${selected.precision} with ${context} tokens of context.`)
+      if (!selected.contextPlan.unifiedMemory && hardware.totalVRAM > 0) {
+        console.info(`I detected ${hardware.totalVRAM.toFixed(1)} GiB of VRAM. The figures below show what llama.cpp can use.`)
+      }
+      console.info(`  ${plan}\n  Estimated ${speed}`)
+
       targetPath = await downloadLocalLLM(selected)
       status.start()
     }

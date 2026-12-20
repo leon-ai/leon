@@ -34,6 +34,7 @@ import { getLocalLLMDraftPath, getLocalLLMProjectorPath, readLLMManifest } from 
 
 const MIB_PER_GIB = 1_024
 const BYTES_PER_MIB = 1_024 * 1_024
+const BYTES_PER_GIB = BYTES_PER_MIB * MIB_PER_GIB
 const INSPECTION_TIMEOUT_MS = 60_000
 const METADATA_TIMEOUT_MS = 30_000
 const GGUF_HEADER_PREFIX_BYTES = 12 * BYTES_PER_MIB
@@ -574,7 +575,10 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
   await fs.promises.mkdir(LLM_DIR_PATH, { recursive: true })
   const disk = await fs.promises.statfs(LLM_DIR_PATH)
   const freeBytes = disk.bavail * disk.bsize
+  const free = (freeBytes / BYTES_PER_GIB).toFixed(1)
   const available = []
+  const skipped = new Map()
+
   for (const candidate of rankLocalLLMPlans(plans)) {
     const { projector, draft } = candidate
     const weightBytes = candidate.sizeBytes +
@@ -601,12 +605,38 @@ export async function planLocalLLMs(onProgress = () => {}, capability) {
     }
     if (requiredBytes <= freeBytes) {
       available.push(candidate)
+    } else if (available.length === 0) {
+      // Only higher-ranked options explain the selection. Count the files
+      // still needed after checking the cache, including model companions.
+      const precisions = skipped.get(candidate.name) ?? []
+      const size = (requiredBytes / BYTES_PER_GIB).toFixed(1)
+      const shortfall = size === free
+        ? `, short by ${Math.ceil((requiredBytes - freeBytes) / BYTES_PER_MIB)} MiB`
+        : ''
+
+      precisions.push(`${candidate.precision} (${size} GiB${shortfall})`)
+      skipped.set(candidate.name, precisions)
     }
   }
 
-  if (available.length === 0) {
-    throw new Error('I do not have enough free disk space to install a supported local model while keeping existing models.')
+  if (skipped.size === 0) {
+    return available
   }
+
+  const requirements = Array.from(skipped, ([name, precisions]) =>
+    `  ${name} · ${precisions.join(', ')}`
+  ).join('\n')
+
+  if (available.length === 0) {
+    throw new Error(
+      'I do not have enough free disk space to install a supported local model. ' +
+      `I have ${free} GiB free. These are the space requirements after checking my cache.\n${requirements}`
+    )
+  }
+
+  available[0].diskNotice = `I skipped these higher-ranked options because I have only ${free} GiB free on disk. ` +
+    `Sizes exclude files I can reuse.\n${requirements}`
+
   return available
 }
 
