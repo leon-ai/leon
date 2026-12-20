@@ -10,6 +10,7 @@ import { execa } from 'execa'
 import psList from 'ps-list'
 
 import { desktopBinary, installedElectron } from '../../apps/desktop/scripts/desktop-binary.mjs'
+import { launchDesktop } from '../../apps/desktop/scripts/launch.mjs'
 import { RUNTIME_BINARIES, resolveLeonHomePath, runtimeExecutable } from '../runtime/binaries.js'
 import { buildRuntime } from './build-runtime.js'
 
@@ -105,15 +106,23 @@ async function openDesktop(bootstrap, origin) {
   await writeFile(config, JSON.stringify({ bootstrap, paint_when_hidden: true }))
   console.info('Opening Desktop. Quit the app to stop this test server.')
   const binary = personalization ? await installedElectron() : (await desktopBinary(desktop, true)).binary
-  await run(binary, personalization ? [previewDir] : [], {
+  const status = await launchDesktop(binary, personalization ? [previewDir] : [], {
     cwd: desktop,
+    signal: controller.signal,
+    setupCommand: personalization ? 'pnpm dev:personalization' : 'pnpm dev:setup',
     env: {
+      ...process.env,
       ...(origin && { LEON_DESKTOP_SERVER: origin }),
       LEON_DESKTOP_DIAGNOSTIC_CONFIG: config,
       LEON_DESKTOP_DIAGNOSTIC_DATA: path.join(home, 'electron'),
       LEON_DESKTOP_BACKGROUND: process.env.LEON_DESKTOP_BACKGROUND ?? '0'
     }
   })
+
+  controller.signal.throwIfAborted()
+  if (status !== 0) {
+    throw new Error(`Desktop exited with status ${status}.`)
+  }
 }
 
 // On Unix a context refresh can outlive its parent and recreate a removed profile.
