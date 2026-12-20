@@ -340,8 +340,11 @@ export async function executeActionSequence(
         ? await checkSequenceText(context, input, stepParameters, step['wait_for'])
         : undefined
       if (named) {
+        const waitForName = focused && batchTarget?.['kind'] === 'window' && index > 0 &&
+          stepAction === 'click' && !title && !ready && !previousElements && hasText(stepParameters['name'])
         const resolved = await resolveSequenceTarget(context, input, stepAction, stepParameters,
-          ready ? ready.elements : previousElements)
+          ready ? ready.elements : previousElements, waitForName)
+        verifyFrontWindow ||= waitForName
         gnomeClick = resolved.gnomeClick
         if (stepAction === 'type_text' || (stepAction === 'set_value' && resolved.role === 'AXTextField')) {
           namedTextTarget = stepParameters

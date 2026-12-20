@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 import {
   ComputerUseTextInputMethod,
   ComputerUseTextInputMode,
@@ -13,6 +15,8 @@ import type { PopoverPicker } from '../cua/macos/automation/popover-time'
 import { hasSequenceSelector } from '../computer-use-action-sequence'
 import { supportsSelection } from '../native-batch'
 import {
+  COMPUTER_USE_DIALOG_POLL_INTERVAL_MS,
+  COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS,
   COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS,
   COMPUTER_USE_SELECT_ALL_KEYS,
   CUA_BACKGROUND_DELIVERY_MODE,
@@ -56,14 +60,24 @@ export async function resolveSequenceTarget(
   input: ToolExecutionContext,
   action: string,
   parameters: Record<string, unknown>,
-  elements?: unknown[]
+  elements?: unknown[],
+  waitForName = false
 ): Promise<{ parameters: Record<string, unknown>, role: unknown, gnomeClick?: GnomeClick }> {
   // Only an immediately preceding same-window check can supply a snapshot.
   // Any intervening input invalidates its element tokens.
   // A filtered search can drop the selectable parent of a matching label.
   const includeRows = process.platform === 'darwin' && action === 'click' &&
     (parameters['action'] ?? 'press') === 'press' && (parameters['button'] ?? 'left') === 'left'
-  const current = elements ?? await readSequenceElements(context, input, parameters, { includeRows })
+  const deadline = performance.now() + COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS
+  let current = elements ?? await readSequenceElements(context, input, parameters, { includeRows })
+  // A click can return before its destination renders. Retry only a missing
+  // name, never an ambiguous or disabled target, and never the input itself.
+  const name = parameters['name']
+  while (waitForName && hasText(name) && performance.now() < deadline &&
+    !current.some((item) => asRecord(item)?.['label'] === name || asRecord(item)?.['value'] === name)) {
+    await delay(COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+    current = await readSequenceElements(context, input, parameters, { includeRows })
+  }
   if (action === 'click' && hasText(parameters['name']) && !parameters['automation_id'] &&
       (parameters['button'] ?? 'left') === 'left' && (parameters['count'] ?? 1) === 1 &&
       (parameters['action'] ?? 'press') === 'press' && !parameters['modifier'] && !parameters['modifiers'] &&
