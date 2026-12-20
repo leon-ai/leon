@@ -1,4 +1,4 @@
-import { COMPUTER_USE_DIALOG_POLL_INTERVAL_MS } from '../../constants'
+import { COMPUTER_USE_DIALOG_POLL_INTERVAL_MS } from '../../../constants'
 
 export const SAVE_PANEL_ID = 'save-panel'
 export const SAVE_NAME_ID = 'saveAsNameTextField'

@@ -198,10 +198,10 @@ export default class CuaTool extends Tool {
   /** Opens a registered application and optionally returns its first usable window. */
   public async open_app(
     app_name?: unknown, bundle_id?: unknown, capture_after?: unknown, wait_for_rows?: unknown,
-    menu_destination?: unknown, new_document?: unknown, shortcut?: unknown
+    menu_destination?: unknown, new_document?: unknown, shortcut?: unknown, folder_path?: unknown
   ): Promise<Record<string, unknown>> {
     return this.invoke(COMPUTER_USE_OPEN_APP_NAME, {
-      app_name, bundle_id, capture_after, wait_for_rows, menu_destination, new_document, shortcut
+      app_name, bundle_id, capture_after, wait_for_rows, menu_destination, new_document, shortcut, folder_path
     })
   }
 

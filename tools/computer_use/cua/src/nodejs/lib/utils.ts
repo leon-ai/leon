@@ -3,6 +3,39 @@ import type { ComputerUseImageDimensions, CuaToolResult } from './types'
 const PNG_HEADER = Buffer.from('89504e470d0a1a0a', 'hex')
 const WINDOW_SHARING_INDICATOR_KIND = 'window_sharing_indicator'
 
+/**
+ * Cua identifies processes and windows with positive integer IDs.
+ */
+export function isWindowId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/**
+ * Wayland can reject the pixels while AT-SPI still identifies the exact window.
+ * An application-wide tree or an empty search cannot replace a screenshot.
+ */
+export function hasWindowTree(
+  state: Record<string, unknown> | null,
+  parameters: Record<string, unknown>
+): boolean {
+  if (!state || state['degraded'] === true || state['refusal'] ||
+      state['success'] === false || state['status'] === 'error') {
+    return false
+  }
+  if (!isWindowId(state['pid']) || state['pid'] !== parameters['pid'] ||
+      !isWindowId(state['window_id']) || state['window_id'] !== parameters['window_id']) {
+    return false
+  }
+
+  const count = state['returned_element_count'] ?? state['element_count']
+
+  return hasText(state['snapshot_id']) &&
+    (hasText(state['tree_markdown']) || hasText(state['tree_diff']) ||
+      (process.platform === 'linux' && parameters['tree_format'] === 'elements' && Array.isArray(state['elements']) &&
+        state['elements'].length === count)) &&
+    typeof count === 'number' && count > 0
+}
+
 /** Read the pixel dimensions from the PNG header without decoding the image. */
 export function readPngDimensions(image: Buffer): ComputerUseImageDimensions {
   if (image.length < 24 || !image.subarray(0, PNG_HEADER.length).equals(PNG_HEADER)) {
@@ -72,4 +105,26 @@ export function parseJsonRecord(
   } catch {
     return null
   }
+}
+
+/**
+ * Exclude minimized windows and overlays from application targeting.
+ */
+export function isVisibleWindow(window: Record<string, unknown>): boolean {
+  return window['is_on_screen'] === true && window['minimized'] !== true &&
+    window['on_current_space'] !== false && (window['layer'] === undefined || window['layer'] === 0)
+}
+
+/**
+ * Selects an exact visible window only when its front position is unambiguous.
+ */
+export function getFrontWindow(windows: Record<string, unknown>[]): Record<string, unknown> | undefined {
+  if (windows.length < 2) {
+    return windows[0]
+  }
+  if (windows.some((window) => !Number.isSafeInteger(window['z_index']))) {
+    return undefined
+  }
+  const [front, next] = windows.toSorted((left, right) => Number(right['z_index']) - Number(left['z_index']))
+  return front?.['z_index'] === next?.['z_index'] ? undefined : front
 }

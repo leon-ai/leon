@@ -3,10 +3,10 @@
   "tool_id": "cua",
   "toolkit_id": "computer_use",
   "name": "Cua Driver",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
-  "progressive_guidance": "For exact text use accessibility, then the source app's Copy via copy_text, then OCR. Inspect the source tree or context menu before transcribing links. Empty trees don't rule out Copy. Zoom helps targeting.\nUse attached pixels directly, including zoom crops. Match window images to windows and desktop/menu images to desktop. Use the latest matching element_token directly without another screenshot. For modified clicks include modifier in the click parameters. Use invoke_menu for observed menu-bar paths, even if listed in a window tree.\nInput is visible and can change focus. Reuse the final observation. Check uncertain effects before retrying. Target modals separately before resuming the parent.\nResolve identities before changing collections. Never add/remove items to investigate. Keep verified work and update plans at milestones. Identify fields before edits, verify values, clarify unresolved choices and honor no-submit limits. Verify actual playback beyond titles or static progress.\nBatch predictable act inputs. Copy the full capture_target, including kind=window with pid/window_id or kind=desktop with display_id. Use {action,parameters} for each non-keyboard step. Put one pixel click in focus and semantic controls or keys in steps. Get a fresh observation for each new pixel target.",
+  "progressive_guidance": "For exact text use accessibility, then the source app's Copy via copy_text, then OCR. Inspect the source tree or context menu before transcribing links. Empty trees don't rule out Copy. Zoom helps targeting.\nUse attached pixels directly, including zoom crops. Match window images to windows and desktop/menu images to desktop. Use only an element_token from the current window snapshot. Never build one from visual_state_id or a previous row. For named GNOME controls without tokens, click by exact name. For modified clicks include modifier in the click parameters. Use invoke_menu for observed menu-bar paths, even if listed in a window tree.\nInput is visible and can change focus. Reuse the final observation. Check uncertain effects before retrying. Target modals separately before resuming the parent.\nResolve identities before changing collections. Never add/remove items to investigate. Keep verified work and update plans at milestones. Identify fields before edits, verify values, clarify unresolved choices and honor no-submit limits. Verify actual playback beyond titles or static progress.\nBatch predictable act inputs. Copy the full capture_target, including kind=window with pid/window_id or kind=desktop with display_id. Use {action,parameters} for each non-keyboard step. Put one pixel click in focus and semantic controls or keys in steps. Get a fresh observation for each new pixel target.",
   "icon_name": "cursor-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -33,14 +33,14 @@
   },
   "functions": {
     "observe": {
-      "description": "Read a window without activation. Live tracks the front window automatically. Start named changes with open_app.",
+      "description": "Read a window without activation. Live tracks the front window when supported. Start named changes with open_app.",
       "progressive_guidance": "Use browser inspection for webpages. Select by title, app or both IDs. Omit selectors for frontmost. Check app/title and reuse capture_target. Use query for missing controls and screenshots for visual work or pixels. For persistent visibility use bring_to_front with exact IDs only when authorized.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
           "live": {
-            "description": "Defaults to true. Set false for SDK snapshots, shortcuts, semantic drags or dialogs.",
+            "description": "Defaults to true except on Wayland, where true requests a native GNOME watch. Set false for SDK snapshots, shortcuts, semantic drags or dialogs.",
             "type": "boolean"
           },
           "window_title": {
@@ -54,7 +54,7 @@
             "minLength": 1
           },
           "app_name": {
-            "description": "Exact name ignoring case. Selects frontmost app window. Omit with IDs.",
+            "description": "Exact registered name ignoring case. Linux also accepts a desktop ID or launcher name. Selects an existing window only. Omit with IDs.",
             "type": "string",
             "minLength": 1
           },
@@ -87,12 +87,13 @@
     },
     "open_app": {
       "description": "Start here to interact with a named native app, even if running. Open and inspect it. Include shortcut only for a known first navigation step. For read-only inspection use observe.",
-      "progressive_guidance": "Opens and observes directly. Reuse capture_target with act. On macOS use menu_destination for folders or new_document for a new document.",
+      "progressive_guidance": "For a Linux folder, pass folder_path alone to open it in the file manager. Check location_verified. For apps reuse capture_target with act. On macOS use menu_destination for folders or new_document for a new document.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
         "properties": {
-          "app_name": { "type": "string", "description": "Exact name or macOS display name. Omit with bundle_id." },
+          "folder_path": { "type": "string", "minLength": 1, "description": "Linux only. Use alone with an existing absolute or ~/ directory path. No keyboard input or screenshot needed." },
+          "app_name": { "type": "string", "description": "Exact name or macOS display name. Linux also accepts a desktop ID, publisher-qualified name or launcher name. Omit with bundle_id." },
           "bundle_id": { "type": "string", "description": "Use only an observed bundle ID. Otherwise supply app_name." },
           "shortcut": {
             "type": "array",
@@ -2841,7 +2842,7 @@
     },
     "act": {
       "description": "Up to eight inputs on one target. Use steps for controls or keys. For a screenshot click use focus={x,y}, optionally followed by steps=[{text:\"…\"}]. Standalone non-live clicks can use count=2 or button=\"right\".",
-      "progressive_guidance": "Use press_buttons for labeled buttons. On macOS prefer invoke_menu for navigation and prepare_save for Save sheets. Batch typing with known shortcuts. Names and checks refresh tokens. Use wait_for or expect for text and wait_for_title after navigation. For new dialogs, left-click a semantic control or use a key, then set_value with the same wait_for_window and each field’s name, role and value. Stop before submission.",
+      "progressive_guidance": "Use press_buttons for labeled buttons. On GNOME Wayland prefer exact named controls and set follow_new_window=true when opening a dialog. Check unverified input in the resulting window before continuing. On macOS prefer invoke_menu for navigation and prepare_save for Save sheets. Batch typing with known shortcuts. Names and checks refresh tokens. Use wait_for or expect for text and wait_for_title after navigation. For new dialogs, left-click a semantic control or use a key, then set_value with the same wait_for_window and each field’s name, role and value. Stop before submission.",
       "deduplicate_calls": false,
       "parameters": {
         "additionalProperties": false,
@@ -2851,7 +2852,7 @@
             "type": "boolean"
           },
           "follow_new_window": {
-            "description": "Observe one new same-process window after a click or key. Requires capture without expect or wait_for_window. Default for visible macOS hotkeys and single clicks or buttons.",
+            "description": "Wait for a new same-process window or verified GNOME file chooser after a click or key. Requires capture without expect or wait_for_window. Default for visible macOS hotkeys and single clicks or buttons.",
             "type": "boolean"
           },
           "finish_if_verified": {

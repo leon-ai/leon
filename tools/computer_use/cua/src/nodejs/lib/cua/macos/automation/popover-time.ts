@@ -1,4 +1,4 @@
-import { COMPUTER_USE_WINDOW_MAX_DEPTH } from '../../constants'
+import { COMPUTER_USE_WINDOW_MAX_DEPTH } from '../../../constants'
 import { MACOS_ACCESSIBILITY, runAutomationScript } from './automation'
 
 export interface PopoverPicker {

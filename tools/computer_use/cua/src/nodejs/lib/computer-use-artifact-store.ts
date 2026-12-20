@@ -223,6 +223,12 @@ export class ComputerUseArtifactStore {
           `${Date.now()}-${randomUUID()}.${extension}`
         )
         const content = Buffer.from(image.dataBase64, 'base64')
+        const stateHash = createHash('sha256').update(content)
+        // A Wayland popup can change without altering the parent PNG.
+        // Keep the retry and focus checks on the same observation identity.
+        if (Array.isArray(structuredResult?.['gnome_dropdowns'])) {
+          stateHash.update(JSON.stringify(structuredResult['gnome_dropdowns']))
+        }
         await fs.promises.writeFile(artifactPath, content)
         const isLatestImage = index === result.images.length - 1
         const modelImage =
@@ -258,8 +264,7 @@ export class ComputerUseArtifactStore {
           },
           modelDimensions: modelImage.dimensions,
           setOfMark: modelImage.setOfMark,
-          visualStateId: createHash('sha256')
-            .update(content)
+          visualStateId: stateHash
             .digest('hex')
             .slice(0, VISUAL_STATE_ID_LENGTH)
         }

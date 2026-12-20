@@ -12,6 +12,7 @@ import type { CuaExecutionContext as ToolExecutionContext,
   PreferredApplicationsResolver,
   SheetFocus
 } from './types'
+import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { ToolRuntimeResult } from '@sdk/tool-runtime-types'
@@ -19,8 +20,10 @@ import { LogHelper } from '@/helpers/log-helper'
 
 import { panelOutputPath, watchPanelOutput } from './file-panel-output'
 import { ComputerUseArtifactStore } from './computer-use-artifact-store'
+import { findGnomeFileChooser, openLinuxFolder, hasPortalRequest } from './cua/linux/gnome/folder'
+import { clickGnomeControl, type GnomeClick } from './cua/linux/gnome/controls'
 import type { CuaLive } from './cua/cua-live'
-import type { PopoverPicker } from './cua/automation-scripts/popover-time'
+import type { PopoverPicker } from './cua/macos/automation/popover-time'
 import {
   COMPUTER_USE_BUTTONS_NAME,
   COMPUTER_USE_DRAG_ELEMENTS_NAME,
@@ -38,7 +41,9 @@ import {
   checkControlAction, resolveSettleMs, UnsupportedControlActionError, type DialogContinuation, type ObservedControls, type SequenceStep
 } from './computer-use-action-sequence'
 import { nativeKeys, readBatchReport, resolveRowSelection, supportsSelection } from './native-batch'
-import { ComputerUseApplicationLauncher, matchRegisteredApplications } from './computer-use-application-launcher'
+import {
+  ComputerUseApplicationLauncher, matchRegisteredApplications
+} from './computer-use-application-launcher'
 import {
   COMPUTER_USE_ACTIONS,
   COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS,
@@ -59,12 +64,15 @@ import {
   COMPUTER_USE_SELECT_ALL_KEYS,
   COMPUTER_USE_SCREEN_CAPTURE_ACTIONS,
   COMPUTER_USE_VISUAL_STATE_LIMIT,
+  COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS,
   COMPUTER_USE_WINDOW_MAX_ELEMENTS,
   COMPUTER_USE_WINDOW_MAX_DEPTH,
   CUA_BACKGROUND_DELIVERY_MODE,
   CUA_FOREGROUND_DELIVERY_MODE,
   CUA_POST_ACTION_WAIT_PARAMETER,
   CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE,
+  CUA_GNOME_CAPTURE_UNAVAILABLE,
+  CUA_SURFACE_IDENTITY_UNPROVEN,
   CUA_SESSION_ENDED_ERROR_CODE,
   CUA_SKIP_POST_ACTION_WAIT,
   CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE
@@ -78,12 +86,17 @@ import {
   resolveComputerUseSetOfMarkMode,
   resolvePreferredApplications
 } from './computer-use-settings'
-import { SAVE_NAME_ID, SAVE_PANEL_ID } from './cua/automation-scripts/save-panel'
-import { assertOpenableBundle, createCuaDriverAdapter } from './cua/cua-driver-adapter'
-import { CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua/cua-desktop-setup'
+import { SAVE_NAME_ID, SAVE_PANEL_ID } from './cua/macos/automation/save-panel'
+import { linuxAppSuggestions } from './cua/linux/application-launcher'
+import { assertOpenableBundle } from './cua/macos/applications'
+import { verifyWindowsFrame } from './cua/windows/capture'
+import { createCuaDriverAdapter } from './cua/cua-driver-adapter'
 import {
-  asRecord, getApplicationIdentity, getApplicationWindows, hasCuaError, hasText,
-  parseJsonRecord, readPngDimensions
+  CuaDesktopSetupPendingError, CuaDesktopSetupState, CuaWindowAccessError, isCuaWaylandSession
+} from './cua/cua-desktop-setup'
+import {
+  asRecord, getApplicationIdentity, getApplicationWindows, getFrontWindow, isVisibleWindow, hasCuaError, hasText, hasWindowTree, isWindowId,
+  parseJsonRecord
 } from './utils'
 
 class ClipboardWriteError extends Error {}
@@ -105,6 +118,7 @@ interface SequenceTextCheck {
 }
 
 interface ActionObservationOptions {
+  gnomeClick?: GnomeClick
   preferAccessibility?: boolean
   followNewWindow?: boolean
   verifyClickInSequence?: boolean
@@ -127,9 +141,12 @@ const DISPLAY_DECIMAL = DISPLAY_PARTS.find((part) => part.type === 'decimal')?.v
 const TABLE_POLL_INTERVAL_MS = 500
 const MACOS_INITIAL_WINDOW_CHECKS = 3
 const MACOS_INITIAL_WINDOW_INTERVAL_MS = 25
+const LAUNCH_HANDOFF_TIMEOUT = 'launch_handoff_timeout'
 const SAVE_PANEL_STAGES = ['filename', 'open_folder', 'directory', 'return_to_panel']
-const SURFACE_IDENTITY_UNPROVEN = 'surface_identity_unproven'
 const LATEST_SNAPSHOT = 'latest'
+// GTK exposes click directly. Chromium exposes clickAncestor for a label
+// whose containing control owns the default AT-SPI click.
+const ATSPI_CLICK_ACTIONS = new Set(['click', 'clickancestor'])
 
 // Some apps expose the frame, system buttons and menus while drawing every
 // content control themselves. A menu bar alone can contain dozens of rows.
@@ -144,30 +161,6 @@ function hasOnlyWindowChrome(state: Record<string, unknown> | null): boolean {
     return (hasText(role) && WINDOW_CHROME_ROLES.has(role)) ||
       (role === 'AXButton' && !hasText(item?.['label']) && !hasText(item?.['value']))
   })
-}
-
-/**
- * Wayland can reject the pixels while AT-SPI still identifies the exact window.
- * An application-wide tree or an empty search cannot replace a screenshot.
- */
-function hasWindowTree(
-  state: Record<string, unknown> | null,
-  parameters: Record<string, unknown>
-): boolean {
-  if (!state || state['degraded'] === true || state['refusal'] ||
-      state['success'] === false || state['status'] === 'error') {
-    return false
-  }
-  if (!isWindowId(state['pid']) || state['pid'] !== parameters['pid'] ||
-      !isWindowId(state['window_id']) || state['window_id'] !== parameters['window_id']) {
-    return false
-  }
-
-  const count = state['returned_element_count'] ?? state['element_count']
-
-  return hasText(state['snapshot_id']) &&
-    (hasText(state['tree_markdown']) || hasText(state['tree_diff'])) &&
-    typeof count === 'number' && count > 0
 }
 
 // Read an unambiguous, non-editable numeric display from the original AX
@@ -270,27 +263,6 @@ function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined {
   return { cancel, pressable, textFields, pickers }
 }
 
-function isVisibleWindow(window: Record<string, unknown>): boolean {
-  return window['is_on_screen'] === true && window['minimized'] !== true &&
-    window['on_current_space'] !== false && (window['layer'] === undefined || window['layer'] === 0)
-}
-
-function isWindowId(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
-}
-
-/** Selects an exact visible window only when its front position is unambiguous. */
-function getFrontWindow(windows: Record<string, unknown>[]): Record<string, unknown> | undefined {
-  if (windows.length < 2) {
-    return windows[0]
-  }
-  if (windows.some((window) => !Number.isSafeInteger(window['z_index']))) {
-    return undefined
-  }
-  const [front, next] = windows.toSorted((left, right) => Number(right['z_index']) - Number(left['z_index']))
-  return front?.['z_index'] === next?.['z_index'] ? undefined : front
-}
-
 export { COMPUTER_USE_ACTION_NAMES } from './constants'
 export {
   calculateComputerUseModelImageDimensions,
@@ -320,6 +292,8 @@ export class CuaRuntime {
     passive?: { windowId: number, front: string, hasPopover: boolean }
   }>()
   private observedControls?: ObservedControls
+  private gnomeChooser: { key: string, pid: number, window_id: number } | undefined
+  private gnomeTree: { view: string, digest: string } | undefined
   private sheet?: { window: string, savePanel: boolean, openPanel: boolean, outputPath?: string, fields: Map<string, Record<string, unknown> | null> }
   private readonly artifactStore = new ComputerUseArtifactStore()
   private readonly applicationLauncher = new ComputerUseApplicationLauncher()
@@ -414,6 +388,8 @@ export class CuaRuntime {
     this.lastLiveFrame = undefined
     this.visualTransforms.clear()
     this.visualStateIds.clear()
+    this.gnomeChooser = undefined
+    this.gnomeTree = undefined
     this.snapshotViews.clear()
     this.interactionWindows.clear()
     this.revisions.clear()
@@ -588,10 +564,11 @@ export class CuaRuntime {
             output: { ...observation.output, action: 'zoom', success: false, zoom_applied: false, next_step: message } }
         }
       }
-      // Tutorial queries need both handles and capture-bound annotation geometry.
-      if (recording && action === 'get_window_state' &&
-          driverParameters['include_screenshot'] === undefined) {
-        driverParameters['include_screenshot'] = true
+      // Preserve explicit screenshot requests. Recordings require a real
+      // frame, while an accessibility-only session defaults to a tree.
+      if (action === 'get_window_state' && driverParameters['include_screenshot'] === undefined &&
+          (recording || runtime.driver.desktopSetup === CuaDesktopSetupState.AccessibilityOnly)) {
+        driverParameters['include_screenshot'] = recording
       }
       if (action === 'list_apps') {
         // Filters apply to one inventory result on Leon's side.
@@ -717,10 +694,22 @@ export class CuaRuntime {
           ? await this.applicationLauncher.captureWindowBaseline(runtime.driver)
           : null
       const source = asRecord(actionParameters['target'])
+      const windowOnly = runtime.driver.desktopSetup === CuaDesktopSetupState.GnomeWindows
+      const checkDialog = windowOnly && DIALOG_OPENING_ACTIONS.has(action) &&
+        input.parameters[COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER] !== false
+      const panel = this.gnomeChooser
+      if (windowOnly && panel && source?.['pid'] === panel.pid && source['window_id'] === panel.window_id &&
+          COMPUTER_USE_CAPTURE_ACTIONS.has(action)) {
+        const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true })
+        if (windows.some((item) => getVisualTransformKey(input, item) === panel.key)) {
+          throw new Error('The file chooser is still open. Observe its window before continuing. No input was sent.')
+        }
+        this.gnomeChooser = undefined
+      }
       const menu = captureAfter && action === 'invoke_menu' && !observeMenuWindow &&
         input.functionName === action && process.platform === 'darwin'
       const followWindowPid = menu ? actionParameters['pid']
-        : captureAfter && observationOptions.followNewWindow && source?.['kind'] === 'window'
+        : captureAfter && (observationOptions.followNewWindow || checkDialog) && source?.['kind'] === 'window'
           ? source['pid'] : undefined
       const path = actionParameters['path']
       // Resolve an omitted dialog ellipsis before dispatch. Never replay a
@@ -746,7 +735,9 @@ export class CuaRuntime {
         throw new Error('The edited popover changed. No click was sent.')
       }
       const windowBaseline = isWindowId(followWindowPid)
-        ? foreground ?? await this.readWindowInventory(runtime, input, { pid: followWindowPid }).catch(() => null)
+        ? foreground ?? await this.readWindowInventory(runtime, input,
+          windowOnly ? { on_screen_only: true } : { pid: followWindowPid }
+        ).catch(() => null)
         : null
       const driverStartedAt = performance.now()
       if (!foreground && action === 'click' && actionParameters['button'] === 'right' &&
@@ -790,9 +781,17 @@ export class CuaRuntime {
       if (observationOptions.requireSheet && !sheetEdit) {
         throw new Error('The sheet has no verified focused field. No text was sent.')
       }
-      let result = picker
-        ? await this.setPopoverTime(runtime.driver, input, actionParameters, picker, foreground)
-        : sheetEdit ?? await read(probe ? { ...actionParameters, include_screenshot: false } : actionParameters)
+      if (observationOptions.gnomeClick && !windowOnly) {
+        throw new Error('GNOME window access is unavailable. No click was sent.')
+      }
+      let result = observationOptions.gnomeClick
+        ? await clickGnomeControl(
+            await this.readWindowInventory(runtime, input, { on_screen_only: true }),
+            actionParameters, observationOptions.gnomeClick, input.signal
+          )
+        : picker
+          ? await this.setPopoverTime(runtime.driver, input, actionParameters, picker, foreground)
+          : sheetEdit ?? await read(probe ? { ...actionParameters, include_screenshot: false } : actionParameters)
       let structuredResult =
         parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)
       if (probe) {
@@ -839,7 +838,7 @@ export class CuaRuntime {
       const treeOnly = action === 'get_window_state' && !recording && !driverFailed &&
         parameters['include_screenshot'] === undefined &&
         parameters['include_accessibility_tree'] !== false &&
-        structuredFailure?.code === SURFACE_IDENTITY_UNPROVEN &&
+        structuredFailure?.code === CUA_SURFACE_IDENTITY_UNPROVEN &&
         structuredResult?.['screenshot_frame_valid'] === false &&
         hasWindowTree(structuredResult, actionParameters)
       const actionFailed = driverFailed || (structuredFailure !== null && !treeOnly)
@@ -914,9 +913,22 @@ export class CuaRuntime {
       const popup = actionFailed && action === 'set_value' &&
         isPopupRefusal(primaryResult, structuredFailure?.code || result.errorCode) &&
         isWindowId(actionParameters['pid']) && isWindowId(actionParameters['window_id'])
-      let captureParameters: Record<string, unknown> = actionFailed && !popup
+      let captureParameters: Record<string, unknown> = actionFailed && !popup && !windowOnly
         ? { scope: 'desktop', session: actionParameters['session'] }
         : actionParameters
+      const focusChanged = windowOnly && structuredResult?.['focus_restored'] === false
+      if (focusChanged && captureAfter) {
+        // Input may have opened a separate dialog. Only follow focus for
+        // observation, and only within the process that received the input.
+        const windows = await this.readWindowInventory(runtime, input, { on_screen_only: true }).catch(() => [])
+        const front = getFrontWindow(windows.filter(isVisibleWindow))
+        const original = asRecord(actionParameters['target']) ?? actionParameters
+        if (front && front['pid'] === original['pid'] && isWindowId(front['window_id'])) {
+          captureParameters = {
+            pid: front['pid'], window_id: front['window_id'], session: actionParameters['session']
+          }
+        }
+      }
       // A stale or disabled token needs a new snapshot, never a replay. As
       // with AXOpen, keep the error and inspect only the same foreground window.
       const refusedControl = REFUSED_CONTROL_CODES.has(structuredFailure?.code ?? result.errorCode ?? '') &&
@@ -935,13 +947,16 @@ export class CuaRuntime {
       if (captureAfter || recoverObservation) await this.runtimeManager.finishExecution(input)
       // Wait after delivery, so an asynchronous destination can replace the
       // source window before capture. Never replay the input while waiting.
-      if (captureAfter && !actionFailed && Number(settleMs) > 0) await delay(Number(settleMs))
+      if (captureAfter && !actionFailed && settleMs > 0) {
+        await delay(settleMs)
+      }
       // A popup can extend beyond its parent window or own a separate surface.
       const menuAction = (action === 'invoke_menu' && !observeMenuWindow) || (action === 'click' &&
         (actionParameters['button'] === 'right' || actionParameters['action'] === 'show_menu'))
       const capture = (targetParameters: Record<string, unknown>, verifyWindow = false): Promise<CapturedComputerUseState | null> =>
         this.captureStateAfterAction(runtime, input,
-          menuAction && !actionFailed && !verifyWindow ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action,
+          menuAction && !actionFailed && !verifyWindow && !windowOnly
+            ? { scope: 'desktop', session: actionParameters['session'] } : targetParameters, action,
           verifyWindow || popup || (observeMenuWindow && !actionFailed),
           recording || actionFailed || menuAction || process.platform !== 'darwin'
             ? undefined : observeMenuWindow ? 'window' : observationOptions.treePreference,
@@ -991,12 +1006,16 @@ export class CuaRuntime {
         if (windowBaseline && !actionFailed && (!menuAction || menu)) {
           // A panel can have an ID long before it appears. For visible
           // interactions compare on-screen windows and require actual focus.
-          const requireFront = menu || foreground !== undefined
+          const requireFront = windowOnly || menu || foreground !== undefined
           const previousIds = new Set(windowBaseline.map((window) => window['window_id']))
+          const quickCheck = windowOnly && !observationOptions.followNewWindow
           const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+          const checkAt = performance.now() + (action === 'click' ? 0 : COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS)
+          let pendingPortal = false
           const identified = menu && windowBaseline.some((item) =>
             item['pid'] === followWindowPid && item['window_id'] === actionParameters['window_id'])
-          const wait = identified && opensDialog(actionParameters['path'])
+          const wait = windowOnly || (identified && opensDialog(actionParameters['path']))
+          const originId = windowOnly ? source?.['window_id'] : actionParameters['window_id']
           do {
             const windows = await this.readWindowInventory(runtime, input,
               requireFront ? { on_screen_only: true } : { pid: followWindowPid }).catch(() => [])
@@ -1004,8 +1023,16 @@ export class CuaRuntime {
               isVisibleWindow(window) && isWindowId(window['window_id']) &&
               window['window_id'] !== source?.['window_id'] && !previousIds.has(window['window_id']))
             const front = requireFront ? getFrontWindow(windows.filter(isVisibleWindow)) : undefined
-            // The menu can return before its sheet appears. Wait only while
-            // the original window remains in front, without repeating input.
+            if (windowOnly && source && front && front['pid'] !== followWindowPid &&
+                getFrontWindow(windowBaseline.filter(isVisibleWindow))?.['window_id'] === originId) {
+              const chooser = await this.gnomeFileChooser(input, source, windows, previousIds)
+              if (chooser) {
+                capturedState = await capture({ ...chooser, session: actionParameters['session'] }, true)
+                break
+              }
+            }
+            // A shortcut or menu can return before the dialog appears.
+            // Wait only while the original window remains in front.
             if (candidates.length === 1 && (!menu || identified) && (!requireFront || front === candidates[0])) {
               capturedState = await capture({
                 pid: followWindowPid, window_id: candidates[0]!['window_id'], session: actionParameters['session']
@@ -1013,8 +1040,14 @@ export class CuaRuntime {
               break
             }
             if (!wait || candidates.length || front?.['pid'] !== followWindowPid ||
-                front?.['window_id'] !== actionParameters['window_id']) {
+                front?.['window_id'] !== originId) {
               break
+            }
+            if (quickCheck && !pendingPortal && performance.now() >= checkAt && isWindowId(followWindowPid)) {
+              pendingPortal = await hasPortalRequest(followWindowPid, undefined, input.signal).catch(() => false)
+              if (!pendingPortal) {
+                break
+              }
             }
             await delay(COMPUTER_USE_DIALOG_POLL_INTERVAL_MS, undefined, { signal: input.signal })
           } while (performance.now() < deadline)
@@ -1035,6 +1068,18 @@ export class CuaRuntime {
         // Saving or closing a dialog can remove the source window. Return its
         // destination in the same call instead of encouraging a repeated click.
         let destination: CapturedComputerUseState | null = null
+        const chooser = this.gnomeChooser
+        if (windowOnly && !actionFailed && chooser && chooser.key === getVisualTransformKey(input, actionParameters)) {
+          const windows = await this.readWindowInventory(runtime, input).catch(() => [])
+          const front = getFrontWindow(windows.filter(isVisibleWindow))
+          if (front?.['pid'] === chooser.pid && front['window_id'] === chooser.window_id &&
+              !windows.some((item) => item['window_id'] === capturedWindowId)) {
+            this.gnomeChooser = undefined
+            destination = await capture({
+              pid: chooser.pid, window_id: chooser.window_id, session: actionParameters['session']
+            }, true)
+          }
+        }
         if (process.platform === 'darwin' && !actionFailed && source?.['kind'] === 'window') {
           // Closing a sheet can invalidate its window ID. Prefer the newly
           // exposed parent to desktop pixels only after the source is gone.
@@ -1071,7 +1116,8 @@ export class CuaRuntime {
             }
           }
         }
-        if (capturedState.result['success'] === false && (!destination || destination.result['success'] === false)) {
+        if (!windowOnly && capturedState.result['success'] === false &&
+            (!destination || destination.result['success'] === false)) {
           destination = await capture({ scope: 'desktop', session: actionParameters['session'] })
         }
         if (destination?.visualStateId && destination.result['success'] !== false) {
@@ -1088,6 +1134,18 @@ export class CuaRuntime {
       if (observeMenuWindow && !actionFailed && capturedState && capturedState.result['success'] !== false &&
           capturedState.result['window_title'] !== menuTitle) {
         capturedState.result['recovery'] = 'The expected window title was not observed. Inspect the current state before continuing. Do not repeat the command.'
+      }
+      const clicked = observationOptions.gnomeClick
+      const observed = capturedState?.result
+      if (windowOnly && clicked?.dropdown !== undefined && !actionFailed &&
+          observed && !observed['selection_pending'] && observed['window_title'] === clicked.title &&
+          observed['pid'] === source?.['pid'] && observed['window_id'] === source?.['window_id']) {
+        const controls = observed['gnome_dropdowns']
+        const current = Array.isArray(controls) ? controls[clicked.dropdown] : undefined
+        if (current?.expanded === false && current.value === clicked.name) {
+          primaryResult['effect'] = 'confirmed'
+          primaryResult['selected_value'] = current.value
+        }
       }
       const visualStateUnchanged =
         previousVisualStateId !== undefined &&
@@ -1162,12 +1220,17 @@ export class CuaRuntime {
         primaryResult['effect'] === 'confirmed' && capturedState && !capturedState.result['recovery'] &&
         capturedState.result['truncated'] === false && hasText(capturedState.result['tree_markdown']) &&
         hasWindowTree(capturedState.result, actionParameters)
-      const successMessage = visualStateUnchanged
-        ? 'Computer input was delivered, but the captured interface did not change. Treat the intended effect as unverified.'
-        : this.getSuccessMessage(primaryResult)
+      const successMessage = focusChanged
+        ? result.text
+        : visualStateUnchanged
+          ? 'Computer input was delivered, but the captured interface did not change. Treat the intended effect as unverified.'
+          : this.getSuccessMessage(primaryResult)
+      const selectionHint = windowOnly && capturedState?.result['selection_pending']
+        ? capturedState.result['input_hint'] : undefined
       const recovery = treeOnly
         ? 'Use the current accessibility tree and element tokens. Window pixels are unavailable.'
-        : capturedState?.result['recovery'] || this.getActionRecovery(primaryResult, actionParameters, failureCode)
+        : selectionHint || capturedState?.result['recovery'] ||
+          this.getActionRecovery(primaryResult, actionParameters, failureCode, windowOnly)
 
       return {
         success: succeeded,
@@ -1183,8 +1246,8 @@ export class CuaRuntime {
             post_action_state: capturedState.result,
             next_step: capturedState.result['success'] === false
               ? 'Input may have landed, but the post-action observation failed. Follow its recovery diagnostics before another pixel action; do not replay input solely because capture failed.'
-              : confirmedPopoverEdit ? POPOVER_COMPLETION
-                : 'Inspect the fresh post-action state before continuing. Inspect new windows/dialogs instead of restoring the previous window. For loading destinations observe with settle_ms; reuse current evidence and never replay input solely because capture failed.'
+              : selectionHint || (confirmedPopoverEdit ? POPOVER_COMPLETION
+                : 'Inspect the fresh post-action state before continuing. Inspect new windows/dialogs instead of restoring the previous window. For loading destinations observe with settle_ms; reuse current evidence and never replay input solely because capture failed.')
           } : {}),
           ...(visualStateUnchanged
             ? {
@@ -1243,6 +1306,13 @@ export class CuaRuntime {
     input: ToolExecutionContext,
     parameters: Record<string, unknown>
   ): Promise<ToolRuntimeResult> {
+    if (parameters['folder_path'] !== undefined) {
+      if (Object.keys(parameters).some((key) => key !== 'folder_path')) {
+        return this.failure('Use folder_path alone to open a folder in the Linux file manager.')
+      }
+      return openLinuxFolder(parameters['folder_path'], input.signal)
+    }
+
     const appName = parameters['app_name']
     const requestedBundle = parameters['bundle_id']
     const selector = hasText(requestedBundle) ? 'bundle_id' : 'name'
@@ -1253,18 +1323,19 @@ export class CuaRuntime {
 
     const runtime = await this.runtimeManager.get(input)
     const mac = process.platform === 'darwin'
+    const windowOnly = runtime.driver.desktopSetup === CuaDesktopSetupState.GnomeWindows
     // Read both inventories inside the authorized call. Drain both before
     // releasing the serial driver, including on cancellation or failure.
     const [inventory, views] = await Promise.allSettled([
       this.readApplicationInventory(runtime, input),
-      mac ? this.readWindowInventory(runtime, input, { on_screen_only: true }) : []
+      mac || windowOnly ? this.readWindowInventory(runtime, input, { on_screen_only: !windowOnly }) : []
     ])
     input.signal?.throwIfAborted()
     if (inventory.status === 'rejected') throw inventory.reason
     if (views.status === 'rejected') throw views.reason
     const applications = inventory.value
     const matches = await matchRegisteredApplications(
-      runtime.driver, applications, views.value, selector, requested, input.signal
+      runtime.driver, applications, windowOnly ? [] : views.value, selector, requested, input.signal
     )
     const linux = process.platform === 'linux'
     const application = matches[0]
@@ -1272,6 +1343,10 @@ export class CuaRuntime {
     const bundleId = application?.['bundle_id']
 
     if (!application || !hasText(name)) {
+      if (linux) {
+        return this.failure('No registered application matched. No launch was sent. Use list_apps to find the exact application name.' +
+          linuxAppSuggestions(applications, requested))
+      }
       return this.failure('No registered application matched. Use list_apps to find the exact application name.')
     }
 
@@ -1280,6 +1355,10 @@ export class CuaRuntime {
     const registration = linux && hasText(bundleId) ? getApplicationIdentity(application) : null
     if (matches.length > 1 &&
         (!registration || matches.some((app) => getApplicationIdentity(app) !== registration))) {
+      if (linux) {
+        return this.failure('More than one application matched. Choose an exact bundle_id.' +
+          linuxAppSuggestions(matches))
+      }
       return this.failure('More than one application matched. Use list_apps to find a unique registered identity.')
     }
 
@@ -1313,14 +1392,46 @@ export class CuaRuntime {
       }
     }
     const visible = views.value.filter(isVisibleWindow)
-    const candidates = visible.filter((window) => isWindowId(pid) && window['pid'] === pid)
+    // The Linux registry includes renderer processes. Only a matching PID
+    // in this compositor session can own the existing application window.
+    const owners = new Set((windowOnly ? matches.map((app) => app['pid']) : [pid]).filter(isWindowId))
+    const ownedWindows = (windowOnly ? views.value : visible).filter((window) =>
+      isWindowId(window['pid']) && owners.has(window['pid'])
+    )
+    // An explicit open can restore a sole hidden window. Never start a
+    // duplicate process just because the compositor hasn't mapped it yet.
+    const candidates = windowOnly && ownedWindows.length > 1
+      ? ownedWindows.filter(isVisibleWindow) : ownedWindows
     const existing = getFrontWindow(candidates)
-    if (candidates.length && (!existing || !isWindowId(existing['window_id']))) {
+    if (ownedWindows.length && (!existing || !isWindowId(existing['window_id']))) {
       return this.failure('The app has no unique front window. Inspect list_windows and select the intended window.')
     }
     const previousFront = getFrontWindow(visible)
     const active = existing && application['active'] === true && previousFront === existing
-    if (!active && hasText(bundleId) && runtime.driver.openRegisteredApplication) {
+    let handoffFailure: string | undefined
+    if (windowOnly && existing) {
+      // A modal panel can block activation of its owner. Inspect the
+      // existing request without replaying a launch shortcut in the panel.
+      if (ownedWindows.length === 1 && previousFront && previousFront !== existing) {
+        const chooser = await this.gnomeFileChooser(input, existing, visible)
+        if (chooser) {
+          if (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false) {
+            return this.failure('A file chooser is already open for this application. Inspect its window before continuing.')
+          }
+          const panel = await this.observeExactWindow(input, chooser)
+          if (panel.success) {
+            panel.message = 'A file chooser is already open for this application. No shortcut was sent.'
+          }
+          return panel
+        }
+      }
+      const raised = await this.executeAction(input, 'bring_to_front', {
+        pid: existing['pid'], window_id: existing['window_id'], capture_after: false
+      })
+      if (!raised.success) {
+        return raised
+      }
+    } else if (!active && hasText(bundleId) && runtime.driver.openRegisteredApplication) {
       // LaunchServices normally reuses the running instance. Never continue
       // into a different window if the app changed focus during activation.
       await runtime.driver.openRegisteredApplication(bundleId, input.signal)
@@ -1351,18 +1462,27 @@ export class CuaRuntime {
       const result = await this.callAction(runtime.driver, input, action, args)
 
       if (hasCuaError(result)) {
-        return this.failure(result.text || 'The application open request failed.')
+        const message = result.text || 'The application open request failed.'
+        const error = parseJsonRecord(result.structuredJson) ?? parseJsonRecord(result.rawJson)
+        const code = error?.['code'] ?? result.errorCode
+        if (!windowOnly || !registration || code !== LAUNCH_HANDOFF_TIMEOUT) {
+          return this.failure(message)
+        }
+        // D-Bus can reuse a running service. Reconcile its registered
+        // owner with Shell once more without repeating the launch.
+        handoffFailure = message
       }
     }
 
     const receipt = { app_name: name, ...registeredIdentity, open_requested: true }
-    if (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] === false) {
+    const capture = parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] !== false
+    if (!capture && !handoffFailure) {
       return { success: true, message: `Opened ${name}.`, output: { result: receipt } }
     }
 
     const identity = hasText(bundleId) ? 'bundle_id' : hasText(launchPath) ? 'launch_path' : 'name'
     const deadline = performance.now() + COMPUTER_USE_OPEN_APP_WAIT_MS
-    let running = matches
+    let running = handoffFailure ? [] : matches
     let windowChecks = 0
 
     do {
@@ -1385,12 +1505,17 @@ export class CuaRuntime {
 
           return isWindowId(pid) && pids.includes(pid) && isWindowId(item['window_id'])
         })
-        const window = linux && owned.length === 1
+        // A new Shell actor can exist before Mutter has put it on the
+        // stack. Wait for its first paint instead of trying to activate it.
+        const window = linux && owned.length === 1 && (!windowOnly || existing)
           ? owned[0]
           : getFrontWindow(owned.filter(isVisibleWindow))
 
         if (window && (!mac || existing || getFrontWindow(windows.filter(isVisibleWindow)) === window)) {
           const target = { pid: window['pid'], window_id: window['window_id'] }
+          if (!capture) {
+            return { success: true, message: `Opened ${name}.`, output: { result: { ...receipt, ...target } } }
+          }
           // A live table can expose its toolbar several seconds before its
           // first rows. Poll locally only when the model needs table data.
           const waitForRows = mac && parameters['wait_for_rows'] === true
@@ -1398,6 +1523,21 @@ export class CuaRuntime {
           const observation = await this.observeExactWindow(input, {
             ...target, ...(waitForRows ? { include_screenshot: true } : {})
           })
+
+          // A longer launch wait cannot establish ownership of refused pixels.
+          // Keep the launch receipt so the caller does not open the app again.
+          const code = observation.output['error_code']
+          if (!observation.success &&
+              (code === CUA_SURFACE_IDENTITY_UNPROVEN || code === CUA_GNOME_CAPTURE_UNAVAILABLE)) {
+            return {
+              ...observation,
+              output: {
+                ...observation.output,
+                open_requested: true,
+                window_ready: false
+              }
+            }
+          }
 
           // Never redirect an existing-window request to a replacement window.
           if (existing && !observation.success) return observation
@@ -1446,6 +1586,9 @@ export class CuaRuntime {
     } while (performance.now() < deadline)
 
     input.signal?.throwIfAborted()
+    if (handoffFailure) {
+      return this.failure(handoffFailure)
+    }
     return {
       success: true,
       message: `${name} accepted the open request. Its window is still unavailable.`,
@@ -1454,6 +1597,23 @@ export class CuaRuntime {
         recovery: 'Observe the named app again if its window is needed. The open request was already sent.'
       }
     }
+  }
+
+  private async gnomeFileChooser(
+    input: ToolExecutionContext,
+    owner: Record<string, unknown>,
+    windows: Record<string, unknown>[],
+    previousIds?: Set<unknown>
+  ): Promise<{ pid: number, window_id: number } | undefined> {
+    const chooser = await findGnomeFileChooser(owner, windows, previousIds, input.signal)
+    if (!chooser || !isWindowId(owner['pid']) || !isWindowId(owner['window_id'])) {
+      return
+    }
+
+    this.gnomeChooser = {
+      key: getVisualTransformKey(input, chooser), pid: owner['pid'], window_id: owner['window_id']
+    }
+    return chooser
   }
 
   /** Resolve one optional launch action against the observed window, then reuse normal input checks. */
@@ -1471,7 +1631,11 @@ export class CuaRuntime {
       // Reuse act's target checks and post-action capture. Never send a second
       // input based on the window that existed before the shortcut.
       action = COMPUTER_USE_FOCUSED_SEQUENCE_NAME
-      args = { target: { kind: 'window', ...target }, steps: [{ keys: shortcut }] }
+      args = {
+        target: { kind: 'window', ...target },
+        steps: [{ keys: shortcut }],
+        ...(runtime.driver.desktopSetup === CuaDesktopSetupState.GnomeWindows ? { follow_new_window: true } : {})
+      }
     } else if (destination) {
       const paths = state['menu_paths']
       if (!Array.isArray(paths) || !paths.length) return null
@@ -1598,15 +1762,38 @@ export class CuaRuntime {
       throw session.reason
     }
 
-    const windows = inventory.value.filter((window) =>
+    // GNOME provides a document title in app_name. Join the exact desktop
+    // registration to the Shell window instead of trusting a window title.
+    const registered = name && runtime.driver.desktopSetup === CuaDesktopSetupState.GnomeWindows
+      ? await matchRegisteredApplications(
+          runtime.driver, await this.readApplicationInventory(runtime, input), [], 'name', name, input.signal
+        )
+      : undefined
+    const matchesWindow = (window: Record<string, unknown>): boolean =>
       isVisibleWindow(window) && isWindowId(window['pid']) && isWindowId(window['window_id']) &&
       (title === undefined || window['title'] === title) &&
-      (name === undefined || (typeof window['app_name'] === 'string' && window['app_name'].toLowerCase() === name))
-    )
+      (registered ? registered.some((app) => app['pid'] === window['pid']) :
+        name === undefined || (typeof window['app_name'] === 'string' && window['app_name'].toLowerCase() === name))
+    let current = inventory.value
+    let windows = current.filter(matchesWindow)
+
+    // Passive observation must never raise a background window. Give an
+    // already registered process time to publish its compositor surface.
+    if (!windows.length && registered?.some((app) => isWindowId(app['pid']))) {
+      const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+      while (!windows.length && performance.now() < deadline) {
+        await delay(COMPUTER_USE_OPEN_APP_POLL_INTERVAL_MS, undefined, { signal: input.signal })
+        current = await this.readWindowInventory(runtime, input, { on_screen_only: true })
+        windows = current.filter(matchesWindow)
+      }
+    }
     if (title !== undefined && windows.length !== 1) {
       return this.failure('The title must identify one visible window. Inspect list_windows before continuing.')
     }
     if (name && windows.length === 0) {
+      if (registered?.length) {
+        return this.failure('The application is registered but has no visible window. Observation cannot launch it. If opening it was requested, use open_app with the same app_name.')
+      }
       return this.failure(`No visible window matched ${JSON.stringify(appName)}. Use list_apps or list_windows to locate it.`)
     }
     // Array position is not a stacking-order guarantee. Missing or tied z-order
@@ -1620,7 +1807,7 @@ export class CuaRuntime {
       return this.failure('Frontmost window order is ambiguous. Use list_windows, then inspect the intended pid/window_id.')
     }
 
-    const front = getFrontWindow(inventory.value.filter(isVisibleWindow))
+    const front = getFrontWindow(current.filter(isVisibleWindow))
     // An app-level search can land on a separate, empty popup surface.
     // Resolve its AX host once. Never redirect exact window or live requests.
     if (process.platform === 'darwin' && name && title === undefined && front === window &&
@@ -1723,7 +1910,12 @@ export class CuaRuntime {
     if (hasCuaError(result) || result.degraded || !Array.isArray(state?.['windows'])) {
       throw new Error('Window identity could not be established. Use list_windows and inspect an explicit target.')
     }
-    return getApplicationWindows(state['windows'])
+    const windows = getApplicationWindows(state['windows'])
+    // When Shell is temporarily unavailable, Cua may substitute AT-SPI
+    // handles. Only the window helper supplies compositor stacking order.
+    return runtime.driver.desktopSetup === CuaDesktopSetupState.GnomeWindows
+      ? windows.filter((window) => Number.isSafeInteger(window['z_index']))
+      : windows
   }
 
   /** Retain passive SDK reads for diffs, accessibility and compositor captures. */
@@ -1734,7 +1926,19 @@ export class CuaRuntime {
     return input.functionName === 'observe' && input.parameters['live'] !== false &&
       !input.parameters['since'] && input.parameters['include_screenshot'] !== false &&
       !!input.getDriverPath && !!input.conversationSessionId &&
-      !isCuaWaylandSession(process.platform, process.env)
+      (!isCuaWaylandSession(process.platform, process.env) || input.parameters['live'] === true)
+  }
+
+  /**
+   * Wayland requires a compositor watch. A sampled view cannot prove that
+   * the authorized window kept focus between consecutive turns.
+   */
+  private async canObserveLive(input: ToolExecutionContext): Promise<boolean> {
+    const runtime = await this.runtimeManager.get(input)
+
+    return runtime.recordingSessionId === undefined &&
+      (!isCuaWaylandSession(process.platform, process.env) ||
+        runtime.driver.desktopSetup === CuaDesktopSetupState.GnomeLive)
   }
 
   /** Binds the observation to the window resolved by this call. */
@@ -1753,7 +1957,7 @@ export class CuaRuntime {
     if (this.wantsLive(input) && (!nativeActions || input.parameters['live'] === true) &&
         isWindowId(requestedPid) && isWindowId(requestedWindow) &&
         front?.['pid'] === requestedPid && front['window_id'] === requestedWindow &&
-        (await this.runtimeManager.get(input)).recordingSessionId === undefined) {
+        await this.canObserveLive(input)) {
       try {
         // Load MCP only for an eligible foreground window on the executing device.
         const { CuaLive } = await import('./cua/cua-live')
@@ -1818,7 +2022,8 @@ export class CuaRuntime {
   private getActionRecovery(
     result: Record<string, unknown>,
     parameters: Record<string, unknown>,
-    failureCode?: string
+    failureCode?: string,
+    windowOnly = false
   ): string | null {
     if (failureCode === CUA_SESSION_ENDED_ERROR_CODE) {
       return 'Automatic session recovery failed. Report this technical blocker and preserve completed work; do not ask the owner to restart an unspecified computer-use session.'
@@ -1835,13 +2040,19 @@ export class CuaRuntime {
     }
     if (failureCode === CUA_SCREENSHOT_CONTEXT_MISSING_ERROR_CODE ||
       exactWindow?.['status'] === 'ax_unresolved') {
+      if (windowOnly) {
+        return 'This GNOME window image is observation-only. Use verified accessibility controls or inspect the active dialog with observe.'
+      }
       return 'The window image is observation-only; the driver has no reliable window input frame. Do not repeat a pixel action against this window image. If foreground interaction is permitted, bring the intended window forward, inspect a fresh get_desktop_state screenshot, and use its desktop target and pixels. If activation fails, inspect the current desktop and target the visible task dialog before continuing. Never convert the window image coordinates to desktop coordinates.'
     }
     if (failureCode === 'delivery_failed') {
       return 'Input delivery failed or was partial. Inspect the resulting field before retrying. Target the actual dialog if one is open. For unreliable character entry, use type_text with method=paste and mode=replace on the verified field; do not append another copy or start a shell clipboard helper.'
     }
-    if (failureCode === SURFACE_IDENTITY_UNPROVEN) {
-      return 'The compositor cannot establish this window\'s pixel geometry. Do not repeat the same window capture or use its reported bounds for clicks. If foreground interaction is permitted, capture get_desktop_state and use its capture_target and attached-image coordinates; semantic window tokens remain a separate option.'
+    if (failureCode === CUA_GNOME_CAPTURE_UNAVAILABLE) {
+      return 'Only verified accessibility controls are available. Do not retry screenshots, send raw input or reopen the app.'
+    }
+    if (failureCode === CUA_SURFACE_IDENTITY_UNPROVEN) {
+      return 'The compositor cannot establish this window\'s pixel geometry. Do not repeat the capture or use its bounds for clicks. Use verified accessibility controls or inspect the active window.'
     }
     if (failureCode === CUA_WINDOW_CAPTURE_OCCLUDED_ERROR_CODE) {
       return 'Inspect covering_windows. If Leon or another clearly unrelated window is covering the target and foreground interaction is permitted, use bring_to_front with the exact target pid and window_id. Use its returned frame directly. A task dialog may instead need its own window target or fresh desktop pixels. If foreground input is unavailable, use semantic observation without a screenshot.'
@@ -1862,6 +2073,10 @@ export class CuaRuntime {
       return 'Inspect the resulting state first: input may already have landed. If the intended result is absent, follow escalation.recommended with a grounded target instead of repeating the ineffective route. Preserve foreground and owner permission boundaries.'
     }
     if (!isComputerUseEffectUncertain(result['effect'])) return null
+    if (windowOnly) {
+      return 'Inspect the resulting window before continuing. Do not submit the same operation again with another key or button. If a dialog opened, use its exact target.'
+    }
+
     const windowTarget = parameters['window_id'] != null ||
       asRecord(parameters['target'])?.['kind'] === 'window'
     return 'Inspect the post-action state before retrying; unverified delivery alone does not mean failure.' +
@@ -1889,6 +2104,12 @@ export class CuaRuntime {
       failed.output['recovery'] = PASTE_RECOVERY
       return failed
     }
+    if (error instanceof CuaWindowAccessError) {
+      const failed = this.failure(error.message)
+      failed.output['error_code'] = 'computer_use_setup_pending'
+      failed.output['guidance'] = 'Stop desktop interaction and explain the permission issue. Do not retry or use shell commands to capture or control the desktop.'
+      return failed
+    }
     if (error instanceof CuaDesktopSetupPendingError) {
       return {
         success: false,
@@ -1900,7 +2121,7 @@ export class CuaRuntime {
           error: error.message,
           // Supply setup facts so the LLM can explain the next step naturally.
           setup: {
-            component: 'GNOME WinRects extension',
+            component: error.component,
             purpose: 'computer use on Wayland',
             installed: true,
             activation_requires: 'a new GNOME desktop session',
@@ -2172,6 +2393,7 @@ export class CuaRuntime {
     let recovery: unknown
     let nextStep: unknown
     let failure: ToolRuntimeResult | undefined
+    let focusWarning: string | undefined
 
     // An Open panel can report the filenames without the selection. Keep
     // its highlight visible even when the sheet also has a text field.
@@ -2184,6 +2406,7 @@ export class CuaRuntime {
     for (const [index, step] of steps.entries()) {
       const stepAction = step.action
       let stepParameters = step.parameters
+      let gnomeClick: GnomeClick | undefined
       let namedTextTarget: Record<string, unknown> | undefined
       const named = hasSequenceSelector(stepParameters)
       const title = step['wait_for_title']
@@ -2239,6 +2462,7 @@ export class CuaRuntime {
         if (named) {
           const resolved = await this.resolveSequenceTarget(input, stepAction, stepParameters,
             ready ? ready.elements : previousElements)
+          gnomeClick = resolved.gnomeClick
           if (stepAction === 'type_text' || (stepAction === 'set_value' && resolved.role === 'AXTextField')) {
             namedTextTarget = stepParameters
           }
@@ -2292,6 +2516,7 @@ export class CuaRuntime {
         stepAction,
         boundedParameters,
         {
+          ...(gnomeClick ? { gnomeClick } : {}),
           closingPanel,
           closingOpenPanel,
           popoverSequence,
@@ -2388,6 +2613,15 @@ export class CuaRuntime {
         break
       }
 
+      // A delivered shortcut may have opened another window. Count that
+      // input once and leave any remaining steps for a fresh observation.
+      const receipt = asRecord(result.output['result'])
+      if (receipt?.['focus_restored'] === false && receipt['input_sent'] === true &&
+          isCuaWaylandSession(process.platform, process.env)) {
+        focusWarning = result.message
+        break
+      }
+
       // The bounded text check waits for readiness without replaying input.
       // Keep fixed settling only when there is no observable condition.
       const waitsForText = hasText(expected) || hasText(steps[index + 1]?.['wait_for'])
@@ -2431,13 +2665,24 @@ export class CuaRuntime {
       }
     }
 
+    // Wayland can acknowledge delivery without confirming the target
+    // reacted. Keep that distinction visible outside the step receipts.
+    const uncertain = isCuaWaylandSession(process.platform, process.env) &&
+      stepResults.some((step) => !step['verification'] &&
+        isComputerUseEffectUncertain(asRecord(step['result'])?.['effect'])
+      )
+    const complete = !failure && (!focusWarning || stepResults.length === steps.length)
+    const summary = uncertain
+      ? 'I sent the input but could not verify its effect. Check the resulting window before continuing.'
+      : `Completed ${steps.length} computer-use actions.`
+
     return {
-      success: !failure,
+      success: complete,
       message: failure
         ? `Computer-use sequence stopped at step ${stepResults.length}: ${failure.message}`
-        : `Completed ${steps.length} computer-use actions.`,
+        : focusWarning ?? summary,
       output: this.boundWindowObservation(this.resultCompactor.compactSequenceRecovery({
-        ...(failure ? { success: false } : {}),
+        ...(!complete ? { success: false } : {}),
         ...(failure && parameters['file_panel'] != null ? {
           file_panel_stage: SAVE_PANEL_STAGES[stepResults.length - 1],
           retry_hint: 'Inspect the active sheet and its window ID. Reuse verified changes. Do not type blindly or confirm an unverified destination.'
@@ -2572,20 +2817,20 @@ export class CuaRuntime {
       return this.failure('The parent is not uniquely frontmost or the expected dialog already exists. The opener was not sent.')
     }
 
-    const openParams = hasSequenceSelector(opener)
-      ? (await this.resolveSequenceTarget(input, open.action, opener)).parameters
-      : opener
-    if (openParams !== opener) {
+    const resolved = hasSequenceSelector(opener)
+      ? await this.resolveSequenceTarget(input, open.action, opener)
+      : undefined
+    if (resolved) {
       const current = await list()
       if (!parentReady(current)) {
         return this.failure('The parent changed or the dialog already exists. The opener was not sent.')
       }
     }
     const opened = await this.executeAction(input, open.action, {
-      ...openParams,
+      ...(resolved?.parameters ?? opener),
       capture_after: false,
       settle_ms: 0
-    })
+    }, resolved?.gnomeClick ? { gnomeClick: resolved.gnomeClick } : {})
     const results: Array<Record<string, unknown>> = [
       { action: open.action, success: opened.success, result: opened.output['result'] }
     ]
@@ -2699,13 +2944,32 @@ export class CuaRuntime {
     action: string,
     parameters: Record<string, unknown>,
     elements?: unknown[]
-  ): Promise<{ parameters: Record<string, unknown>, role: unknown }> {
+  ): Promise<{ parameters: Record<string, unknown>, role: unknown, gnomeClick?: GnomeClick }> {
     // Only an immediately preceding same-window check can supply a snapshot.
     // Any intervening input invalidates its element tokens.
     // A filtered search can drop the selectable parent of a matching label.
     const includeRows = process.platform === 'darwin' && action === 'click' &&
       (parameters['action'] ?? 'press') === 'press' && (parameters['button'] ?? 'left') === 'left'
     const current = elements ?? await this.readSequenceElements(input, parameters, { includeRows })
+    if (action === 'click' && hasText(parameters['name']) && !parameters['automation_id'] &&
+        (parameters['button'] ?? 'left') === 'left' && (parameters['count'] ?? 1) === 1 &&
+        (parameters['action'] ?? 'press') === 'press' && !parameters['modifier'] && !parameters['modifiers'] &&
+        current.some((item) => hasText(asRecord(item)?.['gnome_frame_title']))) {
+      const matches = current.map(asRecord).filter((item) =>
+        item?.['label'] === parameters['name'] && (!parameters['role'] || item?.['role'] === parameters['role'])
+      )
+      const title = matches[0]?.['gnome_frame_title']
+      if (matches.length !== 1 || !hasText(matches[0]?.['role']) || !hasText(title)) {
+        throw new Error('I need one enabled control with that exact name in the focused window. No click was sent.')
+      }
+      const role = matches[0]['role']
+      const dropdown = matches[0]['dropdown']
+      const gnomeClick: GnomeClick = { name: parameters['name'], role, title }
+      if (typeof dropdown === 'number') {
+        gnomeClick.dropdown = dropdown
+      }
+      return { parameters, role, gnomeClick }
+    }
     const element = this.selectSequenceElement(current, action, parameters, false)
     const resolved: Record<string, unknown> = { ...parameters, element_token: element['element_token'] }
     delete resolved['automation_id']
@@ -2828,7 +3092,8 @@ export class CuaRuntime {
           asRecord(value)?.['name'] === intent || asRecord(value)?.['raw'] === intent)) ||
         (Array.isArray(element['actions']) && element['actions'].some((value) => {
           const name = String(value).split('_').join('').toLowerCase()
-          return name === requestedAction || name === `ax${requestedAction}`
+          return name === requestedAction || name === `ax${requestedAction}` ||
+            (process.platform === 'linux' && requestedAction === 'press' && ATSPI_CLICK_ACTIONS.has(name))
         }))
       ))
     // Text labels often repeat a control's name. They cannot satisfy a click;
@@ -2985,28 +3250,13 @@ export class CuaRuntime {
       if (hasCuaError(result) || !state || state['pid'] !== parameters['pid'] || state['window_id'] !== parameters['window_id']) {
         return result
       }
-      // Windows can omit the validity flag. Only trust an exact window with
-      // matching PNG dimensions, never a failed capture or a tree alone.
-      const image = result.images.at(-1)
-      if (process.platform === 'win32' && state['screenshot_frame_valid'] === undefined &&
-          isWindowId(state['pid']) && isWindowId(state['window_id']) && image?.mimeType === 'image/png' &&
-          !result.degraded && !state['degraded'] && !state['screenshot_error'] && state['success'] !== false &&
-          state['status'] !== 'error' && !this.resultCompactor.getStructuredFailure(state)) {
-        try {
-          // Only the first 32 base64 characters are needed for the 24-byte header.
-          const { width, height } = readPngDimensions(Buffer.from(image.dataBase64.slice(0, 32), 'base64'))
-          if (width && height && width === state['screenshot_width'] && height === state['screenshot_height']) {
-            state['screenshot_frame_valid'] = true
-            result.structuredJson = JSON.stringify(state)
-          }
-        } catch {
-          // Leave an unrecognized frame unverified.
-        }
+      if (process.platform === 'win32' && !this.resultCompactor.getStructuredFailure(state)) {
+        verifyWindowsFrame(state, result)
       }
       if (hasText(state['snapshot_id']) && Number.isSafeInteger(state['ui_tree_revision'])) {
         this.rememberVisualState(this.revisions, key, {
           snapshot: state['snapshot_id'], revision: Number(state['ui_tree_revision']),
-          dragPoints: result.degraded || !image?.dataBase64 ? undefined : this.getDragPoints(state)
+          dragPoints: result.degraded || !result.images.at(-1)?.dataBase64 ? undefined : this.getDragPoints(state)
         })
       }
     }
@@ -3459,6 +3709,13 @@ export class CuaRuntime {
     let destinations: Set<string> | undefined
     const id = state['snapshot_id']
 
+    if (driver.desktopSetup === CuaDesktopSetupState.GnomeWindows && hasText(state['tree_markdown'])) {
+      this.gnomeTree = {
+        view: this.getSnapshotView(input, parameters),
+        digest: createHash('sha256').update(state['tree_markdown']).digest('hex')
+      }
+    }
+
     if (Array.isArray(state['elements']) && hasText(state['tree_markdown']) && parameters['tree_format'] === 'markdown') {
       if (process.platform === 'darwin' && hasWindowTree(state, parameters)) {
         // Surface the matching batch at the point of use, before the long tree.
@@ -3785,11 +4042,14 @@ export class CuaRuntime {
       message: 'Capturing the resulting interface state.'
     })
     const session = actionParameters['session']
+    const accessibilityOnly = !isDesktop &&
+      runtime.driver.desktopSetup === CuaDesktopSetupState.AccessibilityOnly
     const captureParameters: Record<string, unknown> = isDesktop
       ? {}
       : this.applyObservationDefaults('get_window_state', {
           pid,
-          window_id: windowId
+          window_id: windowId,
+          include_screenshot: !accessibilityOnly
         })
     if (
       typeof session === 'string' &&
@@ -3798,16 +4058,28 @@ export class CuaRuntime {
       captureParameters['session'] = session
     }
 
-    const captureResult = await this.callAction(
-      runtime.driver,
-      input,
-      captureAction,
-      captureParameters
-    )
+    // A GTK button can acknowledge a press before the accessibility tree
+    // changes. Even the cursor can change the PNG. Re-read the same window
+    // for a bounded time before offering another decision, never replay input.
+    const baseline = runtime.driver.desktopSetup === CuaDesktopSetupState.GnomeWindows &&
+      action === 'click' && hasText(actionParameters['element_token']) &&
+      this.gnomeTree?.view === this.getSnapshotView(input, captureParameters)
+      ? this.gnomeTree.digest : undefined
+    const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+    let captureResult: CuaToolResult
+    let structuredResult: Record<string, unknown> | null
+    for (;;) {
+      captureResult = await this.callAction(runtime.driver, input, captureAction, captureParameters)
+      structuredResult = parseJsonRecord(captureResult.structuredJson) || parseJsonRecord(captureResult.rawJson)
+      const tree = structuredResult?.['tree_markdown']
+      if (!baseline || hasCuaError(captureResult) || !structuredResult || !hasText(tree) ||
+          structuredResult['pid'] !== pid || structuredResult['window_id'] !== windowId ||
+          createHash('sha256').update(tree).digest('hex') !== baseline || performance.now() >= deadline) {
+        break
+      }
+      await delay(COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS, undefined, { signal: input.signal })
+    }
 
-    const structuredResult =
-      parseJsonRecord(captureResult.structuredJson) ||
-      parseJsonRecord(captureResult.rawJson)
     const failure = this.resultCompactor.getStructuredFailure(structuredResult)
     if (hasCuaError(captureResult) || failure) {
       const code = failure?.code || captureResult.errorCode || COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE
@@ -3822,10 +4094,12 @@ export class CuaRuntime {
       return this.failedCapture(input, captureParameters, COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE,
         'The capture did not identify the intended window. Observe it before using its pixels.')
     }
-    // A closed dialog can return stale AX elements with a successful envelope.
-    // Post-action evidence always needs a fresh frame; use the same recovery
-    // path as an explicit capture failure instead of reusing those elements.
-    if (structuredResult?.['screenshot_frame_valid'] === false || !captureResult.images.length) {
+    // A closed dialog can return stale elements. Only a complete, exact
+    // accessibility read may stand alone when visual capture is disabled.
+    const verifiedTree = accessibilityOnly && structuredResult?.['elements_complete'] === true &&
+      structuredResult['truncated'] === false && hasWindowTree(structuredResult, captureParameters)
+
+    if (!verifiedTree && (structuredResult?.['screenshot_frame_valid'] === false || !captureResult.images.length)) {
       return this.failedCapture(input, captureParameters,
         COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE,
         'The resulting interface has no valid screenshot. Refresh the current target before using its pixels or element tokens.')

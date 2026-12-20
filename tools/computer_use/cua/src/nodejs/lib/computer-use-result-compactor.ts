@@ -229,7 +229,7 @@ export class ComputerUseResultCompactor {
       Object.entries(result).filter(([key]) =>
         ['pid', 'window_id', 'app_name', 'window_title', 'snapshot_id', 'invalidated_snapshot_ids', 'window_bounds', 'screenshot_width',
           'screenshot_height', 'screenshot_scale', 'screenshot_frame_valid', 'screenshot_error',
-          'elements_complete', 'total_element_count', 'background_input',
+          'elements_complete', 'total_element_count', 'background_input', 'gnome_dropdowns', 'selection_pending',
           'capture_coverage', 'degraded', 'degraded_reason', 'ax_host_window_id', 'effect', 'escalation', 'off_space',
           'input_hint', 'numeric_display', 'save_panel_filename', 'file_panel_closed', 'menu_paths', 'since', 'since_status', 'diff_counts', 'focused_element',
           'truncated', 'truncation_reason', 'nodes_visited', 'nodes_pending',

@@ -128,6 +128,13 @@ export default [
     }
   },
   {
+    files: ['tools/computer_use/cua/src/nodejs/lib/cua/linux/gnome/extension/extension.js'],
+    rules: {
+      // GNOME Shell resolves introspection namespaces and its embedded modules at runtime.
+      'import-x/no-unresolved': ['error', { ignore: ['^gi://', '^resource:///org/gnome/shell/'] }]
+    }
+  },
+  {
     files: ['**/*.ts'],
     rules: {
       '@typescript-eslint/explicit-function-return-type': 'error'

@@ -9,7 +9,7 @@ import {
   COMPUTER_USE_SEQUENCE_ACTIONS
 } from './constants'
 import type { CuaExecutionContext as ToolExecutionContext } from './types'
-import { asRecord, hasText } from './utils'
+import { asRecord, hasText, isWindowId } from './utils'
 
 export const DIALOG_OPENING_ACTIONS = new Set(['click', 'hotkey', 'press_key'])
 const DIALOG_FIELD_PARAMETERS = new Set(['target', 'name', 'role', 'value', 'automation_id'])
@@ -94,14 +94,25 @@ export function resolveSettleMs(value: unknown): number {
   return Math.min(Number(settleMs), COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS)
 }
 
+// Only the two complete native identifiers imply a window. Live views,
+// desktop targets and step overrides must retain their explicit contracts.
+function focusedTarget(value: unknown): Record<string, unknown> | null {
+  const target = asRecord(value)
+  if (target && Object.keys(target).length === 2 &&
+      isWindowId(target['pid']) && isWindowId(target['window_id'])) {
+    return { kind: 'window', ...target }
+  }
+
+  return target
+}
+
 function isBatchTarget(target: Record<string, unknown> | null): boolean {
   if (target?.['kind'] === 'desktop') {
     return hasText(target['display_id']) && target['live_view'] == null &&
       target['pid'] == null && target['window_id'] == null
   }
   return target?.['kind'] === 'window' && target['display_id'] == null &&
-    Number.isSafeInteger(target['pid']) && Number(target['pid']) > 0 &&
-    Number.isSafeInteger(target['window_id']) && Number(target['window_id']) > 0
+    isWindowId(target['pid']) && isWindowId(target['window_id'])
 }
 
 /** Check token actions before dispatch, including the first step of a batch. */
@@ -124,7 +135,7 @@ export function expandFocusedSteps(
   parameters: Record<string, unknown>,
   controls?: ObservedControls
 ): unknown[] {
-  const target = asRecord(parameters['target'])
+  const target = focusedTarget(parameters['target'])
   let focus = asRecord(parameters['focus'])
   const steps = parameters['steps'] ?? []
   if (!target || !isBatchTarget(target) || !Array.isArray(steps)) {
@@ -235,7 +246,7 @@ export function prepareActionSequence(
   focused: boolean,
   controls?: ObservedControls
 ): { batchTarget: Record<string, unknown> | null, steps: SequenceStep[] } {
-  const batchTarget = asRecord(parameters['target'])
+  const batchTarget = focused ? focusedTarget(parameters['target']) : asRecord(parameters['target'])
   const observed = batchTarget && controls?.window === getVisualTransformKey(input, batchTarget)
     ? controls : undefined
   const steps = focused ? expandFocusedSteps(parameters, observed) : parameters['steps']
