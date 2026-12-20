@@ -47,14 +47,14 @@ no worker access.
 ## Migration and updates
 
 If `leon-windows@leon.ai` is active, approve **Migrate** to stage the
-replacement. The current session can continue using the old helper. On
-first use after GNOME discovers the new UUID, Leon disables the old helper
-and enables the replacement. The previous files remain available for rollback.
-Once you have verified the replacement, you can remove the disabled copy
+replacement. Once GNOME discovers `window-access@getleon.ai`, Leon disables
+the old helper, waits for it to release the shared service and enables the
+replacement. If activation fails, leave the old helper off and check the
+replacement in GNOME Extensions. Once it is active, you can remove the old copy
 with `gnome-extensions uninstall leon-windows@leon.ai`.
 
-Leon offers **Update** for older copies it installed when the files still
-match the installation receipt. It preserves manual installations, local
+Leon offers to **Update** `window-access@getleon.ai` in place when the
+installed files still match its receipt. It preserves manual installations, local
 edits and newer versions. A running Shell can retain earlier code until the
 next sign-in. To stop using window access, disable the extension in GNOME
 Extensions and restart the worker. Leon respects an explicit disable.

@@ -2,6 +2,7 @@ import type { CuaExecutionContext as ToolExecutionContext } from '../../types'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { execa } from 'execa'
 import { isWaylandSession as isCuaWaylandSession } from '@@/bridges/runtime/nodejs/desktop-pointer'
@@ -20,6 +21,7 @@ const GNOME_DESKTOP = 'gnome'
 const EXTENSION_UUID = 'winrects@cua'
 const EXTENSION_FILES = ['metadata.json', 'extension.js'] as const
 const COMMAND_TIMEOUT_MS = 5_000
+const EXTENSION_POLL_INTERVAL_MS = 100
 const ACTIVE_EXTENSION_PATTERN = /State: (?:ACTIVE|ENABLED)\b/
 const SHELL_SERVICE = 'org.gnome.Shell'
 const HELPER_SERVICE = 'org.cua.WinRects'
@@ -148,16 +150,46 @@ export class LinuxDesktopSetup {
   }
 
   private async requireFreeService(major: number): Promise<void> {
+    if (!await this.isServiceFree()) {
+      throw new CuaWindowAccessError(
+        `I cannot safely use WinRects on GNOME Shell ${major}. Disable ${EXTENSION_UUID} before continuing.`
+      )
+    }
+  }
+
+  /**
+   * The helpers share one D-Bus name. Only an explicit negative reply
+   * confirms that another helper can claim it.
+   */
+  private async isServiceFree(): Promise<boolean> {
     const owner = await this.command('busctl', [
       '--user', '--json=short', 'call', 'org.freedesktop.DBus',
       '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'NameHasOwner', 's', HELPER_SERVICE
     ])
     const active = parseJsonRecord(owner)?.['data']
-    if (!Array.isArray(active) || active[0] !== false) {
-      throw new CuaWindowAccessError(
-        `I cannot safely use WinRects on GNOME Shell ${major}. Disable ${EXTENSION_UUID} before continuing.`
-      )
+
+    return Array.isArray(active) && active[0] === false
+  }
+
+  /**
+   * GNOME acknowledges settings changes before Shell finishes switching
+   * extensions. Poll the effect without repeating the settings change.
+   */
+  private async waitForExtensionChange(
+    ready: () => Promise<boolean>,
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    const deadline = performance.now() + COMMAND_TIMEOUT_MS
+
+    while (performance.now() < deadline) {
+      signal?.throwIfAborted()
+      if (await ready()) {
+        return true
+      }
+      await delay(EXTENSION_POLL_INTERVAL_MS, undefined, { signal })
     }
+
+    return false
   }
 
   /**
@@ -246,22 +278,23 @@ export class LinuxDesktopSetup {
     if (!current.split('\n').some((line) => line.trim() === `Version: ${prepared.version}`)) {
       throw new CuaDesktopSetupPendingError(WINDOW_NAME)
     }
-    if (legacy && prepared.migrate) {
+    if (prepared.migrate) {
       signal?.throwIfAborted()
       await this.command('gnome-extensions', ['disable', LEGACY_WINDOW_UUID])
-      try {
-        await this.requireFreeService(WINDOW_ONLY_SHELL)
-        await this.command('gnome-extensions', ['enable', WINDOW_UUID])
-        if (!await active(WINDOW_UUID)) {
-          throw new CuaDesktopSetupPendingError(WINDOW_NAME)
-        }
-      } catch (error) {
-        await this.command('gnome-extensions', ['disable', WINDOW_UUID], false)
-        if (!await active(WINDOW_UUID)) {
-          await this.command('gnome-extensions', ['enable', LEGACY_WINDOW_UUID], false)
-        }
-        throw error
+      if (!await this.waitForExtensionChange(() => this.isServiceFree(), signal)) {
+        throw new CuaWindowAccessError(
+          `I could not switch to ${WINDOW_NAME}. Check that ${LEGACY_WINDOW_UUID} and ${EXTENSION_UUID} are off in GNOME Extensions.`
+        )
       }
+
+      signal?.throwIfAborted()
+      await this.command('gnome-extensions', ['enable', WINDOW_UUID])
+      if (!await this.waitForExtensionChange(() => active(WINDOW_UUID), signal)) {
+        throw new CuaWindowAccessError(
+          `I could not confirm that ${WINDOW_NAME} is active. Check ${WINDOW_UUID} in GNOME Extensions.`
+        )
+      }
+
       return true
     }
 
@@ -390,6 +423,6 @@ export class CuaDesktopSetupPendingError extends Error {
 }
 
 /**
- * A refused desktop grant requires an owner decision before any retry.
+ * Window helper conflicts and refused grants require owner attention.
  */
 export class CuaWindowAccessError extends Error {}
