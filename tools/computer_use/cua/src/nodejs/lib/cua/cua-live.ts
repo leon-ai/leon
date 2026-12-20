@@ -97,12 +97,8 @@ export class CuaLive {
         env[key] = value
       }
     }
-    // AppKit can acknowledge a selection while its popup is still visible.
-    // Let Cua wait for dismissal before binding the next single-use view.
-    if (process.platform === 'darwin') {
-      env[BATCH_PACING_ENV] ??= 'full'
-    }
-
+    // Let Cua pace intermediate actions within its focus lease. Single
+    // actions and the end of a batch still use the full settling budget.
     const args = ['mcp', '--pid', String(this.pid), '--foreground']
     const transport = process.platform === 'darwin'
       ? new MacLiveTransport(this.binary, args, env, MAX_MESSAGE_BYTES)

@@ -1,3 +1,4 @@
+import type { DesktopPointerEvent } from '@@/bridges/runtime/nodejs/desktop-pointer'
 import type { ToolRuntimeResult } from '@sdk/tool-runtime-types'
 
 import type { ComputerUseLaunchResolution, ComputerUseApplicationLauncher  } from '../computer-use-application-launcher'
@@ -21,6 +22,7 @@ export interface ActionObservationOptions {
   verifyClickInSequence?: boolean
   verifyValue?: boolean
   nextNamedClick?: boolean
+  pointerBatch?: DesktopPointerEvent['batch']
   treePreference?: 'window' | 'editor' | 'value'
   returnPanel?: Record<string, unknown>
   closingPanel?: boolean

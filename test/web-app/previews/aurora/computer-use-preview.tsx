@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Button } from '../../../../aurora/src/v2'
-import { createComputerUsePointer } from '../../../../aurora/src/v2/components/computer-use-pointer/computer-use-pointer'
+import { BATCH_GLIDE_MS, createComputerUsePointer } from '../../../../aurora/src/v2/components/computer-use-pointer/computer-use-pointer'
 
 import '../../../../aurora/src/v2/components/computer-use-pointer/computer-use-pointer.sass'
 import './computer-use-preview.sass'
@@ -45,15 +45,24 @@ export default function ComputerUsePreview() {
       const next = ROUTE[nextStop]
       if (next) {
         timer = window.setTimeout(() => {
+          const from = position()
+          point = next
           nextStop += 1
-          moveTo(next)
+
+          // Match Desktop's initial approach, short hops and single final pulse.
+          if (nextStop === 1) {
+            pointer.moveTo(position(), scheduleNextStop)
+          } else {
+            const arrived = nextStop === ROUTE.length ? pointer.pulse : scheduleNextStop
+            pointer.dragTo(from, position(), BATCH_GLIDE_MS, arrived)
+          }
         }, reducedMotion.matches ? REDUCED_MOTION_PAUSE_MS : ROUTE_PAUSE_MS)
       }
     }
 
     function moveTo(next: typeof point): void {
       point = next
-      pointer.moveTo(position(), pointer.pulse, scheduleNextStop)
+      pointer.moveTo(position(), pointer.pulse)
     }
 
     function selectPoint(event: MouseEvent): void {

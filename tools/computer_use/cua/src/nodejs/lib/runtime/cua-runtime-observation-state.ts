@@ -133,6 +133,7 @@ export function getPopoverTokens(elements: unknown[]): PopoverTokens | undefined
 export interface SnapshotRevision {
   snapshot: string
   revision: number
+  menuItems?: Set<string>
   popoverTokens?: PopoverTokens
   dragPoints?: Map<string, { x: number, y: number }>
 }

@@ -147,7 +147,8 @@ function parseComputerUseExecutions(
     focusedSequence ? input?.['buttons'] : undefined,
     focusedSequence ? input?.['file_panel'] : undefined,
     focusedSequence ? input?.['open_path'] : undefined,
-    focusedSequence ? input?.['select'] : undefined
+    focusedSequence ? input?.['select'] : undefined,
+    focusedSequence ? input?.['points'] : undefined
   )
   if (!Array.isArray(steps)) return []
   const envelope = parseJsonRecord(execution.observation)
@@ -414,7 +415,8 @@ function parseComputerUseExecution(
       (execution.status === 'success' || postActionState)
       ? findNestedString(postActionState ?? observation, browserUse ? 'state_id' : 'visual_state_id')
       : undefined
-    const pixelInput = input['x'] !== undefined || input['y'] !== undefined || input['focus'] !== undefined
+    const pixelInput = input['x'] !== undefined || input['y'] !== undefined ||
+      input['focus'] !== undefined || input['points'] !== undefined
     const visualStateId = browserUse || desktop || !captureMatchesTarget ? visual
       : windowStateId(asRecord(postActionState), pid, windowId, visual, pixelInput)
     const failureCode = execution.status !== 'success'
@@ -894,7 +896,7 @@ export function getComputerUseRetryBlocker(
     try {
       const steps = expandFocusedSteps(request)
       const first = asRecord(steps[0])
-      pixelInput = asRecord(first?.['parameters'])?.['x'] !== undefined
+      pixelInput = request['points'] != null || asRecord(first?.['parameters'])?.['x'] !== undefined
       if (target?.['kind'] === 'window' && last?.function.startsWith(COMPUTER_USE_DEVICE_TOOL + '.')) {
         const state = desktopState(parseJsonRecord(last.observation) ?? {})
         if (state && state['pid'] === target['pid'] && state['window_id'] === target['window_id']) {

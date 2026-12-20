@@ -29,12 +29,12 @@ import {
 } from '../constants'
 import { getVisualTransformKey } from '../computer-use-coordinate-mapper'
 import { isCuaWaylandSession } from '../cua/cua-desktop-setup'
-import { asRecord, getFrontWindow, isVisibleWindow, hasText } from '../utils'
+import { asRecord, getFrontWindow, hasCuaError, isVisibleWindow, hasText, parseJsonRecord } from '../utils'
 import type { RuntimeContext } from './cua-runtime-context'
 import { executionFailure, failure } from './cua-runtime-recovery'
 import { boundWindowObservation } from './cua-runtime-observation-output'
-import { readWindowInventory } from './cua-runtime-driver'
-import { prepareWindowInput, checkSequenceWindow } from './cua-runtime-windows'
+import { callAction, readWindowInventory } from './cua-runtime-driver'
+import { prepareWindowInput, checkSequenceWindow, verifyPointerBounds } from './cua-runtime-windows'
 import { resolveSequenceTarget, readSequenceElements, checkSequenceText } from './cua-runtime-controls'
 import { resolveOpenPanel, waitForFolderSheet, executeDialogContinuation } from './cua-runtime-dialogs'
 
@@ -161,6 +161,59 @@ function normalizePopoverReplacement(
 }
 
 /**
+ * Validate every point against the original screenshot before sending any
+ * input. Recheck the window between steps, even when its ID survives a move.
+ */
+async function preparePointerBatch(
+  context: RuntimeContext,
+  input: ToolExecutionContext,
+  target: Record<string, unknown>,
+  steps: SequenceStep[]
+): Promise<(index: number) => Promise<void>> {
+  const runtime = await context.runtimeManager.get(input)
+  const key = getVisualTransformKey(input, target)
+  const frame = context.state.visualTransforms.get(key)
+  if (!frame?.windowBounds || frame.fromZoom || frame.sourceOffset || context.state.sheet?.window === key) {
+    throw new Error('Use observe with live=false and include_screenshot=true on the full window before points. No input was sent.')
+  }
+
+  for (const step of steps) {
+    context.state.mapCoordinatesToSource(input, step.action, step.parameters, runtime)
+  }
+
+  const bounds = frame.windowBounds
+  const { pid, window_id } = target
+  let title: string | undefined
+
+  return async (index) => {
+    // A click consumes its capture. Renew only its window binding locally,
+    // without an AX walk, model preview or cursor teardown between points.
+    if (index && steps[index]?.action === 'click' && runtime.supportsCaptureId && frame.captureId) {
+      const session = runtime.sessionAwareActions.has('get_window_state')
+        ? await context.runtimeManager.ensureSession(runtime, input) : undefined
+      const capture = await callAction(context, runtime.driver, input, 'get_window_state', {
+        pid, window_id, session, include_screenshot: true, include_accessibility_tree: false
+      })
+      const state = parseJsonRecord(capture.structuredJson) ?? parseJsonRecord(capture.rawJson)
+      if (hasCuaError(capture) || capture.degraded || !capture.images.length ||
+          state?.['pid'] !== pid || state?.['window_id'] !== window_id ||
+          state?.['screenshot_frame_valid'] === false || !hasText(state?.['capture_id']) ||
+          state['screenshot_width'] !== frame.source.width || state['screenshot_height'] !== frame.source.height ||
+          context.resultCompactor.getStructuredFailure(state)) {
+        throw new Error('The window capture could not be renewed. Inspect the window before continuing.')
+      }
+      verifyPointerBounds(bounds, asRecord(state['window_bounds']))
+      frame.captureId = state['capture_id']
+    }
+    const front = await checkSequenceWindow(context, input, target, title, false)
+    verifyPointerBounds(bounds, asRecord(front['bounds']))
+    if (typeof front['title'] === 'string') {
+      title = front['title']
+    }
+  }
+}
+
+/**
  * Run a validated sequence on the same session, stopping at the first unverified transition.
  */
 export async function executeActionSequence(
@@ -176,6 +229,8 @@ export async function executeActionSequence(
   const openPanel = focused && parameters['open_path'] != null
   let batchTarget = requestedTarget
   const captureAfter = (parameters[COMPUTER_USE_CAPTURE_AFTER_PARAMETER] ?? true) === true
+  const checkPoints = focused && parameters['points'] != null && batchTarget
+    ? await preparePointerBatch(context, input, batchTarget, steps) : undefined
   const dialog = prepareDialogContinuation(batchTarget, steps, focused)
   const finalStep = steps.at(-1)!
   // A single button or shortcut can open a new window before the old
@@ -185,7 +240,7 @@ export async function executeActionSequence(
   const visibleClick = finalStep.action === 'click' && !buttons && interaction && interaction.pid === batchTarget?.['pid']
   const autoFollow = process.platform === 'darwin' &&
     (finalStep.action === 'hotkey' || (buttons && steps.length === 1) || visibleClick) &&
-    captureAfter && batchTarget?.['kind'] === 'window' && !dialog && !hasText(finalStep['expect'])
+    !checkPoints && captureAfter && batchTarget?.['kind'] === 'window' && !dialog && !hasText(finalStep['expect'])
   const followNewWindow = focused && (parameters[COMPUTER_USE_FOLLOW_NEW_WINDOW_PARAMETER] ?? autoFollow) === true
   if (followNewWindow && (!captureAfter || batchTarget?.['kind'] !== 'window' || dialog ||
       hasText(finalStep['expect']) || !DIALOG_OPENING_ACTIONS.has(finalStep.action))) {
@@ -300,6 +355,9 @@ export async function executeActionSequence(
       hasSequenceSelector(next.parameters) && !hasText(expected) && !settleMs
 
     try {
+      if (checkPoints) {
+        await checkPoints(index)
+      }
       if (folderIndex >= 0 && batchTarget && index === folderIndex - 1) {
         const runtime = await context.runtimeManager.get(input)
         // Only this process can supply the new sheet. Keep its offscreen
@@ -340,8 +398,11 @@ export async function executeActionSequence(
         ? await checkSequenceText(context, input, stepParameters, step['wait_for'])
         : undefined
       if (named) {
+        const waitForName = focused && batchTarget?.['kind'] === 'window' && index > 0 &&
+          stepAction === 'click' && !title && !ready && !previousElements && hasText(stepParameters['name'])
         const resolved = await resolveSequenceTarget(context, input, stepAction, stepParameters,
-          ready ? ready.elements : previousElements)
+          ready ? ready.elements : previousElements, waitForName)
+        verifyFrontWindow ||= waitForName
         gnomeClick = resolved.gnomeClick
         if (stepAction === 'type_text' || (stepAction === 'set_value' && resolved.role === 'AXTextField')) {
           namedTextTarget = stepParameters
@@ -397,6 +458,7 @@ export async function executeActionSequence(
       boundedParameters,
       {
         ...(gnomeClick ? { gnomeClick } : {}),
+        pointerBatch: checkPoints ? (isLastStep ? 'last' : index === 0 ? 'first' : 'middle') : undefined,
         closingPanel,
         closingOpenPanel,
         popoverSequence,

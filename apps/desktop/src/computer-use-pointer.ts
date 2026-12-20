@@ -80,7 +80,7 @@ export async function serveComputerUsePointer(owner?: BrowserWindow): Promise<vo
       return
     }
     const from = event.from ? local(displayPoint(event.from)) : undefined
-    const motion = { ...(from ?? target), from: local(start) }
+    const motion = { ...(from ?? target), from: local(start), batch: event.batch }
     const arrived = surface.webContents.executeJavaScript(`window.movePointer(${JSON.stringify(motion)})`)
     surface.showInactive()
     await arrived
@@ -106,7 +106,10 @@ export async function serveComputerUsePointer(owner?: BrowserWindow): Promise<vo
     const [confirmed] = await Promise.all([delivered, dragging])
     if (confirmed && active === socket && !surface.isDestroyed()) {
       previous = { point, hardware: screen.getCursorScreenPoint() }
-      await surface.webContents.executeJavaScript(`window.finishPointer(${event.click})`)
+      // Confirm each delivery, but only hold the surface for the final pulse.
+      if (!event.batch || event.batch === 'last') {
+        await surface.webContents.executeJavaScript(`window.finishPointer(${event.click})`)
+      }
     }
   }
 

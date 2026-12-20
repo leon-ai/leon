@@ -141,7 +141,7 @@ export async function executeDriverAction(
       throw new Error('GNOME window access is unavailable. No click was sent.')
     }
     if (pointer && pointerEvent && !sheetEdit && !picker) {
-      await pointer.move(pointerEvent)
+      await pointer.move({ ...pointerEvent, batch: observationOptions.pointerBatch })
       input.signal?.throwIfAborted()
       if (pointerBounds) {
         const current = foreground

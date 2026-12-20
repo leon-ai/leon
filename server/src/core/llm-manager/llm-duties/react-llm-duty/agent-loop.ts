@@ -521,6 +521,7 @@ export interface AgentModelCallOptions {
   isStallRecoveryAttempt?: boolean
   isImageInspection?: boolean
   hasPendingImages?: boolean
+  hasDesktopControls?: boolean
   elapsedMs?: number
   remainingIterations?: number
 }

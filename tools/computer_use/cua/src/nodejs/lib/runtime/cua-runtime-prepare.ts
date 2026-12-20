@@ -260,9 +260,11 @@ export async function prepareDelivery(
         typeof actionParameters['value'] === 'string' && (popoverTokens.textFields.has(token) || !!picker?.time)))
   const checkedClick = observationOptions.verifyClickInSequence &&
     (actionParameters['delivery_mode'] !== CUA_FOREGROUND_DELIVERY_MODE || observationOptions.nextNamedClick)
+  const pointerContinuation = observationOptions.pointerBatch && observationOptions.pointerBatch !== 'last'
   // Return in Go to Folder is followed by our own wait for the original
   // panel. A generic driver delay cannot verify that specific transition.
-  if ((checkedClick || observationOptions.returnPanel || observationOptions.verifyValue) && runtime.actionsWithOptionalWait.has(action)) {
+  if ((checkedClick || observationOptions.returnPanel || observationOptions.verifyValue ||
+      pointerContinuation) && runtime.actionsWithOptionalWait.has(action)) {
     actionParameters[CUA_POST_ACTION_WAIT_PARAMETER] = CUA_SKIP_POST_ACTION_WAIT
   }
 

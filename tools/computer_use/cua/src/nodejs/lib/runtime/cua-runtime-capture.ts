@@ -8,10 +8,12 @@ import type {
   ManagedComputerUseRuntime
 } from '../types'
 import {
+  COMPUTER_USE_DIALOG_POLL_INTERVAL_MS,
   COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS,
   COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE,
   COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS
 } from '../constants'
+import { getVisualTransformKey } from '../computer-use-coordinate-mapper'
 import { CuaDesktopSetupState } from '../cua/cua-desktop-setup'
 import { asRecord, hasCuaError, hasText, hasWindowTree, parseJsonRecord } from '../utils'
 import type { ActionObservationOptions, RuntimeContext } from './cua-runtime-context'
@@ -73,19 +75,31 @@ export async function captureStateAfterAction(
     action === 'click' && hasText(actionParameters['element_token']) &&
     context.state.gnomeTree?.view === context.state.getSnapshotView(input, captureParameters)
     ? context.state.gnomeTree.digest : undefined
-  const deadline = performance.now() + COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
+  const token = actionParameters['element_token']
+  const menuSelection = action === 'click' && hasText(token) &&
+    context.state.revisions.get(getVisualTransformKey(input, actionParameters))?.menuItems?.has(token)
+  const deadline = performance.now() + (menuSelection
+    ? COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS : COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS)
   let captureResult: CuaToolResult
   let structuredResult: Record<string, unknown> | null
   for (;;) {
     captureResult = await callAction(context, runtime.driver, input, captureAction, captureParameters)
     structuredResult = parseJsonRecord(captureResult.structuredJson) || parseJsonRecord(captureResult.rawJson)
     const tree = structuredResult?.['tree_markdown']
-    if (!baseline || hasCuaError(captureResult) || !structuredResult || !hasText(tree) ||
+    if ((!baseline && !menuSelection) || hasCuaError(captureResult) || !structuredResult ||
         structuredResult['pid'] !== pid || structuredResult['window_id'] !== windowId ||
-        createHash('sha256').update(tree).digest('hex') !== baseline || performance.now() >= deadline) {
+        performance.now() >= deadline) {
       break
     }
-    await delay(COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS, undefined, { signal: input.signal })
+    // Re-read only while the native popup is still in the returned tree.
+    // A changed field value alone does not mean the next control is exposed.
+    const menuOpen = menuSelection && Array.isArray(structuredResult['elements']) &&
+      structuredResult['elements'].some((item) => asRecord(item)?.['role'] === 'AXMenu')
+    if (!menuOpen && (!baseline || !hasText(tree) || createHash('sha256').update(tree).digest('hex') !== baseline)) {
+      break
+    }
+    await delay(menuOpen ? COMPUTER_USE_DIALOG_POLL_INTERVAL_MS : COMPUTER_USE_WINDOW_CHANGE_TIMEOUT_MS,
+      undefined, { signal: input.signal })
   }
 
   const failure = context.resultCompactor.getStructuredFailure(structuredResult)

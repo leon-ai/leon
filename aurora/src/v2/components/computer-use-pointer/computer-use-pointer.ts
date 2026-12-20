@@ -1,5 +1,8 @@
 import { advanceCaretMotion, createCaretMotion, type CaretBounds } from '../input/input-effects-motion'
 
+/** Duration of a hop after the first point in a batch. */
+export const BATCH_GLIDE_MS = 60
+
 const GLIDE_RATE = 0.55
 const BEND_RESPONSE_MS = 32
 const CLICK_DISTANCE_PX = 1

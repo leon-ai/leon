@@ -11,6 +11,7 @@ export interface DesktopPointerPoint {
 
 export interface DesktopPointerEvent extends DesktopPointerPoint {
   click: boolean
+  batch?: 'first' | 'middle' | 'last'
   from?: DesktopPointerPoint
   durationMs?: number
 }

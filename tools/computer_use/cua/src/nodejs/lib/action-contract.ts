@@ -111,10 +111,27 @@ export function expandComputerUseSequenceSteps(
   buttons?: unknown,
   filePanel?: unknown,
   openPath?: unknown,
-  select?: unknown
+  select?: unknown,
+  points?: unknown
 ): unknown[] | null {
   if (!Array.isArray(steps)) {
     return null
+  }
+
+  // Keep pointer batches separate from navigation and typing. The same
+  // expansion drives local execution and the agent's partial-retry checks.
+  if (points != null) {
+    if (focus || steps.length || buttons != null || filePanel != null || openPath != null || select != null ||
+        !Array.isArray(points) || points.length < 2 || !points.every((point) =>
+          Array.isArray(point) && (point.length === 2 || point.length === 4 ||
+            (point.length === 3 && point[2] === 2)) &&
+          point.every((v) => Number.isSafeInteger(v) && v >= 0))) {
+      return null
+    }
+
+    return points.map(([x, y, third, fourth]) => fourth === undefined
+      ? { action: 'click', parameters: { x, y, ...(third ? { count: third } : {}) } }
+      : { action: 'drag', parameters: { from_x: x, from_y: y, to_x: third, to_y: fourth } })
   }
 
   if (select != null) {
