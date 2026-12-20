@@ -65,6 +65,7 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
     linux: {
       target: release ? ['AppImage', 'deb'] : ['dir'],
       category: 'Utility',
+      // Keep the icon at a size listed in hicolor so package launchers can find it.
       // Linux docks add space around the icon, so give the frame most of the canvas.
       icon: path.join(root, 'packaging/icons/linux.png'),
       syncDesktopName: true

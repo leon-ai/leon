@@ -1,6 +1,6 @@
 {
   "name": "leon-desktop",
-  "productName": "Leon (Alpha)",
+  "productName": "Leon",
   "appId": "ai.getleon.desktop",
   "dataDirectoryName": "Leon",
   "private": true,

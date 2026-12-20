@@ -3,7 +3,7 @@
     <parameter name="version" required="true" />
   </parameters>
   <zip-file>
-    <pe-file path="leon-desktop-${version}-win-x64.exe" product-name="Leon (Alpha)"
+    <pe-file path="leon-desktop-${version}-win-x64.exe" product-name="Leon"
              product-version="${version}" file-version="${version}">
       <authenticode-sign />
     </pe-file>

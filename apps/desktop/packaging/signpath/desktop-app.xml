@@ -4,11 +4,11 @@
     <parameter name="appProductVersion" required="true" />
   </parameters>
   <zip-file>
-    <pe-file path="leon-desktop.exe" product-name="Leon (Alpha)"
+    <pe-file path="leon-desktop.exe" product-name="Leon"
              product-version="${appProductVersion}" file-version="${version}">
       <authenticode-sign />
     </pe-file>
-    <pe-file path="uninstaller.exe" product-name="Leon (Alpha)"
+    <pe-file path="uninstaller.exe" product-name="Leon"
              product-version="${version}" file-version="${version}">
       <authenticode-sign />
     </pe-file>
