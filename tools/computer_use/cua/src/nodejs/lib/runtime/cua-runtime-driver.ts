@@ -146,7 +146,15 @@ export async function callAction(
       verifyWindowsFrame(state, result)
     }
     if (hasText(state['snapshot_id']) && Number.isSafeInteger(state['ui_tree_revision'])) {
+      // A menu choice can be acknowledged before AppKit closes its popup.
+      const menuItems = process.platform === 'darwin' && Array.isArray(state['elements'])
+        ? state['elements'].flatMap((item) => {
+            const row = asRecord(item)
+            return row?.['role'] === 'AXMenuItem' && hasText(row['element_token']) ? [row['element_token']] : []
+          })
+        : []
       context.state.revisions.set(key, {
+        ...(menuItems.length ? { menuItems: new Set(menuItems) } : {}),
         snapshot: state['snapshot_id'], revision: Number(state['ui_tree_revision']),
         dragPoints: result.degraded || !result.images.at(-1)?.dataBase64 ? undefined : getDragPoints(state)
       })
