@@ -50,8 +50,20 @@ async function withDesktop(info, options, run) {
         LEON_DESKTOP_SERVER: backend.origin, LEON_DESKTOP_BACKGROUND: '1',
         LEON_DESKTOP_DIAGNOSTIC_CONFIG: configuration, LEON_DESKTOP_DIAGNOSTIC_DATA: directory }
     })
+    // The first window can be the splash, which closes as the web app loads.
+    await expect.poll(async () => {
+      for (const candidate of application.windows()) {
+        const ready = options.fixture?.requireLogin === false
+          ? candidate.getByRole('textbox', { name: 'Message Leon' })
+          : candidate.getByLabel('Profile token')
+        if (await ready.isVisible().catch(() => false)) {
+          page = candidate
+          return true
+        }
+      }
+      return false
+    }, { message: 'Wait for the sign-in form or conversation in the main window', timeout: 15_000 }).toBe(true)
     await application.context().tracing.start({ screenshots: true, snapshots: true, sources: true })
-    page = await application.firstWindow()
     await run({ application, page, backend })
   } catch (error) {
     failure = error

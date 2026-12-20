@@ -194,8 +194,9 @@ test('new installs report retries under one installation while diagnostics and C
         if (!diagnostics && !ci) {
           await until(() => events.filter((event) => event.outcome === 'failed').length === 2, 'setup failures')
           assert.equal(events.filter((event) => event.step === 'setup' && event.outcome === 'started').length, 2)
-          assert.deepEqual(events.filter((event) => event.outcome === 'failed').map((event) => event.reason),
-            ['connection', 'archive_verification'])
+          // Reports are sent independently, so their arrival order can differ from the attempts.
+          assert.deepEqual(events.filter((event) => event.outcome === 'failed').map((event) => event.reason).sort(),
+            ['archive_verification', 'connection'])
           assert.equal(new Set(events.map((event) => event.installation)).size, 1)
           const metadata = JSON.parse(await readFile(path.join(process.env.LEON_HOME, 'leon.json'), 'utf8'))
           assert.ok(!JSON.stringify(events).includes(metadata.instanceID))
