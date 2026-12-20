@@ -8,7 +8,7 @@ import {
 import type { SequenceStep } from '@@/tools/computer_use/cua/src/nodejs/lib/computer-use-action-sequence'
 import { hasText, parseJsonRecord } from '@@/tools/computer_use/cua/src/nodejs/lib/utils'
 import {
-  COMPUTER_USE_ACTION_SEQUENCE_LIMIT, COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_CAPTURE_AFTER_PARAMETER,
+  COMPUTER_USE_FOCUSED_SEQUENCE_LIMIT, COMPUTER_USE_ACTION_SEQUENCE_NAME, COMPUTER_USE_CAPTURE_AFTER_PARAMETER,
   COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS
 } from '@@/tools/computer_use/cua/src/nodejs/lib/constants'
 
@@ -185,7 +185,7 @@ export function normalizeDesktopAction(call: OpenAIToolCall): OpenAIToolCall {
   if (call.function.name !== FOCUSED_ACT) return call
   const args = parseJsonRecord(call.function.arguments)
   const steps = args?.['steps']
-  if (!args || !Array.isArray(steps) || !steps.length || steps.length > COMPUTER_USE_ACTION_SEQUENCE_LIMIT ||
+  if (!args || !Array.isArray(steps) || !steps.length || steps.length > COMPUTER_USE_FOCUSED_SEQUENCE_LIMIT ||
       Object.keys(args).some((key) => !ACT_ARGUMENT_FIELDS.has(key))) return call
 
   const target = asRecord(args['target'])
