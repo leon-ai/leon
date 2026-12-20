@@ -561,6 +561,11 @@ async function start(): Promise<void> {
   desktopUpdater = createDesktopUpdater({ engine, currentVersion: app.getVersion(),
     receiptFile: path.join(dataDirectory, 'desktop-update.json'),
     reason: engine ? null : 'Automatic desktop updates are unavailable for this installation.',
+    onInstallFailure: (error) => {
+      console.error('Native Desktop installation failed. Reopening the installed version.', error)
+      app.relaunch()
+      app.exit(1)
+    },
     beforeInstall: async () => {
       if (bootstrapController?.store.state.phase === 'running') {
         throw new Error('Let me finish server setup before restarting the desktop app.')

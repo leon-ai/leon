@@ -51,12 +51,13 @@ const MAXIMUM_RELEASE_NOTES = 100_000
  * Owns native update state independently of the server, exposing only bounded metadata.
  * The packaged updater verifies checksums/signatures and installs its own files.
  */
-export function createDesktopUpdater({ engine, currentVersion, beforeInstall, reason, receiptFile, publicKey }: {
+export function createDesktopUpdater({ engine, currentVersion, beforeInstall, onInstallFailure, reason, receiptFile, publicKey }: {
   publicKey?: string
   receiptFile?: string
   engine?: AppUpdater | undefined
   currentVersion: string
   beforeInstall?: () => Promise<void>
+  onInstallFailure?: (error: unknown) => void
   reason?: string | null
 }): DesktopUpdater {
   const events = new EventEmitter()
@@ -215,7 +216,20 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, re
         publish({ phase: 'installing' })
         await save('installing')
         await beforeInstall?.()
-        engine!.quitAndInstall(false, true)
+        // Squirrel can reject the replacement after the gateway has closed.
+        // The running binary is still the old one and can safely reopen.
+        if (onInstallFailure) {
+          engine!.once('error', onInstallFailure)
+        }
+        try {
+          engine!.quitAndInstall(false, true)
+        } catch (error) {
+          if (onInstallFailure) {
+            engine!.off('error', onInstallFailure)
+            onInstallFailure(error)
+          }
+          throw error
+        }
       } catch (error) {
         fail(error)
         throw error

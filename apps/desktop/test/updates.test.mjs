@@ -70,6 +70,23 @@ test('pins a verified desktop download until an explicit matching restart, indep
   assert.equal(engine.listenerCount('error'), 0)
 })
 
+test('a rejected native replacement can reopen the old app after shutdown', async () => {
+  const engine = new Engine()
+  const failures = []
+  const updater = createDesktopUpdater({
+    engine, publicKey, currentVersion: '0.1.0',
+    beforeInstall: async () => updater.close(),
+    onInstallFailure: (error) => failures.push(error)
+  })
+
+  await updater.check()
+  await updater.install('0.1.1')
+  const rejection = new Error('Native signature rejected')
+  engine.emit('error', rejection)
+  assert.deepEqual(failures, [rejection])
+  assert.equal(engine.listenerCount('error'), 0)
+})
+
 test('native downloads require both a main release and a supported OS', () => {
   const engine = new Engine()
   const updater = createDesktopUpdater({ engine, currentVersion: '2.0.0-alpha.0.33', publicKey })
