@@ -26,6 +26,7 @@ export const COMPUTER_USE_SET_OF_MARK_BADGE_HEIGHT = 20
 // Each named press rechecks the live control. Mixed steps retain their shorter limit.
 export const COMPUTER_USE_BUTTON_SEQUENCE_LIMIT = 16
 export const COMPUTER_USE_ACTION_SEQUENCE_LIMIT = 8
+export const COMPUTER_USE_FOCUSED_SEQUENCE_LIMIT = 16
 export const COMPUTER_USE_ACTION_SEQUENCE_PIXEL_CLICK_LIMIT = 1
 export const COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS = 2_000
 export const COMPUTER_USE_DIALOG_POLL_INTERVAL_MS = 50

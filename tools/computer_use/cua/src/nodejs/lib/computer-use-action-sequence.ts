@@ -4,6 +4,7 @@ import {
   COMPUTER_USE_ACTION_SEQUENCE_LIMIT,
   COMPUTER_USE_ACTION_SEQUENCE_PIXEL_CLICK_LIMIT,
   COMPUTER_USE_BUTTON_SEQUENCE_LIMIT,
+  COMPUTER_USE_FOCUSED_SEQUENCE_LIMIT,
   COMPUTER_USE_OBSERVATION_SETTLE_MAX_MS,
   COMPUTER_USE_SELECT_ALL_KEYS,
   COMPUTER_USE_SEQUENCE_ACTIONS
@@ -147,6 +148,19 @@ export function expandFocusedSteps(
         (focus['expect'] !== undefined && !hasText(focus['expect'])))) {
     throw new Error('Use one focus with screenshot x and y, optional button, count, expect or settle_ms. No input was sent.')
   }
+  if (parameters['points'] != null) {
+    const points = expandComputerUseSequenceSteps(
+      steps, focus, parameters['buttons'], parameters['file_panel'], parameters['open_path'],
+      parameters['select'], parameters['points']
+    )
+    if (!points || points.length > COMPUTER_USE_FOCUSED_SEQUENCE_LIMIT ||
+        target['kind'] !== 'window' || target['live_view'] != null ||
+        parameters['follow_new_window'] || parameters['finish_if_verified'] || parameters['capture_after'] === false) {
+      throw new Error('Use points alone with a full window screenshot (observe with live=false and include_screenshot=true). Supply [x,y], [x,y,2] or [x1,y1,x2,y2] for each input. No input was sent.')
+    }
+    return points
+  }
+
   const expanded = steps.map(expandKeyboardStep)
 
   // A leading point can be expressed as focus without moving any input.
@@ -250,8 +264,10 @@ export function prepareActionSequence(
   const observed = batchTarget && controls?.window === getVisualTransformKey(input, batchTarget)
     ? controls : undefined
   const steps = focused ? expandFocusedSteps(parameters, observed) : parameters['steps']
+  const pointerBatch = focused && parameters['points'] != null
   const limit = focused && Array.isArray(parameters['buttons'])
-    ? COMPUTER_USE_BUTTON_SEQUENCE_LIMIT : COMPUTER_USE_ACTION_SEQUENCE_LIMIT
+    ? COMPUTER_USE_BUTTON_SEQUENCE_LIMIT
+    : focused && parameters['select'] == null ? COMPUTER_USE_FOCUSED_SEQUENCE_LIMIT : COMPUTER_USE_ACTION_SEQUENCE_LIMIT
   if (!Array.isArray(steps) || steps.length === 0 || steps.length > limit) {
     throw new Error(
       `A sequence requires between 1 and ${limit} inputs including any focus click. No input was sent.`
@@ -273,7 +289,7 @@ export function prepareActionSequence(
       ? resolveComputerUseSequenceParameters({ ...rawParameters }, batchTarget)
       : null
     if (typeof step?.['action'] !== 'string' ||
-        !COMPUTER_USE_SEQUENCE_ACTIONS.has(step['action']) ||
+        !(pointerBatch && step['action'] === 'drag') && !COMPUTER_USE_SEQUENCE_ACTIONS.has(step['action']) ||
         !stepParameters) {
       throw new Error(`Step ${index + 1} must use a supported mechanical action with parameters.`)
     }
@@ -370,7 +386,7 @@ export function prepareActionSequence(
     (action === 'click' || action === 'type_text') &&
     typeof parameters['x'] === 'number' && typeof parameters['y'] === 'number'
   ).length
-  if (pixelClickCount > COMPUTER_USE_ACTION_SEQUENCE_PIXEL_CLICK_LIMIT) {
+  if (!pointerBatch && pixelClickCount > COMPUTER_USE_ACTION_SEQUENCE_PIXEL_CLICK_LIMIT) {
     throw new Error(
       'perform_actions accepts at most one pixel-targeted click, including type_text with x/y. No input was sent. For another observed control use a current element_token or exact name; observe again for another pixel target. For one field, batch click, select-all and type_text without repeating coordinates.'
     )
