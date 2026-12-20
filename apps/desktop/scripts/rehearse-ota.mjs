@@ -49,13 +49,17 @@ async function rehearse() {
     writeFileSync(path.join(home, 'sessions'), 'ready')
   } })
   const destination = path.join(work, 'installed')
+  // AppRun uses this namespace probe to select its launch mode. Installed
+  // Debian packages provide their own sandbox configuration.
+  const canUseSandbox = process.platform !== 'linux' || deb ||
+    await execute('unshare', ['-Ur', 'true']).then(() => true, () => false)
   let installed = false
   let child
 
   try {
     await mkdir(home)
     await copyFile(new URL('../test/ota-entry.mjs', import.meta.url), path.join(staging, 'src/ota-entry.mjs'))
-    await writeFile(path.join(staging, 'src/ota.json'), JSON.stringify({ from, to, home, origin: fixture.origin }))
+    await writeFile(path.join(staging, 'src/ota.json'), JSON.stringify({ from, to, home, origin: fixture.origin, canUseSandbox }))
     // Only the temporary copy trusts the throwaway feed key. The release
     // builder has no switch to override the public key or inject a feed.
     const runtime = path.join(staging, 'runtime')

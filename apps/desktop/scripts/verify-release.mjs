@@ -7,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { desktopMetadataName } from './publish-release.mjs'
+import { appImageArtifactName } from './appimage-artifact.mjs'
 import { allowsUnsignedWindows } from '../../../scripts/distribution/release-version.js'
 import { verifyInstallation } from './verify-install.mjs'
 import { fileDigest } from './file-digest.mjs'
@@ -21,7 +22,9 @@ assert.equal(BUILD.version, manifest.version)
 assert.equal(BUILD.platform, process.platform)
 assert.equal(BUILD.arch, process.arch)
 const output = path.dirname(BUILD.output)
-const metadataName = desktopMetadataName(`${process.platform}-${process.arch}`)
+const platform = `${process.platform}-${process.arch}`
+const metadataName = desktopMetadataName(platform)
+const imageName = appImageArtifactName(platform)
 const metadataPath = path.join(output, metadataName)
 const unsignedWindows = process.platform === 'win32' &&
   allowsUnsignedWindows(BUILD.version, process.env.LEON_UNSIGNED_WINDOWS_TAG)
@@ -33,7 +36,8 @@ const metadata = YAML.parse(await readFile(metadataPath, 'utf8'))
 assert.equal(metadata.version, manifest.version)
 const files = []
 for (const name of await readdir(output)) {
-  if (!name.startsWith(`leon-desktop-${manifest.version}-`) && name !== metadataName) {
+  const payload = name.endsWith('.AppImage') ? name === imageName : name.startsWith(`leon-desktop-${manifest.version}-`)
+  if (name !== metadataName && !payload) {
     continue
   }
   const filename = path.join(output, name)
@@ -109,6 +113,7 @@ if (process.platform === 'darwin') {
 
   assert(image, 'The Linux AppImage is missing')
   assert(deb, 'The Debian package is missing')
+  assert.equal(image.url, imageName)
   assert(image.blockMapSize > 0, 'The AppImage needs an embedded blockmap')
   assert.deepEqual(files.map(({ name }) => name).sort(), [metadataName, image.url, deb.url].sort())
 
@@ -130,7 +135,7 @@ if (process.platform === 'win32' && process.env.SIGNPATH_TEST_CERTIFICATE) {
   process.exit(0)
 }
 
-const receipt = { version: manifest.version, feedURL: BUILD.feedURL, platform: `${process.platform}-${process.arch}`,
+const receipt = { version: manifest.version, feedURL: BUILD.feedURL, platform,
   commit: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null,
   installedAndRelaunched: true, signed: process.platform !== 'linux' && !unsignedWindows,
   notarized: process.platform === 'darwin', files }

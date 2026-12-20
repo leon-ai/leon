@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import { appImageArtifactName } from '../../apps/desktop/scripts/appimage-artifact.mjs'
 import { REQUIRED_RUNTIME_PLATFORMS, RUNTIME_RELEASE_ASSET, DESKTOP_CORE_PROTOCOL_VERSION,
   runtimeArchiveName } from '../../bridges/runtime/contracts/distribution.js'
 
@@ -48,7 +49,7 @@ export async function createDesktopReceipts(directory: string, verified: Verific
     const files = []
     const payloads = []
     for (const extension of extensions) {
-      const name = `leon-desktop-${verified.version}-${platform}.${extension}`
+      const name = extension === 'AppImage' ? appImageArtifactName(platform)! : `leon-desktop-${verified.version}-${platform}.${extension}`
       const content = Buffer.from(name)
       await fs.writeFile(path.join(folder, name), content)
       files.push({ name, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') })

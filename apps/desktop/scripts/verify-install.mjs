@@ -94,12 +94,13 @@ export async function downloadRelease(directory, metadata, extension, root, conf
 }
 
 /** Require a request from the loaded web app, beyond the host's initial compatibility probe. */
-async function launch(binary, home) {
+async function launch(binary, home, image) {
   const ready = Promise.withResolvers()
   const fixture = await createFixture({ onSessions: ready.resolve })
   const child = spawn(binary, [], { stdio: 'inherit', env: {
-    ...process.env, HOME: home, CFFIXED_USER_HOME: home, XDG_CONFIG_HOME: home, APPDATA: home,
-    LEON_HOME: home, LEON_DESKTOP_SERVER: fixture.origin, LEON_DESKTOP_EPHEMERAL: '1'
+    ...process.env, HOME: home, CFFIXED_USER_HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, APPDATA: home,
+    LEON_HOME: home, LEON_DESKTOP_SERVER: fixture.origin, LEON_DESKTOP_EPHEMERAL: '1',
+    ...(image && { APPIMAGE: image })
   } })
   const closed = once(child, 'close')
   const timeout = setTimeout(() => ready.reject(new Error('Installed Desktop did not load the session list.')), 60_000)
@@ -124,6 +125,7 @@ async function launch(binary, home) {
 export async function verifyInstallation(build, metadata) {
   const directory = path.dirname(build.output)
   for (const extension of desktopUpdateFormats(runtimePlatform())) {
+    const portable = extension === '.AppImage'
     const candidate = metadata.files.find((file) => file.url.endsWith(extension))?.url
     assert(candidate, 'Missing desktop update for ' + extension)
     const root = await mkdtemp(path.join(tmpdir(), 'leon-install-'))
@@ -162,18 +164,19 @@ export async function verifyInstallation(build, metadata) {
         return path.join(app, 'opt', folder, build.executableName)
       }
       await execute(file, ['--appimage-extract'], { cwd: app, maxBuffer: 16_777_216 })
-      return path.join(app, 'squashfs-root', build.executableName)
+      return path.join(app, 'squashfs-root', 'AppRun')
     }
     try {
       await mkdir(home)
       const installer = extension === '.zip' ? path.basename(candidate, extension) + '.dmg' : candidate
-      const binary = await install(path.join(directory, installer))
+      const initial = path.join(directory, installer)
+      const binary = await install(initial)
       const resources = extension === '.zip' ? '../Resources' : 'resources'
       const config = YAML.parse(await readFile(path.resolve(path.dirname(binary), resources, 'app-update.yml'), 'utf8'))
       assert.equal(config.url, build.feedURL)
-      await launch(binary, home)
+      await launch(binary, home, portable ? initial : undefined)
       const downloaded = await downloadRelease(directory, metadata, extension, root, config)
-      await launch(await install(downloaded), home)
+      await launch(await install(downloaded), home, portable ? downloaded : undefined)
       console.log('Verified installer launch, update download and relaunch for ' + extension)
     } finally {
       await rm(root, { recursive: true, force: true, maxRetries: 5 })

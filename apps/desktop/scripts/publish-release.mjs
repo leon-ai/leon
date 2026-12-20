@@ -8,6 +8,7 @@ import YAML from 'yaml'
 import { REQUIRED_RUNTIME_PLATFORMS, UPDATE_FEED_TAG, releaseDownloadURL } from '../../../bridges/runtime/contracts/distribution.js'
 import { allowsUnsignedWindows } from '../../../scripts/distribution/release-version.js'
 import { desktopFeedDigest } from '../../../scripts/distribution/runtime.js'
+import { appImageArtifactName } from './appimage-artifact.mjs'
 import { fileDigest } from './file-digest.mjs'
 
 const INSTALLERS = {
@@ -87,7 +88,10 @@ export async function collectDesktopAssets(directory, verified, output, reposito
       assert.equal((await stat(filename)).size, file.bytes)
       assert.equal(await fileDigest(filename, 'sha256'), file.sha256)
       if (file.name !== metadataName) {
-        assert(file.name.startsWith(`leon-desktop-${version}-`) &&
+        const expectedName = file.name.endsWith('.AppImage')
+          ? file.name === appImageArtifactName(platform)
+          : file.name.startsWith(`leon-desktop-${version}-`)
+        assert(expectedName &&
           INSTALLERS[platform].some((extension) => file.name.endsWith(extension) || file.name.endsWith(`${extension}.blockmap`)),
         'Unexpected desktop payload')
         assets.push(filename)

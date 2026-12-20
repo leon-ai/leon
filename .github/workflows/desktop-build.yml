@@ -134,17 +134,10 @@ jobs:
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
         run: node apps/desktop/scripts/rehearse-ota.mjs
       - name: Rehearse a native AppImage upgrade
-        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+        if: runner.os == 'Linux' && (inputs.package-linux || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'))
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: |
-          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] &&
-             [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]; then
-            policy="$RUNNER_TEMP/leon-ota.apparmor"
-            printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile leon-ota "%s/**/leon-ota-*" flags=(unconfined) {\n  userns,\n}\n' "$RUNNER_TEMP" > "$policy"
-            sudo apparmor_parser --replace "$policy"
-          fi
-          TMPDIR="$RUNNER_TEMP" xvfb-run -a node apps/desktop/scripts/rehearse-ota.mjs
+        run: TMPDIR="$RUNNER_TEMP" xvfb-run -a node apps/desktop/scripts/rehearse-ota.mjs
       - name: Package and verify the Linux AppImage and Debian package
         if: runner.os == 'Linux' && inputs.package-linux
         run: |

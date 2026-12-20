@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, MenuItem, nativeTheme, Notification, safeStorage, screen, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, Menu, MenuItem, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, systemPreferences } from 'electron'
 import { once } from 'node:events'
 import path from 'node:path'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -18,6 +18,7 @@ import { loadClientURL } from './startup.js'
 import { HIDE_WINDOW_MENU_ID, installPasteMenu, pasteAttachments } from './paste.js'
 import { createDesktopDevice } from './device.js'
 import { serveComputerUsePointer } from './computer-use-pointer.js'
+import { APPIMAGE_ICON_SIZE, appImageDesktopId, registerAppImageLauncher } from './linux-launcher.mjs'
 import { SetupPhase } from './progress.js'
 import type { Session } from 'electron'
 import type { Gateway } from './gateway.js'
@@ -28,9 +29,14 @@ type BootstrapController = Awaited<ReturnType<typeof import('./bootstrap.js').cr
 type DesktopState = Awaited<ReturnType<typeof createDesktopState>>
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const imagePath = process.env['APPIMAGE']
+const appImage = process.platform === 'linux' && manifest.release && imagePath && path.isAbsolute(imagePath) ? imagePath : undefined
+const portableDesktopId = appImageDesktopId(manifest.appId)
 app.setName(manifest.productName)
 if (process.platform === 'win32') {
   app.setAppUserModelId(manifest.appId)
+} else if (appImage) {
+  app.setDesktopName(`${portableDesktopId}.desktop`)
 }
 const diagnostics = manifest.diagnostics === true
 const background = diagnostics && process.env['LEON_DESKTOP_BACKGROUND'] !== '0'
@@ -551,6 +557,33 @@ function installCoreMenu(): void {
 }
 
 async function start(): Promise<void> {
+  if (process.platform === 'linux' && manifest.release && app.commandLine.hasSwitch('no-sandbox')) {
+    if (!appImage) {
+      const message = 'I need Chromium’s sandbox to run.'
+
+      if (process.env['CI'] !== 'true') {
+        dialog.showErrorBox(app.getName(), message)
+      }
+
+      throw new Error(message)
+    }
+
+    console.warn('I’m running this AppImage without Chromium’s sandbox.')
+  }
+
+  if (appImage) {
+    const icon = nativeImage.createFromPath(windowIcon)
+
+    if (!icon.isEmpty()) {
+      await registerAppImageLauncher({
+        desktopId: portableDesktopId,
+        name: manifest.productName,
+        image: appImage,
+        png: icon.resize({ width: APPIMAGE_ICON_SIZE, height: APPIMAGE_ICON_SIZE }).toPNG()
+      }).catch((error) => console.warn('I could not register my AppImage launcher.', error))
+    }
+  }
+
   nativeTheme.on('updated', updateWindowAppearance)
   configuration = diagnostics
     ? JSON.parse(await readFile(process.env['LEON_DESKTOP_DIAGNOSTIC_CONFIG']!, 'utf8'))

@@ -1,6 +1,8 @@
 import path from 'node:path'
 
 import { releaseDownloadURL, UPDATE_FEED_TAG } from '../../../bridges/runtime/contracts/distribution.js'
+import { appImageDesktopId } from '../src/linux-launcher.mjs'
+import { APPIMAGE_ARTIFACT_TEMPLATE } from './appimage-artifact.mjs'
 
 /**
  * Uses native installers for signed releases and a minimal directory build for
@@ -53,6 +55,13 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
         publisherName: release ? process.env.SIGNPATH_PUBLISHER : undefined } },
     nsis: { oneClick: true, perMachine: false, differentialPackage: true, deleteAppDataOnUninstall: false },
     deb: { maintainer: `${contract.author.name} <${contract.author.email}>` },
+    appImage: {
+      // AppImage updates preserve a versionless filename and any shortcuts to it.
+      artifactName: APPIMAGE_ARTIFACT_TEMPLATE,
+      // Let AppRun detect namespace support for both direct and menu launches.
+      executableArgs: [],
+      desktop: { entry: { StartupWMClass: appImageDesktopId(appId) } }
+    },
     linux: {
       target: release ? ['AppImage', 'deb'] : ['dir'],
       category: 'Utility',

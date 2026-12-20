@@ -4,6 +4,10 @@ Leon Desktop installs the Leon server separately. **Web app updates ship with th
 
 [Desktop installers and automatic Desktop updates](RELEASING.md#desktop-delivery) remain disabled until the installation and upgrade checks pass.
 
+On Linux, the AppImage uses Chromium's sandbox when the system allows unprivileged user namespaces. It can launch without Chromium's sandbox on systems that block them. On Ubuntu, the `.deb` installs a Leon-specific AppArmor profile for a sandboxed launch.
+
+Opening the AppImage registers Leon's name and icon for the current user's dock. The entry is hidden from the Applications menu. An AppImage manager can add a visible launcher. Keep the AppImage's versionless filename so updates can replace it in place and keep shortcuts working.
+
 | Case | Steps |
 | --- | --- |
 | First install | 1. Download and open Desktop.<br>2. Desktop connects to a compatible server or downloads and verifies the server and missing runtimes.<br>3. Leon prepares your profile and opens the web app. |
