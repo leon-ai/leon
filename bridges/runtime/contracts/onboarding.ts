@@ -26,7 +26,8 @@ export const HOME_MESSAGE = 'It’s time to go home. 🏠 I’m glad we met.'
 export const INTRODUCTION_QUESTIONS = {
   name: 'What would you like me to call you?',
   music: 'Let’s get cozy. May I put on a little music?',
-  fellows: 'May I search your notes and messages to get to know you?',
+  fellows: 'May I check your notes and messages there for things like your city and hobbies? ' +
+    'It’ll save you some typing.',
   city: 'Which city do you call home? I’ll use it for local weather and Vibes.',
   about: 'I’d love to know a little more about you. 😊 Share as much or as little as you like.',
   review: 'Here’s what I picked up. What would you like me to remember?',
@@ -63,10 +64,8 @@ export function introductionQuestion(step: IntroductionStep, details: Introducti
  */
 export function introductionFellowsQuestion(fellows: string[], requested = false): string {
   const names = new Intl.ListFormat('en').format(fellows.map((name) => '**' + name + '**'))
-  if (requested) {
-    return 'I can search your notes and messages with ' + names + '. Shall I?'
-  }
-  return 'I spotted ' + names + '. Just a little jealous 🤏\n\n' + INTRODUCTION_QUESTIONS.fellows
+  const greeting = requested ? 'I found ' + names + '.' : 'I spotted ' + names + '. Just a little jealous 🤏'
+  return greeting + '\n\n' + INTRODUCTION_QUESTIONS.fellows
 }
 
 export const FELLOW_CONSENT = 'Yes, take a look'

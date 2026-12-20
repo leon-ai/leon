@@ -1400,7 +1400,7 @@ test('personalization groups unanswered topics and keeps only confirmed details'
   await view.getByLabel('Message Leon').fill(question)
   await press('Send message')
   await expect(feed.locator('.owner-message').last()).toHaveText(question)
-  await expect(feed.locator('.final-answer-body').last()).toContainText('I can search your notes')
+  await expect(feed.locator('.final-answer-body').last()).toContainText('May I check your notes and messages')
   await feed.getByRole('radio', { name: 'Yes, take a look' }).click()
   await view.getByLabel('Message Leon').fill('Oslo')
   await press('Send message')

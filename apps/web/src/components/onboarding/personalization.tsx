@@ -121,7 +121,6 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
     className="introduction-choices" aria-label="Personalization" inert={Boolean(busy)}>
     {failed && <p role="alert">I couldn’t finish that step. Please try again or skip it.</p>}
     {music.unavailable && <p role="status">I couldn’t play the music. We can still chat.</p>}
-    {step === 'fellows' && sources.length > 0 && <p>I’ll share excerpts with your model. You decide what I remember.</p>}
     {step === 'review' ? <ReviewDetails details={props.details ?? {}} onRespond={onRespond} />
     : step === 'music' ?
       <IntroductionChoices title="Music" options={MUSIC_CHOICES} onChoose={async (choice) => {
