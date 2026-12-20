@@ -270,9 +270,11 @@ export class DesktopInteractionLoop {
         ? projected.findIndex((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME) : -1
       const plan = projected[planIndex]?.function
       const properties = asRecord(plan?.parameters['properties'])
-      const frame = properties?.['steps'] && last?.role === 'tool' ? nativeWindow(last) : undefined
-      const canFinishPlan = frame && !frame.state['truncated'] && !frame.state['tree_diff'] &&
+      // The opening observation precedes the first pending focused call.
+      const frame = !browser && !refresh ? live ?? nativeWindow(last) : undefined
+      const hasControls = frame && !frame.state['truncated'] && !frame.state['tree_diff'] &&
         hasUsableAccessibilityTree(frame.result)
+      const canFinishPlan = properties?.['steps'] && hasControls
       if (plan && canFinishPlan) {
         for (const [index, message] of focusedTranscript.entries()) {
           if (message.role === 'user' && message.runtimeContext?.['planning_guidance']) {
@@ -312,6 +314,7 @@ export class DesktopInteractionLoop {
         browser ? 'browser controls' : fresh ? 'desktop continued' : desktop ? 'desktop observation' : 'desktop resumed')
       let proposal = await callModel(focusedTranscript, {
         ...options, interactionFocus: browser ? 'browser' : 'desktop',
+        hasDesktopControls: Boolean(hasControls && !reconcile),
         deferAnswerStream: Boolean(options.hasUnfinishedPlan && options.deferAnswerStream)
       }, available)
 

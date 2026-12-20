@@ -8566,6 +8566,35 @@ describe('model response status', () => {
       .toEqual([expected, configured])
   })
 
+  it('uses automatic reasoning off only for successful, grounded desktop decisions', async () => {
+    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
+      provider: LLMProviders.OpenAI, model: 'gpt-6.1-terra'
+    })
+    vi.spyOn(CONFIG_STATE.getModelSettingsState(), 'getSettings').mockReturnValue({
+      reasoning: 'auto', speed: 'fast'
+    })
+    coreMocks.prompt.mockResolvedValue({ output: 'Done.' })
+    const duty = new ReActLLMDuty({ input: 'Check the window.' })
+    Object.assign(duty, { writeAgentPromptLog: vi.fn() })
+
+    for (const [controls, status, restoreReasoning] of [
+      [true, 'success', false], [false, 'success', false], [true, 'error', false], [true, 'success', true]
+    ] as const) {
+      await duty['callAgentModel']([], 'Check the window.', [], {
+        isRecoveryAttempt: false, interactionFocus: 'desktop', hasDesktopControls: controls
+      }, {
+        originalInput: 'Check the window.', trackedSteps: [], loadedToolkitIds: [], activeSkillId: null,
+        executionHistory: [{
+          function: 'computer_use.cua.observe', status, observation: '{}',
+          desktopConvergence: { targetKey: 'window', restoreReasoning }
+        }]
+      })
+    }
+
+    expect(coreMocks.prompt.mock.calls.map(([, params]) => params.reasoningEffort))
+      .toEqual(['none', 'low', 'low', 'medium'])
+  })
+
   it.each([
     {
       provider: LLMProviders.OpenAI,

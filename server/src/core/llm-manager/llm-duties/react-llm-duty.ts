@@ -1754,9 +1754,14 @@ export class ReActLLMDuty extends LLMDuty {
     }
     // Keep the focused transcript during recovery, but let the configured
     // reasoning policy take over until the desktop warnings clear.
+    const interactionLevels = reasoningEffortLevels ?? modelCapabilities?.reasoning
+    const lastAction = checkpointInput?.executionHistory.at(-1)
+    const routineDesktop = options.interactionFocus === 'desktop' && options.hasDesktopControls &&
+      modelSettings.reasoning === 'auto' && interactionLevels?.includes('none') &&
+      lastAction?.status === 'success' && !options.isRecoveryAttempt && !options.isOutputRecoveryAttempt
     const interactionReasoning = options.interactionFocus && modelSettings.reasoning !== 'none' &&
-      !checkpointInput?.executionHistory.at(-1)?.desktopConvergence?.restoreReasoning
-      ? getLowestEnabledReasoning(reasoningEffortLevels ?? modelCapabilities?.reasoning)
+      !lastAction?.desktopConvergence?.restoreReasoning
+      ? routineDesktop ? 'none' : getLowestEnabledReasoning(interactionLevels)
       : undefined
     // Private calls choose effort for this request. Continued work still uses
     // the task's configured settings and provider-specific defaults.
