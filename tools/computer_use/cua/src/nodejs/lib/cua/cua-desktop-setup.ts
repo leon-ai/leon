@@ -3,8 +3,10 @@ import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { execa } from 'execa'
+import { MacComputerPermission } from '@@/bridges/runtime/contracts/device-execution'
 import { asRecord, parseJsonRecord } from '../utils'
 
 const WAYLAND_ENV = 'CUA_DRIVER_RS_ENABLE_WAYLAND'
@@ -18,11 +20,23 @@ const SETTINGS_SCHEMA = 'org.gnome.shell'
 const ENABLED_EXTENSIONS_KEY = 'enabled-extensions'
 const EMPTY_STRING_ARRAY = '@as []'
 const PERMISSION_TIMEOUT_MS = 15_000
+const GRANT_CHECK_INTERVAL_MS = 2_000
+const MAX_GRANT_CHECKS = 45
 
-enum MacPermission {
-  Accessibility = 'Accessibility',
-  ScreenRecording = 'Screen Recording',
-  DirectCapture = 'direct capture'
+function missingPermission(status: Record<string, unknown>): MacComputerPermission | undefined {
+  if (status['accessibility'] === false) {
+    return MacComputerPermission.Accessibility
+  }
+  if (status['screen_recording'] === false) {
+    return MacComputerPermission.ScreenRecording
+  }
+  if (status['accessibility'] !== true || status['screen_recording'] !== true) {
+    throw new Error('I could not verify CuaDriver access.')
+  }
+  if (!status['direct_capture_verification'] && !status['screen_recording_capturable']) {
+    return MacComputerPermission.DirectCapture
+  }
+  return undefined
 }
 
 /**
@@ -91,7 +105,7 @@ export function isCuaWaylandSession(
 export class CuaDesktopSetup {
   private installation: Promise<void> | undefined
   private captureReady = false
-  private readonly requested = new Set<MacPermission>()
+  private readonly requested = new Set<MacComputerPermission>()
 
   public constructor(
     private readonly getResources: () => Promise<string> = async () => {
@@ -115,31 +129,44 @@ export class CuaDesktopSetup {
       return
     }
     const bundle = macDriverBundle(binary)
-    let status = await macPermissions(bundle, ['--status-only'], input.signal)
-    let missing: MacPermission | undefined
+    const readStatus = async (): Promise<MacComputerPermission | undefined> => {
+      return missingPermission(await macPermissions(bundle, ['--status-only'], input.signal))
+    }
+    let missing = await readStatus()
+    let waiting = false
 
-    if (status['accessibility'] === false) {
-      missing = MacPermission.Accessibility
-    } else if (status['screen_recording'] === false) {
-      missing = MacPermission.ScreenRecording
-    } else if (status['accessibility'] && status['screen_recording'] && !status['direct_capture_verification']) {
-      missing = MacPermission.DirectCapture
-    }
+    try {
+      while (missing) {
+        input.signal?.throwIfAborted()
+        if (this.requested.has(missing)) {
+          throw new Error('Cua Driver access is pending.')
+        }
+        this.requested.add(missing)
+        waiting = true
+        input.onProgress?.({
+          source: 'report', message: `I need ${missing} access for CuaDriver.`,
+          data: { macPermission: missing }, activity: true
+        })
 
-    if (missing && !this.requested.has(missing)) {
-      input.signal?.throwIfAborted()
-      this.requested.add(missing)
-      input.onProgress?.({
-        source: 'log', message: `I need ${missing} access for Cua Driver. Please review the macOS prompt.`
-      })
-      const args = missing === MacPermission.DirectCapture ? ['--probe-direct-capture'] : []
-      status = await macPermissions(bundle, args, input.signal)
+        const current = missing
+        const direct = current === MacComputerPermission.DirectCapture
+        missing = missingPermission(await macPermissions(bundle, direct ? ['--probe-direct-capture'] : [], input.signal))
+        // Opening Settings only registers the driver. Wait for the switch without
+        // prompting again or replaying any desktop action. Direct capture has its own dialog.
+        for (let check = 0; !direct && missing === current && check < MAX_GRANT_CHECKS; check++) {
+          await delay(GRANT_CHECK_INTERVAL_MS, undefined, { signal: input.signal })
+          missing = await readStatus()
+        }
+      }
+      this.captureReady = true
+    } finally {
+      if (waiting && !input.signal?.aborted) {
+        input.onProgress?.({
+          source: 'report', message: this.captureReady ? 'CuaDriver access granted.' : 'CuaDriver access is pending.',
+          data: { macPermission: null }
+        })
+      }
     }
-    if (!status['accessibility'] || !status['screen_recording'] ||
-        !(status['direct_capture_verification'] || status['screen_recording_capturable'])) {
-      throw new Error('Cua Driver access is pending.')
-    }
-    this.captureReady = true
   }
 
   /**

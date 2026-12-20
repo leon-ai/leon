@@ -2,9 +2,23 @@ import { queryOptions } from '@tanstack/react-query'
 import {
   DESKTOP_BROWSER_USE_PATH,
   DESKTOP_COMPUTER_USE_PATH,
+  DESKTOP_PRIVACY_SETTINGS_PATH,
   type DesktopComputerUseApproval,
   type DesktopComputerUseSetup
 } from '../../../../bridges/runtime/contracts/desktop-client'
+import type { MacComputerPermission } from '../../../../bridges/runtime/contracts/device-execution'
+
+/**
+ * Open the requested privacy pane. Only the driver can confirm a grant.
+ */
+export async function openPrivacySettings(permission: MacComputerPermission): Promise<void> {
+  const response = await fetch(DESKTOP_PRIVACY_SETTINGS_PATH, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ permission })
+  })
+  if (!response.ok) {
+    throw new Error('I couldn’t open System Settings.')
+  }
+}
 
 /**
  * Reads the remote server address from the local Desktop host before sign-in.

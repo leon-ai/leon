@@ -19,7 +19,10 @@ const OS_MARKERS: ReadonlyArray<readonly [TurnClientOS, RegExp]> = [
   [TurnClientOS.Linux, /\blinux\b/i]
 ]
 
-function platformOS(client: Navigator): TurnClientOS {
+/**
+ * Identify the platform of the client displaying the conversation.
+ */
+export function platformOS(client: Navigator): TurnClientOS {
   const { userAgentData } = client as Navigator & { userAgentData?: { platform?: string } }
   const platform = userAgentData?.platform ?? ''
   const os = OS_MARKERS.find(([, marker]) => marker.test(platform))?.[0] ??

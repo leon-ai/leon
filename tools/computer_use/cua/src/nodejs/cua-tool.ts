@@ -50,7 +50,10 @@ export default class CuaTool extends Tool {
       getDriverPath: async (purpose) => {
         const binary = await this.getBinaryPath('cua-driver')
         if (purpose === 'live') {
-          await this.desktopSetup.ensureLive(binary, activity)
+          await this.desktopSetup.ensureLive(binary, {
+            ...activity,
+            onProgress: context?.onProgress ?? activity.onProgress
+          })
         }
         return binary
       },

@@ -11,7 +11,8 @@ import { isLoopbackBackend, requestBackend, readBackendJSON } from './backend.js
 import { createFileStore } from './files.js'
 import { assertCoreUpdateCompatibility, type PreparedUpdate } from './compatibility.js'
 import contract from '../runtime/desktop-contract.mjs'
-import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DESKTOP_PERSONALIZATION_PATH, DESKTOP_SIGN_IN_RETURN_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
+import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DESKTOP_PERSONALIZATION_PATH, DESKTOP_PRIVACY_SETTINGS_PATH, DESKTOP_SIGN_IN_RETURN_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
+import { MacComputerPermission } from '../../../bridges/runtime/contracts/device-execution'
 import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER, TurnClientOS, TurnClientType } from '../../../bridges/runtime/contracts/turn-client'
 import { isWebAppPath, webAppRedirect } from '../../../bridges/runtime/contracts/web-app-paths'
 import { DESKTOP_LOOPBACK_HOST, DESKTOP_OAUTH_META_NAME, DESKTOP_OAUTH_PATH, isDesktopOAuthReturn } from '../../../bridges/runtime/contracts/oauth-popup'
@@ -38,6 +39,7 @@ interface GatewayOptions {
   onSignInReturn?: () => void
   notifications?: HostAPI
   openOAuthURL?: (url: string) => Promise<void>
+  openPrivacySettings?: (url: string) => Promise<void>
   computerUse?: {
     turnHeaders: () => Promise<Record<string, string>>
     setup: () => Promise<DesktopComputerUseSetup | null>
@@ -92,7 +94,7 @@ async function readBody(request: IncomingMessage, maximumBytes = MAXIMUM_REQUEST
  * Owns one loopback origin, private backend cookies and streamed API responses.
  */
 export async function createGateway({ frontend, startupFrontend, backendOrigin, backendSession, reportPath, onDiagnosticPaste, onDiagnosticWindow, state, bootstrap, desktopUpdates, preparedUpdate,
-  bootstrapPhase, onPersonalization, onSignInReturn, notifications, openOAuthURL, computerUse }: GatewayOptions): Promise<Gateway> {
+  bootstrapPhase, onPersonalization, onSignInReturn, notifications, openOAuthURL, openPrivacySettings, computerUse }: GatewayOptions): Promise<Gateway> {
   if (typeof frontend !== 'function') {
     frontend = path.resolve(frontend)
   }
@@ -368,6 +370,22 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
     }
     if (bootstrap && url.pathname.startsWith(DESKTOP_BOOTSTRAP_PATH)) {
       await bootstrap(request, response, url, readBody)
+      return
+    }
+    if (url.pathname === DESKTOP_PRIVACY_SETTINGS_PATH) {
+      if (!openPrivacySettings || request.method !== 'POST' || request.headers.origin !== origin) {
+        response.writeHead(403).end()
+        return
+      }
+      // Never pass a URL from a tool or the renderer to the system shell.
+      const { permission } = JSON.parse((await readBody(request, 256)).toString())
+      if (permission !== MacComputerPermission.Accessibility && permission !== MacComputerPermission.ScreenRecording) {
+        response.writeHead(400).end()
+        return
+      }
+      const pane = permission === MacComputerPermission.Accessibility ? 'Privacy_Accessibility' : 'Privacy_ScreenCapture'
+      await openPrivacySettings('x-apple.systempreferences:com.apple.preference.security?' + pane)
+      response.writeHead(204).end()
       return
     }
     if (computerUse && url.pathname === DESKTOP_BROWSER_USE_PATH) {

@@ -87,6 +87,38 @@ test('a startup page retains its assets until navigation opens the ready fronten
   assert.equal(await client.text(), 'export default \'client-entry\'')
 })
 
+test('only the local desktop session can open the two computer access panes', async (t) => {
+  const opened = []
+  const gateway = await createGateway({
+    frontend: os.tmpdir(),
+    openPrivacySettings: async (url) => {
+      opened.push(url)
+    }
+  })
+  t.after(() => gateway.close())
+
+  const entry = await fetch(gateway.entry, { redirect: 'manual' })
+  const cookie = entry.headers.getSetCookie()[0].split(';')[0]
+  const headers = { cookie, origin: gateway.origin }
+  const open = async (permission, requestHeaders = headers) => {
+    const response = await fetch(new URL('/__desktop/privacy-settings', gateway.origin), {
+      method: 'POST', headers: requestHeaders, body: JSON.stringify({ permission })
+    })
+    return response.status
+  }
+
+  assert.equal(await open('Accessibility', { cookie }), 403)
+  assert.equal(await open('Accessibility', { origin: gateway.origin }), 401)
+  assert.equal(await open('https://example.org/'), 400)
+  assert.equal(await open('direct capture'), 400)
+  assert.equal(await open('Accessibility'), 204)
+  assert.equal(await open('Screen Recording'), 204)
+  assert.deepEqual(opened, [
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+  ])
+})
+
 test('only the local desktop session can bring back or expand the setup window', async (t) => {
   const actions = []
   const gateway = await createGateway({

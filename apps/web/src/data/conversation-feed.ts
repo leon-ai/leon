@@ -9,6 +9,7 @@ import { getConnectionSetupDescriptor } from './connection-setup-contract'
 import { readMaskedPackageLogo } from '../../../../aurora/src/contracts/package-logo'
 import { PreparationStatus } from '../../../../aurora/src/v2/contracts/preparation'
 import { BROWSER_USE_PERMISSION_WIDGET, COMPUTER_USE_PERMISSION_WIDGET } from '../../../../bridges/runtime/contracts/desktop-client'
+import { COMPUTER_USE_DEVICE_TOOL, MacComputerPermission } from '../../../../bridges/runtime/contracts/device-execution'
 
 const entryCache = new WeakMap<ConversationRecord, { active: boolean, entry: FeedEntry }>()
 const toolCache = new WeakMap<ConversationTool, FeedToolCall>()
@@ -593,6 +594,13 @@ export function toFeedEntry(record: ConversationRecord, running: boolean): FeedE
 
     return entry
   }
+  // Keep the prompt outside collapsible tool groups and out of saved history.
+  const pending = active ? record.agentResponseTrace?.toolCalls.findLast((call) =>
+    call.status === 'running' && call.name.startsWith(COMPUTER_USE_DEVICE_TOOL + '.')
+  )?.output : undefined
+  const macPermission = pending && typeof pending === 'object' && 'macPermission' in pending
+    ? Object.values(MacComputerPermission).find((permission) => permission === pending['macPermission'])
+    : undefined
   const metrics = { ...record.agentResponseTrace?.metrics, ...record.llmMetrics }
   const entry: FeedEntry = record.who === 'owner' ? {
     id: record.messageId, role: 'owner', content: record.message, sentAt: record.sentAt,
@@ -605,6 +613,7 @@ export function toFeedEntry(record: ConversationRecord, running: boolean): FeedE
     sentAt: record.sentAt,
     metrics,
     status: active ? FeedTurnStatus.InProgress : FeedTurnStatus.Completed,
+    ...(macPermission ? { macPermission } : {}),
     ...(record.draftGeneration ? { answerGenerationId: record.draftGeneration } : {}),
     durationMs: metrics.durationMs ?? 0,
     activities: toActivities(record.agentResponseTrace ?? {

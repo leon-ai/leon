@@ -316,6 +316,7 @@ async function showClient(server: string): Promise<void> {
       }
     },
     openOAuthURL: (url) => shell.openExternal(url),
+    ...(process.platform === 'darwin' && { openPrivacySettings: (url: string): Promise<void> => shell.openExternal(url) }),
     ...(device ? { computerUse: device } : {}),
     ...(bootstrapController ? {
       bootstrap: bootstrapAPI(bootstrapController, { openLogs: async (file) => {

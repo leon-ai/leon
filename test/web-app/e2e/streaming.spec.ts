@@ -8,7 +8,7 @@ import { setFixtureTheme, test, expect, SESSION_ID, SESSION_URL, toolContentsFix
 import { CODE_PREVIEW_LINES } from '../../../apps/web/src/components/code-view/code-highlight-types'
 import { FyiKind } from '../../../server/src/core/fyi/fyi-contract'
 import { LogoMaskMode } from '../../../aurora/src/contracts/package-logo'
-import { DESKTOP_META_NAME, WebPreferenceKey } from '../../../bridges/runtime/contracts/desktop-client'
+import { DESKTOP_META_NAME, DESKTOP_PRIVACY_SETTINGS_PATH, WebPreferenceKey } from '../../../bridges/runtime/contracts/desktop-client'
 import {
   TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_COLOR_SCHEME_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
 } from '../../../bridges/runtime/contracts/turn-client'
@@ -229,6 +229,50 @@ test('keeps failed favicons quiet and retries only after the cooldown on intent'
   await link.focus()
   await expect(link.locator('img')).toHaveAttribute('data-loaded', 'true')
   expect(icons).toBe(2)
+})
+
+test('Mac access follows the active observation and waits for the driver after opening Settings', async ({ page, ui }) => {
+  const opened: string[] = []
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'macOS' }) })
+  })
+  await page.route('**' + DESKTOP_PRIVACY_SETTINGS_PATH, (route) => {
+    opened.push(route.request().postDataJSON().permission)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto(SESSION_URL)
+  await page.evaluate((name) => {
+    const marker = document.createElement('meta')
+    marker.name = name
+    document.head.append(marker)
+  }, DESKTOP_META_NAME)
+
+  let sequence = 0
+  const emit = (type: string, data: Record<string, unknown>): Promise<void> => ui.emit([{
+    type, data, sequence: ++sequence, session_id: SESSION_ID,
+    turn_id: 'observe-window', response_id: 'window', created_at: Date.now()
+  }])
+  const progress = (macPermission: string | null, status = 'running'): Promise<void> => emit('tool_call', { tool_call: {
+    id: 'observe', name: 'computer_use.cua.observe', status, output: { macPermission }
+  } })
+  await emit('turn_status', { status: 'accepted' })
+  await progress('Accessibility')
+  const card = page.getByRole('region', { name: 'Computer access' })
+  const settings = card.getByRole('button', { name: 'Open System Settings' })
+  await expect(card).toContainText('Accessibility')
+  await expect(card).toContainText('CuaDriver')
+  await settings.click()
+  await expect.poll(() => opened).toEqual(['Accessibility'])
+  await expect(card).toBeVisible()
+  await progress('Screen Recording')
+  await expect(card).toContainText('Screen & System Audio Recording')
+  await progress('direct capture')
+  await expect(card).toContainText('Allow')
+  await expect(settings).toHaveCount(0)
+  await progress(null)
+  await expect(card).toHaveCount(0)
+  await progress('Accessibility', 'error')
+  await expect(card).toHaveCount(0)
 })
 
 for (const legacy of [false, true]) {

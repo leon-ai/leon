@@ -26,7 +26,7 @@ import { ToolPreparation } from '@/components/tool-call/tool-preparation'
 import { WorkingMessage } from '@/components/working-message'
 import { ActivityTimestamp } from '@/components/activity-timestamp'
 import { isDesktopClient } from '@/data/turn-client'
-import { ComputerUsePermission } from '@/components/desktop-setup/computer-use-permission'
+import { ComputerUsePermission, MacPermissionCard } from '@/components/desktop-setup/computer-use-permission'
 import { useActivityNodeEntrance } from '@/hooks/use-activity-node-entrance'
 import { PreparationStatus, PreparationWidget } from '../../../../../aurora/src/v2/widgets/preparation'
 import { TurnPhase } from '../../../../../server/src/core/turn-lifecycle/observability/timing-contract'
@@ -447,6 +447,7 @@ export const LeonMessage = memo(function LeonMessage({ entry }: LeonMessageProps
           {activities.length > 0 ? <div className="leon-message-activities">{activities}</div> : undefined}
         </ProcessGroup>
       ) : activities}
+      {!entry.continues && entry.macPermission && <MacPermissionCard key={entry.macPermission} permission={entry.macPermission} />}
       {hasAnswer ? (
         <FinalAnswer animationId={`${entry.id}:${entry.answerGenerationId ?? 'accepted'}:final-answer`}
           active={entry.status !== FeedTurnStatus.Completed}

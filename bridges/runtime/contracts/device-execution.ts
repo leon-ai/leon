@@ -9,6 +9,14 @@ export const CORE_DEVICE_SELECTION = '$core'
 export const COMPUTER_USE_TOOLKIT_ID = 'computer_use'
 export const COMPUTER_USE_TOOL_ID = 'cua'
 export const COMPUTER_USE_DEVICE_TOOL = `${COMPUTER_USE_TOOLKIT_ID}.${COMPUTER_USE_TOOL_ID}`
+
+/** macOS grants requested by the computer-use driver during observation. */
+export enum MacComputerPermission {
+  Accessibility = 'Accessibility',
+  ScreenRecording = 'Screen Recording',
+  DirectCapture = 'direct capture'
+}
+
 export const BROWSER_USE_TOOLKIT_ID = 'browser_use'
 export const BROWSER_USE_TOOL_ID = 'browser-use'
 export const BROWSER_USE_DEVICE_TOOL = `${BROWSER_USE_TOOLKIT_ID}.${BROWSER_USE_TOOL_ID}`
