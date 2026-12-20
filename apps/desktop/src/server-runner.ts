@@ -5,6 +5,11 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import type { ServiceConfiguration, HostError } from './types.js'
 import { desktopSessionEnvironment } from './desktop-session.js'
+import { setLinuxProcessName } from '../../../bridges/runtime/nodejs/process-name.js'
+
+const SERVICE_PROCESS_NAME = 'leon-service'
+
+setLinuxProcessName(SERVICE_PROCESS_NAME)
 
 const configuration = JSON.parse(await readFile(process.argv[2]!, 'utf8')) as ServiceConfiguration
 const { node, codebase, environment, controlPath, controlToken, directory } = configuration

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { currentRuntime, activateRuntime, runtimeEnvironment, writeRuntimeJSON, pruneRuntimeVersions } from './distribution/runtime.js'
 import { recordUpdateProgress, finishUpdateProgress } from './update/progress.js'
 import { getUpdateStatePath } from './update/paths.js'
+import { LEON_LAUNCHER_PROCESS_NAME, setLinuxProcessName } from '../bridges/runtime/nodejs/process-name.js'
 import { CORE_READY_EVENT, LEON_RESTART_EXIT_CODE, LEON_UPDATE_EXIT_CODE, UpdatePhase } from '../bridges/runtime/contracts/update-status.js'
 
 const READY_TIMEOUT_MS = 120_000
@@ -145,6 +146,7 @@ export async function runRuntime(installation, { signal } = {}) {
 }
 
 if (process.argv[1] && await fs.realpath(process.argv[1]) === await fs.realpath(fileURLToPath(import.meta.url))) {
+  setLinuxProcessName(LEON_LAUNCHER_PROCESS_NAME)
   runRuntime(process.env.LEON_RUNTIME_HOME).catch((error) => {
     console.error(error)
     process.exitCode = 1

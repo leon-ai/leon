@@ -3,10 +3,15 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { resolveLeonHomePath, runtimeExecutable } from './runtime/binaries.js'
 import { getUpdateStatePath } from './update/paths.js'
+import { LEON_LAUNCHER_PROCESS_NAME, setLinuxProcessName } from '../bridges/runtime/nodejs/process-name.js'
 import { LEON_UPDATE_EXIT_CODE, UpdatePhase } from '../bridges/runtime/contracts/update-status.js'
 
 // One-off build commands need the pinned Node version without touching server update state.
 const once = process.argv[2] === '--once'
+if (!once) {
+  setLinuxProcessName(LEON_LAUNCHER_PROCESS_NAME)
+}
+
 if (!once && process.env.LEON_RUNTIME_HOME) {
   const { runRuntime } = await import('./run-runtime.js')
   await runRuntime(process.env.LEON_RUNTIME_HOME)
