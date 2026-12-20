@@ -45,13 +45,13 @@ minimumReleaseAgeStrict: true
 minimumReleaseAgeExclude:
   - '@ai-sdk/openai@4.0.134'
   - '@ai-sdk/provider-utils@5.0.92'
-  - '@trycua/cua-driver@0.78.0'
-  - '@trycua/cua-driver-darwin-arm64@0.78.0'
-  - '@trycua/cua-driver-darwin-x64@0.78.0'
-  - '@trycua/cua-driver-linux-arm64-gnu@0.78.0'
-  - '@trycua/cua-driver-linux-x64-gnu@0.78.0'
-  - '@trycua/cua-driver-win32-arm64-msvc@0.78.0'
-  - '@trycua/cua-driver-win32-x64-msvc@0.78.0'
+  - '@trycua/cua-driver@0.79.0'
+  - '@trycua/cua-driver-darwin-arm64@0.79.0'
+  - '@trycua/cua-driver-darwin-x64@0.79.0'
+  - '@trycua/cua-driver-linux-arm64-gnu@0.79.0'
+  - '@trycua/cua-driver-linux-x64-gnu@0.79.0'
+  - '@trycua/cua-driver-win32-arm64-msvc@0.79.0'
+  - '@trycua/cua-driver-win32-x64-msvc@0.79.0'
 
 # Do not let `pnpm run` auto-install dependencies before running scripts
 verifyDepsBeforeRun: false
