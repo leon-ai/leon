@@ -684,6 +684,10 @@ export class ReActLLMDuty extends LLMDuty {
               : []
           }
         )
+        if (continuation.assistedProvider) {
+          catalog.assistedProvider = continuation.assistedProvider
+          connectionProviders.push(continuation.assistedProvider)
+        }
         const connectionContext =
           connectionProviders.length > 0
             ? [
@@ -741,6 +745,7 @@ export class ReActLLMDuty extends LLMDuty {
           originalInput,
           clarificationQuestion: reason,
           planWidgetId: planWidgetIdValue,
+          ...(catalog.assistedProvider ? { assistedProvider: catalog.assistedProvider } : {}),
           ...state,
           loadedToolkitIds: catalog.loadedToolkitIds,
           loadedToolNames: catalog.loadedToolNames,
@@ -781,6 +786,7 @@ export class ReActLLMDuty extends LLMDuty {
           return surface.id
         } : undefined,
         ...(agentTurn ? {
+          ownerRequest: { sessionId, utterance: ownerInput },
           drainOwnerMessages: agentTurn.drainOwnerMessages,
           getOwnerMessageSignal: agentTurn.getOwnerMessageSignal
         } : {}),
@@ -862,7 +868,7 @@ export class ReActLLMDuty extends LLMDuty {
             await this.emitProgress(activity.content, null, activity)
           }
           if (lookupToolName && (
-            temporaryContext.hasMore || this.hasOwnerMessages ||
+            temporaryContext.hasMore || this.hasOwnerMessages || catalog.assistedProvider ||
             options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
             options.isOutputRecoveryAttempt || options.isFinalizationAttempt || state.trackedSteps.length ||
             state.executionHistory.some((execution) => execution.status !== 'success') ||
@@ -895,7 +901,7 @@ export class ReActLLMDuty extends LLMDuty {
             })),
             persona: PERSONA.getDutyRuntimeContextFields({ includeMood: true }),
             tool_guidance: progressiveGuidance,
-            connection_guidance: buildAgentConnectionGuidance(state.executionHistory),
+            connection_guidance: buildAgentConnectionGuidance(tools),
             elapsed_ms: options.elapsedMs,
             remaining_operational_iterations: options.remainingIterations,
             execution_budget: this.runBudget?.deadlineAt === undefined ? null : {

@@ -26,6 +26,7 @@ export interface AgentLoopContinuationState {
   originalInput: string
   clarificationQuestion: string
   planWidgetId: string
+  assistedProvider?: string
   trackedSteps: TrackedPlanStep[]
   executionHistory: ExecutionRecord[]
   loadedToolkitIds: string[]
@@ -309,6 +310,7 @@ export function createAgentLoopContinuationState(
   params: ContinuationInput & {
     clarificationQuestion: string
     planWidgetId: string
+    assistedProvider?: string
     toolOrder?: string[]
     planTracking?: boolean
     auroraMode?: AuroraMode
@@ -321,6 +323,7 @@ export function createAgentLoopContinuationState(
     originalInput: params.originalInput,
     clarificationQuestion: params.clarificationQuestion,
     planWidgetId: params.planWidgetId,
+    ...(params.assistedProvider ? { assistedProvider: params.assistedProvider } : {}),
     trackedSteps: structuredClone(params.trackedSteps),
     executionHistory: structuredClone(params.executionHistory),
     loadedToolkitIds,
@@ -351,6 +354,7 @@ export function isAgentLoopContinuationStateValid(
     typeof state.originalInput === 'string' &&
     typeof state.clarificationQuestion === 'string' &&
     typeof state.planWidgetId === 'string' &&
+    (state.assistedProvider === undefined || typeof state.assistedProvider === 'string') &&
     Array.isArray(state.trackedSteps) &&
     Array.isArray(state.executionHistory) &&
     Array.isArray(state.loadedToolkitIds) &&

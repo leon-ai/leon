@@ -185,12 +185,20 @@ test('sends guided setup through ordinary owner commands and retains retry ident
   await page.reload()
   await expect(card.getByText('You can follow setup progress in the conversation.', { exact: true })).toBeVisible()
   await expect(card.getByLabel('Client ID', { exact: true })).toBeVisible()
+  view = connectionPreviewView(preview, 'oauth', Step.Choice, true)
+  await ui.emit([{
+    type: 'session_changed', sequence: 1, session_id: SESSION_ID, turn_id: commands[0]!.id,
+    response_id: null, created_at: Date.now(), data: { is_running: false }
+  }])
+  await expect(card.getByLabel('Client ID', { exact: true })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Connect TickTick', exact: true })).toBeEnabled()
   expect(commands).toHaveLength(2)
 })
 
 for (const name of ['notion', 'spotify']) {
   for (const result of ['connected', 'failed'] as const) {
     test(`returns from ${name} authorization with ${result} status without leaving the conversation`, async ({ page, ui, context }) => {
+      await page.clock.install()
       const preview = CONNECTION_PREVIEWS[`connection-${name}`]!
       const configured = name === 'notion'
       ui.history.get(SESSION_ID)!.push({ who: 'leon', messageId: `connection-${name}`, message: '', sentAt: Date.now(),
@@ -198,13 +206,14 @@ for (const name of ['notion', 'spotify']) {
       let view = connectionPreviewView(preview, 'oauth', configured ? Step.Choice : Step.Credentials, configured)
       let callback = ''
       let returned = false
-      let cancelled = false
+      let cancelled: boolean | undefined
       let connectAttempts = 0
       await context.route('**/oauth-fixture', async (route) => {
         await route.fulfill({ contentType: 'text/html', headers: { 'Cross-Origin-Opener-Policy': 'same-origin' },
           body: `<a href="${callback}">Authorize test account</a>` })
       })
       await context.route('**/api/v1/connections/complete?**', async (route) => {
+        returned = true
         const completion = renderOAuthCompletion(Object.fromEntries(new URL(route.request().url()).searchParams))!
         await route.fulfill({ contentType: 'text/html', body: completion.html,
           headers: { 'Content-Security-Policy': completion.contentSecurityPolicy } })
@@ -221,13 +230,14 @@ for (const name of ['notion', 'spotify']) {
           destination.searchParams.set('provider', preview.provider)
           destination.searchParams.set('connection_result', result)
           callback = destination.toString()
-          returned = true
           // The provider origin differs from the conversation, as in real OAuth.
           await route.fulfill({ json: { view, authorization_url: `${destination.origin.replace('127.0.0.1', 'localhost')}/oauth-fixture` } })
           return
         }
-        if (returned) {
+        if (connectAttempts && body.action === Action.Refresh) {
           cancelled = body.authorization_failed
+        }
+        if (returned) {
           view = connectionPreviewView(preview, 'oauth', result === 'connected' ? Step.Connected : 'cancelled', configured)
         }
         await route.fulfill({ json: { view } })
@@ -258,6 +268,11 @@ for (const name of ['notion', 'spotify']) {
       if (!configured) {
         await expect(card.getByLabel('Client ID', { exact: true })).toHaveValue('')
       }
+      // The owner can return to chat while the isolated provider is still open.
+      await page.bringToFront()
+      await page.clock.runFor(2_000)
+      await expect(card.getByRole('button', { name: 'Cancel sign-in' })).toBeEnabled()
+      expect(cancelled).toBeUndefined()
       await popup.getByRole('link', { name: 'Authorize test account', exact: true }).click()
       await expect.poll(() => popup.isClosed()).toBe(true)
       if (result === 'connected') {
@@ -359,7 +374,7 @@ test('reports blocked authorization windows without sending credentials or leavi
   await expect(page).toHaveURL(new RegExp(`${SESSION_ID}$`))
 })
 
-for (const action of ['close', 'navigate'] as const) {
+for (const action of ['cancel after closing the popup', 'navigate'] as const) {
   test(`cleans up authorization when the owner chooses to ${action}`, async ({ page, ui, context }) => {
     const preview = CONNECTION_PREVIEWS['connection-notion']!
     ui.history.get(SESSION_ID)!.push({ who: 'leon', messageId: 'pending-card', message: '', sentAt: Date.now(),
@@ -382,9 +397,10 @@ for (const action of ['close', 'navigate'] as const) {
     const card = page.getByRole('region', { name: 'Notion', exact: true })
     const [popup] = await Promise.all([page.waitForEvent('popup'), card.getByRole('button', { name: 'Connect Notion', exact: true }).click()])
     await expect(popup).toHaveURL(/\/oauth-fixture$/)
-    if (action === 'close') {
+    if (action !== 'navigate') {
       await popup.close()
       await page.bringToFront()
+      await card.getByRole('button', { name: 'Cancel sign-in' }).click()
       await expect(card.getByRole('status')).toContainText('Authorization was cancelled')
       await expect(card.getByRole('button', { name: 'Connect Notion', exact: true })).toBeEnabled()
     } else {

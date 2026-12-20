@@ -11,6 +11,7 @@ import {
   type ExperienceLoadResult
 } from '@/core/experience-manager/experience-manager'
 import { CATALOG_SEARCH_TOOL_NAME, createCatalogSearchTool } from '@/core/tool-manager/catalog/agent-catalog'
+import { takeAssistedSetup } from '@/core/connections/connection-catalog'
 import {
   BROWSER_USE_DEVICE_TOOL, BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID,
   COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION
@@ -130,18 +131,18 @@ const AGENT_TOOLKIT_ROUTING_SEGMENTER = new Intl.Segmenter(undefined, {
 })
 
 /**
- * Loads setup instructions only while a connection-blocked call is unresolved.
+ * Keep setup guidance in sync with the capabilities offered to this model call.
  */
 export function buildAgentConnectionGuidance(
-  executions: ExecutionRecord[]
+  tools: OpenAITool[]
 ): string {
-  const needsSetup = getPendingConnectionProviders(executions).length > 0
+  const needsSetup = tools.some((tool) => tool.function.name === CONNECTION_SETUP_TOOL_NAME)
 
   return needsSetup
     ? `<connection_setup>
 - A connection_required tool observation means the connection setup card has already been displayed. Explain the needed step briefly in the owner's language, using the supplied tool-owned setup facts; do not repeat the entire wizard. Never collect tokens, passwords or client secrets through ordinary chat, Aurora Form or Generated UI; use the trusted connection card.
 - Answer setup questions using those facts. Offer to complete setup through the owner's browser or let them use the card manually. Keep the original task pending unless the owner cancels or changes it. For manual setup, use request_clarification to pause and ask the owner to select Continue after connecting.
-- When the owner asks you to handle setup, use browser tools and submit the declared credentials through setup_connection, not shell commands or settings files. The application name supplied in the owner's setup request takes precedence over tool defaults. OAuth application setup still requires provider authorization through the connection card.
+- For assisted setup, open setup_url with browser tools, follow the supplied instructions and use redirect_uri exactly. Use the owner's application name. Submit the declared fields through setup_connection, never shell commands or settings files. Ask the owner to authorize through the card only after application setup is complete.
 - Never quote secrets in chat, plans, or summaries, retrieve unrelated credentials from files or browser storage, or bypass the connection layer. Refer to the exact callback URL displayed in the card; do not invent it.
 - After browser setup, refresh the card to confirm the connection is ready and resume the original task without requiring the owner to select Continue.
 - On a resumed turn, current_connection_context contains refreshed connection facts. These supersede earlier setup observations. Do not retry a blocked call until the connection is ready; if ready, resume the original task with the failed call. Authorization alone does not complete the original task.
@@ -150,10 +151,29 @@ export function buildAgentConnectionGuidance(
 }
 
 /**
- * Derives setup scope from unresolved calls, including restored continuations.
+ * Derives setup scope from an explicit card request or unresolved calls.
  * Live connection state prevents a stale failed call from reopening setup.
  */
-function getPendingConnectionProviders(executions: ExecutionRecord[]): string[] {
+function getPendingConnectionProviders(executions: ExecutionRecord[], catalog: AgentToolCatalog): string[] {
+  const needsConnection = (provider: string): boolean => {
+    try {
+      const tool = TOOLKIT_REGISTRY.getConnectionTool(provider)
+
+      return TOOLKIT_REGISTRY.needsToolConnection(tool.toolkit_id, tool.tool_id)
+    } catch {
+      // A removed tool cannot be configured by a restored task.
+      return false
+    }
+  }
+
+  if (catalog.assistedProvider) {
+    if (needsConnection(catalog.assistedProvider)) {
+      return [catalog.assistedProvider]
+    }
+    delete catalog.assistedProvider
+  }
+
+
   const latestCalls = new Map(executions.map((execution) => [execution.function, execution]))
   const providers = [...latestCalls.values()].flatMap((execution) => {
     const observation = parseToolCallArguments(execution.observation)
@@ -168,15 +188,7 @@ function getPendingConnectionProviders(executions: ExecutionRecord[]): string[] 
     return required.filter((provider): provider is string => typeof provider === 'string')
   })
 
-  return [...new Set(providers)].filter((provider) => {
-    try {
-      const tool = TOOLKIT_REGISTRY.getConnectionTool(provider)
-      return TOOLKIT_REGISTRY.needsToolConnection(tool.toolkit_id, tool.tool_id)
-    } catch {
-      // A removed tool cannot be configured by a restored task.
-      return false
-    }
-  })
+  return [...new Set(providers)].filter(needsConnection)
 }
 
 const CREATIVE_DIRECTION = `<creative_direction>
@@ -405,6 +417,7 @@ export interface AgentCallableFunction {
 }
 
 export interface AgentToolCatalog extends AgentUICatalog {
+  assistedProvider?: string
   functionsByToolName: Map<string, AgentCallableFunction>
   availableToolkitsById: Map<string, AgentToolkitSummary>
   loadedToolkitIds: Set<string>
@@ -556,6 +569,7 @@ export interface AgentLoopParams {
     state: Pick<AgentLoopResult, 'transcript' | 'executionHistory' | 'trackedSteps'>
   ) => Promise<void> | void
   drainOwnerMessages?: () => Promise<AgentToolTranscriptMessage[]>
+  ownerRequest?: { sessionId: string, utterance: string }
   getOwnerMessageSignal?: () => AbortSignal
   onOwnerMessagesApplied?: () => void
   initialExecutionHistory?: ExecutionRecord[]
@@ -1189,6 +1203,9 @@ export async function runAgentLoop(
   const executionHistory = (params.initialExecutionHistory || []).map(
     (execution) => ({ ...execution })
   )
+  if (params.ownerRequest) {
+    applyAssistedSetup(params, transcript, params.ownerRequest.utterance)
+  }
   let trackedSteps = structuredClone(params.initialTrackedSteps || [])
   const iterationLimit = params.maxIterations ?? AGENT_MAX_ITERATIONS
   const startedAt = params.turnStartedAt ?? Date.now()
@@ -1312,14 +1329,15 @@ export async function runAgentLoop(
         if (params.runBudget?.isExpired) {
           return createResumableAgentResult('deadline', transcript, executionHistory, trackedSteps)
         }
-        // Keep setup out of ordinary turns and narrow it to the blocked providers.
+        // Recheck live connection state before each model call.
         const setupIndex = params.catalog.tools.findIndex(
           (tool) => tool.function.name === CONNECTION_SETUP_TOOL_NAME
         )
         if (setupIndex !== -1) {
           params.catalog.tools.splice(setupIndex, 1)
         }
-        const setupTool = createConnectionSetupTool(getPendingConnectionProviders(executionHistory))
+        const providers = getPendingConnectionProviders(executionHistory, params.catalog)
+        const setupTool = createConnectionSetupTool(providers, params.catalog.assistedProvider ? 'oauth' : undefined)
         if (setupTool) {
           params.catalog.tools.push(setupTool)
         }
@@ -1933,6 +1951,21 @@ export async function runAgentLoop(
   )
 }
 
+// Catalog setup can start before any tool has reported a missing connection.
+// Only inspect fresh owner input, never replayed conversation text.
+function applyAssistedSetup(
+  params: AgentLoopParams, transcript: AgentToolTranscriptMessage[], utterance: string
+): void {
+  if (!params.ownerRequest) {
+    return
+  }
+  const setup = takeAssistedSetup(params.ownerRequest.sessionId, utterance)
+  if (setup) {
+    params.catalog.assistedProvider = setup.provider
+    appendAgentRuntimeContext(transcript, { assisted_setup: setup })
+  }
+}
+
 /**
  * Applies queued owner instructions after settling any unstarted call results.
  * Running batches settle before this boundary so their evidence stays ordered.
@@ -1963,7 +1996,12 @@ async function appendPendingOwnerMessages(
     })
   }
 
-  transcript.push(...(messages || []))
+  for (const message of messages || []) {
+    transcript.push(message)
+    if (message.role === 'user') {
+      applyAssistedSetup(params, transcript, message.content)
+    }
+  }
   params.onOwnerMessagesApplied?.()
 
   return true
@@ -3035,7 +3073,9 @@ async function executeAgentToolCall(
 
   if (toolCall.function.name === CONNECTION_SETUP_TOOL_NAME) {
     const input = parseToolCallArguments(toolCall.function.arguments) || {}
-    if (!getPendingConnectionProviders(executionHistory).includes(String(input['provider']))) {
+    const providers = getPendingConnectionProviders(executionHistory, params.catalog)
+    if ((params.catalog.assistedProvider && input['method'] !== 'oauth') ||
+        !providers.includes(String(input['provider']))) {
       return { content: 'Connection setup is not needed for this provider in the current task.', trackedSteps, rejected: true }
     }
 

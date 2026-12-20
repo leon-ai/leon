@@ -3,8 +3,6 @@ import { CONNECTION_AUTHORIZATION_CHANNEL, CONNECTION_SETUP_MESSAGES,
 import { createUUID } from '@/utils/create-uuid'
 import { DESKTOP_OAUTH_META_NAME, DESKTOP_OAUTH_PATH, getOAuthCompletionPath, isOAuthAuthorizationURL, OAUTH_ATTEMPT_TIMEOUT_MS } from '../../../../bridges/runtime/contracts/oauth-popup'
 
-const CLOSED_CHECK_INTERVAL_MS = 500
-
 type AuthorizationOutcome = ConnectionAuthorizationCompletion['result'] | 'closed'
 
 /**
@@ -14,7 +12,6 @@ export class ConnectionAuthorizationError extends Error {}
 
 export interface ConnectionAuthorizationPopup {
   returnURL: string
-  external?: boolean
   authorize: (url: string, signal: AbortSignal) => Promise<AuthorizationOutcome>
   dispose: () => void
 }
@@ -24,7 +21,6 @@ function openSystemBrowserAuthorization(provider: string, id: string, returnURL:
 
   return {
     returnURL,
-    external: true,
     async authorize(url, signal): Promise<AuthorizationOutcome> {
       try {
         const response = await fetch(DESKTOP_OAUTH_PATH, {
@@ -87,12 +83,13 @@ export function openConnectionAuthorization(provider: string): ConnectionAuthori
     }
     settled = true
     clearTimeout(timeout)
-    clearInterval(closedCheck)
     channel.close()
     popup?.close()
     completion.resolve(result)
   }
 
+  // Provider isolation can make a live popup look closed even after chat
+  // regains focus. Wait for the callback, explicit cancellation or timeout.
   channel.onmessage = (event: MessageEvent<ConnectionAuthorizationCompletion>): void => {
     const value = event.data
     if (value?.id === id && value.provider === provider &&
@@ -101,13 +98,7 @@ export function openConnectionAuthorization(provider: string): ConnectionAuthori
     }
   }
   const timeout = setTimeout(dispose, OAUTH_ATTEMPT_TIMEOUT_MS)
-  const closedCheck = setInterval(() => {
-    // COOP can sever the window handle while authorization still has focus.
-    // Treat it as a return only once the owner is back in the conversation.
-    if (popup.closed && document.hasFocus()) {
-      dispose()
-    }
-  }, CLOSED_CHECK_INTERVAL_MS)
+
   return {
     returnURL: returnURL.toString(),
     dispose,

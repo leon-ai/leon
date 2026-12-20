@@ -18,7 +18,7 @@ import {
   runWithProfileContext
 } from '@/core/profile-runtime/profile-context'
 import { isValidProfileName } from '@/core/profile-runtime/profile-paths'
-import { getConnectionCatalog, getConnectionCallbackURL } from './connection-catalog'
+import { getConnectionCatalog, getConnectionCallbackURL, requestAssistedSetup } from './connection-catalog'
 import { CONNECTION_STORE, ConnectionStatus } from './connection-store'
 import { saveConnection, startConnectionOAuth } from './connection-service'
 import { StringHelper } from '@/helpers/string-helper'
@@ -155,17 +155,18 @@ export async function handleConnectionSetup(
         step = SetupStep.Credentials
         break
       case SetupAction.StartSetup:
-        if (!connected()) {
+        if (!connected() && needsApplication) {
           step = SetupStep.Assisted
           event = ownerMessage(
             [
-              `Help me connect ${tool.name} using ${method.name} in my browser, then continue my request.`,
+              `Set up the ${tool.name} ${method.name} app in my browser. Once I authorize access, continue my request.`,
               ...Object.entries(method.setup?.values || {}).map(
                 ([name, value]) => `${name}: ${value}`
               ),
               'Ask me when permission is needed. Keep credentials out of chat.'
             ].join('\n')
           )
+          requestAssistedSetup(input.session_id, event.methodParams.utterance, input.provider, method)
         }
 
         break
