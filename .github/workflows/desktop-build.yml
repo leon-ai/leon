@@ -130,6 +130,21 @@ jobs:
           fi
           xvfb-run -a pnpm run test:desktop:e2e
           pnpm run test:web-app:e2e e2e/connections.spec.ts e2e/attachments.spec.ts -g 'returns from|selects multiple files'
+      - name: Rehearse a native Windows upgrade
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+        run: node apps/desktop/scripts/rehearse-ota.mjs
+      - name: Rehearse a native AppImage upgrade
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] &&
+             [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]; then
+            policy="$RUNNER_TEMP/leon-ota.apparmor"
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile leon-ota "%s/**/leon-ota-*" flags=(unconfined) {\n  userns,\n}\n' "$RUNNER_TEMP" > "$policy"
+            sudo apparmor_parser --replace "$policy"
+          fi
+          TMPDIR="$RUNNER_TEMP" xvfb-run -a node apps/desktop/scripts/rehearse-ota.mjs
       - name: Package and verify the Linux AppImage and Debian package
         if: runner.os == 'Linux' && inputs.package-linux
         run: |
@@ -236,6 +251,12 @@ jobs:
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: node apps/desktop/scripts/verify-release.mjs
+      - name: Rehearse a native upgrade with the same Developer ID
+        if: inputs.test-macos
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: node apps/desktop/scripts/rehearse-ota.mjs
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !inputs.test-macos }}
         with:

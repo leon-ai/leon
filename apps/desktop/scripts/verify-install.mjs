@@ -21,15 +21,15 @@ const execute = promisify(execFile)
 const TIMEOUT = 120_000
 
 /** Serve only verified artifacts on loopback and exercise the bundled updater with an ephemeral key. */
-export async function downloadRelease(directory, metadata, extension, root, config) {
+export async function createUpdateFeed() {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
   const platform = runtimePlatform()
   const channel = '/' + desktopMetadataName(platform)
-  const files = new Map(metadata.files.map(({ url }) => ['/' + url, path.join(directory, url)]))
+  const files = new Map()
   let feed
   const server = createServer((request, response) => {
     const pathname = new URL(request.url, 'http://localhost').pathname
-    if (pathname === channel) {
+    if (pathname === channel && feed) {
       response.end(feed)
     } else if (files.has(pathname)) {
       createReadStream(files.get(pathname)).pipe(response)
@@ -39,8 +39,13 @@ export async function downloadRelease(directory, metadata, extension, root, conf
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  try {
-    const url = 'http://127.0.0.1:' + server.address().port + '/'
+  const url = 'http://127.0.0.1:' + server.address().port + '/'
+
+  function publish(directory, metadata) {
+    for (const file of metadata.files) {
+      assert.equal(path.basename(file.url), file.url)
+      files.set('/' + file.url, path.join(directory, file.url))
+    }
     const info = structuredClone(metadata)
     for (const file of info.files) {
       file.url = new URL(file.url, url).href
@@ -55,8 +60,24 @@ export async function downloadRelease(directory, metadata, extension, root, conf
     }
     const signature = sign(null, Buffer.from(JSON.stringify(payload)), privateKey).toString('base64')
     feed = YAML.stringify({ ...info, leonManifest: JSON.stringify({ ...payload, signature }) })
+  }
+
+  return {
+    url, publish, publicKey: publicKey.export({ format: 'pem', type: 'spki' }),
+    close() {
+      server.close()
+      server.closeAllConnections()
+    }
+  }
+}
+
+/** Check the updater download independently of the native install step. */
+export async function downloadRelease(directory, metadata, extension, root, config) {
+  const feed = await createUpdateFeed()
+  try {
+    feed.publish(directory, metadata)
     await writeFile(path.join(root, 'fixture.json'), JSON.stringify({
-      url, extension, publicKey: publicKey.export({ format: 'pem', type: 'spki' })
+      url: feed.url, extension, publicKey: feed.publicKey
     }))
     await writeFile(path.join(root, 'dev-app-update.yml'), YAML.stringify({ ...config, updaterCacheDirName: 'installer-check' }))
     await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'leon-upgrade', version: '0.0.0', main: 'index.mjs' }))
@@ -68,8 +89,7 @@ export async function downloadRelease(directory, metadata, extension, root, conf
     assert.equal(await fileDigest(downloaded, 'sha512', 'base64'), expected.sha512)
     return downloaded
   } finally {
-    server.closeAllConnections()
-    server.close()
+    feed.close()
   }
 }
 
