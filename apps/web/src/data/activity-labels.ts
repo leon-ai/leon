@@ -1,5 +1,20 @@
 import { TurnPhase } from '../../../../server/src/core/turn-lifecycle/observability/timing-contract'
 
+export const THINKING_LABEL = 'Thinking...'
+
+const EARLY_REASONING_LABELS = [
+  THINKING_LABEL,
+  'Thinking it through...',
+  'Giving it some thought...',
+  'Pondering...',
+  'Mulling it over...',
+  'Thinking this over...',
+  'Putting the pieces together...',
+  'Connecting the dots...',
+  'Exploring a few ideas...',
+  'Looking at it from different angles...'
+] as const
+
 const WORKING_LABELS = [
   'Working...',
   'Working on this...',
@@ -195,6 +210,7 @@ const PREFILL_LABELS = [
 ] as const
 
 const PHASE_LABELS: Readonly<Partial<Record<TurnPhase, readonly string[]>>> = {
+  [TurnPhase.Reasoning]: EARLY_REASONING_LABELS,
   [TurnPhase.Tools]: TOOL_SELECTION_LABELS,
   [TurnPhase.ToolSchemas]: TOOL_SCHEMA_LABELS,
   [TurnPhase.ToolRequest]: TOOL_REQUEST_LABELS,

@@ -24,6 +24,7 @@ export enum TurnPhase {
   ModelLoad = 'local-model-loading',
   PromptProcessing = 'local-prompt-processing',
   Request = 'model-request',
+  Reasoning = 'reasoning',
   Wait = 'provider-wait',
   Stream = 'response-stream',
   Session = 'session-resolution',

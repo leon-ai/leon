@@ -233,9 +233,12 @@ function notifyActivity(scope: TurnTimingScope, timing: TurnTiming): void {
 }
 
 /**
- * Shows a handshake on the live inference row until the transport can send.
+ * Shows provider milestones on the live row until the request has a specific goal.
  */
-export function updateTurnConnectionActivity(id: string, connecting: boolean): void {
+export function updateTurnRequestActivity(
+  id: string,
+  event: 'connection-start' | 'request-upload-start' | 'request-dispatched' | 'reasoning-start' | 'reasoning-end'
+): void {
   const scope = storage.getStore()
   if (!scope?.onActivity || scope.state.closed || scope.stage !== TurnStage.AgentLoop) {
     return
@@ -246,7 +249,17 @@ export function updateTurnConnectionActivity(id: string, connecting: boolean): v
     return
   }
 
-  const provider = connecting && timing.provider ? getLLMProviderAccountConfig(timing.provider)?.label : undefined
+  if (event === 'reasoning-start' || event === 'reasoning-end') {
+    // Reasoning can start before any displayable text. Keep the measured
+    // request intact so its eventual tool or answer owns the full duration.
+    delete timing.connectingProvider
+    notifyActivity(scope, event === 'reasoning-start' ? { ...timing, goal: TurnPhase.Reasoning } : timing)
+    return
+  }
+
+  const provider = event === 'connection-start' && timing.provider
+    ? getLLMProviderAccountConfig(timing.provider)?.label
+    : undefined
   if (timing.connectingProvider === provider) {
     return
   }
