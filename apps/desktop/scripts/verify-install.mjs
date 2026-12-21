@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { once } from 'node:events'
-import { createReadStream } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import fastifyStatic from '@fastify/static'
+import Fastify from 'fastify'
 import YAML from 'yaml'
 import { createFixture } from '../test/fixture.mjs'
 import { DESKTOP_CORE_PROTOCOL_VERSION, RUNTIME_SCHEMA_VERSION } from '../../../bridges/runtime/contracts/distribution.js'
@@ -26,25 +26,40 @@ export async function createUpdateFeed() {
   const platform = runtimePlatform()
   const channel = '/' + desktopMetadataName(platform)
   const files = new Map()
+  const server = Fastify({ forceCloseConnections: true })
   let feed
-  const server = createServer((request, response) => {
-    const pathname = new URL(request.url, 'http://localhost').pathname
-    if (pathname === channel && feed) {
-      response.end(feed)
-    } else if (files.has(pathname)) {
-      createReadStream(files.get(pathname)).pipe(response)
-    } else {
-      response.writeHead(404).end()
-    }
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const url = 'http://127.0.0.1:' + server.address().port + '/'
+  let payloadBytes = 0
 
-  function publish(directory, metadata) {
+  // Use the existing static file handler for byte ranges, without exposing the build directory.
+  await server.register(fastifyStatic, { serve: false })
+  server.get(channel, (_request, reply) => reply.send(feed))
+  server.get('/:name', (request, reply) => {
+    const { name } = request.params
+    const directory = files.get(name)
+    if (!directory) {
+      return reply.code(404).send()
+    }
+
+    if (!name.endsWith('.blockmap')) {
+      reply.raw.once('finish', () => {
+        payloadBytes += Number(reply.getHeader('content-length'))
+      })
+    }
+    return reply.sendFile(name, directory)
+  })
+  const url = await server.listen({ port: 0, host: '127.0.0.1' }) + '/'
+
+  function publish(directory, metadata, previousInstaller) {
+    // NSIS needs both versions' external blockmaps. AppImages embed theirs.
+    if (previousInstaller) {
+      files.set(path.basename(previousInstaller) + '.blockmap', path.dirname(previousInstaller))
+    }
     for (const file of metadata.files) {
       assert.equal(path.basename(file.url), file.url)
-      files.set('/' + file.url, path.join(directory, file.url))
+      files.set(file.url, directory)
+      if (file.url.endsWith('.exe')) {
+        files.set(file.url + '.blockmap', directory)
+      }
     }
     const info = structuredClone(metadata)
     for (const file of info.files) {
@@ -64,10 +79,10 @@ export async function createUpdateFeed() {
 
   return {
     url, publish, publicKey: publicKey.export({ format: 'pem', type: 'spki' }),
-    close() {
-      server.close()
-      server.closeAllConnections()
-    }
+    get payloadBytes() {
+      return payloadBytes
+    },
+    close: () => server.close()
   }
 }
 
@@ -89,7 +104,7 @@ export async function downloadRelease(directory, metadata, extension, root, conf
     assert.equal(await fileDigest(downloaded, 'sha512', 'base64'), expected.sha512)
     return downloaded
   } finally {
-    feed.close()
+    await feed.close()
   }
 }
 

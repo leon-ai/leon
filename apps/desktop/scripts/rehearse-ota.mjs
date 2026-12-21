@@ -78,6 +78,8 @@ export const verifyDesktopFeed = (repository, info, platform) =>
         contract, release: true })
       config.compression = 'store'
       config.publish.url = feed.url
+      // The local feed supports a single byte range per request.
+      config.publish.useMultipleRangeRequest = false
       config.electronDist = mac ? path.resolve(electron, '../../../..') : path.dirname(electron)
       config.linux.target = [deb ? 'deb' : 'AppImage']
       config.nsis.createDesktopShortcut = false
@@ -95,8 +97,8 @@ export const verifyDesktopFeed = (repository, info, platform) =>
 
     const initial = await pack(from)
     const next = await pack(to)
-    feed.publish(next.output, next.metadata)
     const installer = path.join(initial.output, initial.metadata.files.find((file) => file.url.endsWith(extension)).url)
+    feed.publish(next.output, next.metadata, windows ? installer : undefined)
     let binary = installer
     if (mac) {
       await execute('ditto', ['-x', '-k', installer, work])
@@ -147,6 +149,13 @@ export const verifyDesktopFeed = (repository, info, platform) =>
           await delay(200)
         }
         assert(Date.now() < deadline, 'The upgraded app did not exit')
+        if (windows || extension === '.AppImage') {
+          // A successful restart alone also passes when the updater falls back to a full download.
+          const { size } = next.metadata.files.find((file) => file.url.endsWith(extension))
+          assert(feed.payloadBytes > 0 && feed.payloadBytes < size,
+            `Expected a differential update, transferred ${feed.payloadBytes} of ${size} bytes`)
+          console.log(`Verified differential download: ${feed.payloadBytes} of ${size} bytes`)
+        }
         console.log(`Verified native ${extension} upgrade, profile and installed release notes`)
         return
       }
@@ -156,7 +165,7 @@ export const verifyDesktopFeed = (repository, info, platform) =>
     if (child && child.exitCode === null && !child.signalCode) {
       child.kill()
     }
-    feed.close()
+    await feed.close()
     await fixture.close()
     if (installed && deb) {
       await execute('sudo', ['dpkg', '--purge', name], { timeout })
