@@ -20,7 +20,8 @@ function signedUpdate(version, desktopProtocolVersion = DESKTOP_CORE_PROTOCOL_VE
   const info = { version, files: [{ url: 'app.zip', sha512: 'verified' }] }
   const payload = {
     version, schemaVersion: RUNTIME_SCHEMA_VERSION, desktopProtocolVersion,
-    release: { title: 'Release notes', date: '2026-12-01', notes: 'Native improvements.' }, assets: [],
+    release: { title: 'Release notes', date: '2026-12-01',
+      notes: 'Native improvements.\n\n## Full changelog\n\n### Fixes\n\n- **Fixed startup.**' }, assets: [],
     desktopUpdates: { [runtimePlatform()]: desktopFeedDigest(info) }
   }
   const signature = sign(null, Buffer.from(JSON.stringify(payload)), keys.privateKey).toString('base64')
@@ -199,7 +200,10 @@ test('restores only a cached, reverified package and reports notes only after in
   assert.equal(cached.installs, 1)
   assert.equal(launch('0.1.0').state.installed, undefined)
   assert.equal(launch('0.1.0').preparedVersion, null)
-  assert.equal(launch('0.1.1').state.installed.highlights, 'Native improvements.')
+  const { installed } = launch('0.1.1').state
+  assert.equal(installed.highlights, 'Native improvements.')
+  assert.equal(installed.date, '2026-12-01')
+  assert.equal(installed.changelog.fixes, '- **Fixed startup.**')
   assert.equal(launch('0.1.2').state.installed, undefined)
 })
 
@@ -220,6 +224,7 @@ test('cold launch checks for idle and waits for the exact server receipt before 
     readyAt: launchedAt - 1, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION }
   let snapshot = { state: null, busy: false }
   const applications = []
+  const phases = []
   let outcome = 'completed'
   const host = createServer(async (request, response) => {
     if (request.headers.authorization !== 'Bearer fixture') {
@@ -248,7 +253,7 @@ test('cold launch checks for idle and waits for the exact server receipt before 
       supportsPreparedServer: (target, protocol) => target === native && protocol === supportedProtocol
     },
     prepared: job, readReceipt: async () => snapshot.state,
-    launchedAt, signal: AbortSignal.timeout(5_000), status: () => undefined
+    launchedAt, signal: AbortSignal.timeout(5_000), status: ({ phase }) => phases.push(phase)
   })
   assert.equal(await launch(null), version)
   snapshot = { state: prepared, busy: true }
@@ -261,7 +266,9 @@ test('cold launch checks for idle and waits for the exact server receipt before 
   assert.equal(await launch({ ...prepared, id: 'stale' }), undefined)
   assert.equal(await launch(prepared, '0.1.2'), undefined)
   assert.deepEqual(applications, [])
+  assert.deepEqual(phases, [])
   assert.equal(await launch(prepared), version)
+  assert.deepEqual(phases, ['scheduled', 'completed'])
   assert.deepEqual(applications, [{ id: prepared.id, tag: prepared.tag }])
   snapshot.state = prepared
   assert.equal(await launch(prepared, null), undefined)
@@ -270,6 +277,7 @@ test('cold launch checks for idle and waits for the exact server receipt before 
   outcome = 'failed'
   assert.equal(await launch(prepared), undefined)
   assert.equal(applications.length, 3)
+  assert.equal(phases.at(-1), 'failed')
 
   outcome = 'completed'
   prepared.desktopProtocolVersion++

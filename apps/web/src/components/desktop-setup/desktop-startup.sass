@@ -30,6 +30,14 @@ html[data-desktop] .desktop-startup-frame
   text-align: center
   background: var(--color-background)
 
+  .configuration-plan
+    // Three rows, two connectors and the same padding as the installer.
+    flex: none
+    width: min(100%, 14em)
+    height: calc(3 * var(--line-height-md) + 2 * var(--activity-node-gap) + 2 * var(--space-xs))
+    font-variant-numeric: tabular-nums
+    text-align: left
+
   // The shared icon mask clips the moving highlight to Leon's original artwork.
   .desktop-startup-logo
     position: relative

@@ -1,8 +1,8 @@
 import { Lexer } from 'marked'
 
-import { markdownToText } from '@/helpers/markdown-helper'
+import { markdownToText } from '../../helpers/markdown-helper'
 import { isReleaseDate, RELEASE_DATE_COMMENT_PREFIX, RELEASE_DATE_COMMENT_SUFFIX,
-  UPDATE_CHANGELOG_SECTIONS, type ReleaseChangeScope } from '@@/bridges/runtime/contracts/updates'
+  UPDATE_CHANGELOG_SECTIONS, type ReleaseChangeScope } from '../../../../bridges/runtime/contracts/updates'
 
 const FULL_CHANGELOG_HEADING = 'full changelog'
 

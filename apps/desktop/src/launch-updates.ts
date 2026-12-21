@@ -21,7 +21,7 @@ export async function installOnLaunch({ server, credential, updater, prepared, r
   prepared: UpdateState | null
   readReceipt: () => Promise<UpdateState | null>
   signal: AbortSignal
-  status: (message: string) => void
+  status: (state: UpdateState) => void
 }): Promise<string | undefined> {
   const headers = credential ? { authorization: 'Bearer ' + credential } : undefined
   const request = async (apply = false): Promise<UpdateSnapshot | undefined> => {
@@ -73,18 +73,23 @@ export async function installOnLaunch({ server, credential, updater, prepared, r
     return
   }
 
-  status('Installing my server update')
   const result = await request(true)
   if (result?.state?.id !== prepared.id || result.state.phase !== UpdatePhase.Scheduled) {
     return
   }
-  status('Restarting my server')
+  status(result.state)
   const deadline = Date.now() + UPDATE_SETUP_TIMEOUT_MS + RESTART_TIMEOUT_MS
   while (Date.now() < deadline) {
     await delay(RESTART_POLL_MS, undefined, { signal })
     // Across a protocol change only the local supervisor receipt remains compatible.
     const current = pairedUpgrade ? undefined : await request()
     const state = pairedUpgrade ? await readReceipt() : current?.state
+    // During shutdown the HTTP server is offline. Use the receipt for display
+    // only, keeping the existing live readiness and idle checks for activation.
+    const progress = pairedUpgrade || current ? state : await readReceipt().catch(() => null)
+    if (progress?.id === prepared.id) {
+      status(progress)
+    }
     if (state?.id === prepared.id) {
       if (state.phase === UpdatePhase.Completed && state.version === prepared.version) {
         return pairedUpgrade || current?.busy === false ? native ?? undefined : undefined

@@ -19,6 +19,7 @@ export { isMainVersion, requiredUpdateReason } from './scripts/distribution/rele
 export { getUpdateStatePath } from './scripts/update/paths.js'
 export { UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS, UPDATE_STAGE_LABELS } from './bridges/runtime/contracts/update-status.js'
 export { startSetupReporting } from './server/src/core/telemetry/onboarding.ts'
+export { parseReleaseNotes } from './server/src/core/ota/release-notes.ts'
 export { FileDownloader } from './bridges/runtime/nodejs/file-downloader.ts'
 export { LEON_HOME_PATH, LEON_PROFILE_NAME, isValidProfileName } from './server/src/leon-roots.ts'
 export { getProfilePaths } from './server/src/core/profile-runtime/profile-paths.ts'

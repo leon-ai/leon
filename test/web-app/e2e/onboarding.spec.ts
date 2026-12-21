@@ -15,6 +15,33 @@ async function useDesktop(page: Page, bootstrap = false): Promise<void> {
   await page.route(DESKTOP_BOOTSTRAP_PATH + 'events', (route) => route.fulfill({ status: 204 }))
 }
 
+test('the compact launcher follows an update without exposing setup logs', async ({ page }) => {
+  await useDesktop(page, true)
+  const state = { phase: 'running', steps: [
+    { id: 'prepare:log', phase: 'complete', label: 'private output' },
+    { id: 'update', phase: 'running', label: 'Checking my prepared update' }
+  ] }
+  const next = Promise.withResolvers<void>()
+  await page.route(DESKTOP_BOOTSTRAP_PATH + 'state', (route) => route.fulfill({ json: {
+    ...state, steps: [...state.steps,
+      { id: 'update-install', phase: 'running', sublabel: 'update', value: 32, total: 50 }]
+  } }))
+  await page.route(DESKTOP_BOOTSTRAP_PATH + 'events', async (route) => {
+    await next.promise
+    const steps = [...state.steps,
+      { id: 'update-install', phase: 'complete' }, { id: 'update-restart', phase: 'running' }]
+    await route.fulfill({
+      contentType: 'text/event-stream', body: `data: ${JSON.stringify({ ...state, steps })}\n\n`
+    })
+  })
+
+  await page.goto('./')
+  const rows = page.getByRole('list', { name: 'Execution plan' }).getByRole('listitem')
+  await expect(rows).toHaveText(['Update checked', 'Downloading update... 64%'])
+  next.resolve()
+  await expect(rows).toHaveText(['Update checked', 'Update installed', 'Restarting my server...'])
+})
+
 test('first install opens on progress without the ready screen notice or extra actions', async ({ page }) => {
   await useDesktop(page, true)
   await page.setViewportSize(CONFIGURATION_WINDOW)

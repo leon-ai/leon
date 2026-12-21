@@ -4,12 +4,14 @@ import { ScrollContainer } from '../../../../../aurora/src/v2/components/scroll-
 import { animateScroll } from '../../../../../aurora/src/v2/utils/animate-scroll'
 import { SetupPhase, type SetupStep } from '../../../../../bridges/runtime/contracts/desktop-setup'
 import { TaskList } from '@/components/task-list'
+import { runtimeName } from '@/components/desktop-setup/runtime-name'
 import type { FeedPlanStep } from '@/data/feed'
 import { getAnimationVisibility } from '@/utils/animation-visibility'
 import type { ConfigurationStep } from './configuration'
 
+import './setup-plan.sass'
+
 const FOLLOW_STEP_MS = 520
-const RUNTIME_NAMES: Record<string, string> = { node: 'Node.js', python: 'Python' }
 export type SetupTask = Omit<SetupStep, 'details'>
 
 /** Only structured installer events belong in the plan. Keep diagnostic output in the logs. */
@@ -39,7 +41,7 @@ function taskLabel({ id, phase, group, label, sublabel, value, total }: SetupTas
     return `${id === 'extracting' ? 'Extracting' : 'Downloading'} ${sublabel}...${percent}`
   }
   if (group === 'provisioning') {
-    const program = RUNTIME_NAMES[label] ?? label
+    const program = runtimeName(label)
     if (phase === SetupPhase.Running) {
       return `Installing ${program}...`
     }

@@ -28,12 +28,9 @@ export function DesktopSetupView({ data, pending, error, onStart, onLogs }: Desk
   const failed = data.phase === SetupPhase.Failed
   const message = error ?? data.error
 
-  // Profile preparation can report a more specific step inside a running parent.
-  const current = data.steps.findLast((step) => step.phase === SetupPhase.Running)
-
   if (data.firstRun && (data.phase === SetupPhase.Idle || data.phase === SetupPhase.Running)) {
     return <main className="setup">
-      <Suspense fallback={<DesktopStartupView status={current?.label} />}>
+      <Suspense fallback={<DesktopStartupView />}>
         <FirstInstall data={data} machine={data.firstRun} />
       </Suspense>
     </main>
@@ -41,7 +38,7 @@ export function DesktopSetupView({ data, pending, error, onStart, onLogs }: Desk
 
   return <main className="setup" aria-label="Starting Leon">
     {data.phase === SetupPhase.Running || data.phase === SetupPhase.Complete ?
-      <DesktopStartupView status={current?.label} /> : <>
+      <DesktopStartupView steps={data.steps} /> : <>
       <ScrollContainer className="setup-content">
         <h1>{failed ? 'I couldn’t finish setup' :
           data.phase === SetupPhase.Cancelled ? 'I stopped setup' : 'My server is stopped'}</h1>

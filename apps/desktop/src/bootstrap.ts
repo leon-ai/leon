@@ -20,7 +20,7 @@ import { SHARE_METRICS_FLAG } from '../../../bridges/runtime/contracts/desktop-s
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
 import type { CoreRuntime, RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
 import type { DesktopDeviceRuntime, HostError, ServiceConfiguration } from './types.js'
-import { publicUpdateState, UpdatePhase, type RuntimeUpdateJob, type UpdateState, type UpdateJob } from '../../../bridges/runtime/contracts/updates'
+import { publicUpdateState, UpdatePhase, UpdateStage, type RuntimeUpdateJob, type UpdateState, type UpdateJob } from '../../../bridges/runtime/contracts/updates'
 
 interface BootstrapDependencies {
   confirmServerSwitch?: (toSource: boolean) => Promise<boolean>
@@ -272,7 +272,12 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       onProgress: (value) => store.step('download', 'Downloading my server', {
         value: value.downloadedBytes, total: value.totalBytes ?? asset.bytes, sublabel: asset.name }),
       onBinary: (name, phase, file, progress) => {
-        store.step(`binary:${name}`, name, {
+        const id = `binary:${name}`
+        // Cache hits only send a completion. They aren't installs in the launcher.
+        if (!store.state.firstRun && phase === SetupPhase.Complete && !store.state.steps.some((item) => item.id === id)) {
+          return
+        }
+        store.step(id, name, {
           group: 'provisioning', phase, sublabel: file ?? null,
           value: progress?.downloadedBytes ?? null, total: progress?.totalBytes ?? null
         })
@@ -354,7 +359,26 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       const version = await installOnLaunch({
         server: backend, signal, launchedAt, updater, prepared, readReceipt: controller.updateState,
         credential: await controller.deviceOwnerCredential(backend),
-        status: (label) => store.step('update', label)
+        status: ({ phase, progress }) => {
+          const installing = 'Installing my server update'
+          if (phase === UpdatePhase.Installing && progress?.phase === UpdateStage.Downloading) {
+            store.step('update-install', 'Downloading my update', {
+              sublabel: 'update', value: progress.downloadedBytes, total: progress.totalBytes
+            })
+          } else if (phase === UpdatePhase.Scheduled || phase === UpdatePhase.Installing) {
+            store.step('update-install', installing, { sublabel: null })
+          } else if (phase === UpdatePhase.Restarting || phase === UpdatePhase.Completed) {
+            store.step('update-install', installing, { phase: SetupPhase.Complete, sublabel: null })
+            store.step('update-restart', 'Restarting my server', {
+              phase: phase === UpdatePhase.Completed ? SetupPhase.Complete : SetupPhase.Running
+            })
+          } else if (phase === UpdatePhase.Failed) {
+            const last = store.state.steps.at(-1)
+            if (last?.id === 'update-install' || last?.id === 'update-restart') {
+              store.step(last.id, 'Update failed', { phase: SetupPhase.Failed, sublabel: null })
+            }
+          }
+        }
       })
       if (version) {
         controller.desktopInstall = version

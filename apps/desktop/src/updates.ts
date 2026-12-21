@@ -4,7 +4,10 @@ import contract from '../runtime/bootstrap-contract.mjs'
 import type { AppUpdater } from 'electron-updater'
 import type { AppUpdaterEvents } from 'electron-updater/out/AppUpdater'
 import { UpdatePhase, type DesktopUpdateSnapshot, type InstalledRelease, type UpdateState } from '../../../bridges/runtime/contracts/updates'
-import { isMainVersion, requiredUpdateReason, verifyDesktopFeed, semver, writeRuntimeJSON, UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS } from '../runtime/bootstrap-runtime.mjs'
+import {
+  isMainVersion, parseReleaseNotes, requiredUpdateReason, verifyDesktopFeed, semver, writeRuntimeJSON,
+  UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS
+} from '../runtime/bootstrap-runtime.mjs'
 import { streamState } from './state-stream.js'
 import type { HostAPI } from './types.js'
 
@@ -66,7 +69,9 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, on
     releaseNotes: '', progress: null, error: null, reason: reason ?? null }
   const previous = readReceipt(receiptFile)
   if (previous?.stage === 'installing' && previous.release.version === currentVersion) {
-    state.installed = previous.release
+    // The previous Desktop wrote the full Markdown into the receipt before restarting.
+    const { release } = previous
+    state.installed = release.changelog ? release : { ...release, ...parseReleaseNotes(release.highlights) }
   }
   let targetProtocol: number | undefined
   let transferred = false

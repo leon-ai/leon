@@ -82,12 +82,12 @@ export default async function setupToolsDependencies(onProgress, { staging = fal
           // Installer output owns the terminal while downloads and builds run.
           onProgress?.(`Installing ${language} dependencies for ${path.basename(toolPath)} (${index + 1}/${toolPaths.length})`)
           status.pause()
-          SetupUI.aside(`${progress} — installing ${language} dependencies...`)
+          SetupUI.aside(`${progress} (installing ${language} dependencies...)`)
         }
       })
 
       onProgress?.(`Checking ${path.basename(toolPath)} (${index + 1}/${toolPaths.length})`)
-      status.text = `${progress} — checking...`
+      status.text = `${progress} (checking...)`
       status.start()
 
       for (const sourceFolder of [NODEJS_SOURCE_PATH, PYTHON_SOURCE_PATH]) {
