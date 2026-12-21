@@ -555,6 +555,11 @@ celeris.svg:
   Monochrome vector contour of the provider's favicon, for identification.
   Celeris brand artwork is not covered by the LobeHub MIT license.
 
+mistral.svg:
+  Unmodified Mistral favicon SVG, used as an alpha mask in the model picker.
+  Source: https://mistral.ai/favicon.svg
+  Brand guidelines: https://mistral.ai/brand/
+
 LobeHub license
 ---------------
 

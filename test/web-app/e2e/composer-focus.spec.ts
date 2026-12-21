@@ -357,7 +357,8 @@ for (const theme of ['light', 'dark'] as const) {
     })
     const model = ui.models.providers[0]!.models[0]!
     ui.models.providers = [...ui.models.providers, ...[
-      { id: 'groq', label: 'Groq' }, { id: 'cerebras', label: 'Cerebras' }
+      { id: 'groq', label: 'Groq' }, { id: 'cerebras', label: 'Cerebras' },
+      { id: 'mistral', label: 'Mistral' }
     ].map((provider) => ({ ...provider, models: [{ ...model, model: 'fixture-chat', label: 'Fixture chat' }] }))]
     await page.goto(SESSION_URL)
     if (theme === 'light') {
@@ -389,7 +390,7 @@ for (const theme of ['light', 'dark'] as const) {
       const selected = page.getByRole('button', { name: `Choose model, current: ${provider.label}, Fixture chat`, exact: true })
       await expect(selected).toBeVisible()
       await expect(selected.locator('.llm-provider-icon')).toHaveCSS('mask-image', new RegExp(`/img/providers/${provider.id}\\.svg`))
-      await selected.click()
+      await popup.getByRole('button', { name: 'Back to providers' }).click()
     }
     await page.keyboard.press('Escape')
   })
