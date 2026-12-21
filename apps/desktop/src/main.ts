@@ -620,7 +620,19 @@ async function start(): Promise<void> {
       asset: { ...manifest.previewAsset, url: path.join(process.resourcesPath, manifest.previewAsset.name) } }
     : configuration.bootstrap
   const dependencies = bootstrap
-    ? (await import('../test/bootstrap-fixture.mjs')).bootstrapFixture(bootstrap) : {}
+    ? (await import('../test/bootstrap-fixture.mjs')).bootstrapFixture(bootstrap) : {
+      async confirmServerSwitch(toSource: boolean): Promise<boolean> {
+        const result = await dialog.showMessageBox({
+          type: 'question',
+          message: toSource ? 'Switch to the source checkout?' : 'Switch to the installed release?',
+          detail: 'I’ll stop the running Leon server and start the selected one with your existing profiles. This will interrupt any active tasks.',
+          buttons: ['Switch server', 'Cancel'],
+          defaultId: 1,
+          cancelId: 1
+        })
+        return result.response === 0
+      }
+    }
   const origin = bootstrap ? undefined : process.env['LEON_DESKTOP_SERVER']
   bootstrapController = await createBootstrap({ dependencies, origin, updater: desktopUpdater, diagnostics })
   void bootstrapController.start()

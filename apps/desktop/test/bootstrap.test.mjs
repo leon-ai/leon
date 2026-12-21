@@ -71,6 +71,7 @@ async function withManagedProfile(run) {
     }
     await rm(path.join(home, 'desktop'), { recursive: true, force: true })
     await rm(config, { force: true })
+    delete process.env.LEON_CODEBASE_PATH
     if (previousCodebase !== undefined) {
       process.env.LEON_CODEBASE_PATH = previousCodebase
     }
@@ -315,6 +316,25 @@ test('a responding incompatible server is rejected rather than treated as an off
   }
 })
 
+test('a saved source path cannot redirect a release launch to a checkout', async () => {
+  await withManagedProfile(async ({ home }) => {
+    await writeFiles(home, {
+      'desktop/installation.json': JSON.stringify({ codebase: path.join(temporary, 'old-checkout') })
+    })
+    const controller = await createBootstrap({ dependencies: {
+      asset: async () => {
+        throw new Error('Release feed unavailable')
+      }
+    } })
+    try {
+      await controller.start()
+      assert.match(controller.store.state.error, /Release feed unavailable/)
+    } finally {
+      await controller.close()
+    }
+  })
+})
+
 test('startup reuses a supported running server and restarts an incompatible managed checkout into its built server', async () => {
   await withManagedProfile(async ({ home, profile, port, origin }) => {
     const codebase = path.join(temporary, 'rebuilt-checkout')
@@ -331,6 +351,16 @@ test('startup reuses a supported running server and restarts an incompatible man
     await service.start()
     await until(() => coreVersion(origin), 'supported server readiness')
     const running = await controlCore(service.configuration)
+    const release = await createBootstrap()
+    try {
+      await release.start()
+      assert.equal(release.store.state.phase, SetupPhase.Failed)
+      assert.match(release.store.state.error, /left the other server running/)
+      assert.equal((await controlCore(service.configuration)).pid, running.pid)
+    } finally {
+      await release.close()
+    }
+    process.env.LEON_CODEBASE_PATH = codebase
     const compatible = await createBootstrap()
     try {
       await compatible.start()
@@ -376,6 +406,20 @@ test('startup reuses a supported running server and restarts an incompatible man
       assert.equal(await coreVersion(origin), contract.sourceVersion)
     } finally {
       await recovering.close()
+    }
+    delete process.env.LEON_CODEBASE_PATH
+    const switching = await createBootstrap({ dependencies: {
+      confirmServerSwitch: async (toSource) => !toSource,
+      asset: async () => {
+        throw new Error('Release feed unavailable')
+      }
+    } })
+    try {
+      await switching.start()
+      assert.match(switching.store.state.error, /Release feed unavailable/)
+      assert.equal(await until(() => coreVersion(origin), 'restored checkout'), contract.sourceVersion)
+    } finally {
+      await switching.close()
     }
   })
 })
