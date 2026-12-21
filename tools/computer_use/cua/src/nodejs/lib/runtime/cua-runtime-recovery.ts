@@ -129,7 +129,7 @@ export function executionFailure(error: unknown): ToolRuntimeResult {
   if (error instanceof CuaWindowAccessError) {
     const failed = failure(error.message)
     failed.output['error_code'] = 'computer_use_setup_pending'
-    failed.output['guidance'] = 'Stop desktop interaction and explain the permission issue. Do not retry or use shell commands to capture or control the desktop.'
+    failed.output['guidance'] = 'Stop desktop interaction and explain the window access issue. Do not retry or use shell commands to capture or control the desktop.'
     return failed
   }
   if (error instanceof CuaDesktopSetupPendingError) {
