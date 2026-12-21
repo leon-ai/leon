@@ -10,7 +10,7 @@ import { APPIMAGE_ARTIFACT_TEMPLATE } from './appimage-artifact.mjs'
  */
 export function distributionConfig({ root, staging, output, manifest, contract, diagnostics, release }) {
   const appId = diagnostics ? `${manifest.appId}.diagnostics` : manifest.appId
-  const icon = path.join(root, 'packaging/icons/icon.png')
+  const icon = path.join(root, 'packaging/icons/shell.png')
 
   return {
     appId, productName: manifest.productName, executableName: manifest.name,
@@ -67,7 +67,7 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
       category: 'Utility',
       // Keep the icon at a size listed in hicolor so package launchers can find it.
       // Linux docks add space around the icon, so give the frame most of the canvas.
-      icon: path.join(root, 'packaging/icons/linux.png'),
+      icon,
       syncDesktopName: true
     }
   }

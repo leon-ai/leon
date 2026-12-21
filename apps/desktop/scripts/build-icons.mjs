@@ -16,7 +16,7 @@ const { runIconsTool } = builderRequire('app-builder-lib/out/toolsets/icons.js')
 
 // The PNG and macOS icons are authored exports. Only Windows needs conversion.
 const convert = () => runIconsTool({
-  inputFile: fileURLToPath(new URL('icon.png', OUTPUT)),
+  inputFile: fileURLToPath(new URL('shell.png', OUTPUT)),
   outputFormat: 'ico',
   outDir: fileURLToPath(OUTPUT)
 })
