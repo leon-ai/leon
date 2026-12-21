@@ -19,8 +19,8 @@ const PNPM_COMMAND = process.platform === 'win32'
 const PNPM_ARGUMENTS_PREFIX = process.platform === 'win32'
   ? ['/d', '/s', '/c', 'pnpm']
   : []
-/** Pair with stopProcessGroup so descendants cannot hold the verifier's pipes open. */
-export const CI_PROCESS_GROUP_OPTIONS = {
+// POSIX cleanup needs process groups; Windows uses taskkill and attached pipes.
+const PNPM_PROCESS_OPTIONS = {
   detached: process.platform !== 'win32',
   windowsHide: true
 }
@@ -327,7 +327,7 @@ function runCommand(command, args, environment, timeoutMs) {
   return new Promise((resolve, reject) => {
     let hasSettled = false
     const child = spawn(command, args, {
-      ...CI_PROCESS_GROUP_OPTIONS,
+      ...PNPM_PROCESS_OPTIONS,
       env: environment,
       stdio: ['ignore', 'pipe', 'pipe']
     })
@@ -439,7 +439,7 @@ function smokeTestStart(environment, logPath) {
     let output = ''
     let forceStopTimeout = null
     const child = spawn(PNPM_COMMAND, [...PNPM_ARGUMENTS_PREFIX, 'start'], {
-      ...CI_PROCESS_GROUP_OPTIONS,
+      ...PNPM_PROCESS_OPTIONS,
       env: {
         ...environment,
         LEON_OPEN_BROWSER: 'false'
@@ -482,7 +482,7 @@ function smokeTestStart(environment, logPath) {
           process.execPath,
           [...INFERENCE_ARGS, 'run'],
           {
-            ...CI_PROCESS_GROUP_OPTIONS,
+            ...PNPM_PROCESS_OPTIONS,
             env: environment,
             stdio: ['ignore', 'pipe', 'pipe']
           }
