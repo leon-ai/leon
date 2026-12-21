@@ -10,6 +10,7 @@ export { LEON_HOME_PATH, LEON_PROFILE_NAME, isValidProfileName } from '../../../
  */
 export function getProfilePaths(profileName?: string): { config: string, dotEnv: string, onboarding: string }
 export { JsonRedactionHelper } from '../../../server/src/helpers/json-redaction-helper'
+export { StringHelper } from '../../../server/src/helpers/string-helper'
 export { getUpdateStatePath } from '../../../scripts/update/paths.js'
 export { UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS, UPDATE_STAGE_LABELS } from '../../../bridges/runtime/contracts/update-status.js'
 export { runtimeArchiveName } from '../../../bridges/runtime/contracts/distribution.js'
@@ -91,6 +92,7 @@ export function installRuntimeArchive(options: {
   asset: RuntimeAsset
   signal?: AbortSignal
   download: typeof FileDownloader.downloadFile
+  onExtract?: (percent: number) => void
   onStage?: (stage: 'downloading' | 'verifying' | 'extracting' | 'provisioning') => void
   onProgress?: (progress: { downloadedBytes: number, totalBytes: number | null }) => void
   onBinary?: (name: string, phase: SetupPhase.Running | SetupPhase.Complete, file?: string,

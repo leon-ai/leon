@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import Fastify from 'fastify'
 import { create } from 'tar'
 import { updatesPlugin } from '@/core/http-server/api/updates'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { FileDownloader } from '@@/bridges/runtime/nodejs/file-downloader'
 import { UpdateService } from '@/core/ota/update-service'
@@ -67,6 +67,62 @@ it('installs a verified archive, restores dependency links and keeps profile fil
   expect((await install()).root).toBe(runtime.root)
   archive.asset.sha256 = '0'.repeat(64)
   await expect(install()).rejects.toThrow('another archive')
+})
+
+it('reports extraction progress and publishes the runtime after a temporary directory lock', async () => {
+  const destination = path.join(installation, 'versions', archive.asset.version)
+  const rename = fs.rename
+  let locked = true
+  const progress: number[] = []
+  const move = vi.spyOn(fs, 'rename').mockImplementation(async (source, target) => {
+    if (locked && target === destination) {
+      locked = false
+      throw Object.assign(new Error('Directory is busy'), { code: 'EBUSY' })
+    }
+    await rename(source, target)
+  })
+
+  try {
+    const runtime = await installRuntimeArchive({
+      installation, asset: { ...archive.asset, url: origin + '/' + archive.asset.name },
+      download, onExtract(percent) {
+        progress.push(percent)
+      }
+    })
+    expect(locked).toBe(false)
+    expect(runtime.root).toBe(destination)
+    expect(progress[0]).toBeLessThan(100)
+    expect(progress.at(-1)).toBe(100)
+    expect(progress).toEqual([...new Set(progress)].sort((a, b) => a - b))
+  } finally {
+    move.mockRestore()
+  }
+})
+
+it('preserves the installation failure if cleanup cannot remove a locked file', async () => {
+  const remove = fs.rm
+  const cleanup = vi.spyOn(fs, 'rm').mockImplementation(async (folder, options) => {
+    if (String(folder).includes('.pending-')) {
+      throw Object.assign(new Error('Locked DLL'), { code: 'EBUSY' })
+    }
+    await remove(folder, options)
+  })
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+  try {
+    await expect(installRuntimeArchive({
+      installation, asset: { ...archive.asset, url: origin + '/' + archive.asset.name },
+      download, onStage(stage) {
+        if (stage === 'extracting') {
+          throw new Error('Extraction failed')
+        }
+      }
+    })).rejects.toThrow('Extraction failed')
+    expect(warning).toHaveBeenCalled()
+  } finally {
+    warning.mockRestore()
+    cleanup.mockRestore()
+  }
 })
 
 it('reuses verified dependencies and reclaims only versions no longer needed for rollback or a launcher', async () => {

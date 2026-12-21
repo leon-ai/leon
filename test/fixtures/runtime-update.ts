@@ -49,7 +49,8 @@ http.createServer((request,response) => {
     }
   }
   for (const file of ['scripts/distribution/runtime.js', 'scripts/distribution/release-version.js', 'scripts/runtime/binaries.js', 'scripts/distribution/signatures.js', 'scripts/run-runtime.js', 'scripts/update/paths.js',
-    'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'scripts/update/setup-process.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js']) {
+    'scripts/update/run-runtime-update.js', 'scripts/update/progress.js', 'scripts/update/setup-process.js', 'bridges/runtime/contracts/update-status.js', 'bridges/runtime/contracts/distribution.js',
+    'bridges/runtime/nodejs/process-name.js']) {
     const target = path.join(root, file)
     await fs.mkdir(path.dirname(target), { recursive: true })
     await fs.copyFile(path.resolve(file), target)

@@ -48,7 +48,7 @@ export function DesktopSetupView({ data, pending, error, onStart, onLogs }: Desk
         {message && <p role="alert">{message}</p>}
       </ScrollContainer>
       <div className="setup-actions">
-        {failed && data.logAvailable && <Button size="sm" onClick={onLogs}>Open server logs</Button>}
+        {failed && data.logAvailable && <Button size="sm" onClick={onLogs}>Open logs</Button>}
         <Button size="sm" variant="primary" disabled={pending} onClick={onStart}>Retry setup</Button>
       </div>
     </>}

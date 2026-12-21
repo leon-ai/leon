@@ -503,7 +503,7 @@ function installCoreMenu(): void {
   const cancel = new MenuItem({ label: 'Cancel setup', click: (): void => bootstrapController!.cancel() })
   const startup = new MenuItem({ label: 'Start the server when I sign in', type: 'checkbox',
     click: (item): void => run(() => bootstrapController!.setStartup(item.checked)) })
-  const logs = new MenuItem({ label: 'Open server logs', click: (): void => run(async () => {
+  const logs = new MenuItem({ label: 'Open logs', click: (): void => run(async () => {
     const error = await shell.openPath(bootstrapController!.log!)
     if (error) {
       throw new Error(error)

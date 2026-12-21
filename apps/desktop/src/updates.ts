@@ -5,6 +5,7 @@ import type { AppUpdater } from 'electron-updater'
 import type { AppUpdaterEvents } from 'electron-updater/out/AppUpdater'
 import { UpdatePhase, type DesktopUpdateSnapshot, type InstalledRelease, type UpdateState } from '../../../bridges/runtime/contracts/updates'
 import { isMainVersion, requiredUpdateReason, verifyDesktopFeed, semver, writeRuntimeJSON, UPDATE_CHECK_INTERVAL_MS, UPDATE_CHECK_JITTER_MS } from '../runtime/bootstrap-runtime.mjs'
+import { streamState } from './state-stream.js'
 import type { HostAPI } from './types.js'
 
 export interface DesktopUpdater {
@@ -276,24 +277,7 @@ export function desktopUpdatesAPI(controller: DesktopUpdater, coreStatus: () => 
       return
     }
     if (request.method === 'GET' && action === 'events') {
-      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
-      let blocked = false
-      const send = (): void => {
-        if (!blocked) {
-          blocked = !response.write(`data: ${JSON.stringify(controller.state)}\n\n`)
-        }
-      }
-      const drain = (): void => {
-        blocked = false
-        send()
-      }
-      controller.events.on('change', send)
-      response.on('drain', drain)
-      request.on('close', () => {
-        controller.events.off('change', send)
-        response.off('drain', drain)
-      })
-      send()
+      streamState(response, controller)
       return
     }
     if (request.method === 'GET' && action === 'state') {

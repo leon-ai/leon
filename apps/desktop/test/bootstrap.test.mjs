@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -86,7 +87,8 @@ async function writeFiles(directory, files) {
 }
 
 function coreEntry(port, version, start = '') {
-  return `import { createServer } from 'node:http'
+  return `import { EventEmitter } from 'node:events'
+import { createServer } from 'node:http'
 ${start}
 createServer((_request, response) => response.end(JSON.stringify({ authenticated: false, profile_name: null,
   version: ${JSON.stringify(version)}, desktop_protocol_version: ${DESKTOP_CORE_PROTOCOL_VERSION} }))).listen(${port}, '127.0.0.1', () => {
@@ -97,6 +99,34 @@ createServer((_request, response) => response.end(JSON.stringify({ authenticated
 async function coreVersion(origin) {
   return fetch(new URL('/api/v1/profile-auth', origin)).then((response) => response.json()).then((value) => value.version).catch(() => null)
 }
+
+test('slow progress clients get only the newest pending snapshot on drain', async () => {
+  const { streamState } = await import('../.generated/src/state-stream.js')
+  const source = { events: new EventEmitter(), state: { progress: 1 } }
+  const received = []
+  const response = Object.assign(new EventEmitter(), {
+    writeHead() {},
+    write(chunk) {
+      received.push(JSON.parse(chunk.slice('data: '.length)).progress)
+      return false
+    }
+  })
+
+  streamState(response, source)
+  response.emit('drain')
+  assert.deepEqual(received, [1])
+  for (const progress of [2, 3, 4]) {
+    source.state.progress = progress
+    source.events.emit('change')
+  }
+  assert.deepEqual(received, [1, 2])
+  response.emit('drain')
+  response.emit('drain')
+  assert.deepEqual(received, [1, 2, 4])
+  response.emit('close')
+  source.events.emit('change')
+  assert.deepEqual(received, [1, 2, 4])
+})
 
 test('setup details stay bounded and redact inherited and profile secrets', async () => {
   const store = createProgressStore({ LEON_API_KEY: 'private-environment-value' })
@@ -189,8 +219,11 @@ test('new installs report retries under one installation while diagnostics and C
       try {
         assert.equal(events.length, 0)
         await controller.start()
+        assert.equal(controller.store.state.logAvailable, true)
+        assert.match(await readFile(controller.log, 'utf8'), /private download error/)
         await controller.start()
         assert.equal(controller.store.state.phase, SetupPhase.Failed)
+        assert.match(await readFile(controller.log, 'utf8'), /checksum/)
         if (!diagnostics && !ci) {
           await until(() => events.filter((event) => event.outcome === 'failed').length === 2, 'setup failures')
           assert.equal(events.filter((event) => event.step === 'setup' && event.outcome === 'started').length, 2)
@@ -436,7 +469,8 @@ process.on('SIGTERM', () => child.kill('SIGTERM'))
 child.on('exit', (code) => process.exit(code ?? 0))\n`)
   await writeFile(path.join(codebase, 'package.json'), '{"type":"module"}')
   await writeFile(path.join(codebase, 'server/dist/pre-check.js'), '')
-  await writeFile(path.join(codebase, 'server/dist/index.js'), `import { createServer } from 'node:http'
+  await writeFile(path.join(codebase, 'server/dist/index.js'), `import { EventEmitter } from 'node:events'
+import { createServer } from 'node:http'
 import { appendFileSync } from 'node:fs'
 appendFileSync(${JSON.stringify(marker)}, 'started\\n')
 if (process.platform === 'linux') {

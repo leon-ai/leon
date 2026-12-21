@@ -1,5 +1,7 @@
 import { getLinuxDistribution, getMachineKind } from '../../../bridges/runtime/nodejs/machine'
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import type { WriteStream } from 'node:fs'
+import { finished } from 'node:stream/promises'
+import { mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -134,6 +136,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
   const home = LEON_HOME_PATH
   const directory = path.join(home, 'desktop')
   const installation = path.join(home, 'runtimes', 'core')
+  const setupLogPath = path.join(directory, 'setup.log')
   const settingsPath = path.join(directory, 'installation.json')
   const lockPath = path.join(directory, 'install.lock')
   await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -172,16 +175,43 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
   const command = dependencies.command ?? runCommand
   const createService = dependencies.service ?? createCoreService
   const persist = (): Promise<void> => writeFile(settingsPath, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600 })
+  let setupOutput: WriteStream | undefined
+  let setupLog: string | undefined
   let operation: AbortController | undefined
   let pending: Promise<void> | undefined
   let service: CoreService | undefined
   let server: string | undefined
   let activeRuntime: CoreRuntime | null = null
 
+  // Keep one local transcript per setup attempt. Ordinary launches leave it intact.
+  async function beginSetupLog(): Promise<void> {
+    try {
+      const file = await open(setupLogPath, 'w', 0o600)
+      setupOutput = file.createWriteStream()
+      setupOutput.on('error', (error) => {
+        console.warn('Could not write setup log', error)
+      })
+      setupLog = setupLogPath
+      store.update({ logAvailable: true })
+    } catch (error) {
+      console.warn('Could not open setup log', error)
+    }
+  }
+
+  function logSetup(line: string): void {
+    if (line && setupOutput?.writable) {
+      setupOutput.write(`${new Date().toISOString()} ${store.redact(line)}\n`)
+    }
+  }
+
   async function step<T>(id: string, label: string, execute: () => Promise<T>): Promise<T> {
     const signal = operation!.signal
 
     signal.throwIfAborted()
+    if (!setupOutput && (id === 'release' || id === 'prepare')) {
+      await beginSetupLog()
+    }
+    logSetup(label)
     if (id === 'download' || id === 'prepare' || id === 'start') {
       reporting?.advance(id)
     }
@@ -223,11 +253,15 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
           store.step('download', 'Downloading my server', { sublabel: asset.name })
         } else {
           store.step(installationStage, installationStage === 'download' ? 'Downloading my server' : UPDATE_STAGE_LABELS[installationStage], { phase: SetupPhase.Complete })
+          logSetup(UPDATE_STAGE_LABELS[stage])
           reporting?.advance(stage)
           installationStage = stage
           store.step(stage, UPDATE_STAGE_LABELS[stage], { phase: SetupPhase.Running, value: null, total: null })
         }
       },
+      onExtract: (percent) => store.step('extracting', UPDATE_STAGE_LABELS.extracting, {
+        value: percent, total: 100, sublabel: asset.name
+      }),
       onProgress: (value) => store.step('download', 'Downloading my server', {
         value: value.downloadedBytes, total: value.totalBytes ?? asset.bytes, sublabel: asset.name }),
       onBinary: (name, phase, file, progress) => {
@@ -264,6 +298,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
             return
           }
           if (event.kind === 'leon:setup' && event.phase === 'task' && event.id && event.label) {
+            logSetup(event.label)
             const id = `task:${event.id}`
             activeTask = event.complete ? undefined : id
             store.step(id, event.label, {
@@ -290,6 +325,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         } catch {
           // Non-structured subprocess details remain available on demand.
         }
+        logSetup(line)
         store.detail('prepare', line)
       }
     }))
@@ -336,7 +372,8 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
     try {
       // The application lock serializes UI launches; this also protects installers.
       lock = await acquireRuntimeLock(lockPath)
-      store.update({ phase: SetupPhase.Running, steps: [], preparing: undefined, error: null })
+      setupLog = undefined
+      store.update({ phase: SetupPhase.Running, steps: [], preparing: undefined, error: null, logAvailable: false })
       server = origin ?? await profileOrigin(dependencies.initialPort)
       let mismatch: CoreCompatibilityError | undefined
       const ready = await step('instance', 'Checking my local instance', async () => {
@@ -480,6 +517,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       service = await createService({ home, codebase, node, pnpm, runtimeHome, profile: LEON_PROFILE_NAME })
       started = !await controlCore(service.configuration)
       await step('start', 'Starting my server', () => service!.start())
+      setupLog = undefined
       store.update({ logAvailable: true })
       server = await profileOrigin()
       await step('ready', 'Waiting for my server', async () => {
@@ -506,6 +544,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         started = false
         await installPrepared(signal)
       }
+      logSetup('Setup complete')
       reporting?.finish('completed')
       store.update({ phase: SetupPhase.Complete, firstRun: undefined, external: false, server, installation: codebase })
     } catch (error) {
@@ -537,8 +576,14 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
           store.step(item.id, item.label, { phase: signal.aborted ? SetupPhase.Cancelled : SetupPhase.Failed })
         }
       }
+      logSetup(message)
       store.update({ phase: signal.aborted ? SetupPhase.Cancelled : SetupPhase.Failed, error: store.redact(message) })
     } finally {
+      if (setupOutput) {
+        setupOutput.end()
+        await finished(setupOutput).catch(() => {})
+        setupOutput = undefined
+      }
       await updateLock?.()
       if (lock) {
         await lock()
@@ -674,7 +719,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       return token ? profile + ':' + token : undefined
     },
     get log(): string | undefined {
-      return service?.log
+      return setupLog ?? service?.log
     },
     async close(): Promise<void> {
       this.cancel()

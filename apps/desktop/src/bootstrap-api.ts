@@ -1,5 +1,6 @@
 import { DESKTOP_BOOTSTRAP_PATH } from '../../../bridges/runtime/contracts/desktop-client'
 import type { createBootstrap } from './bootstrap.js'
+import { streamState } from './state-stream.js'
 import type { HostAPI } from './types.js'
 
 const MAXIMUM_CONTROL_BYTES = 4_096
@@ -13,24 +14,7 @@ export function bootstrapAPI(controller: Awaited<ReturnType<typeof createBootstr
   return async (request, response, url, readBody) => {
     const action = url.pathname.slice(DESKTOP_BOOTSTRAP_PATH.length)
     if (request.method === 'GET' && action === 'events') {
-      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
-      let blocked = false
-      const send = (): void => {
-        if (!blocked) {
-          blocked = !response.write(`data: ${JSON.stringify(controller.store.state)}\n\n`)
-        }
-      }
-      const drain = (): void => {
-        blocked = false
-        send()
-      }
-      controller.store.events.on('change', send)
-      response.on('drain', drain)
-      request.on('close', () => {
-        controller.store.events.off('change', send)
-        response.off('drain', drain)
-      })
-      send()
+      streamState(response, controller.store)
       return
     }
     if (request.method === 'GET' && action === 'state') {

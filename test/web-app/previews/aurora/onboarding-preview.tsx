@@ -51,7 +51,7 @@ function previewTasks(step: ConfigurationStep, progress: number): SetupTask[] {
   }
   const artwork = step === 'vibes'
   return installationTasks(step, [{
-    id: artwork ? 'vibes' : 'download', group: 'vibes', label: 'Download',
+    id: step, label: step, ...(artwork ? { group: 'vibes' as const } : {}),
     phase: SetupPhase.Running, value: progress, total: 1,
     sublabel: artwork ? 'winter.zip' : 'leon-server-darwin-arm64.tar.gz'
   }])

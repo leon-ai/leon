@@ -5,6 +5,7 @@ import { Button } from '@/components/button'
 import { DesktopSetupView, SetupPhase, type SetupState } from './desktop-setup'
 import { DesktopStartupView } from './desktop-startup'
 
+const RECOVERY_INTERVAL_MS = 15_000
 const STATE_KEY = ['desktop-setup'] as const
 const bootstrap = document.querySelector<HTMLMetaElement>(`meta[name="${DESKTOP_BOOTSTRAP_META_NAME}"]`)
 const startup = bootstrap?.hasAttribute('data-startup')
@@ -35,7 +36,11 @@ async function request<T>(action: string, body?: object): Promise<T> {
 function ManagedCore({ children }: { children: ReactNode }) {
   const cache = useQueryClient()
   const query = useQuery({ queryKey: STATE_KEY, queryFn: () => request<SetupState>('state'),
-    retry: false, refetchOnWindowFocus: false, staleTime: Infinity })
+    retry: false, refetchOnWindowFocus: false, staleTime: Infinity,
+    // Incoming snapshots reset the interval. Recheck a silent stream until setup settles.
+    refetchInterval: ({ state }) => !state.data || state.data.phase === SetupPhase.Running ||
+      state.data.phase === SetupPhase.Idle ? RECOVERY_INTERVAL_MS : false
+  })
   const action = useMutation({
     mutationFn: (name: 'start' | 'logs') => request(name, {})
   })
@@ -44,7 +49,11 @@ function ManagedCore({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const events = new EventSource(`${DESKTOP_BOOTSTRAP_PATH}events`)
-    events.onmessage = (event) => cache.setQueryData(STATE_KEY, JSON.parse(event.data) as SetupState)
+    events.onmessage = (event) => {
+      // A slower state request must not overwrite a newer event.
+      void cache.cancelQueries({ queryKey: STATE_KEY }, { silent: true, revert: false })
+      cache.setQueryData(STATE_KEY, JSON.parse(event.data) as SetupState)
+    }
     return () => events.close()
   }, [cache])
   useEffect(() => {

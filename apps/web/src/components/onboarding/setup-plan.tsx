@@ -14,7 +14,6 @@ export type SetupTask = Omit<SetupStep, 'details'>
 
 /** Only structured installer events belong in the plan. Keep diagnostic output in the logs. */
 export function installationTasks(step: ConfigurationStep, steps: SetupTask[]): SetupTask[] {
-  const archive = steps.find((item) => item.id === 'download')?.sublabel
   const tasks = steps.filter(({ group }) => group === step)
   switch (step) {
     case 'download':
@@ -22,7 +21,7 @@ export function installationTasks(step: ConfigurationStep, steps: SetupTask[]): 
     case 'verifying':
       return [{ id: step, label: 'Checking the file size and SHA-256 checksum', phase: SetupPhase.Running }]
     case 'extracting':
-      return archive ? [{ id: step, label: `Extracting ${archive}`, phase: SetupPhase.Running }] : []
+      return steps.filter(({ id }) => id === step)
     case 'prepare':
       // The setup process loads its modules before it can report the first profile task.
       return tasks.length ? tasks : [{ id: step, label: 'Starting profile setup...', phase: SetupPhase.Running }]
@@ -33,11 +32,11 @@ export function installationTasks(step: ConfigurationStep, steps: SetupTask[]): 
   }
 }
 
-function taskLabel({ phase, group, label, sublabel, value, total }: SetupTask): string {
+function taskLabel({ id, phase, group, label, sublabel, value, total }: SetupTask): string {
   if (phase === SetupPhase.Running && sublabel) {
     const percent = value != null && total && total > 0
       ? ` ${Math.min(100, Math.floor(100 * value / total))}%` : ''
-    return `Downloading ${sublabel}...${percent}`
+    return `${id === 'extracting' ? 'Extracting' : 'Downloading'} ${sublabel}...${percent}`
   }
   if (group === 'provisioning') {
     const program = RUNTIME_NAMES[label] ?? label

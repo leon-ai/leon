@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { extract } from 'tar'
 import semver from 'semver'
@@ -21,6 +22,10 @@ const MAXIMUM_RELEASES = 100
 const MAXIMUM_EXTRACTED_BYTES = 8 * 1_024 * 1_024 * 1_024
 const MAXIMUM_ARCHIVE_ENTRIES = 150_000
 const MAXIMUM_VERSION_LENGTH = 128
+const LOCK_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES'])
+const LOCK_RETRIES = 6
+const RETRY_DELAY_MS = 200
+const REMOVE_DIRECTORY = { recursive: true, force: true, maxRetries: LOCK_RETRIES, retryDelay: RETRY_DELAY_MS }
 const ARCHIVE_LOCK = 'archive.lock'
 const PENDING_SUFFIX = '.pending-'
 const PENDING_BINARY_PREFIX = '.pending-'
@@ -208,6 +213,30 @@ async function readRuntimeIdentity(root, expected) {
   return manifest
 }
 
+// Windows may still have a newly extracted DLL open when we publish its directory.
+async function publishDirectory(source, destination, signal) {
+  for (let attempt = 0; ; attempt += 1) {
+    signal?.throwIfAborted()
+    try {
+      await fs.rename(source, destination)
+      return
+    } catch (error) {
+      if (!LOCK_ERRORS.has(error.code) || attempt >= LOCK_RETRIES) {
+        throw error
+      }
+      await delay(RETRY_DELAY_MS * (attempt + 1), undefined, { signal })
+    }
+  }
+}
+
+// A locked temporary file must never hide the original installation failure.
+// The existing version pruner can reclaim leftovers when the lock clears.
+async function discardStaging(directory) {
+  await fs.rm(directory, REMOVE_DIRECTORY).catch((error) => {
+    console.warn('Could not remove temporary runtime files', error)
+  })
+}
+
 /**
  * Share complete builds across versions without replacing a running executable.
  */
@@ -234,9 +263,9 @@ async function provisionBinaries(installation, root, pins, download, signal, onB
           onDownloaded: () => onBinary?.(name, 'running')
         })
         signal?.throwIfAborted()
-        await fs.rename(candidate, target)
+        await publishDirectory(candidate, target, signal)
       } finally {
-        await fs.rm(staging, { recursive: true, force: true })
+        await discardStaging(staging)
       }
     }
 
@@ -279,23 +308,24 @@ export async function currentRuntime(installation) {
  * @param {typeof import('../../bridges/runtime/nodejs/file-downloader').FileDownloader.downloadFile} options.download
  * @param {AbortSignal} [options.signal]
  * @param {(progress: import('../../bridges/runtime/nodejs/file-downloader').DownloadFileProgress) => void} [options.onProgress]
+ * @param {(percent: number) => void} [options.onExtract]
  * @param {(stage: string) => void | Promise<void>} [options.onStage]
  * @param {(name: string, phase: 'running' | 'complete', file?: string, progress?: import('../../bridges/runtime/nodejs/file-downloader').DownloadFileProgress) => void} [options.onBinary]
  */
-export async function installRuntimeArchive({ installation, asset, download, signal, onProgress, onStage, onBinary }) {
+export async function installRuntimeArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary }) {
   validateRuntimeVersion(asset.version)
   assert(asset.platform === runtimePlatform() && asset.name === runtimeArchiveName(asset.version, asset.platform),
     'The archive does not match this platform and version.')
   await fs.mkdir(installation, { recursive: true, mode: 0o700 })
   const unlock = await acquireRuntimeLock(path.join(installation, ARCHIVE_LOCK))
   try {
-    return await stageArchive({ installation, asset, download, signal, onProgress, onStage, onBinary })
+    return await stageArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary })
   } finally {
     await unlock()
   }
 }
 
-async function stageArchive({ installation, asset, download, signal, onProgress, onStage, onBinary }) {
+async function stageArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary }) {
   const destination = path.join(installation, 'versions', asset.version)
   const existing = await fs.stat(destination).catch((error) => {
     if (error.code !== 'ENOENT') {
@@ -318,7 +348,7 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
       return null
     })
     assert(active?.version !== asset.version, 'My active runtime is incomplete and needs repair.')
-    await fs.rm(destination, { recursive: true, force: true })
+    await fs.rm(destination, REMOVE_DIRECTORY)
   }
   const cache = path.join(installation, 'downloads')
   await fs.mkdir(cache, { recursive: true, mode: 0o700 })
@@ -340,8 +370,23 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
     await onStage?.('extracting')
     let bytes = 0
     let entries = 0
+    // Track compressed bytes as tar consumes them, including large native libraries.
+    // Wait for the final files to close before reporting completion.
+    async function* contents() {
+      const input = createReadStream(archive, { signal })
+      let previous = -1
+      for await (const chunk of input) {
+        const percent = Math.min(99, Math.floor(input.bytesRead * 100 / asset.bytes))
+        if (percent !== previous) {
+          onExtract?.(percent)
+          previous = percent
+        }
+        yield chunk
+      }
+    }
+
     await extract({
-      input: createReadStream(archive, { signal }),
+      input: contents(),
       cwd: staging,
       strict: true,
       preservePaths: false,
@@ -359,6 +404,7 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
       }
     })
     signal?.throwIfAborted()
+    onExtract?.(100)
     const manifest = await readRuntimeIdentity(staging, asset)
     if (manifest.binaries) {
       await onStage?.('provisioning')
@@ -367,18 +413,21 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
     signal?.throwIfAborted()
     await readInstalledRuntime(staging, asset)
     // No live version is overwritten, including an executable locked by Windows.
-    await fs.rename(staging, destination)
+    await publishDirectory(staging, destination, signal)
     try {
       await restoreRuntimeLinks(destination, manifest)
       await writeRuntimeJSON(path.join(destination, RUNTIME_MANIFEST), { ...manifest, archiveSHA256: asset.sha256 })
-      await fs.rm(archive, { force: true })
     } catch (error) {
-      await fs.rm(destination, { recursive: true, force: true })
+      await discardStaging(destination)
       throw error
     }
+    // Cache cleanup is independent of the committed runtime.
+    await fs.rm(archive, { force: true }).catch((error) => {
+      console.warn('Could not remove cached runtime archive', error)
+    })
     return readInstalledRuntime(destination, { version: asset.version, platform: asset.platform })
   } finally {
-    await fs.rm(staging, { recursive: true, force: true })
+    await discardStaging(staging)
   }
 }
 
@@ -507,7 +556,7 @@ async function pruneInactiveVersions(installation, executables, preparedVersion)
       continue
     }
     await fs.rm(path.join(versions, entry.name), { recursive: true, force: true }).catch((error) => {
-      if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) {
+      if (!LOCK_ERRORS.has(error.code)) {
         throw error
       }
     })

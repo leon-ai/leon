@@ -1,6 +1,6 @@
 import { SetupPhase, type SetupState, type SetupStep } from '../../../bridges/runtime/contracts/desktop-setup'
 import { EventEmitter } from 'node:events'
-import { JsonRedactionHelper } from '../runtime/bootstrap-runtime.mjs'
+import { JsonRedactionHelper, StringHelper } from '../runtime/bootstrap-runtime.mjs'
 
 const MAXIMUM_DETAILS = 100
 const MAXIMUM_DETAIL_LENGTH = 2_048
@@ -32,7 +32,7 @@ export function createProgressStore(environment = process.env): ProgressStore {
     for (const secret of secrets) {
       text = text.replaceAll(secret, '***')
     }
-    return text.slice(0, MAXIMUM_DETAIL_LENGTH)
+    return StringHelper.redactSecrets(text).slice(0, MAXIMUM_DETAIL_LENGTH)
   }
   const publish = (): void => {
     if (!timer) {
