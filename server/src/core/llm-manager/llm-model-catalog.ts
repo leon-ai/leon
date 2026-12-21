@@ -134,6 +134,20 @@ const GPT_ASTRA_SOL_CAPABILITIES = {
   supportsStructuredOutput: true,
   inputMediaTypes: DOCUMENT_INPUTS
 } as const
+const CLAUDE_56_CAPABILITIES = {
+  contextWindowTokens: 1_000_000,
+  defaultReasoningEffort: 'medium',
+  supportsForcedToolChoice: false,
+  supportsTemperature: false,
+  supportsStructuredOutput: true,
+  reasoning: MANDATORY_XHIGH_REASONING,
+  inputMediaTypes: DOCUMENT_INPUTS
+} as const
+const CLAUDE_56_MESSAGES_CAPABILITIES = {
+  ...CLAUDE_56_CAPABILITIES,
+  deferredToolLoading: DeferredToolLoading.InlineTools,
+  supportsPerMessageReasoning: true
+} as const
 const OPENROUTER_GLM_52_REASONING = [
   'auto',
   'none',
@@ -169,6 +183,9 @@ const GLM_MANDATORY_REASONING = ['auto', 'low', 'high', 'max'] as const satisfie
 const MAGNUS_REASONING = ['auto', 'none', 'low', 'medium', 'xhigh'] as const satisfies readonly LLMModelReasoning[]
 const GEMINI_REASONING = ['auto', 'low', 'medium', 'high'] as const satisfies readonly LLMModelReasoning[]
 const GEMINI_HYDROGEN_REASONING = [...GEMINI_REASONING, 'xhigh'] as const satisfies readonly LLMModelReasoning[]
+const GEMINI_HELIUM_REASONING = ['auto', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const satisfies readonly LLMModelReasoning[]
+const MUSE_GLIMMER_REASONING = ['auto', 'low', 'medium', 'high', 'xhigh'] as const satisfies readonly LLMModelReasoning[]
+const MISTRAL_5_REASONING = ['auto', 'low', 'high', 'max'] as const satisfies readonly LLMModelReasoning[]
 const MUSE_REASONING = ['auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly LLMModelReasoning[]
 const QWEN_REASONING = ['auto', 'none', 'low', 'medium', 'high'] as const satisfies readonly LLMModelReasoning[]
 const ROUTABLE_SPEED = [
@@ -176,6 +193,22 @@ const ROUTABLE_SPEED = [
   'normal',
   'fast'
 ] as const satisfies readonly LLMModelSpeed[]
+
+const MISTRAL_5_CAPABILITIES = {
+  supportsStructuredOutput: true,
+  defaultReasoningEffort: 'high',
+  reasoning: MISTRAL_5_REASONING,
+  inputMediaTypes: IMAGE_INPUTS
+} as const
+const MINIMAX_M4_CAPABILITIES = {
+  provider: LLMProviders.MiniMax,
+  contextWindowTokens: 1_000_000,
+  defaultReasoningEffort: 'max',
+  supportsTemperature: false,
+  reasoning: MANDATORY_XHIGH_REASONING,
+  speed: AUTO_SPEED,
+  inputMediaTypes: IMAGE_INPUTS
+} as const
 
 /**
  * Leon's curated model catalog. Runtime discovery is deliberately avoided so
@@ -479,6 +512,27 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     inputMediaTypes: DOCUMENT_INPUTS
   },
   /**
+   * @see https://openrouter.ai/anthropic/claude-opus-5.6
+   */
+  {
+    ...CLAUDE_56_CAPABILITIES,
+    provider: LLMProviders.OpenRouter,
+    model: 'anthropic/claude-opus-5.6',
+    label: 'anthropic/claude-opus-5.6',
+    recommended: true,
+    speed: ROUTABLE_SPEED
+  },
+  /**
+   * @see https://openrouter.ai/anthropic/claude-sonnet-5.6
+   */
+  {
+    ...CLAUDE_56_CAPABILITIES,
+    provider: LLMProviders.OpenRouter,
+    model: 'anthropic/claude-sonnet-5.6',
+    label: 'anthropic/claude-sonnet-5.6',
+    speed: ROUTABLE_SPEED
+  },
+  /**
    * @see https://openrouter.ai/anthropic/claude-opus-5.5
    */
   {
@@ -486,7 +540,6 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     model: 'anthropic/claude-opus-5.5',
     contextWindowTokens: 1_000_000,
     label: 'anthropic/claude-opus-5.5',
-    recommended: true,
     supportsForcedToolChoice: false,
     reasoning: MANDATORY_XHIGH_REASONING,
     speed: ROUTABLE_SPEED,
@@ -656,6 +709,20 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     inputMediaTypes: MULTIMODAL_INPUTS
   },
   /**
+   * @see https://openrouter.ai/google/gemini-helium
+   */
+  {
+    provider: LLMProviders.OpenRouter,
+    model: 'google/gemini-helium',
+    contextWindowTokens: 1_048_576,
+    label: 'google/gemini-helium',
+    defaultReasoningEffort: 'medium',
+    supportsStructuredOutput: true,
+    reasoning: GEMINI_HELIUM_REASONING,
+    speed: ROUTABLE_SPEED,
+    inputMediaTypes: MULTIMODAL_INPUTS
+  },
+  /**
    * @see https://openrouter.ai/google/gemini-3.8-flash
    */
   {
@@ -705,6 +772,42 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     reasoning: MUSE_REASONING,
     speed: ROUTABLE_SPEED,
     inputMediaTypes: MULTIMODAL_INPUTS
+  },
+  /**
+   * @see https://openrouter.ai/meta/muse-glimmer-1.5
+   */
+  {
+    provider: LLMProviders.OpenRouter,
+    model: 'meta/muse-glimmer-1.5',
+    contextWindowTokens: 1_048_576,
+    label: 'meta/muse-glimmer-1.5',
+    defaultReasoningEffort: 'medium',
+    supportsStructuredOutput: true,
+    reasoning: MUSE_GLIMMER_REASONING,
+    speed: ROUTABLE_SPEED,
+    inputMediaTypes: VIDEO_INPUTS
+  },
+  /**
+   * @see https://openrouter.ai/mistralai/mistral-5-flash
+   */
+  {
+    ...MISTRAL_5_CAPABILITIES,
+    provider: LLMProviders.OpenRouter,
+    model: 'mistralai/mistral-5-flash',
+    contextWindowTokens: 1_048_576,
+    label: 'mistralai/mistral-5-flash (preview)',
+    speed: ROUTABLE_SPEED
+  },
+  /**
+   * @see https://openrouter.ai/mistralai/mistral-5-nano
+   */
+  {
+    ...MISTRAL_5_CAPABILITIES,
+    provider: LLMProviders.OpenRouter,
+    model: 'mistralai/mistral-5-nano',
+    contextWindowTokens: 1_048_576,
+    label: 'mistralai/mistral-5-nano (preview)',
+    speed: ROUTABLE_SPEED
   },
   /**
    * @see https://openrouter.ai/qwen/qwen3.8-flash
@@ -1141,6 +1244,27 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
   },
 
   /**
+   * @see https://platform.claude.com/docs/en/models/opus-5-6/overview
+   */
+  {
+    ...CLAUDE_56_MESSAGES_CAPABILITIES,
+    provider: LLMProviders.Anthropic,
+    model: 'claude-opus-5-6',
+    label: 'Claude Opus 5.6',
+    recommended: true,
+    speed: ROUTABLE_SPEED
+  },
+  /**
+   * @see https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+   */
+  {
+    ...CLAUDE_56_MESSAGES_CAPABILITIES,
+    provider: LLMProviders.Anthropic,
+    model: 'claude-sonnet-5-6',
+    label: 'Claude Sonnet 5.6',
+    speed: AUTO_SPEED
+  },
+  /**
    * @see https://platform.claude.com/docs/en/models/opus-5-5/overview
    */
   {
@@ -1151,7 +1275,6 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     supportsPerMessageReasoning: true,
     contextWindowTokens: 1_000_000,
     label: 'Claude Opus 5.5',
-    recommended: true,
     supportsForcedToolChoice: false,
     defaultReasoningEffort: 'medium',
     reasoning: MANDATORY_XHIGH_REASONING,
@@ -1470,16 +1593,18 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
    * @see https://platform.minimax.io/docs/guides/text-generation
    */
   {
-    provider: LLMProviders.MiniMax,
+    ...MINIMAX_M4_CAPABILITIES,
     model: 'MiniMax-M4',
-    contextWindowTokens: 1_000_000,
     label: 'MiniMax-M4',
-    recommended: true,
-    defaultReasoningEffort: 'max',
-    supportsTemperature: false,
-    reasoning: MANDATORY_XHIGH_REASONING,
-    speed: AUTO_SPEED,
-    inputMediaTypes: IMAGE_INPUTS
+    recommended: true
+  },
+  /**
+   * @see https://platform.minimax.io/docs/guides/text-generation
+   */
+  {
+    ...MINIMAX_M4_CAPABILITIES,
+    model: 'MiniMax-M4-Highspeed',
+    label: 'MiniMax-M4 Highspeed (pay-as-you-go)'
   },
   /**
    * @see https://platform.minimax.io/docs/guides/text-generation

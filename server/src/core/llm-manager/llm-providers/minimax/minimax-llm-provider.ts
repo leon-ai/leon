@@ -6,11 +6,11 @@ import type {
   LLMReasoningMode
 } from '@/core/llm-manager/types'
 import { LLMProviders } from '@/core/llm-manager/types'
+import { getLowestSupportedReasoningEffort, type LLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 
 const PROVIDER_CONFIG = getRequiredLLMProviderAccountConfig(LLMProviders.MiniMax)
 
 const ADAPTIVE_THINKING_MODEL = 'MiniMax-M3'
-const MANDATORY_THINKING_MODELS = new Set(['MiniMax-M4', 'MiniMax-M3.1-Flash'])
 
 type MiniMaxFlavor = 'minimax' | 'openai-compatible'
 
@@ -43,6 +43,7 @@ function resolveMiniMaxEndpoint(configuredBaseURL: string): MiniMaxEndpoint {
 function buildMiniMaxProviderOptions(
   model: string,
   flavor: MiniMaxFlavor,
+  catalogEntry: LLMModelCatalogEntry | null,
   completionParams: CompletionParams,
   reasoningMode: LLMReasoningMode | null
 ): Record<string, unknown> {
@@ -51,11 +52,13 @@ function buildMiniMaxProviderOptions(
     completionParams.reasoningEffort === 'none' ||
     reasoningMode === 'off' ||
     reasoningMode === 'guarded'
-  const mandatoryThinking = MANDATORY_THINKING_MODELS.has(model)
-
-  // Mandatory thinking uses its lowest effort for short or reasoning-off duties.
+  // The catalog separates mandatory effort controls from the older thinking toggle.
+  const minimumEffort = catalogEntry?.reasoning.includes('none') === false
+    ? getLowestSupportedReasoningEffort(catalogEntry.reasoning)
+    : undefined
+  const mandatoryThinking = minimumEffort !== undefined
   const effort = mandatoryThinking
-    ? disableThinking ? 'low' : completionParams.reasoningEffort
+    ? disableThinking ? minimumEffort : completionParams.reasoningEffort
     : undefined
 
   const thinking = model === ADAPTIVE_THINKING_MODEL || mandatoryThinking
@@ -102,10 +105,11 @@ export default class MiniMaxLLMProvider extends AISDKRemoteLLMProvider {
       model: target.model,
       baseURL: endpoint.baseURL,
       flavor: endpoint.flavor,
-      buildProviderOptions: ({ completionParams, reasoningMode }) =>
+      buildProviderOptions: ({ catalogEntry, completionParams, reasoningMode }) =>
         buildMiniMaxProviderOptions(
           target.model,
           endpoint.flavor,
+          catalogEntry,
           completionParams,
           reasoningMode
         )

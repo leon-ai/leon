@@ -1054,7 +1054,8 @@ describe('AISDKRemoteLLMProvider', () => {
     [LLMProviders.OpenAI, 'openai-responses', 'gpt-6.3-astra', 'low'],
     [LLMProviders.OpenRouter, 'openrouter', 'openai/gpt-6.3-astra', 'low'],
     [LLMProviders.OpenRouter, 'openrouter', 'z-ai/glm-5.4', 'low'],
-    [LLMProviders.OpenRouter, 'openrouter', 'minimax/minimax-m4', 'low']
+    [LLMProviders.OpenRouter, 'openrouter', 'minimax/minimax-m4', 'low'],
+    [LLMProviders.OpenRouter, 'openrouter', 'google/gemini-helium', 'minimal']
   ] as const)('honors explicit reasoning controls within the limits of %s/%s', async (providerName, flavor, model, minimum) => {
     if (providerName === LLMProviders.OpenRouter) {
       const actual = await vi.importActual<typeof import('@openrouter/ai-sdk-provider')>('@openrouter/ai-sdk-provider')
@@ -1113,7 +1114,9 @@ describe('AISDKRemoteLLMProvider', () => {
     { protocol: 'anthropic', model: 'MiniMax-M3.1-Flash' },
     { protocol: 'openai', model: 'MiniMax-M3.1-Flash' },
     { protocol: 'anthropic', model: 'MiniMax-M4' },
-    { protocol: 'openai', model: 'MiniMax-M4' }
+    { protocol: 'openai', model: 'MiniMax-M4' },
+    { protocol: 'anthropic', model: 'MiniMax-M4-Highspeed' },
+    { protocol: 'openai', model: 'MiniMax-M4-Highspeed' }
   ])('preserves MiniMax connection media, reasoning controls and cache usage (%j)', async ({ protocol, model }) => {
     const mandatoryThinking = model !== 'MiniMax-M3'
     const baseURL = protocol === 'anthropic'
@@ -1463,6 +1466,39 @@ describe('AISDKRemoteLLMProvider', () => {
     }
     expect(body.output_config?.effort).toBe(effort)
     expect(body.temperature).toBeUndefined()
+  })
+
+  it('keeps the opt-in fast Messages request compatible with mandatory thinking', async () => {
+    const model = 'claude-opus-5-6'
+    const fetch = vi.fn().mockImplementation(async () => Response.json({
+      id: 'msg_fast', type: 'message', role: 'assistant', model,
+      content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn',
+      usage: { input_tokens: 10, output_tokens: 2 }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const provider = new AnthropicLLMProvider({ ...TARGET, provider: LLMProviders.Anthropic, model })
+    const params = { ...PARAMS, disableThinking: true }
+
+    await provider.runChatCompletion('Check.', params)
+    await provider.runChatCompletion('Check.', { ...params, serviceTier: 'priority' })
+
+    const standard = JSON.parse(fetch.mock.calls[0]![1].body)
+    const fast = JSON.parse(fetch.mock.calls[1]![1].body)
+    expect(standard.speed).toBeUndefined()
+    expect(fast).toMatchObject({
+      speed: 'fast',
+      output_config: { effort: 'low' },
+      thinking: {
+        type: 'adaptive',
+        block_binding: { prefix_mismatch_behavior: 'drop_block' }
+      }
+    })
+    expect(new Headers(fetch.mock.calls[1]![1].headers).get('anthropic-beta'))
+      .toContain('thinking-binding-controls-2026-08-01')
+    await expect(provider.runChatCompletion('Check.', {
+      ...params, tools: [TOOL], toolChoice: 'required'
+    })).rejects.toThrow('does not support forced tool selection')
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it.each([
@@ -1932,7 +1968,7 @@ describe('AISDKRemoteLLMProvider', () => {
     [AnthropicLLMProvider, LLMProviders.Anthropic, 'claude-sonnet-5-5', '/v1/messages', true],
     [AnthropicLLMProvider, LLMProviders.Anthropic, 'claude-sonnet-4-6', '/v1/messages', false],
     [DeepSeekLLMProvider, LLMProviders.DeepSeek, 'deepseek-flash', '/anthropic/v1/messages', false],
-    [OpenRouterLLMProvider, LLMProviders.OpenRouter, 'anthropic/claude-sonnet-5.5', '/api/v1/messages', false]
+    [OpenRouterLLMProvider, LLMProviders.OpenRouter, 'anthropic/claude-sonnet-5.6', '/api/v1/messages', false]
   ] as const)('adds discovered tools via Messages on %s %s %s', async (Adapter, name, model, endpoint, inline) => {
     const fetch = vi.fn().mockImplementation(async () => Response.json({
       id: 'msg', type: 'message', role: 'assistant', model, stop_reason: 'end_turn',
@@ -1954,11 +1990,16 @@ describe('AISDKRemoteLLMProvider', () => {
 
     try {
       await provider.runChatCompletion(transcript, {
-        ...PARAMS, shouldStream: false, tools: [loader, TOOL], promptCachePhase: AgentPromptPhase.Acting
+        ...PARAMS, shouldStream: false, tools: [loader, TOOL], promptCachePhase: AgentPromptPhase.Acting,
+        reasoningMode: 'off'
       })
       const [url, request] = fetch.mock.calls[0]!
       const body = JSON.parse(request.body)
       expect(new URL(url).pathname).toBe(endpoint)
+      if (name === LLMProviders.OpenRouter) {
+        expect(body.thinking).toEqual({ type: 'adaptive' })
+        expect(body.output_config).toMatchObject({ effort: 'low' })
+      }
 
       if (inline) {
         expect(body.tools.map(({ name }: { name: string }) => name)).toEqual([loader.function.name])

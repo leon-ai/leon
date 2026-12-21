@@ -4,6 +4,7 @@ import {
   canDisableLLMModelReasoning,
   DeferredToolLoading,
   getLLMModelCatalogEntry,
+  getLowestSupportedReasoningEffort,
   resolveMinimalReasoningEffort
 } from '../../llm-model-catalog'
 import type { AISDKProviderOptionsContext } from '../ai-sdk-remote-llm-provider'
@@ -62,13 +63,15 @@ function getReasoning({
     }
   }
 
+  const minimumEffort = getLowestSupportedReasoningEffort(catalogEntry?.reasoning) ?? 'low'
+
   if (!enabled) {
     return canDisableLLMModelReasoning(LLMProviders.OpenRouter, model)
       ? { enabled: false, effort: 'none', exclude: true }
-      : { effort: 'low' }
+      : { effort: minimumEffort }
   }
   if (reasoningMode === 'guarded') {
-    return { effort: effort || 'low' }
+    return { effort: effort || minimumEffort }
   }
   if (params.reasoningUseDefaultEffort) {
     return { enabled: true }

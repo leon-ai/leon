@@ -91,6 +91,10 @@ const CLAUDE_STRICT_THINKING_BINDING_MINIMUMS: Partial<
     major: 5,
     minor: 2
   },
+  opus: {
+    major: 5,
+    minor: 6
+  },
   sonnet: {
     major: 5,
     minor: 5
