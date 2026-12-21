@@ -141,7 +141,7 @@
     "jose": "6.2.12",
     "katex": "0.16.47",
     "marked": "18.0.11",
-    "node-llama-cpp": "3.22.2",
+    "node-llama-cpp": "3.22.3",
     "ora": "9.3.0",
     "os-name": "4.0.1",
     "parse5": "8.1.1",
