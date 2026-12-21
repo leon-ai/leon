@@ -527,6 +527,19 @@ const callable: AgentCallableFunction = {
   }
 }
 
+/**
+ * Supply a configured target even when the test profile has no model connection.
+ */
+function useAgentModel(provider = LLMProviders.OpenAI, model = 'test-model'): void {
+  const state = CONFIG_STATE.getModelState()
+
+  vi.spyOn(state, 'getAgentTarget').mockReturnValue({
+    ...state.getAgentTarget(),
+    provider,
+    model
+  })
+}
+
 function createCatalog(): AgentToolCatalog {
   return {
     tools: [
@@ -3728,6 +3741,7 @@ describe('continuous agent loop', () => {
   ])('corrects the answer to $format from existing evidence without repeating work', async ({
     request, draft, answer
   }) => {
+    useAgentModel()
     const ownerMessage = { role: 'user' as const, content: request }
     const duty = new ReActLLMDuty({ input: request })
 
@@ -4856,6 +4870,7 @@ describe('continuous agent loop', () => {
   it.each(['answer', 'cancelled'])(
     'allows the %s outcome at the iteration limit without further operational work',
     async (intent) => {
+      useAgentModel()
       const callModel = vi.fn(async (messages, tools, options) => {
         if (!options.isFinalizationAttempt) {
           return {
@@ -7035,16 +7050,6 @@ describe('conversation protocol history', () => {
     fs.rmSync(directory, { recursive: true, force: true })
   })
 
-  function useCompactionModel(provider: LLMProviders, model: string): void {
-    const state = CONFIG_STATE.getModelState()
-
-    vi.spyOn(state, 'getAgentTarget').mockReturnValue({
-      ...state.getAgentTarget(),
-      provider,
-      model
-    })
-  }
-
   async function seedCompactionHistory(oldText: string): Promise<void> {
     const oldOwner = { ...owner, message: oldText, sentAt: -1 }
     const oldAnswer = { ...answer, message: 'Previous answer.', sentAt: 0 }
@@ -7061,7 +7066,7 @@ describe('conversation protocol history', () => {
   }
 
   it('compacts a few long turns according to the allocated llama.cpp window', async () => {
-    useCompactionModel(LLMProviders.LlamaCPP, 'local-model.gguf')
+    useAgentModel(LLMProviders.LlamaCPP, 'local-model.gguf')
     await seedCompactionHistory('Extended source material. '.repeat(400))
     coreMocks.prompt.mockResolvedValueOnce({ output: 'The older source material was reviewed.' })
     const context = { systemPrompt: 'Project instructions.', tools: [] }
@@ -7084,13 +7089,13 @@ describe('conversation protocol history', () => {
   it('uses the portable summary for remote models and defers to native OpenAI compaction', async () => {
     await seedCompactionHistory('Extended source material. '.repeat(58_000))
     const options = { systemPrompt: 'Project instructions.', tools: [] }
-    useCompactionModel(LLMProviders.OpenAI, 'gpt-5.4-mini')
+    useAgentModel(LLMProviders.OpenAI, 'gpt-5.4-mini')
     expect(manager.prepareHistoryCompactionAfterAnswer(options)).toBeNull()
     expect(manager.prepareHistoryCompactionAfterAnswer({
       ...options, nativeCompactionFailed: true
     })).not.toBeNull()
 
-    useCompactionModel(LLMProviders.OpenRouter, 'openai/gpt-5.4-mini')
+    useAgentModel(LLMProviders.OpenRouter, 'openai/gpt-5.4-mini')
     const task = manager.prepareHistoryCompactionAfterAnswer(options)
     expect(task).not.toBeNull()
     coreMocks.prompt.mockResolvedValueOnce({ output: 'Previous source material was reviewed.' })
@@ -7101,7 +7106,7 @@ describe('conversation protocol history', () => {
   it.each(['completed', 'invalid-output', 'persistence-error'])(
     'publishes independently timed history maintenance through its %s outcome',
     async (outcome) => {
-      useCompactionModel(LLMProviders.LlamaCPP, 'local-model.gguf')
+      useAgentModel(LLMProviders.LlamaCPP, 'local-model.gguf')
       await seedCompactionHistory('Older project history. '.repeat(500))
       const completion = Promise.withResolvers<{ output: string }>()
       coreMocks.prompt.mockReset().mockReturnValueOnce(completion.promise).mockResolvedValue({ output: '' })
@@ -7486,6 +7491,7 @@ describe('agent automatic compaction', () => {
   })
 
   it.each([false, true])('preserves completed writes through provider overload (recovers=%s)', async (recovers) => {
+    useAgentModel()
     vi.useFakeTimers()
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-recovery-'))
     const outputPath = path.join(directory, 'audit.csv')
@@ -7592,6 +7598,7 @@ describe('agent automatic compaction', () => {
   })
 
   it('withholds queued previews from finalization without deleting resumable evidence', async () => {
+    useAgentModel()
     const transcript: AgentToolTranscriptMessage[] = [{
       role: 'user', content: 'Inspect the collection.',
       files: [{ dataBase64: 'uninspected-image', mediaType: 'image/png', inspectionPending: true }]
