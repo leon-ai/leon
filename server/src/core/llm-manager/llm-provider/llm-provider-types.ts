@@ -81,6 +81,7 @@ export interface Provider {
   inputMediaTypes?: readonly string[] | undefined
   transport?: CompletionAttemptTiming['transport']
   compactionBinding?: string
+  preconnectDraft?: (sessionId: string) => Promise<void>
   beginForegroundTurn?: () => () => void
   acquireInference?: (params: CompletionParams) => Promise<() => void>
   runChatCompletion: (

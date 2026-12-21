@@ -115,6 +115,7 @@ export interface TurnTiming {
   purpose?: string
   provider?: string
   model?: string
+  connectingProvider?: string
   firstOutputMs?: number
   prolongedReasoningMs?: number
   firstCompactionMs?: number
@@ -126,7 +127,7 @@ export interface TurnTiming {
 
 // The event name remains compatible with saved clients; kind distinguishes
 // measured preparation from provider inference and token accounting.
-export type InferenceActivity = Pick<TurnTiming, 'id' | 'goal' | 'subject' | 'startedAt' | 'durationMs' | 'outcome' | 'planStepId' | 'percentage'> & {
+export type InferenceActivity = Pick<TurnTiming, 'id' | 'goal' | 'subject' | 'startedAt' | 'durationMs' | 'outcome' | 'planStepId' | 'percentage' | 'connectingProvider'> & {
   kind?: TurnTiming['kind']
 }
 

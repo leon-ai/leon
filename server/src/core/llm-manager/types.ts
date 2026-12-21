@@ -6,25 +6,9 @@ import type { MessageLog } from '@/types'
 import type { SharedV4ProviderOptions } from '@ai-sdk/provider'
 import type { InferenceFailureCode } from '../turn-lifecycle/observability/timing-contract'
 
-import { LLMDuties, type AgentPromptPhase, type InferencePurpose } from './inference-contract'
+import { LLMDuties, LLMProviders, type AgentPromptPhase, type InferencePurpose } from './inference-contract'
 
-export { LLMDuties, InferencePurpose } from './inference-contract'
-
-export enum LLMProviders {
-  LlamaCPP = 'llamacpp',
-  SGLang = 'sglang',
-  Groq = 'groq',
-  OpenRouter = 'openrouter',
-  ZAI = 'zai',
-  DeepSeek = 'deepseek',
-  MiniMax = 'minimax',
-  OpenAI = 'openai',
-  Anthropic = 'anthropic',
-  MoonshotAI = 'moonshotai',
-  Cerebras = 'cerebras',
-  HuggingFace = 'huggingface',
-  Celeris = 'celeris'
-}
+export { LLMDuties, LLMProviders, InferencePurpose } from './inference-contract'
 
 export enum WebSearchDepth {
   Low = 'low',

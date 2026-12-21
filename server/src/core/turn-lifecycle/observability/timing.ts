@@ -16,6 +16,7 @@ import {
   type TurnTiming, type TurnTimingContext, type InferenceActivity, type OwnerTurnFailureCode,
   type OwnerTurnOutcome, type OwnerFailurePhase, type TurnDiagnosticCode
 } from './timing-contract'
+import { getLLMProviderAccountConfig } from '../../llm-manager/llm-provider-account-configs'
 import { classifyInferenceFailure, classifyTurnFailure, InferenceDiagnosticError, logFailureDiagnostic } from './failure'
 import { readContextUsage, type ContextUsageMetrics } from '../../llm-manager/llm-usage/context-usage'
 import type { InferenceUsage } from '../../llm-manager/llm-usage/usage-context'
@@ -222,12 +223,41 @@ function notifyActivity(scope: TurnTimingScope, timing: TurnTiming): void {
       startedAt: timing.startedAt,
       durationMs: timing.durationMs,
       outcome: timing.outcome,
-      ...(timing.percentage !== undefined ? { percentage: timing.percentage } : {})
+      ...(timing.percentage !== undefined ? { percentage: timing.percentage } : {}),
+      ...(timing.connectingProvider ? { connectingProvider: timing.connectingProvider } : {})
     })
   } catch {
     // A disconnected progress consumer must never fail the model request.
     LogHelper.warning('Could not publish turn activity.')
   }
+}
+
+/**
+ * Shows a handshake on the live inference row until the transport can send.
+ */
+export function updateTurnConnectionActivity(id: string, connecting: boolean): void {
+  const scope = storage.getStore()
+  if (!scope?.onActivity || scope.state.closed || scope.stage !== TurnStage.AgentLoop) {
+    return
+  }
+
+  const timing = scope.state.timings.get(id)
+  if (timing?.goal !== TurnPhase.Request || timing.outcome !== 'started') {
+    return
+  }
+
+  const provider = connecting && timing.provider ? getLLMProviderAccountConfig(timing.provider)?.label : undefined
+  if (timing.connectingProvider === provider) {
+    return
+  }
+
+  if (provider) {
+    timing.connectingProvider = provider
+  } else {
+    delete timing.connectingProvider
+  }
+
+  notifyActivity(scope, timing)
 }
 
 /**
@@ -462,6 +492,7 @@ export function setTurnPhaseGoal(goal: TurnPhase): void {
     for (const child of scope.state.timings.values()) {
       if (child.parentId === timing.id && child.kind === 'inference') {
         child.goal = goal
+        delete child.connectingProvider
         notifyActivity(scope, child)
       }
     }

@@ -61,6 +61,7 @@ vi.mock('@/core/llm-manager/llm-accounts', () => ({
 
 const websocketMocks = vi.hoisted(() => ({
   create: vi.fn(),
+  preconnect: vi.fn(),
   fetch: vi.fn(),
   close: vi.fn()
 }))
@@ -2673,6 +2674,66 @@ describe('AISDKRemoteLLMProvider', () => {
     ] })
     expect(openRouterMocks.languageModel.doGenerate).not.toHaveBeenCalled()
   })
+  it.each(['chatgpt', 'api_key'] as const)('uses the %s draft socket only for the matching session and authorization', async (kind) => {
+    const credentials = kind === 'chatgpt'
+      ? { auth_kind: kind, auth_flow: 'codex', chatgpt_account_id: 'workspace', access_token: 'draft-token' }
+      : { auth_kind: kind, api_key: 'draft-token' }
+    const refreshed = kind === 'chatgpt'
+      ? { ...credentials, access_token: 'refreshed-token' }
+      : { ...credentials, api_key: 'refreshed-token' }
+    const target = { ...TARGET, provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol' }
+    const provider = new OpenAILLMProvider({ ...target, accountCredentials: { ...credentials, account_id: 'openai.test' } })
+    const reconnected = new OpenAILLMProvider({ ...target, accountCredentials: { ...refreshed, account_id: 'openai.test' } })
+    accountMocks.getCredentials.mockResolvedValue(credentials)
+    websocketMocks.fetch.mockImplementation(async () => createCompletedResponsesStream())
+    await provider.preconnectDraft('media-session')
+    expect(websocketMocks.preconnect).toHaveBeenCalledTimes(1)
+    expect(websocketMocks.fetch).not.toHaveBeenCalled()
+    expect(websocketMocks.create).toHaveBeenCalledTimes(1)
+
+    const params = {
+      ...createCompletionParams(null), promptCachePhase: AgentPromptPhase.Acting,
+      shouldStream: true, onStreamEvent: vi.fn()
+    }
+
+    try {
+      await runWithProfileContext({ profileName: 'another-profile' }, () =>
+        provider.runChatCompletion('Other profile', params))
+      vi.mocked(getActiveConversationSessionId).mockReturnValue('another-session')
+      await provider.runChatCompletion('Other conversation', params)
+      vi.mocked(getActiveConversationSessionId).mockReturnValue('media-session')
+      expect(websocketMocks.create).toHaveBeenCalledTimes(3)
+      await provider.runChatCompletion('Same conversation', params)
+      expect(websocketMocks.create).toHaveBeenCalledTimes(3)
+
+      await provider.preconnectDraft('media-session')
+      accountMocks.getCredentials.mockResolvedValue(refreshed)
+      await reconnected.runChatCompletion('After token refresh', params)
+      expect(websocketMocks.create).toHaveBeenCalledTimes(5)
+      expect(new Headers(websocketMocks.fetch.mock.calls.at(-1)![1].headers).get('authorization')).toBe('Bearer refreshed-token')
+    } finally {
+      vi.mocked(getActiveConversationSessionId).mockReturnValue('media-session')
+      provider.dispose()
+      reconnected.dispose()
+    }
+  })
+
+  it('opens a hosted HTTP connection without sending credentials or an inference request', async () => {
+    const provider = new DeepSeekLLMProvider({
+      ...TARGET, provider: LLMProviders.DeepSeek, model: 'deepseek-v4-flash',
+      accountCredentials: { api_key: 'fixture-key', base_url: 'https://gateway.example.test/test/v1' }
+    })
+    websocketMocks.fetch.mockResolvedValue(new Response(null, { status: 401 }))
+    try {
+      await provider.preconnectDraft('media-session')
+      expect(websocketMocks.fetch).toHaveBeenCalledExactlyOnceWith('https://gateway.example.test', {
+        method: 'HEAD', redirect: 'manual', signal: expect.any(AbortSignal)
+      })
+    } finally {
+      provider.dispose()
+    }
+  })
+
   it('retires an aborted websocket before another completion can reuse it', async () => {
     const controller = new AbortController()
     const provider = new OpenAILLMProvider({
@@ -2715,6 +2776,7 @@ describe('AISDKRemoteLLMProvider', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(websocketMocks.fetch)
     websocketMocks.create.mockImplementation(({ url, headers }) => ({
       busy: false,
+      preconnect: websocketMocks.preconnect,
       fetch: (body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> =>
         websocketMocks.fetch(url, { headers, body: JSON.stringify(body), signal }),
       close: websocketMocks.close

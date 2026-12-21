@@ -1,6 +1,6 @@
 import { resolveIconName } from '../../../apps/web/src/components/icon/icon-name'
 import fs from 'node:fs/promises'
-import type { ElementHandle, Locator } from '@playwright/test'
+import type { Locator } from '@playwright/test'
 import type { ConversationEvent, ConversationRecord } from '../../../apps/web/src/data/conversation'
 import { TurnPhase } from '../../../server/src/core/turn-lifecycle/observability/timing-contract'
 import type { SessionStatus } from '../../../apps/web/src/data/sessions'
@@ -12,6 +12,35 @@ import { DESKTOP_META_NAME, DESKTOP_PRIVACY_SETTINGS_PATH, WebPreferenceKey } fr
 import {
   TURN_CLIENT_ACCENT_HEADER, TURN_CLIENT_COLOR_SCHEME_HEADER, TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER
 } from '../../../bridges/runtime/contracts/turn-client'
+
+test('starts a draft connection without sending the query or delaying submission', async ({ page, ui }) => {
+  const release = Promise.withResolvers<void>()
+  await page.route('**/sessions/*/preconnect', async (route) => {
+    await release.promise
+    await route.fulfill({ status: 202, json: { accepted: true } })
+  })
+
+  try {
+    await page.goto('/')
+    const composer = page.getByRole('textbox', { name: 'Message Leon' })
+    const started = page.waitForRequest((request) => request.url().endsWith('/preconnect'))
+    await composer.fill('Check the forecast')
+    const request = await started
+    const draftId = new URL(request.url()).pathname.split('/').at(-2)!
+    expect(request.postDataJSON()).toEqual({
+      provider: ui.models.selection.provider,
+      model: ui.models.selection.model
+    })
+    expect(ui.sessions.some((session) => session.id === draftId)).toBe(false)
+
+    await composer.press('Enter')
+    await expect(page).toHaveURL(new RegExp(`/session/${draftId}$`))
+    await expect(page.getByRole('region', { name: 'Session messages' })
+      .getByText('Check the forecast', { exact: true })).toBeVisible()
+  } finally {
+    release.resolve()
+  }
+})
 
 for (const { desktop, platform, type, os, theme, accent, accentColor } of [
   { desktop: false, platform: 'Android', type: 'web', os: 'android', theme: 'light', accent: 'violet', accentColor: '#7842bd' },
@@ -2834,11 +2863,19 @@ test('replaces one standalone processing row in place and retains completed requ
     turn_id: 'phase-owner', response_id: 'phase-response', created_at: startedAt + sequence
   }])
   await emit('turn_status', { status: 'accepted' })
-  await emit('inference_activity', { activity: {
+  const firstRequest = {
     id: 'ddd', goal: TurnPhase.Request, startedAt, durationMs: 0, outcome: 'started'
-  } })
-  const initialWorkingLabel = await page.getByRole('region', { name: 'Leon’s work', exact: true })
-    .locator('.activity-wave-content .process-group-title').innerText()
+  }
+  await emit('inference_activity', { activity: firstRequest })
+  const firstRow = page.getByRole('region', { name: 'Leon’s work', exact: true })
+  const firstLabel = firstRow.locator('.activity-wave-content .process-group-title')
+  const initialWorkingLabel = await firstLabel.innerText()
+  const originalRow = await firstRow.elementHandle()
+  await emit('inference_activity', { activity: { ...firstRequest, connectingProvider: 'OpenAI' } })
+  await expect(firstLabel).toHaveText('Pinging OpenAI...')
+  expect(await originalRow!.evaluate((element) => element.isConnected)).toBe(true)
+  await emit('inference_activity', { activity: firstRequest })
+  await expect(firstLabel).toHaveText(initialWorkingLabel)
   const phases = [
     [TurnPhase.Request, initialWorkingLabel, undefined],
     [TurnPhase.Request, initialWorkingLabel, undefined],
@@ -2865,7 +2902,6 @@ test('replaces one standalone processing row in place and retains completed requ
   }))
   const request = page.getByRole('region', { name: 'Leon’s inference', exact: true })
   const processing = page.getByRole('region', { name: 'Leon’s processing', exact: true })
-  let originalRow: ElementHandle | null = null
 
   for (const [index, [goal, label, icon]] of phases.entries()) {
     const activity = { ...timings[index]!, goal, durationMs: 0, outcome: 'started' }
@@ -2881,7 +2917,6 @@ test('replaces one standalone processing row in place and retains completed requ
       await expect(live.locator('.process-group-indicator, svg')).toHaveCount(0)
     }
     await expect(live.locator('.activity-wave')).toHaveClass(/activity-wave-active/)
-    originalRow ??= await live.elementHandle()
     expect(await originalRow!.evaluate((element) => element.isConnected)).toBe(true)
 
     const previous = timings[index - 1]

@@ -57,7 +57,7 @@ import {
 } from '@/core/llm-manager/types'
 import { type CompletionAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
 import { LogHelper } from '@/helpers/log-helper'
-import { getTurnTimingContext, recordTurnInference } from '../../turn-lifecycle/observability/timing'
+import { getTurnTimingContext, recordTurnInference, updateTurnConnectionActivity } from '../../turn-lifecycle/observability/timing'
 import { classifyInferenceFailure, InferenceDiagnosticError } from '../../turn-lifecycle/observability/failure'
 import { recordInferenceAttempt, recordInferenceUsageOutcome } from '@/core/llm-manager/llm-usage/usage-context'
 import { describeProviderConnectionFailure, ProviderRequestActivity } from './provider-request-activity'
@@ -432,6 +432,15 @@ export async function runCompletionAttempt(
       promptCache = event.promptCache
       completionParams.onStreamEvent?.(event)
       return
+    }
+
+    if (event.type === 'connection-start') {
+      updateTurnConnectionActivity(attemptId, true)
+      return
+    }
+
+    if (event.type === 'request-upload-start' || (event.type === 'request-dispatched' && event.transport === 'http')) {
+      updateTurnConnectionActivity(attemptId, false)
     }
 
     transport = event.transport ?? transport

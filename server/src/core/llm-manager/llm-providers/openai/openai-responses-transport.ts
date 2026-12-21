@@ -14,6 +14,7 @@ import { CONFIG_MANAGER } from '@/config'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 import { AGENT_PROMPT_CACHE_KEY } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { requestChatGPTAccount } from '../../llm-accounts/chatgpt-account-request'
+import { AgentPromptPhase } from '../../inference-contract'
 import { ProviderPromptCache } from '../prompt-cache'
 import { getActiveInferencePurpose, readProviderUsage } from '@/core/llm-manager/llm-usage/usage-context'
 import { InferencePurpose, LLMProviders } from '@/core/llm-manager/types'
@@ -38,6 +39,7 @@ const CHATGPT_UNSUPPORTED_FIELDS = [
   'previous_response_id'
 ]
 const MAXIMUM_WEBSOCKET_SESSIONS = 32
+const DRAFT_CONNECTION_TTL_MS = 30_000
 const CONNECTION_IDENTITY_HEADERS = [
   'authorization', 'chatgpt-account-id', 'originator', 'session_id'
 ]
@@ -46,6 +48,14 @@ interface ResponsesConnection {
   signature: string
   socket: OpenAIResponsesWebSocket
   http: boolean
+}
+
+interface DraftConnection {
+  sessionId: string
+  url: string
+  signature: string
+  socket: OpenAIResponsesWebSocket
+  expiry: ReturnType<typeof setTimeout>
 }
 
 interface TransportResponse {
@@ -67,6 +77,7 @@ const SSE_LINE_BOUNDARY = /\r\n|\r|\n/
  * Shares authenticated Responses transport between inference and auxiliary requests.
  */
 export class OpenAIResponsesTransport {
+  private static readonly draftConnections = new Map<string, DraftConnection>()
   private readonly connections = new Map<string, ResponsesConnection>()
   public transport: 'http' | 'websocket' = 'websocket'
   private readonly promptCache = new ProviderPromptCache()
@@ -76,6 +87,65 @@ export class OpenAIResponsesTransport {
     private readonly accountId?: string,
     private readonly onDispatch?: (endpoint: string) => void
   ) {
+  }
+
+  /**
+   * Keeps one short-lived handshake per profile for an unsent Responses turn.
+   * The foreground request owns token refresh and provider error handling.
+   */
+  public static async preconnect(baseURL: string, sessionId: string, headers: Record<string, string>): Promise<void> {
+    const profile = getActiveProfileName()
+    const url = this.toWebSocketURL(baseURL)
+    const signature = this.connectionSignature(headers)
+    let draft = this.draftConnections.get(profile)
+    if (draft?.sessionId === sessionId && draft.url === url && draft.signature === signature) {
+      draft.expiry.refresh()
+    } else {
+      const evicted = draft ? profile : this.draftConnections.size >= MAXIMUM_WEBSOCKET_SESSIONS
+        ? this.draftConnections.keys().next().value
+        : undefined
+      if (evicted !== undefined) {
+        this.takeDraftConnection(evicted)?.socket.close()
+      }
+
+      const socket = new OpenAIResponsesWebSocket(url, headers)
+      const expiry = setTimeout(() => this.discardDraftConnection(profile, socket), DRAFT_CONNECTION_TTL_MS).unref()
+      draft = { sessionId, url, signature, socket, expiry }
+      this.draftConnections.set(profile, draft)
+    }
+
+    try {
+      await draft.socket.preconnect()
+    } catch {
+      this.discardDraftConnection(profile, draft.socket)
+    }
+  }
+
+  private static discardDraftConnection(profile: string, socket: OpenAIResponsesWebSocket): void {
+    if (this.draftConnections.get(profile)?.socket === socket) {
+      this.takeDraftConnection(profile)?.socket.close()
+    }
+  }
+
+  private static takeDraftConnection(profile: string): DraftConnection | undefined {
+    const draft = this.draftConnections.get(profile)
+    if (draft) {
+      clearTimeout(draft.expiry)
+      this.draftConnections.delete(profile)
+    }
+
+    return draft
+  }
+
+  private static connectionSignature(headers: Record<string, string>): string {
+    // Per-request trace and cache hints must not rotate an authenticated socket.
+    return createHash('sha256').update(JSON.stringify(
+      CONNECTION_IDENTITY_HEADERS.map((name) => headers[name])
+    )).digest('hex')
+  }
+
+  private static canClaimDraft(phase: string | undefined): boolean {
+    return phase === AgentPromptPhase.Acting || phase === AgentPromptPhase.Lookup
   }
 
   /**
@@ -226,7 +296,7 @@ export class OpenAIResponsesTransport {
         headers,
         body: JSON.stringify(body),
         redirect: 'error'
-      }, onStreamEvent, responseTransport)
+      }, onStreamEvent, responseTransport, OpenAIResponsesTransport.canClaimDraft(cachePhase))
 
       return result.response
     })
@@ -258,7 +328,9 @@ export class OpenAIResponsesTransport {
       init = { ...init, body: JSON.stringify(body) }
       onStreamEvent?.({ type: 'prompt-cache', promptCache: observation })
     }
-    return this.fetchAuthenticated(input, init, onStreamEvent, responseTransport)
+    return this.fetchAuthenticated(
+      input, init, onStreamEvent, responseTransport, OpenAIResponsesTransport.canClaimDraft(cachePhase)
+    )
   }
 
   /**
@@ -270,45 +342,16 @@ export class OpenAIResponsesTransport {
     input: Parameters<typeof globalThis.fetch>[0],
     init?: RequestInit,
     onStreamEvent?: CompletionParams['onStreamEvent'],
-    responseTransport?: CompletionParams['responseTransport']
+    responseTransport?: CompletionParams['responseTransport'],
+    claimDraft = false
   ): Promise<TransportResponse> {
     init?.signal?.throwIfAborted()
     const headers = Object.fromEntries(new Headers(init?.headers).entries())
-    // Per-request trace and cache hints must not rotate an authenticated socket.
-    const signature = createHash('sha256').update(JSON.stringify(
-      CONNECTION_IDENTITY_HEADERS.map((name) => headers[name])
-    )).digest('hex')
-    const scope = JSON.stringify([
-      getActiveProfileName(), getActiveConversationSessionId(),
-      getActiveInferencePurpose() === InferencePurpose.Pulse
-    ])
-    let connection = this.connections.get(scope)
-
-    if (connection && connection.signature !== signature && !connection.socket.busy) {
-      connection.socket.close()
-      this.connections.delete(scope)
-      connection = undefined
-    }
-    if (!connection) {
-      if (this.connections.size >= MAXIMUM_WEBSOCKET_SESSIONS) {
-        const idle = [...this.connections].find(([, entry]) => !entry.socket.busy)
-
-        if (idle) {
-          idle[1].socket.close()
-          this.connections.delete(idle[0])
-        }
-      }
-
-      connection = {
-        signature,
-        socket: new OpenAIResponsesWebSocket(
-          this.toOpenAIResponsesWebSocketURL(this.baseURL), headers
-        ),
-        http: false
-      }
-      this.connections.set(scope, connection)
-    }
-
+    const signature = OpenAIResponsesTransport.connectionSignature(headers)
+    const profile = getActiveProfileName()
+    const sessionId = getActiveConversationSessionId()
+    const isPulse = getActiveInferencePurpose() === InferencePurpose.Pulse
+    const scope = JSON.stringify([profile, sessionId, isPulse])
     const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
     // Report the final wire value after SDK serialization and account filtering.
     const contextManagement = body['context_management']
@@ -329,11 +372,49 @@ export class OpenAIResponsesTransport {
         )
       )
 
+    const useWebSocket = !largeMedia && responseTransport !== 'http' && body['stream'] === true
+    let connection = this.connections.get(scope)
+    if (useWebSocket && connection && connection.signature !== signature && !connection.socket.busy) {
+      connection.socket.close()
+      this.connections.delete(scope)
+      connection = undefined
+    }
+
+    const socketURL = OpenAIResponsesTransport.toWebSocketURL(this.baseURL)
+    if (useWebSocket && !connection) {
+      if (this.connections.size >= MAXIMUM_WEBSOCKET_SESSIONS) {
+        const idle = [...this.connections].find(([, entry]) => !entry.socket.busy)
+        if (idle) {
+          idle[1].socket.close()
+          this.connections.delete(idle[0])
+        }
+      }
+
+      let socket: OpenAIResponsesWebSocket | undefined
+      if (claimDraft && !isPulse) {
+        const draft = OpenAIResponsesTransport.draftConnections.get(profile)
+        if (draft?.sessionId === sessionId) {
+          OpenAIResponsesTransport.takeDraftConnection(profile)
+          if (draft.url === socketURL && draft.signature === signature) {
+            socket = draft.socket
+          } else {
+            draft.socket.close()
+          }
+        }
+      }
+
+      connection = {
+        signature,
+        socket: socket ?? new OpenAIResponsesWebSocket(socketURL, headers),
+        http: false
+      }
+      this.connections.set(scope, connection)
+    }
+
     // Concurrent requests must not share one socket's event stream or lineage.
-    if (!largeMedia && responseTransport !== 'http' && connection.signature === signature && !connection.http &&
-      !connection.socket.busy && body['stream'] === true) {
+    if (useWebSocket && connection?.signature === signature && !connection.http && !connection.socket.busy) {
       try {
-        this.onDispatch?.(this.toOpenAIResponsesWebSocketURL(this.baseURL))
+        this.onDispatch?.(socketURL)
         onStreamEvent?.({
           type: 'request-dispatched', transport: 'websocket', nativeCompactionThresholdTokens
         })
@@ -545,7 +626,7 @@ export class OpenAIResponsesTransport {
     })
   }
 
-  private toOpenAIResponsesWebSocketURL(baseURL: string): string {
+  private static toWebSocketURL(baseURL: string): string {
     const url = new URL(baseURL)
     const normalizedBasePath = url.pathname.endsWith('/')
       ? url.pathname
