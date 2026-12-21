@@ -54,7 +54,7 @@ export function downloadTable(repository, verified, builds) {
 function githubTitle(version, title) {
   const { major, minor, patch, prerelease } = semver.parse(version)
   if (!prerelease.length || !isMainVersion(version)) {
-    return `Leon ${version} — ${title}`
+    return `Leon ${version}: ${title}`
   }
   const [stage, ...numbers] = prerelease
   const label = stage === 'rc' ? 'RC' : stage[0].toUpperCase() + stage.slice(1)
@@ -62,9 +62,9 @@ function githubTitle(version, title) {
 
   if (isGitHubPrerelease(version)) {
     const sequence = numbers.slice(1).join('.')
-    return `Leon ${base} Pre-Alpha${sequence ? ` ${sequence}` : ''} — ${title}`
+    return `Leon ${base} Pre-Alpha${sequence ? ` ${sequence}` : ''}: ${title}`
   }
-  return `Leon ${base} ${label} ${numbers.join('.')} — ${title}`
+  return `Leon ${base} ${label} ${numbers.join('.')}: ${title}`
 }
 
 /**

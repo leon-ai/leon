@@ -257,7 +257,7 @@ it.skipIf(process.platform === 'win32')('publishes installers in the product dra
   const actions = ['create', 'upload', 'upload', 'edit', 'feed']
   const state = JSON.parse(await fs.readFile(statePath, 'utf8'))
   expect(state.actions).toEqual(actions)
-  expect(state.title).toBe(`Leon 2.0 Alpha 1 — ${content.title}`)
+  expect(state.title).toBe(`Leon 2.0 Alpha 1: ${content.title}`)
   expect(state.body).not.toContain(content.title)
   const [table, notes] = state.body.split('\n\n## Summary\n\n')
   expect(notes).toBe('My latest improvements.\n\n## Changes\n\n### Improvements\n\n- Reduced background activity.\n')
