@@ -4,6 +4,7 @@ import { readBuildVersionLabel } from '../../../apps/web/vite/development-versio
 import { UpdatePhase } from '../../../bridges/runtime/contracts/updates'
 import { WorkspaceResourceKind } from '../../../bridges/runtime/contracts/workspace'
 import PACKAGE from '../../../package.json' with { type: 'json' }
+import RELEASE from '../../../release.json' with { type: 'json' }
 
 import type { Locator, Page, Route } from '@playwright/test'
 
@@ -34,15 +35,24 @@ async function mockFolders(page: Page): Promise<void> {
   })
 }
 
-test('keeps the full sidebar version readable in less space', async ({ page, ui }) => {
+test('preloads release notes on hover and opens the dialog while Markdown loads', async ({ page, ui }) => {
   void ui
+  const markdownRequest = Promise.withResolvers<Route>()
+  const [currentVersion = SIDEBAR_VERSION] = SIDEBAR_VERSION.split('+', 1)
+  const hasMarkdown = currentVersion === RELEASE.version &&
+    (RELEASE.summary.length > 0 || Object.values(RELEASE.changes).some((category) => category.length > 0))
+  await page.route('**/assets/markdown-vendor-*.js', (route) => markdownRequest.resolve(route), { times: 1 })
   await page.goto('./')
 
   const sidebar = page.locator('.sidebar')
-  const version = sidebar.locator('.sidebar-footer-version')
+  const releaseNotesButton = sidebar.getByRole('button', { name: `${SIDEBAR_VERSION} release notes`, exact: true })
+  const version = releaseNotesButton.getByText(SIDEBAR_VERSION, { exact: true })
   await expect(version).toBeVisible()
   await expect(version).toHaveText(SIDEBAR_VERSION)
   await expect(version).toHaveCSS('font-size', '14px')
+  await expect(releaseNotesButton).toHaveCSS('text-decoration-line', 'none')
+  const statusColor = await sidebar.getByRole('img', { name: /mood/i }).evaluate((element) => getComputedStyle(element).color)
+  await expect(version).toHaveCSS('color', statusColor)
 
   await sidebar.evaluate((element) => element.style.setProperty('--sidebar-width', '232px'))
   await expect(version).toHaveCSS('font-size', '12px')
@@ -58,6 +68,29 @@ test('keeps the full sidebar version readable in less space', async ({ page, ui 
       rect.top >= bounds.top && rect.bottom <= bounds.bottom
     )
   })).toBe(true)
+
+  const dialog = page.getByRole('dialog', { name: 'I’ve grown a little' })
+  if (hasMarkdown) {
+    await releaseNotesButton.hover()
+    await markdownRequest.promise
+    await expect(dialog).toHaveCount(0)
+  }
+  await releaseNotesButton.press('Enter')
+  await expect(dialog.getByText(currentVersion, { exact: true })).toBeVisible()
+  if (currentVersion === RELEASE.version) {
+    await expect(dialog.getByRole('heading', { name: RELEASE.title, exact: true })).toBeVisible()
+    await expect(dialog.getByText(RELEASE.date, { exact: true })).toBeVisible()
+    if (hasMarkdown) {
+      const loading = dialog.getByText('Loading release notes…', { exact: true })
+      await expect(loading).toBeVisible()
+      await (await markdownRequest.promise).continue()
+      await expect(loading).toHaveCount(0)
+    }
+  } else {
+    await expect(dialog.getByText('I haven’t published release notes for this version yet.')).toBeVisible()
+  }
+  await dialog.getByRole('button', { name: 'Got it', exact: true }).click()
+  await expect(releaseNotesButton).toBeFocused()
 })
 
 for (const motion of ['normal', 'reduced', 'zero duration'] as const) {

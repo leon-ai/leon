@@ -1,9 +1,8 @@
-import { useEffect } from 'react'
-
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/button'
 import { Callout } from '@/components/callout/callout'
-import type { DesktopUpdateSnapshot, InstalledRelease, UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
+import { MarkdownContent } from '@/components/markdown-content'
+import type { DesktopUpdateSnapshot, UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
 import { UpdateReleaseNotes } from './update-release-notes'
 
 import './update-dialog.sass'
@@ -25,9 +24,9 @@ export function UpdateDialog({ check, open, desktop, onClose, onAfterClose, onUp
   const title = release?.title ?? (desktop?.releaseNotes && desktop.version ? 'Release notes' : 'Update Leon')
   const notes = release ? <UpdateReleaseNotes id={`release:${release.tag}`} title={title}
     version={release.version} date={release.date ?? release.publishedAt.slice(0, 10)}
-    summary={release.highlights} changelog={release.changelog} />
+    summary={release.highlights} changelog={release.changelog} Markdown={MarkdownContent} />
     : desktop?.releaseNotes && desktop.version ? <UpdateReleaseNotes id={`desktop:${desktop.version}`}
-      title={title} version={desktop.version} summary={desktop.releaseNotes} /> : null
+      title={title} version={desktop.version} summary={desktop.releaseNotes} Markdown={MarkdownContent} /> : null
 
   return <Dialog open={open} centered size="large" className="update-dialog" fadeBodyEdges hideHeader showCornerClose title={title}
     onClose={onClose} onAfterClose={onAfterClose} footer={<>
@@ -39,24 +38,6 @@ export function UpdateDialog({ check, open, desktop, onClose, onAfterClose, onUp
       {desktop?.error && <Callout variant="warning">{desktop.error}</Callout>}
       {!release && !nativeAvailable && <p className="update-description">I have no update ready to install.</p>}
       {notes}
-    </section>
-  </Dialog>
-}
-
-/**
- * Show the installed version's notes, even when a newer release is available.
- */
-export function InstalledUpdateDialog({ release, onShown, onClose }: {
-  release: InstalledRelease
-  onShown: () => void
-  onClose: () => void
-}) {
-  useEffect(onShown, [onShown])
-
-  return <Dialog open centered size="large" className="update-dialog" fadeBodyEdges title="I’ve grown a little"
-    onClose={onClose} actions={[{ label: 'Got it', variant: 'primary', onClick: onClose }]}>
-    <section className="update-panel">
-      <UpdateReleaseNotes id={`installed:${release.version}`} {...release} summary={release.highlights} />
     </section>
   </Dialog>
 }

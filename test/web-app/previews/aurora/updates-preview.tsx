@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { Button } from '@/components/button'
 import { SidebarUpdateButton } from '@/layout/sidebar/sidebar-update-button'
 import { RestartDialog } from '@/components/update-dialog/restart-dialog'
-import { InstalledUpdateDialog, UpdateDialog } from '@/components/update-dialog/update-dialog'
+import { InstalledUpdateDialog } from '@/components/update-dialog/installed-update-dialog'
+import { UpdateDialog } from '@/components/update-dialog/update-dialog'
 import { PREVIEW_UPDATE } from './release-preview'
 
 const noop = (): void => undefined

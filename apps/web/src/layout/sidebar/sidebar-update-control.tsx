@@ -1,17 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { saveWebPreference, WebPreferenceKey } from '@/utils/web-preferences'
 import { useProfile } from '@/data/profile'
 import { useDesktopUpdates } from '@/data/desktop-updates'
 import { useUpdates } from '@/data/updates'
 import { useToast } from '@/components/toast'
+import { InstalledUpdateDialog } from '@/components/update-dialog/installed-update-dialog'
 import { RestartDialog } from '@/components/update-dialog/restart-dialog'
 import { SidebarUpdateButton } from './sidebar-update-button'
 import { UpdatePhase, UpdateStage, type InstalledRelease, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
-
-const InstalledUpdateDialog = lazy(async () => ({
-  default: (await import('@/components/update-dialog/update-dialog')).InstalledUpdateDialog
-}))
 
 /**
  * Connects explicit owner actions to shared update state while keeping checking
@@ -243,9 +240,8 @@ export function SidebarUpdateControl() {
       activity={activity} onClick={ready ? restart : checkForUpdates} />
     <RestartDialog open={ready && (prompt || Boolean(requiredReason))} requiredReason={requiredReason}
       busy={busy} onLater={() => setPrompt(false)} onRestart={restart} />
-    {notes && !open && !prompt && !requiredReason && <Suspense fallback={null}>
-      <InstalledUpdateDialog release={notes} onShown={rememberNotes} onClose={() => setNotes(null)} />
-    </Suspense>}
+    {notes && !open && !prompt && !requiredReason &&
+      <InstalledUpdateDialog release={notes} onShown={rememberNotes} onClose={() => setNotes(null)} />}
     {UpdateDialog && <UpdateDialog check={releaseCheck} open={open} desktop={native}
       onClose={() => setOpen(false)} onAfterClose={() => {
         setReleaseCheck(null)
