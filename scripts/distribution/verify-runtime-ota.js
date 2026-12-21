@@ -17,6 +17,7 @@ import semver from 'semver'
 import { isGitHubPrerelease, isMainVersion } from './release-version.js'
 import { UPDATE_SETUP_TIMEOUT_MS } from '../../bridges/runtime/contracts/update-status.js'
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
+import { CI_PROCESS_GROUP_OPTIONS, stopProcessGroup } from '../ci/test-fresh-install.js'
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform, installRuntimeArchive,
   activateRuntime, runtimeEnvironment, readInstalledRuntime, listRuntimeReleases, readRuntimeManifest, selectRuntimeAsset,
   restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
@@ -133,7 +134,7 @@ export async function verifyRuntimeOTA(directory) {
       name: 'Verified server release', published_at: new Date().toISOString(), body: 'A built server release.',
       html_url: `${baseURL}release`, draft: false, prerelease: isGitHubPrerelease(metadata.version) }] })
     child = spawn(initial.node, [path.join(initial.root, 'scripts/run-runtime.js')], { cwd: initial.root,
-      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env,
+      ...CI_PROCESS_GROUP_OPTIONS, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env,
         LEON_RUNTIME_FIXTURE: fixturePath, NODE_OPTIONS: `--import=${pathToFileURL(path.join(source, 'scripts/ci/runtime-server-bootstrap.js')).href}` } })
     const closed = new Promise((resolve) => child.once('close', resolve))
     child.stdout.on('data', (chunk) => {
@@ -232,7 +233,7 @@ export async function verifyRuntimeOTA(directory) {
       await writeRuntimeJSON(path.join(directory, 'runtime-ota-verification.json'), result)
       return result
     } finally {
-      child.kill('SIGTERM')
+      stopProcessGroup(child)
       await closed
     }
   } finally {

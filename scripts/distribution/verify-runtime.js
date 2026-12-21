@@ -12,6 +12,7 @@ import { parse, stringify } from 'yaml'
 
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
 import { PROFILE_AUTH_BOOTSTRAP_ID } from '../../server/dist/core/http-server/profile-auth-contract.js'
+import { CI_PROCESS_GROUP_OPTIONS, stopProcessGroup } from '../ci/test-fresh-install.js'
 import { listRuntimeSources } from './build-runtime.js'
 import { RUNTIME_RELEASE_ASSET, installRuntimeArchive, activateRuntime, runtimeEnvironment } from './runtime.js'
 
@@ -93,7 +94,7 @@ export async function verifyRuntime(directory) {
     await fs.writeFile(context, '> Previous server installation\n')
     await activateRuntime(installation, metadata.version)
     child = spawn(runtime.node, [path.join(runtime.root, 'scripts/run-runtime.js')], {
-      cwd: runtime.root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+      cwd: runtime.root, env, ...CI_PROCESS_GROUP_OPTIONS, stdio: ['ignore', 'pipe', 'pipe']
     })
     const closed = new Promise((resolve) => child.once('close', resolve))
     child.stdout.on('data', (chunk) => {
@@ -148,7 +149,7 @@ export async function verifyRuntime(directory) {
       await fs.writeFile(path.join(directory, 'runtime-verification.json'), JSON.stringify(result, null, 2) + '\n')
       return result
     } finally {
-      child.kill('SIGTERM')
+      stopProcessGroup(child)
       await closed
     }
   } finally {
