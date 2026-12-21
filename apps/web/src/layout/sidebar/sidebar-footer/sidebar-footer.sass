@@ -76,12 +76,23 @@
     align-items: center
     justify-content: center
     min-width: 0
-    padding-inline: var(--space-xs)
+    padding: 0 var(--space-xs)
     container-type: inline-size
+    border: 0
+    background: transparent
     color: var(--color-text-tertiary)
+    cursor: pointer
     opacity: 1
     overflow: hidden
     transition: opacity var(--transition-duration-main) var(--transition-timing-main), padding var(--transition-duration-sidebar) var(--transition-timing-sidebar)
+
+    &:focus-visible
+      outline: 2px solid var(--color-accent)
+      outline-offset: -2px
+
+    &:hover,
+    &:focus-visible
+      background: var(--color-surface-hover)
 
   .sidebar-footer-version
     min-width: 0

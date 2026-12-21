@@ -1,16 +1,19 @@
 import { Icon } from '@/components/icon'
-import type { CSSProperties, MouseEvent  } from 'react'
+import { useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 
 import { Tooltip } from '@/components/tooltip'
+import { CurrentReleaseNotesDialog } from '@/components/update-dialog/installed-update-dialog'
+import { prefetchReleaseNotes } from '@/components/update-dialog/update-release-notes'
 import { getPublicAssetPath, LEON_DISPLAY_VERSION } from '@/config'
 import { useAmbientConditions } from '@/data/ambient-conditions'
 import { AppShortcutKey, getAppShortcutAria } from '@/utils/keyboard-shortcuts'
+import { restoreOverlayFocus } from '@/utils/overlay-focus'
 
 import './sidebar-footer.sass'
 
 const DISCORD_URL = 'https://discord.gg/MNQqqKg'
-const [displayVersion, buildMetadata] = LEON_DISPLAY_VERSION.split('+', 2)
+const [displayVersion = LEON_DISPLAY_VERSION, buildMetadata] = LEON_DISPLAY_VERSION.split('+', 2)
 
 export type Mood = 'sad' | 'cocky' | 'tired' | 'angry' | 'happy'
 
@@ -42,6 +45,8 @@ function openDialog(event: MouseEvent<HTMLAnchorElement>, open: () => void): voi
 export function SidebarFooter({
   mood: previewMood, onInsights, onSettings
 }: SidebarFooterProps) {
+  const releaseNotesButton = useRef<HTMLButtonElement>(null)
+  const [releaseNotes, setReleaseNotes] = useState<{ open: boolean } | null>(null)
   const ambient = useAmbientConditions()
   const currentMood = ambient.data?.mood
   // Leon's upbeat default uses the happy artwork.
@@ -77,12 +82,21 @@ export function SidebarFooter({
             <Icon name="trend-chart-line" />
           </Link>
         </Tooltip>
-        <span className="sidebar-footer-status-label">
+        <button
+          type="button"
+          className="sidebar-footer-status-label"
+          ref={releaseNotesButton}
+          aria-label={`${LEON_DISPLAY_VERSION} release notes`}
+          aria-haspopup="dialog"
+          onPointerEnter={prefetchReleaseNotes}
+          onFocus={prefetchReleaseNotes}
+          onClick={() => setReleaseNotes({ open: true })}
+        >
           <span className="sidebar-footer-version">
             {displayVersion}
             {buildMetadata && <><wbr />+{buildMetadata}</>}
           </span>
-        </span>
+        </button>
         <div className="sidebar-footer-mood">
           <Tooltip message={moodLabel} position="right">
             <span
@@ -100,6 +114,11 @@ export function SidebarFooter({
           </Tooltip>
         </div>
       </div>
+      {releaseNotes && <CurrentReleaseNotesDialog version={displayVersion} open={releaseNotes.open}
+        onClose={() => setReleaseNotes({ open: false })} onAfterClose={() => {
+          setReleaseNotes(null)
+          restoreOverlayFocus(releaseNotesButton.current)
+        }} />}
     </footer>
   )
 }
