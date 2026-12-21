@@ -1,7 +1,6 @@
 .feed
   --feed-bottom-clearance: max(148px, calc(var(--session-composer-height, var(--query-input-height)) + var(--space-xl) * 2 + var(--space-lg)))
   --feed-entry-gap: 42px
-  --feed-scrim-edge-width: 64px
   --feed-top-clearance: 52px
   --feed-history-clearance: 0px
   box-sizing: border-box
@@ -18,23 +17,6 @@
 
 .feed-with-history
   --feed-history-clearance: calc(var(--space-xl) + var(--space-lg) * 2)
-
-.feed-scrim
-  // A fixed decoration cannot widen the feed's scrollable content on small screens.
-  position: fixed
-  top: var(--desktop-titlebar-height)
-  bottom: 0
-  left: 0
-  z-index: -1
-  width: 100%
-  pointer-events: none
-
-  &::before
-    content: ''
-    position: absolute
-    inset: 0 calc(var(--feed-scrim-edge-width) * -1)
-    // Full coverage reaches both text edges; only the outer margins fade away.
-    background: linear-gradient(90deg, transparent, var(--color-feed-scrim) var(--feed-scrim-edge-width), var(--color-feed-scrim) calc(100% - var(--feed-scrim-edge-width)), transparent)
 
 .feed-virtual-content
   position: relative

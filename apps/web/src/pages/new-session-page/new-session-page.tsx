@@ -18,6 +18,7 @@ import type { SendMessageInput } from '@/data/owner-attachments'
 import { assertSendMessageActive, createSendMessageInput } from '@/data/owner-attachments'
 import { LLMProviders } from '../../../../../server/src/core/llm-manager/inference-contract'
 
+import '@/components/feed/feed-scrim.sass'
 import './new-session-page.sass'
 
 const REDUCED_MOTION_MEDIA_QUERY = '(prefers-reduced-motion: reduce)'
@@ -117,6 +118,7 @@ export function NewSessionPage() {
 
   return (
     <div className="new-session-page">
+      <div className="feed-scrim" aria-hidden="true" />
       <div className="new-session-page-composer">
         <WorkspaceSelector value={workspaceId} onChange={(id) => void navigate({ to: '/', search: id ? { workspace: id } : {}, replace: true })}
           disabled={create.isPending} />
