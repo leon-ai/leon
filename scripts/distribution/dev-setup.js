@@ -135,7 +135,7 @@ async function stopSetup() {
     if (service.environment.LEON_HOME !== home || service.environment.LEON_PROFILE !== profile) {
       throw new Error('Refusing to stop an unrelated server.')
     }
-    const { stopCoreAndWait } = await import('../../apps/desktop/.generated/src/service.js')
+    const { stopCoreAndWait } = await import('../../apps/desktop/src/service.ts')
     await stopCoreAndWait(service)
     await waitForWorkers()
   }
