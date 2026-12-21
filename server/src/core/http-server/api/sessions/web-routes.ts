@@ -24,10 +24,16 @@ import { hasLocalDesktop } from '@/core/http-server/local-desktop'
 import { CORE_DEVICE_SELECTION, DEVICE_CREDENTIAL_HEADER, DEVICE_SELECTION_HEADER } from '@@/bridges/runtime/contracts/device-execution'
 import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { readDeviceSelection, runWithSelectedDevice } from '@/core/satellite/device-context'
+import { preconnectAgentDraft } from '@/core/llm-manager/preconnect-agent-draft'
 
 const HEARTBEAT_INTERVAL_MS = 15_000
 const MAXIMUM_STREAM_BACKLOG_BYTES = 1_024 * 1_024
 const sessionParams = Type.Object({ session_id: Type.String() })
+const draftSessionParams = Type.Object({ session_id: Type.String({ format: 'uuid' }) })
+const draftModelBody = Type.Object({
+  provider: Type.String({ maxLength: 64 }),
+  model: Type.String({ maxLength: 512 })
+}, { additionalProperties: false })
 const sendBody = Type.Object({
   id: Type.String({ format: 'uuid' }),
   query: Type.String({ maxLength: 100_000 }),
@@ -102,10 +108,30 @@ export function getSessionSelection(session?: ConversationSession, targetValue?:
 
 /**
  * Keeps browser browsing and subscriptions independent of model initialization.
- * Only accepted commands initialize the existing agent runtime.
+ * Accepted commands initialize the agent runtime. Drafts can open a provider socket.
  */
 export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, options) => {
   const base = `/api/${options.apiVersion}/sessions`
+
+  fastify.post<{ Params: Static<typeof draftSessionParams>, Body: Static<typeof draftModelBody> | undefined }>(
+    `${base}/:session_id/preconnect`, { schema: { params: draftSessionParams, body: Type.Optional(draftModelBody) } },
+    async (request, reply) => {
+      const sessionId = request.params.session_id
+      if (!CONVERSATION_REPOSITORY.readSession(sessionId)) {
+        // This is optional work. The normal turn owns all user-facing failures.
+        const state = CONFIG_STATE.getModelState()
+        const selection = request.body
+        if (!selection || state.isSupportedProvider(selection.provider)) {
+          const modelTarget = selection ? `${selection.provider}/${selection.model}` : null
+          void runWithConversationSession({ sessionId, modelTarget }, async () => {
+            await preconnectAgentDraft(state.getAgentTarget(), sessionId)
+          }).catch(() => {})
+        }
+      }
+
+      return reply.code(202).send({ accepted: true })
+    }
+  )
 
   fastify.post<{ Params: Static<typeof uiParams>, Body: Static<typeof uiBody> }>(
     `${base}/:session_id/messages/:message_id/ui`, { schema: { params: uiParams, body: uiBody } },

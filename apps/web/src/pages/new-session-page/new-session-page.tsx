@@ -1,5 +1,5 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 
 import { QueryInput } from '@/components/query-input'
@@ -16,10 +16,14 @@ import { prefetchModule } from '@/utils/prefetch'
 import { createUUID } from '@/utils/create-uuid'
 import type { SendMessageInput } from '@/data/owner-attachments'
 import { assertSendMessageActive, createSendMessageInput } from '@/data/owner-attachments'
+import { LLMProviders } from '../../../../../server/src/core/llm-manager/inference-contract'
 
 import './new-session-page.sass'
 
 const REDUCED_MOTION_MEDIA_QUERY = '(prefers-reduced-motion: reduce)'
+const OPENAI_PRECONNECT_COOLDOWN_MS = 20_000
+// HTTPS connections can expire before the composer has been idle for long.
+const HTTP_PRECONNECT_COOLDOWN_MS = 3_000
 
 export function NewSessionPage() {
   const navigate = useNavigate()
@@ -29,6 +33,7 @@ export function NewSessionPage() {
   const model = useComposerModel()
   const [intent, setIntent] = useState(() => ({ sessionId: createUUID(), workspaceId }))
   const { sessionId } = intent
+  const lastPreconnect = useRef<{ sessionId: string, target: string, at: number }>(undefined)
   const send = useSendMessage(sessionId)
   const create = useMutation({
     meta: { errorTitle: 'Could not start the session', profile },
@@ -72,6 +77,27 @@ export function NewSessionPage() {
     }
   }, [workspaceId, intent.workspaceId, create.isPending, create.reset, send.reset])
 
+  function preconnectDraft(): void {
+    const now = performance.now()
+    const previous = lastPreconnect.current
+    const selection = model.selection
+    if (!selection || !selection.provider || intent.workspaceId !== workspaceId ||
+      selection.provider === LLMProviders.LlamaCPP || selection.provider === LLMProviders.SGLang) {
+      return
+    }
+
+    const cooldown = selection.provider === LLMProviders.OpenAI ? OPENAI_PRECONNECT_COOLDOWN_MS : HTTP_PRECONNECT_COOLDOWN_MS
+    if (previous?.sessionId === sessionId && previous.target === selection.target && now - previous.at < cooldown) {
+      return
+    }
+
+    lastPreconnect.current = { sessionId, target: selection.target, at: now }
+    // The draft remains local while the server connects to the selected model.
+    void requestAPI(`sessions/${sessionId}/preconnect`, {
+      method: 'POST', body: JSON.stringify({ provider: selection.provider, model: selection.model })
+    }).catch(() => {})
+  }
+
   function transitionToSession(): void {
     const navigateToSession = () => navigate({
       to: '/session/$sessionId',
@@ -95,6 +121,7 @@ export function NewSessionPage() {
         <WorkspaceSelector value={workspaceId} onChange={(id) => void navigate({ to: '/', search: id ? { workspace: id } : {}, replace: true })}
           disabled={create.isPending} />
         <QueryInput autoFocus introWave model={model} loading={create.isPending} canSubmit={!model.pending && intent.workspaceId === workspaceId}
+          onDraftInput={preconnectDraft}
           onSubmit={(query, attachments, onUploadProgress, signal) => create.mutateAsync(createSendMessageInput(query, attachments, create.isError ? create.variables : undefined, onUploadProgress, signal))} />
         {(create.isError || create.isPaused) && (
           <RequestFeedback error={create.error} paused={create.isPaused}

@@ -110,7 +110,7 @@ function toProcessingActivity(trace: ConversationTrace, active: boolean): FeedMo
     id: attempt.attemptId ?? `${trace.id}:inference:${index}`,
     goal: attempt.usagePurpose ?? (attempt.phase === 'review' ? TurnPhase.Review
       : attempt.phase === 'final_answer' ? TurnPhase.Answer : attempt.duty ?? TurnPhase.Request),
-    startedAt: attempt.startedAt, durationMs: attempt.elapsedMs, outcome: attempt.outcome ?? 'completed',
+    startedAt: attempt.startedAt, durationMs: attempt.elapsedMs, outcome: attempt.outcome ?? 'completed', connectingProvider: undefined,
     planStepId: undefined, subject: undefined, kind: 'inference' as const
   }))
   const prefills = active ? [] : (trace.timings ?? []).filter((timing) =>
@@ -131,7 +131,7 @@ function toProcessingActivity(trace: ConversationTrace, active: boolean): FeedMo
       // Keep prefill details in the processing disclosure for planned turns too.
       planStepId: timing.goal === TurnPhase.PromptProcessing ? null : timing.planStepId,
       isActive: active && timing.outcome === 'started',
-      activeLabel: getProcessingLabel(timing.goal, timing.id, `${trace.id}:waiting`, timing.subject)
+      activeLabel: getProcessingLabel(timing.goal, timing.id, `${trace.id}:waiting`, timing.subject, timing.connectingProvider)
     }
   })
   return {

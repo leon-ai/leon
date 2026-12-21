@@ -23,7 +23,7 @@ const CONNECTION_ERROR_CODES = new Set([
 const MAX_METADATA_CHARS = 256
 const MAX_RECENT_EVENTS = 8
 const CONTROL_EVENTS = new Set([
-  'request-dispatched', 'request-upload-start', 'request-uploaded',
+  'request-dispatched', 'connection-start', 'request-upload-start', 'request-uploaded',
   'response-headers', 'transport-activity', 'transport-heartbeat', 'stream-open', 'stream-start',
   'prompt-cache'
 ])

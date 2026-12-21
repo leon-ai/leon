@@ -34,3 +34,18 @@ export enum AgentPromptPhase {
   Recovery = 'recovery',
   Finalization = 'finalization'
 }
+export enum LLMProviders {
+  LlamaCPP = 'llamacpp',
+  SGLang = 'sglang',
+  Groq = 'groq',
+  OpenRouter = 'openrouter',
+  ZAI = 'zai',
+  DeepSeek = 'deepseek',
+  MiniMax = 'minimax',
+  OpenAI = 'openai',
+  Anthropic = 'anthropic',
+  MoonshotAI = 'moonshotai',
+  Cerebras = 'cerebras',
+  HuggingFace = 'huggingface',
+  Celeris = 'celeris'
+}

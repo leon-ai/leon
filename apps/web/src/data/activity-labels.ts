@@ -213,6 +213,14 @@ const PHASE_LABELS: Readonly<Partial<Record<TurnPhase, readonly string[]>>> = {
   [TurnPhase.PromptProcessing]: PREFILL_LABELS
 }
 
+const PROVIDER_CONNECTION_LABELS = [
+  'Pinging {provider}...',
+  'Connecting with {provider}...',
+  'Checking in with {provider}...',
+  'Reaching out to {provider}...',
+  'Getting in touch with {provider}...'
+] as const
+
 /**
  * Chooses stable copy without timers or a cache, including virtualized remounts.
  */
@@ -229,7 +237,12 @@ export function getActivityLabel(id: string, labels: readonly string[] = WORKING
  * Names known goals; unknown purposes share the turn's stable waiting copy,
  * rather than suggesting that each model call starts understanding over again.
  */
-export function getProcessingLabel(goal: string, id: string, workingId = id, subject = 'MCP server'): string {
+export function getProcessingLabel(
+  goal: string, id: string, workingId = id, subject = 'MCP server', connectingProvider?: string
+): string {
+  if (goal === TurnPhase.Request && connectingProvider) {
+    return getActivityLabel(id, PROVIDER_CONNECTION_LABELS).replace('{provider}', () => connectingProvider)
+  }
   if (goal === TurnPhase.MCPConnection) {
     return `Connecting to ${subject}...`
   }

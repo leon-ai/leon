@@ -58,6 +58,7 @@ const TERMINAL_EVENTS = new Set([
  */
 export class OpenAIResponsesWebSocket {
   private socket: WebSocket | undefined
+  private connecting: Promise<WebSocket> | undefined
   private connectedAt = 0
   private previous: CompletedResponse | undefined
   public busy = false
@@ -73,8 +74,16 @@ export class OpenAIResponsesWebSocket {
   public close(): void {
     this.previous = undefined
     this.connectedAt = 0
+    this.connecting = undefined
     this.socket?.terminate()
     this.socket = undefined
+  }
+
+  /**
+   * Starts the handshake without sending a Responses request.
+   */
+  public async preconnect(): Promise<void> {
+    await this.connect()
   }
 
   /**
@@ -97,6 +106,9 @@ export class OpenAIResponsesWebSocket {
     const handshakeStartedAt = Date.now()
 
     try {
+      if (!this.isConnected()) {
+        onStreamEvent?.({ type: 'connection-start', transport: 'websocket' })
+      }
       socket = await this.connect()
       signal?.throwIfAborted()
     } catch (error) {
@@ -465,12 +477,33 @@ export class OpenAIResponsesWebSocket {
     })
   }
 
+  private isConnected(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN &&
+      Date.now() - this.connectedAt < MAXIMUM_CONNECTION_AGE_MS
+  }
+
   private async connect(): Promise<WebSocket> {
-    if (this.socket?.readyState === WebSocket.OPEN &&
-      Date.now() - this.connectedAt < MAXIMUM_CONNECTION_AGE_MS) {
-      return this.socket
+    if (this.isConnected()) {
+      return this.socket!
     }
 
+    if (this.connecting) {
+      return this.connecting
+    }
+
+    const connecting = this.openConnection()
+    this.connecting = connecting
+
+    try {
+      return await connecting
+    } finally {
+      if (this.connecting === connecting) {
+        this.connecting = undefined
+      }
+    }
+  }
+
+  private openConnection(): Promise<WebSocket> {
     this.close()
     const socket = new WebSocket(this.url, {
       headers: this.headers,

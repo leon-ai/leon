@@ -47,6 +47,7 @@ interface QueryInputProps {
   maximumLineCount?: number
   placeholder?: string
   onSubmit?: (query: string, attachments: ComposerAttachment[], onUploadProgress: AttachmentUploadListener, signal: AbortSignal) => void | Promise<unknown>
+  onDraftInput?: () => void
   model?: ReturnType<typeof useComposerModel>
   onStop?: () => void
 }
@@ -64,6 +65,7 @@ export function QueryInput({
   maximumLineCount = DEFAULT_MAXIMUM_LINE_COUNT,
   placeholder = DEFAULT_PLACEHOLDER,
   onSubmit,
+  onDraftInput,
   model,
   onStop
 }: QueryInputProps) {
@@ -534,6 +536,9 @@ export function QueryInput({
             onChange={(event) => {
               resetHistoryNavigation()
               setQuery(guided ? event.target.value.replace(/[\r\n]+/g, ' ') : event.target.value)
+              if (onDraftInput && event.target.value.trim()) {
+                onDraftInput()
+              }
             }}
             onKeyDown={handleKeyDown}
           />

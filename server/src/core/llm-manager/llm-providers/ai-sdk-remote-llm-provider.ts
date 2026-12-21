@@ -30,6 +30,8 @@ import { createGroq } from '@ai-sdk/groq'
 import { OpenAIHostedVideos } from './openai/openai-hosted-videos'
 import { OpenAIResponsesTransport } from './openai/openai-responses-transport'
 import { ProviderPromptCache } from './prompt-cache'
+import { preconnectProviderHTTP } from './provider-http-preconnect'
+import { chatGPTAccountHeaders, requireChatGPTCodexAccount } from '../llm-accounts/chatgpt-account-config'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 
 import { CONFIG_MANAGER } from '@/config'
@@ -38,7 +40,7 @@ import {
   InferenceAuthMode,
   InferenceCredentialSource
 } from '@/core/llm-manager/inference-metadata'
-import type { LLMProviderAccountConfig } from '@/core/llm-manager/llm-provider-account-configs'
+import { getRequiredLLMProviderAccountConfig, type LLMProviderAccountConfig } from '@/core/llm-manager/llm-provider-account-configs'
 import type {
   CompletionParams,
   LLMReasoningMode,
@@ -251,6 +253,30 @@ export default class AISDKRemoteLLMProvider {
 
   public get modelName(): string {
     return this.model
+  }
+
+  /**
+   * Opens the draft's normal production transport without submitting inference.
+   * Compatible gateways use HTTPS because WebSocket support varies by endpoint.
+   */
+  public async preconnectDraft(sessionId: string): Promise<void> {
+    const { baseURL, credentials, flavor } = this.config
+    if (this.usesChatGPTSubscription && credentials) {
+      requireChatGPTCodexAccount(credentials, String(credentials['account_id'] ?? ''))
+      await OpenAIResponsesTransport.preconnect(baseURL, sessionId, {
+        ...chatGPTAccountHeaders(credentials),
+        session_id: sessionId
+      })
+      return
+    }
+
+    if (flavor === 'openai-responses' && this.apiKey &&
+      URL.parse(baseURL)?.origin === new URL(getRequiredLLMProviderAccountConfig(LLMProviders.OpenAI).baseURL).origin) {
+      await OpenAIResponsesTransport.preconnect(baseURL, sessionId, { authorization: `Bearer ${this.apiKey}` })
+      return
+    }
+
+    await preconnectProviderHTTP(baseURL)
   }
 
   /**
