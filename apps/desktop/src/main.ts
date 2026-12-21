@@ -614,12 +614,17 @@ async function start(): Promise<void> {
     } })
   desktopUpdater.start()
   const { createBootstrap, profileOrigin } = await import('./bootstrap.js')
-  const dependencies = diagnostics && configuration.bootstrap
-    ? (await import('../test/bootstrap-fixture.mjs')).bootstrapFixture(configuration.bootstrap) : {}
-  const origin = diagnostics && configuration.bootstrap ? undefined : process.env['LEON_DESKTOP_SERVER']
+  // Only a preview can supply a local archive. Releases always resolve the signed feed.
+  const bootstrap = !manifest.release && manifest.previewAsset
+    ? { initialPort: Number(process.env['LEON_PORT']),
+      asset: { ...manifest.previewAsset, url: path.join(process.resourcesPath, manifest.previewAsset.name) } }
+    : configuration.bootstrap
+  const dependencies = bootstrap
+    ? (await import('../test/bootstrap-fixture.mjs')).bootstrapFixture(bootstrap) : {}
+  const origin = bootstrap ? undefined : process.env['LEON_DESKTOP_SERVER']
   bootstrapController = await createBootstrap({ dependencies, origin, updater: desktopUpdater, diagnostics })
   void bootstrapController.start()
-  await showClient(origin ?? await profileOrigin(configuration.bootstrap?.initialPort))
+  await showClient(origin ?? await profileOrigin(bootstrap?.initialPort))
 }
 
 if (ownsInstance) {

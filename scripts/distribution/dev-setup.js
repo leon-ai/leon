@@ -1,6 +1,4 @@
-import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -13,6 +11,7 @@ import { desktopBinary, installedElectron } from '../../apps/desktop/scripts/des
 import { launchDesktop } from '../../apps/desktop/scripts/launch.mjs'
 import { RUNTIME_BINARIES, resolveLeonHomePath, runtimeExecutable } from '../runtime/binaries.js'
 import { buildRuntime } from './build-runtime.js'
+import { setupPorts } from './setup-ports.js'
 
 const WORKER_TIMEOUT_MS = 30_000
 const { values: { keep, personalization } } = parseArgs({
@@ -33,22 +32,6 @@ const interrupt = () => controller.abort()
 const run = (file, args, options = {}) => execa(file, args, {
   stdio: 'inherit', preferLocal: true, cancelSignal: controller.signal, ...options
 })
-
-// Reserve both ports at once. Never probe or adopt the owner's server on the default port.
-async function setupPorts() {
-  const servers = [createServer(), createServer()]
-  try {
-    return await Promise.all(servers.map(async (server) => {
-      server.listen(0, '127.0.0.1')
-      await once(server, 'listening')
-      return server.address().port
-    }))
-  } finally {
-    for (const server of servers) {
-      server.close()
-    }
-  }
-}
 
 async function buildWeb(mode) {
   await run('vite', ['build', '--mode', mode, '--config', 'apps/web/vite.config.ts', '--outDir', webDist, '--logLevel', 'warn'])

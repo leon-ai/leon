@@ -3,6 +3,10 @@ name: Desktop build and tests
 on:
   workflow_dispatch:
     inputs:
+      preview-windows:
+        description: Build an unsigned Windows installer with its own server and test profile
+        type: boolean
+        default: false
       package-linux:
         description: Build and verify Linux installers for both architectures without publishing
         type: boolean
@@ -192,6 +196,39 @@ jobs:
           path: |
             apps/desktop/.artifacts/e2e
             test/web-app/results
+
+  preview-windows:
+    name: Build Windows setup preview
+    if: >-
+      inputs.preview-windows && github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'branch' && !inputs.sign-windows && !inputs.sign-macos &&
+      !inputs.test-windows && !inputs.test-macos
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CI: 'true'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - name: Build the server, bridges and web app
+        run: pnpm install --frozen-lockfile
+      - *desktop-dependencies
+      - name: Package and boot the matching Leon server
+        run: |
+          node scripts/distribution/build-runtime.js "$env:RUNNER_TEMP/leon-runtime"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/distribution/verify-runtime.js "$env:RUNNER_TEMP/leon-runtime"
+      - name: Build the isolated Windows installer
+        run: node apps/desktop/scripts/windows-preview.mjs "$env:RUNNER_TEMP/leon-runtime"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: leon-preview-win32-x64
+          path: apps/desktop/dist/preview/leon-preview-*.exe
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
   sign-macos:
     name: Sign and notarize macOS installers
