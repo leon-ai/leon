@@ -1,9 +1,5 @@
-<p align="center">
-  <a href="https://getleon.ai"><img width="800" src="https://getleon.ai/img/hero-animation.gif" alt="Leon 个人 AI 助手" /></a>
-</p>
-
 <h1 align="center">
-  <a href="https://getleon.ai"><img width="96" src="https://getleon.ai/img/logo.svg" alt="Leon"></a><br>
+  <a href="https://getleon.ai"><img width="96" src="apps/desktop/packaging/icons/shell.png" alt="Leon"></a><br>
   Leon
 </h1>
 
@@ -31,32 +27,28 @@
 
 ---
 
-> [!IMPORTANT]
-> 我们正在准备首个 **Leon 2.0 alpha 版本**，届时会带来桌面应用。
-> 这个版本还没有发布。目前的开发工作都在 `develop` 分支上，很多地方仍在变化。
-> 新文档也还没有准备好；公开的文档站和旧指南大多介绍的是上一代版本。
->
-> 安装并启动 Leon 后，你已经可以在本地访问
-> [`http://localhost:5366/`](http://localhost:5366/)，
-> 提前体验**尚未完成的新网页应用**。具体步骤在[下方](#体验预览版)。
+## 安装 Leon
 
-## 2.0 发布前，想说几句话
+**Leon 桌面版目前处于 Pre-Alpha 阶段。** 打开 Leon 即可完成设置。更新会在后台自动下载。
 
-你好，我是 Louis 👋
+| 系统 | 下载 |
+| --- | --- |
+| <img src=".github/assets/platforms/macos.svg" width="20" height="20" alt=""> macOS (Apple silicon) | [.dmg][mac-arm64] |
+| <img src=".github/assets/platforms/windows.svg" width="15" height="15" alt=""> Windows (x64) | [.exe][win-x64] |
+| <img src=".github/assets/platforms/linux.svg" width="20" height="20" alt=""> Linux (Intel/AMD x64) | [.deb][deb-x64] · [AppImage][appimage-x64] |
+| <img src=".github/assets/platforms/linux.svg" width="20" height="20" alt=""> Linux (ARM64) | [.deb][deb-arm64] · [AppImage][appimage-arm64] |
 
-我从 2017 年开始开发 Leon，在 2019 年发布了第一个开源版本。之后就一直做到了现在。
+**Windows** 可能会显示警告。我们正在等待代码签名证书，安装包暂未签名。
 
-最初的想法一直没变。做一个会慢慢了解你、记住你在意的事，并在日常生活中帮上忙的个人 AI 助手。
+[mac-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-mac-arm64.dmg
+[win-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-win-x64.exe
+[appimage-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-x86_64.AppImage
+[deb-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-linux-amd64.deb
+[appimage-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-arm64.AppImage
+[deb-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-linux-arm64.deb
 
-**把人放在中心。** 我希望 Leon 是一个温暖、舒服、用心打磨的地方。你可以在这里创造，也可以按照自己的节奏慢慢来。后面会多聊一点[我们的理念](#理念)，不过先来看看怎么体验吧。
-
-## 体验预览版
-
-如果你感兴趣，也熟悉从源码运行项目，现在就可以试试我们正在做的东西。
-
-桌面应用计划随首个 2.0 alpha 版本一起发布。在那之前，你可以通过新网页应用先看一看。**它还没有准备好**，但已经能让你感受到 Leon 正在往哪个方向走。
-
-### 安装 Leon
+<details>
+<summary>从源码运行 Leon</summary>
 
 - macOS、Linux 或 Windows
 - [Node.js](https://nodejs.org/) >= 24
@@ -83,7 +75,19 @@ pnpm start
 - 运行 `pnpm run check` 检查安装情况。
 - 如果你想使用还没有引入智能体机制的上一代版本，请切换到 [`master` 分支](https://github.com/leon-ai/leon/tree/master)。
 
-## 先看一看
+</details>
+
+## 2.0 发布前，想说几句话
+
+你好，我是 Louis 👋
+
+我从 2017 年开始开发 Leon，在 2019 年发布了第一个开源版本。之后就一直做到了现在。
+
+最初的想法一直没变。做一个会慢慢了解你、记住你在意的事，并在日常生活中帮上忙的个人 AI 助手。
+
+**把人放在中心。** 我希望 Leon 是一个温暖、舒服、用心打磨的地方。你可以在这里创造，也可以按照自己的节奏慢慢来。了解更多[我们的理念](#理念)。
+
+## Leon 能做什么
 
 找一件你需要帮忙的事，让 Leon 试试。
 
@@ -95,7 +99,7 @@ Vibes 把窗外的世界带进应用，让背景氛围随着季节、一天中�
 
 https://github.com/user-attachments/assets/90d0880a-7e87-4063-a5bb-09d400da6bc0
 
-下面是一些开发中的界面预览，使用了示例对话和配置页面。点击截图可以查看大图。
+点击截图可查看大图。
 
 | 新网页应用和 vibes | 任务规划与执行 |
 | --- | --- |

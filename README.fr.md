@@ -1,9 +1,5 @@
-<p align="center">
-  <a href="https://getleon.ai"><img width="800" src="https://getleon.ai/img/hero-animation.gif" alt="Leon, votre assistant IA personnel" /></a>
-</p>
-
 <h1 align="center">
-  <a href="https://getleon.ai"><img width="96" src="https://getleon.ai/img/logo.svg" alt="Leon"></a><br>
+  <a href="https://getleon.ai"><img width="96" src="apps/desktop/packaging/icons/shell.png" alt="Leon"></a><br>
   Leon
 </h1>
 
@@ -31,33 +27,28 @@
 
 ---
 
-> [!IMPORTANT]
-> Nous préparons la première **alpha de Leon 2.0**, avec une application desktop.
-> Elle n'est pas encore sortie. Le travail se passe sur la branche `develop`, et
-> les choses bougent encore. La nouvelle documentation n'est pas prête non plus ;
-> la documentation publique et les anciens guides décrivent surtout la version précédente.
->
-> Vous pouvez déjà découvrir la **nouvelle application web, encore en chantier**, à l'adresse
-> [`http://localhost:5366/`](http://localhost:5366/) après avoir installé Leon.
-> Les instructions sont [un peu plus bas](#essayer-leon).
+## Installer Leon
 
-## Quelques mots avant la 2.0
+**Leon Desktop est en pré-alpha.** Ouvrez Leon pour terminer la configuration. Les mises à jour se téléchargent en arrière-plan.
 
-Hello, moi c'est Louis 👋
+| Plateforme | Téléchargement |
+| --- | --- |
+| <img src=".github/assets/platforms/macos.svg" width="20" height="20" alt=""> macOS (Apple silicon) | [.dmg][mac-arm64] |
+| <img src=".github/assets/platforms/windows.svg" width="15" height="15" alt=""> Windows (x64) | [.exe][win-x64] |
+| <img src=".github/assets/platforms/linux.svg" width="20" height="20" alt=""> Linux (Intel/AMD x64) | [.deb][deb-x64] · [AppImage][appimage-x64] |
+| <img src=".github/assets/platforms/linux.svg" width="20" height="20" alt=""> Linux (ARM64) | [.deb][deb-arm64] · [AppImage][appimage-arm64] |
 
-J'ai commencé à travailler sur Leon en 2017 et j'ai publié la première version open source en 2019. Depuis, je n'ai pas arrêté.
+**Windows** peut afficher un avertissement. L’installateur n’est pas signé en attendant notre certificat de signature.
 
-L'idée est toujours la même. Un assistant IA personnel qui apprend à vous connaître, se souvient de ce qui compte pour vous, et vous aide dans votre vie de tous les jours.
+[mac-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-mac-arm64.dmg
+[win-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-win-x64.exe
+[appimage-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-x86_64.AppImage
+[deb-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-linux-amd64.deb
+[appimage-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-arm64.AppImage
+[deb-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-linux-arm64.deb
 
-**L'humain au centre.** J'ai envie que Leon soit chaleureux, accueillant, et fait avec soin. Un endroit où l'on peut créer et avancer à son rythme. Je vous parle de [notre philosophie](#philosophie) un peu plus bas, mais d'abord, voici comment l'essayer.
-
-## Essayer Leon
-
-Si vous êtes curieux et à l'aise avec l'idée de lancer un projet depuis ses sources, vous pouvez déjà découvrir le travail en cours.
-
-L'application desktop est prévue pour la première alpha de la 2.0. En attendant, la nouvelle application web vous permet d'avoir un premier aperçu. **Elle n'est pas encore prête**, mais elle vous donnera une idée de la direction que prend Leon.
-
-### Installer Leon
+<details>
+<summary>Lancer Leon depuis les sources</summary>
 
 - macOS, Linux ou Windows
 - [Node.js](https://nodejs.org/) >= 24
@@ -84,7 +75,19 @@ pnpm start
 - Lancez `pnpm run check` pour vérifier votre installation.
 - Utilisez la branche [`master`](https://github.com/leon-ai/leon/tree/master) pour retrouver la version précédente, avant le fonctionnement agentique.
 
-## Aperçu
+</details>
+
+## Quelques mots avant la 2.0
+
+Hello, moi c'est Louis 👋
+
+J'ai commencé à travailler sur Leon en 2017 et j'ai publié la première version open source en 2019. Depuis, je n'ai pas arrêté.
+
+L'idée est toujours la même. Un assistant IA personnel qui apprend à vous connaître, se souvient de ce qui compte pour vous, et vous aide dans votre vie de tous les jours.
+
+**L'humain au centre.** J'ai envie que Leon soit chaleureux, accueillant, et fait avec soin. Un endroit où l'on peut créer et avancer à son rythme. Découvrez [notre philosophie](#philosophie).
+
+## Leon en action
 
 Essayez de confier à Leon une tâche pour laquelle vous aimeriez un coup de main.
 
@@ -96,7 +99,7 @@ J'ai simplement demandé à Leon « Montre comment rechercher des sessions en en
 
 https://github.com/user-attachments/assets/90d0880a-7e87-4063-a5bb-09d400da6bc0
 
-Voici quelques captures du projet en cours de développement, avec des exemples de conversations et d'écrans de configuration. Cliquez sur une image pour l'agrandir.
+Cliquez sur une image pour l’agrandir.
 
 | La nouvelle application web et vibes | Planification et exécution des tâches |
 | --- | --- |

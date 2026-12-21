@@ -1,9 +1,5 @@
-<p align="center">
-  <a href="https://getleon.ai"><img width="800" src="https://getleon.ai/img/hero-animation.gif" alt="Leon personal AI assistant" /></a>
-</p>
-
 <h1 align="center">
-  <a href="https://getleon.ai"><img width="96" src="https://getleon.ai/img/logo.svg" alt="Leon"></a><br>
+  <a href="https://getleon.ai"><img width="96" src="apps/desktop/packaging/icons/shell.png" alt="Leon"></a><br>
   Leon
 </h1>
 
@@ -30,33 +26,28 @@
 
 ---
 
-> [!IMPORTANT]
-> We are working toward the first **Leon 2.0 alpha**, with a desktop application.
-> It is not released yet. The `develop` branch is where this work happens, and
-> things are still changing. The new documentation is not ready either; the
-> public docs and older guides mostly describe the previous version.
->
-> You can already try the **unfinished new web app** locally at
-> [`http://localhost:5366/`](http://localhost:5366/) after setting
-> up Leon. More on that [below](#try-the-preview).
+## Set up Leon
 
-## A few words before 2.0
+**Leon Desktop is in pre-alpha.** Open Leon to finish setup. Updates download in the background.
 
-Hi, I'm Louis 👋
+| Platform | Download |
+| --- | --- |
+| <img src=".github/assets/platforms/macos.svg" width="20" height="20" alt=""> macOS (Apple silicon) | [.dmg][mac-arm64] |
+| <img src=".github/assets/platforms/windows.svg" width="15" height="15" alt=""> Windows (x64) | [.exe][win-x64] |
+| <img src=".github/assets/platforms/linux.svg" width="20" height="20" alt=""> Linux (Intel/AMD x64) | [.deb][deb-x64] · [AppImage][appimage-x64] |
+| <img src=".github/assets/platforms/linux.svg" width="20" height="20" alt=""> Linux (ARM64) | [.deb][deb-arm64] · [AppImage][appimage-arm64] |
 
-I started working on Leon in 2017 and released the first open-source version in 2019. I've been building it ever since.
+**Windows** may show a warning. The installer is unsigned while we wait for our signing certificate.
 
-The idea is still the same. A personal AI assistant that gets to know you, remembers what matters to you, and helps you do things in your everyday life.
+[mac-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-mac-arm64.dmg
+[win-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-win-x64.exe
+[appimage-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-x86_64.AppImage
+[deb-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-linux-amd64.deb
+[appimage-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-arm64.AppImage
+[deb-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.34/leon-desktop-2.0.0-alpha.0.34-linux-arm64.deb
 
-**Humans at the center.** I want Leon to feel warm, cozy, and made with care. A place where you can create and take things at your own pace. There is more about [our philosophy](#philosophy) below, but first, here's how to try it.
-
-## Try the preview
-
-If you are curious and comfortable running a project from source, you can explore the current work now.
-
-The desktop application is planned for the first 2.0 alpha. Until then, you can get an early look through the new web app. **It is not ready yet**, but it will give you a feel for where Leon is going.
-
-### Set up Leon
+<details>
+<summary>Run from source</summary>
 
 - macOS, Linux, or Windows
 - [Node.js](https://nodejs.org/) >= 24
@@ -84,6 +75,18 @@ pnpm start
 - Downloads select supported Chinese mirrors when the downloading machine is in China. See [download sources and overrides](docs/reference/DOWNLOADS.md).
 - Use the [`master` branch](https://github.com/leon-ai/leon/tree/master) for the previous, pre-agentic version.
 
+</details>
+
+## A few words before 2.0
+
+Hi, I'm Louis 👋
+
+I started working on Leon in 2017 and released the first open-source version in 2019. I've been building it ever since.
+
+The idea is still the same. A personal AI assistant that gets to know you, remembers what matters to you, and helps you do things in your everyday life.
+
+**Humans at the center.** I want Leon to feel warm, cozy, and made with care. A place where you can create and take things at your own pace. Read more about [our philosophy](#philosophy).
+
 ## A look inside
 
 Try asking Leon for help with a task of your own.
@@ -96,7 +99,7 @@ I asked Leon to “Show how to search sessions by recording a new tutorial”. H
 
 https://github.com/user-attachments/assets/90d0880a-7e87-4063-a5bb-09d400da6bc0
 
-A few previews from the work in progress, using sample conversations and setup screens. Click a screenshot for a closer look.
+Click a screenshot to enlarge it.
 
 | The new web app and vibes | Task planning and execution |
 | --- | --- |
