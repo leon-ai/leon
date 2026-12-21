@@ -1101,11 +1101,11 @@ it.skipIf(spawnSync('rg', ['--version']).status !== 0)('executes built-in ripgre
   expect(files.success, files.message).toBe(true)
   expect(files.output['result']).toMatchObject({ truncated: false, files: [{ text: source }] })
 
-  // Long paths exceed the former 4 MiB cap with a modest number of empty files.
-  const directory = path.join(home, ...Array.from({ length: 4 }, () => 'd'.repeat(240)))
+  // Keep each path below macOS limits while the full listing exceeds 4 MiB.
+  const directory = path.join(home, ...Array.from({ length: 3 }, () => 'd'.repeat(200)))
   await fs.mkdir(directory, { recursive: true })
-  const inventory = Array.from({ length: 4_001 }, (_, index) =>
-    path.join(directory, `${'f'.repeat(210)}-${index}.png`)
+  const inventory = Array.from({ length: 5_301 }, (_, index) =>
+    path.join(directory, `${'f'.repeat(200)}-${index}.png`)
   )
   for (let offset = 0; offset < inventory.length; offset += 64) {
     await Promise.all(inventory.slice(offset, offset + 64).map((filename) => fs.writeFile(filename, '')))

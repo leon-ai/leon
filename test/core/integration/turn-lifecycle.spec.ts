@@ -644,9 +644,15 @@ it('separates final replies from blockers and attributes preparation exceptions 
     expect(outcomes).toEqual([
       { outcome: 'answered', terminal: undefined },
       { outcome: 'blocked', terminal: { phase: TurnPhase.Execution, code: 'blocked' } },
-      { outcome: 'failed', terminal: { phase: TurnPhase.Execution, code: 'error_response' } },
+      {
+        outcome: 'failed',
+        terminal: { phase: TurnPhase.Execution, code: 'error_response', diagnosticId: expect.any(String) }
+      },
       { outcome: 'canceled', terminal: undefined },
-      { outcome: 'failed', terminal: { phase: TurnPhase.Attachments, code: 'authorization' } }
+      {
+        outcome: 'failed',
+        terminal: { phase: TurnPhase.Attachments, code: 'authorization', diagnosticId: expect.any(String) }
+      }
     ])
   } finally {
     unsubscribe()

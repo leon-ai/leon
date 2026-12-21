@@ -136,6 +136,7 @@ describe('profile conversation archive', () => {
     const historical = { ...usage, contextWindowTokens: 1_050_000 }
 
     await runWithProfileContext({ profileName }, async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2030, 0, 2) })
       try {
         CONVERSATION_REPOSITORY.saveSession(session('chat'))
         for (const [id, window] of [
@@ -153,6 +154,8 @@ describe('profile conversation archive', () => {
               recordOwnerTurn('answered', window)
             })
           })
+          // Insights excludes samples at the upper bound of the requested interval.
+          vi.setSystemTime(Date.now() + 1_000)
         }
 
         const insights = await getInsightsUsage({ contextPage: 0, provider: target.provider })
@@ -163,6 +166,7 @@ describe('profile conversation archive', () => {
           .toEqual([5, 5, 10])
         expect(insights.series.find((row) => row.contextCount > 0)?.defaultWindowCount).toBe(2)
       } finally {
+        vi.useRealTimers()
         CONVERSATION_REPOSITORY.close()
       }
     })
