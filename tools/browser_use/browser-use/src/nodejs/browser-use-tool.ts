@@ -23,7 +23,18 @@ import { BrowserUseWorker, type BrowserCommandResult } from './lib/browser-use-w
 
 const LEGACY_TOOL_IDS = ['cli', 'playwright'] as const
 const MAX_PORT = 65_535
-const REMOTE_DEBUGGING_SETTINGS_URL = 'chrome://inspect/#remote-debugging'
+const REMOTE_DEBUGGING_PATH = '://inspect/#remote-debugging'
+const BROWSER_PROFILES = new Map([
+  ['Brave-Browser', { name: 'Brave', scheme: 'brave' }],
+  ['Brave-Origin', { name: 'Brave Origin', scheme: 'brave' }],
+  ['Edge', { name: 'Microsoft Edge', scheme: 'edge' }],
+  ['Microsoft Edge', { name: 'Microsoft Edge', scheme: 'edge' }],
+  ['microsoft-edge', { name: 'Microsoft Edge', scheme: 'edge' }],
+  ['Chrome', { name: 'Chrome', scheme: 'chrome' }],
+  ['google-chrome', { name: 'Chrome', scheme: 'chrome' }],
+  ['Chromium', { name: 'Chromium', scheme: 'chrome' }],
+  ['chromium', { name: 'Chromium', scheme: 'chrome' }]
+])
 
 const COMMAND_TIMEOUT_MS = 60_000
 const DISCOVERY_TIMEOUT_MS = 10_000
@@ -58,6 +69,14 @@ type BrowserCommandOptions = Pick<Options, 'input' | 'cwd' | 'timeout' | 'maxBuf
   env: NodeJS.ProcessEnv
   executable?: string
   reject: false
+}
+
+/**
+ * Only known profile names can supply a settings URL scheme.
+ */
+function browserForDirectory(directory: string): { name: string, scheme: string } | undefined {
+  const profile = path.basename(directory)
+  return BROWSER_PROFILES.get(profile === 'User Data' ? path.basename(path.dirname(directory)) : profile)
 }
 
 /**
@@ -184,17 +203,17 @@ export class BrowserUseTool extends Tool {
     setupState = BrowserSetupState.ConnectionUnavailable,
     details: Omit<BrowserSetupFacts, 'owner_steps' | 'settings_url'> = {}
   ): BrowserSetupRequiredError {
+    const profiles = details.user_data_dir ? [details.user_data_dir] : details.available_user_data_dirs ?? []
+    const browser = profiles.length === 1 ? browserForDirectory(profiles[0]!) : undefined
+    const settingsURL = (browser?.scheme ?? 'chrome') + REMOTE_DEBUGGING_PATH
+
     return new BrowserSetupRequiredError(message, setupState, {
       ...details,
-      // Chromium browsers accept this URL and may display their own scheme, such as brave://.
-      settings_url: REMOTE_DEBUGGING_SETTINGS_URL,
+      settings_url: settingsURL,
       owner_steps: [
-        'Keep the chosen browser open with the usual signed-in profile.',
-        `Enter ${REMOTE_DEBUGGING_SETTINGS_URL} in that browser’s address bar and open it.`,
-        'Enable the checkbox labeled "Allow remote debugging for this browser instance" if it is off.',
-        'Tell me when it is enabled so I can retry the connection.',
-        'When the browser then shows "Allow remote debugging?", click "Allow" promptly to approve the new connection.',
-        'If the checkbox is already enabled, leave it enabled and approve the connection prompt when retrying. If the option is missing, tell me.'
+        `Open ${browser?.name ?? 'your chosen Chromium browser'} with your usual profile and go to ${settingsURL}.`,
+        'Enable “Allow remote debugging for this browser instance” if it’s off.',
+        'Tell me when you’re ready. I’ll reconnect, and you can click “Allow” when the browser asks.'
       ]
     })
   }
@@ -204,7 +223,9 @@ export class BrowserUseTool extends Tool {
    */
   private createOwnerActionMessage(error: BrowserSetupRequiredError): string {
     return [
-      'Browser Use needs access to your existing signed-in browser before I can continue.',
+      error.setupState === BrowserSetupState.ConnectionUnavailable
+        ? 'I can’t reconnect to your browser yet.'
+        : error.message,
       '',
       ...error.setup.owner_steps.map((step, index) => `${index + 1}. ${step}`)
     ].join('\n')
@@ -236,7 +257,7 @@ export class BrowserUseTool extends Tool {
   /**
    * Let Browser Use check live profiles and stale port files before binding the daemon.
    */
-  private async discoverBrowser(env: NodeJS.ProcessEnv): Promise<string[]> {
+  private async discoverBrowser(env: NodeJS.ProcessEnv): Promise<{ live: string[], available: string[] }> {
     const result = await this.command([
       '-I', '-X', 'utf8', path.join(SOURCE_DIRECTORY, 'lib', 'browser-discovery.py')
     ], {
@@ -283,12 +304,18 @@ export class BrowserUseTool extends Tool {
 
     let directory = settings['user_data_dir']
     if (directory == null || (typeof directory === 'string' && !directory.trim())) {
-      const profiles = await this.discoverBrowser(env)
+      const { live: profiles, available } = await this.discoverBrowser(env)
 
       if (!profiles.length) {
+        const browser = available.length === 1 ? browserForDirectory(available[0]!) : undefined
+        const message = browser
+          ? `I found ${browser.name}. I need your permission to use your open tabs.`
+          : 'I need your permission to use your open browser tabs.'
+
         throw this.createBrowserConnectionError(
-          'I could not find an open Chromium browser with remote debugging enabled.',
-          BrowserSetupState.RemoteDebuggingRequired
+          message,
+          BrowserSetupState.RemoteDebuggingRequired,
+          { available_user_data_dirs: available }
         )
       }
       if (profiles.length > 1) {
@@ -316,7 +343,7 @@ export class BrowserUseTool extends Tool {
       return `ws://127.0.0.1:${port}${socketPath}`
     } catch {
       throw this.createBrowserConnectionError(
-        'The selected browser has no discoverable debugging endpoint.',
+        'I can’t connect to your selected browser yet.',
         BrowserSetupState.RemoteDebuggingRequired,
         {
           settings_path: settingsPath,
@@ -541,8 +568,11 @@ export class BrowserUseTool extends Tool {
       if (error instanceof BrowserSetupRequiredError) {
         const requiresOwnerAction =
           error.setupState !== BrowserSetupState.ConfigurationRequired
+        // Some clients surface only the error field, without the structured handoff.
+        const message = requiresOwnerAction ? this.createOwnerActionMessage(error) : error.message
+
         return {
-          success: false, error: error.message, status: 'owner_action_required',
+          success: false, error: message, status: 'owner_action_required',
           error_code: 'browser_use_setup_pending', setup_state: error.setupState, effect: 'not_sent',
           setup: {
             component: 'Chromium remote debugging',
@@ -553,9 +583,7 @@ export class BrowserUseTool extends Tool {
           },
           ...(requiresOwnerAction
             ? {
-                owner_action: {
-                  message: this.createOwnerActionMessage(error)
-                }
+                owner_action: { message }
               }
             : {}),
           guidance: error.setupState === BrowserSetupState.ConfigurationRequired

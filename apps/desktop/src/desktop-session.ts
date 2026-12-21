@@ -15,12 +15,16 @@ const LINUX_SESSION_VARIABLES = [
 ] as const
 
 /**
- * Passes the launching user's Linux graphical session to native workers.
+ * Passes the launching user's desktop paths and graphical session to native workers.
  * Resolve these at launch since display sockets change across sign-ins.
  */
 export function desktopSessionEnvironment(
   environment: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
+  // Windows browser profiles can live outside the default AppData directory.
+  if (process.platform === 'win32' && environment['LOCALAPPDATA']) {
+    return { LOCALAPPDATA: environment['LOCALAPPDATA'] }
+  }
   if (process.platform !== 'linux') {
     return {}
   }
