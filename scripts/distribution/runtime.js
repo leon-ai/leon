@@ -18,6 +18,7 @@ import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIM
 export { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, RUNTIME_SCHEMA_VERSION, RUNTIME_DIRECTORY, runtimeArchiveName }
 const MAXIMUM_METADATA_BYTES = 1_048_576
 const RELEASE_PAGE_SIZE = 10
+const GITHUB_API_ORIGIN = 'https://api.github.com'
 const MAXIMUM_RELEASES = 100
 const MAXIMUM_EXTRACTED_BYTES = 8 * 1_024 * 1_024 * 1_024
 const MAXIMUM_ARCHIVE_ENTRIES = 150_000
@@ -85,9 +86,17 @@ export async function writeRuntimeJSON(file, value) {
 /**
  * Bounds release metadata before it can select a native executable payload.
  */
-export async function readRuntimeMetadata(url, { signal } = {}) {
-  const response = await fetch(url, { signal: AbortSignal.any([signal ?? new AbortController().signal,
-    AbortSignal.timeout(30_000)]), headers: { Accept: 'application/json', 'User-Agent': 'Leon-Core' }, redirect: 'follow' })
+export async function readRuntimeMetadata(url, { signal, githubToken } = {}) {
+  const headers = { Accept: 'application/json', 'User-Agent': 'Leon-Core' }
+  if (githubToken) {
+    assert(new URL(url).origin === GITHUB_API_ORIGIN, 'Expected a GitHub API URL.')
+    headers.Authorization = `Bearer ${githubToken}`
+  }
+  const response = await fetch(url, {
+    signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(30_000)]),
+    headers,
+    redirect: githubToken ? 'error' : 'follow'
+  })
   assert(response.ok, `I could not read runtime metadata (${response.status}).`)
   const chunks = []
   let size = 0
@@ -108,7 +117,7 @@ export async function readRuntimeMetadata(url, { signal } = {}) {
 export async function listRuntimeReleases(repository, read = readRuntimeMetadata) {
   const releases = []
   for (let page = 1; page <= MAXIMUM_RELEASES / RELEASE_PAGE_SIZE; page++) {
-    const items = await read(`https://api.github.com/repos/${repository}/releases?per_page=${RELEASE_PAGE_SIZE}&page=${page}`)
+    const items = await read(`${GITHUB_API_ORIGIN}/repos/${repository}/releases?per_page=${RELEASE_PAGE_SIZE}&page=${page}`)
     assert(Array.isArray(items) && items.length <= RELEASE_PAGE_SIZE, 'Invalid GitHub release listing.')
     releases.push(...items)
     if (items.length < RELEASE_PAGE_SIZE) {

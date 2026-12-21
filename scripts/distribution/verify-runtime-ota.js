@@ -19,7 +19,7 @@ import { UPDATE_SETUP_TIMEOUT_MS } from '../../bridges/runtime/contracts/update-
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform, installRuntimeArchive,
   activateRuntime, runtimeEnvironment, readInstalledRuntime, listRuntimeReleases, readRuntimeManifest, selectRuntimeAsset,
-  restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
+  readRuntimeMetadata, restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
 
 const BOOTSTRAP_VERSION = '0.0.0-runtime.0'
 const TIMEOUT_MS = 180_000
@@ -41,7 +41,9 @@ export async function verifyRuntimeOTA(directory) {
   try {
     let previous = null
     if (process.env.GITHUB_REPOSITORY) {
-      const releases = await listRuntimeReleases(process.env.GITHUB_REPOSITORY)
+      // Hosted runners share a small anonymous request quota. Authenticate only the API listing.
+      const releases = await listRuntimeReleases(process.env.GITHUB_REPOSITORY, (url) =>
+        readRuntimeMetadata(url, { githubToken: process.env.GH_TOKEN }))
       previous = releases.filter((release) => !release.draft && isMainVersion(release.tag_name) &&
         semver.lt(release.tag_name, metadata.version) &&
         release.assets.some((asset) => asset.name === RUNTIME_RELEASE_ASSET) &&
@@ -98,6 +100,8 @@ export async function verifyRuntimeOTA(directory) {
     await fs.writeFile(path.join(otherRoot, '.env'), `LEON_PROFILE_TOKEN=${other.token}\n`, { mode: 0o600 })
     await activateRuntime(installation, initial.manifest.version)
     const env = runtimeEnvironment(initial, installation, { ...process.env, LEON_HOME: home, LEON_PROFILE: profile, UV_CACHE_DIR: path.join(home, 'cache/uv') })
+    delete env.GH_TOKEN
+
     const execute = (command, args, workingDirectory = initial.root, environment = env) => new Promise((resolve, reject) => {
       const process = spawn(command, args, { cwd: workingDirectory, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
       process.stdout.on('data', (chunk) => {
