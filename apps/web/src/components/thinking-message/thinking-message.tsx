@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { THINKING_LABEL } from '@/data/activity-labels'
 import { useConversationDetails } from '@/data/conversation-details'
 
 import { DurationFormat, formatToolDuration } from '@/utils/format-tool-duration'
@@ -42,7 +43,7 @@ export function ThinkingMessage({
         active={isActive}
         animationId={animationId}
         startedAt={startedAt}
-        activeLabel="Thinking..."
+        activeLabel={THINKING_LABEL}
         animateWhileActive
         ariaLabel="Leon’s thinking"
         completedLabel={duration ? `Thought for ${duration}` : 'Thought'}

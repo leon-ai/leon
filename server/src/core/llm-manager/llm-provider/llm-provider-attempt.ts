@@ -57,7 +57,7 @@ import {
 } from '@/core/llm-manager/types'
 import { type CompletionAccounting } from '@/core/llm-manager/llm-usage/usage-accounting'
 import { LogHelper } from '@/helpers/log-helper'
-import { getTurnTimingContext, recordTurnInference, updateTurnConnectionActivity } from '../../turn-lifecycle/observability/timing'
+import { getTurnTimingContext, recordTurnInference, updateTurnRequestActivity } from '../../turn-lifecycle/observability/timing'
 import { classifyInferenceFailure, InferenceDiagnosticError } from '../../turn-lifecycle/observability/failure'
 import { recordInferenceAttempt, recordInferenceUsageOutcome } from '@/core/llm-manager/llm-usage/usage-context'
 import { describeProviderConnectionFailure, ProviderRequestActivity } from './provider-request-activity'
@@ -435,12 +435,12 @@ export async function runCompletionAttempt(
     }
 
     if (event.type === 'connection-start') {
-      updateTurnConnectionActivity(attemptId, true)
+      updateTurnRequestActivity(attemptId, event.type)
       return
     }
 
     if (event.type === 'request-upload-start' || (event.type === 'request-dispatched' && event.transport === 'http')) {
-      updateTurnConnectionActivity(attemptId, false)
+      updateTurnRequestActivity(attemptId, event.type)
     }
 
     transport = event.transport ?? transport
@@ -534,6 +534,9 @@ export async function runCompletionAttempt(
       resetStreamStallTimeout()
     } else if (event.type === 'reasoning-start') {
       finishReasoningWait(event.type)
+      if (!isReasoning && !hasNonReasoningOutput) {
+        updateTurnRequestActivity(attemptId, event.type)
+      }
       isReasoning = true
       isAwaitingContinuation = false
       isAwaitingReasoningContinuation = false
@@ -541,6 +544,9 @@ export async function runCompletionAttempt(
       resetStreamStallTimeout()
     } else if (event.type === 'reasoning-end') {
       finishReasoningWait(event.type)
+      if (isReasoning && !hasNonReasoningOutput) {
+        updateTurnRequestActivity(attemptId, event.type)
+      }
       isReasoning = false
       // A summary can end well before the first answer or tool arguments arrive.
       isAwaitingReasoningContinuation = !hasNonReasoningOutput

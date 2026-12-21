@@ -7,7 +7,8 @@ import { runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { LogHelper } from '@/helpers/log-helper'
 import { LLMProviders, LLMDuties, type CompletionAttemptTiming } from '@/core/llm-manager/types'
 import { getTurnTimings, recordTurnInference, runOutsideTurnTiming, runTurnPhase,
-  runWithTurnTiming, setTurnPhaseGoal, setTurnTimingSession, TurnPhase, observeTurnActivities } from '@/core/turn-lifecycle/observability/timing'
+  runWithTurnTiming, setTurnPhaseGoal, setTurnTimingSession, TurnPhase, observeTurnActivities,
+  updateTurnRequestActivity } from '@/core/turn-lifecycle/observability/timing'
 import type { InferenceActivity } from '@/core/turn-lifecycle/observability/timing-contract'
 import { createLlamaCPPPromptProgress } from '@/core/llm-manager/llm-providers/llamacpp/llamacpp-progress'
 
@@ -182,11 +183,15 @@ it('observes content-free request transitions, isolates background scopes and de
     const gate = Promise.withResolvers<void>()
     let detached: Promise<void> | undefined
     await observeTurnActivities((activity) => updates.push(activity), async () => {
-      await runTurnPhase(TurnPhase.Request, async () => {
+      await runTurnPhase(TurnPhase.Execution, () => runTurnPhase(TurnPhase.Request, async () => {
         recordTurnInference(timing)
+        updateTurnRequestActivity(timing.attemptId, 'reasoning-start')
+        expect(getTurnTimings().find(({ id }) => id === timing.attemptId)?.goal).toBe(TurnPhase.Request)
+        updateTurnRequestActivity(timing.attemptId, 'reasoning-end')
         setTurnPhaseGoal(TurnPhase.Review)
+        updateTurnRequestActivity(timing.attemptId, 'reasoning-start')
         recordTurnInference({ ...timing, elapsedMs: 12, outcome: 'completed' })
-      })
+      }))
       await runWithTurnTiming('background', 'session', async () => {
         recordTurnInference({ ...timing, attemptId: 'private-background' })
       })
@@ -198,6 +203,8 @@ it('observes content-free request transitions, isolates background scopes and de
     await detached
     expect(updates.map(({ goal, outcome }) => ({ goal, outcome }))).toEqual([
       { goal: TurnPhase.Request, outcome: 'started' },
+      { goal: TurnPhase.Reasoning, outcome: 'started' },
+      { goal: TurnPhase.Request, outcome: 'started' },
       { goal: TurnPhase.Review, outcome: 'started' },
       { goal: TurnPhase.Review, outcome: 'completed' },
       { goal: TurnPhase.MCPConnection, outcome: 'started' },
@@ -205,8 +212,8 @@ it('observes content-free request transitions, isolates background scopes and de
       { goal: TurnPhase.MCPDiscovery, outcome: 'started' },
       { goal: TurnPhase.MCPDiscovery, outcome: 'completed' }
     ])
-    expect(updates.slice(0, 3).every((activity) => activity.id === 'request' && activity.kind === 'inference')).toBe(true)
-    expect(updates.slice(3).every((activity) => activity.kind === 'phase' && activity.subject === 'Workspace')).toBe(true)
+    expect(updates.slice(0, 5).every((activity) => activity.id === 'request' && activity.kind === 'inference')).toBe(true)
+    expect(updates.slice(5).every((activity) => activity.kind === 'phase' && activity.subject === 'Workspace')).toBe(true)
     expect(Object.keys(updates[0]!).sort()).toEqual(['durationMs', 'goal', 'id', 'kind', 'outcome', 'startedAt'])
   }))
 })

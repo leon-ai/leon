@@ -2154,9 +2154,15 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await emit('tool_call', { tool_call: { ...tool, status: 'success', duration_ms: 100 } })
     await expect(waiting).toBeVisible()
 
-    const next = { ...request, id: 'dd', startedAt: startedAt + sequence + 1 }
+    const next = { ...request, id: 'next-request', startedAt: startedAt + sequence + 1 }
     await emit('inference_activity', { activity: next })
     await expect(waiting).toBeVisible()
+    await emit('inference_activity', { activity: { ...next, goal: TurnPhase.Reasoning } })
+    const earlyLabel = waiting.locator('.activity-wave-content .process-group-title')
+    await expect(earlyLabel).toHaveText('Looking at it from different angles...')
+    await emit('metrics', { metrics: { durationMs: 300 } })
+    await expect(earlyLabel).toHaveText('Looking at it from different angles...')
+    await expect(waiting.getByRole('button')).toHaveCount(0)
     await expect(inference).toHaveCount(0)
     await emit('text_stream', {
       kind: 'reasoning', generationId: 'handoff-thinking', phase: 'agent', token: 'Checking the result.'
