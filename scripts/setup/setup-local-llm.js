@@ -253,7 +253,7 @@ export default async function setupLocalLLM(localAICapability, setupState = {}) 
         await CONFIG_MANAGER.setValue(['llm', key], `${LLMProviders.LlamaCPP}/${model}`)
       }
     }
-    status.succeed(`Local AI: ready — ${path.basename(targetPath)}`)
+    status.succeed(`Local AI: ready (${path.basename(targetPath)})`)
   } catch (error) {
     status.fail('I could not finish local AI setup.')
     throw error

@@ -26,6 +26,7 @@ export function SidebarUpdateButton({ available = false, ready = false, activity
 
   return <Button className={clsx('sidebar-update-button', {
     'sidebar-update-button-available': available && !busy && !ready,
+    'sidebar-update-button-downloading': activity === 'downloading',
     'sidebar-update-button-ready': restartReady,
     'sidebar-update-button-checking': busy
   })}

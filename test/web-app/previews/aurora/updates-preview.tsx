@@ -1,8 +1,9 @@
 import { useState } from 'react'
 
+import { Button } from '@/components/button'
 import { SidebarUpdateButton } from '@/layout/sidebar/sidebar-update-button'
 import { RestartDialog } from '@/components/update-dialog/restart-dialog'
-import { UpdateDialog } from '@/components/update-dialog/update-dialog'
+import { InstalledUpdateDialog, UpdateDialog } from '@/components/update-dialog/update-dialog'
 import { PREVIEW_UPDATE } from './release-preview'
 
 const noop = (): void => undefined
@@ -13,6 +14,7 @@ const noop = (): void => undefined
  */
 export default function UpdatesPreview() {
   const [open, setOpen] = useState(false)
+  const [installed, setInstalled] = useState(false)
   const [view, setView] = useState('automatic')
   const [stage, setStage] = useState('downloading')
   const [manual, setManual] = useState(false)
@@ -49,7 +51,9 @@ export default function UpdatesPreview() {
       <SidebarUpdateButton available={stage === 'available'} ready={ready}
         activity={stage === 'restarting' ? 'updating' : stage === 'downloading' || stage === 'preparing' ? stage : undefined}
         onClick={ready ? restart : () => setOpen(true)} />
+      <Button variant="secondary" onClick={() => setInstalled(true)}>Preview installed release notes</Button>
     </div>
+    {installed && <InstalledUpdateDialog release={PREVIEW_UPDATE.release} onShown={noop} onClose={() => setInstalled(false)} />}
     <UpdateDialog check={PREVIEW_UPDATE} open={open} onClose={() => setOpen(false)} onAfterClose={noop}
       onUpdate={() => {
         setOpen(false)
