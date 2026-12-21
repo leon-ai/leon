@@ -4,14 +4,26 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
 
+import { runtimePlatform } from './runtime.js'
+
+const LLAMA_PACKAGE = 'node-llama-cpp'
+const LLAMA_SCOPE = `@${LLAMA_PACKAGE}/`
+const LLAMA_SOURCE = path.join('llama', 'gitRelease.bundle')
+const LLAMA_OS = { darwin: 'mac', win32: 'win', linux: 'linux' }
+
 /**
  * Copies installed production dependency graphs with their built native outputs.
  * Independent bridge manifests keep their own versions and runtime ownership.
  */
-export async function copyRuntimeDependencies(source, destination) {
+export async function copyRuntimeDependencies(source, destination, platform = runtimePlatform()) {
+  // Hardware inspection uses installed bindings only. Local inference gets its
+  // own matching llama-server and CUDA libraries during model setup.
+  const [os, arch] = platform.split('-')
+  const binding = `${LLAMA_SCOPE}${LLAMA_OS[os]}-${arch}`
+  const bindings = new Set([binding, `${binding}-metal`, `${binding}-vulkan`])
   const known = new Map()
   const queue = []
-  async function copyPackage(directory) {
+  async function copyPackage(directory, packageName) {
     const canonical = await fs.realpath(directory)
     if (known.has(canonical)) {
       return known.get(canonical)
@@ -19,8 +31,15 @@ export async function copyRuntimeDependencies(source, destination) {
     const key = createHash('sha256').update(path.relative(source, canonical)).digest('hex').slice(0, 24)
     const target = path.join(destination, '.leon-packages', key)
     known.set(canonical, target)
-    await fs.cp(canonical, target, { recursive: true, verbatimSymlinks: true,
-      filter: (name) => name === canonical || path.relative(canonical, name).split(path.sep)[0] !== 'node_modules' })
+    await fs.cp(canonical, target, {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: (name) => {
+        const relative = path.relative(canonical, name)
+        return relative !== 'node_modules' &&
+          !(packageName === LLAMA_PACKAGE && relative === LLAMA_SOURCE)
+      }
+    })
     queue.push({ source: canonical, target })
     return target
   }
@@ -30,6 +49,10 @@ export async function copyRuntimeDependencies(source, destination) {
     const optional = new Set([...Object.keys(manifest.optionalDependencies ?? {}),
       ...Object.entries(manifest.peerDependenciesMeta ?? {}).filter(([, meta]) => meta.optional).map(([name]) => name)])
     for (const name of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies }).sort()) {
+      if (manifest.name === LLAMA_PACKAGE && optional.has(name) &&
+        name.startsWith(LLAMA_SCOPE) && !bindings.has(name)) {
+        continue
+      }
       const search = require.resolve.paths(name)
       if (!search) {
         continue
@@ -46,7 +69,7 @@ export async function copyRuntimeDependencies(source, destination) {
         continue
       }
       assert(packagePath, `Missing installed production dependency ${name} in ${directory}`)
-      const target = await copyPackage(packagePath)
+      const target = await copyPackage(packagePath, name)
       const alias = path.join(modules, name)
       await fs.mkdir(path.dirname(alias), { recursive: true })
       await fs.symlink(process.platform === 'win32' ? target : path.relative(path.dirname(alias), target), alias,

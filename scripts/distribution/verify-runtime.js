@@ -16,6 +16,7 @@ import { listRuntimeSources } from './build-runtime.js'
 import { RUNTIME_RELEASE_ASSET, installRuntimeArchive, activateRuntime, runtimeEnvironment } from './runtime.js'
 
 const READY_TIMEOUT_MS = 120_000
+const MAXIMUM_ARCHIVE_BYTES = 396_000_000
 const execute = promisify(execFile)
 
 /**
@@ -30,6 +31,10 @@ export async function verifyRuntime(directory) {
   let diagnostics = ''
   try {
     const asset = metadata.assets[0]
+    const { size } = await fs.stat(path.join(directory, asset.name))
+    console.log(`${asset.name} is ${size} bytes`)
+    assert(size <= MAXIMUM_ARCHIVE_BYTES,
+      `The Leon server archive exceeds ${MAXIMUM_ARCHIVE_BYTES} bytes. Check bundled dependencies.`)
     const runtime = await installRuntimeArchive({ installation, asset: { ...asset, version: metadata.version,
       url: path.join(directory, asset.name) }, download: FileDownloader.downloadFile.bind(FileDownloader) })
     // Check every tracked source before setup can generate or modify files.

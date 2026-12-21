@@ -326,7 +326,8 @@ describe('managed llama.cpp installation', () => {
   it.each(['x64', 'arm64'])('installs matching CUDA libraries before publishing readiness on Windows %s', async (architecture) => {
     fixture.architecture = architecture
     const { default: setup } = await import('@@/scripts/setup/setup-llama-cpp')
-    expect(await setup(GPU)).toBe(true)
+    // Only the NVIDIA driver sees this device, as on a server without CUDA bindings.
+    expect(await setup()).toBe(true)
 
     const installedDirectory = await readInstalledDirectory()
     for (const dll of CUDA_DLLS) {

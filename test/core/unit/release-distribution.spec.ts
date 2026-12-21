@@ -16,6 +16,7 @@ import { listRuntimeReleases, readRuntimeFeed, verifyDesktopFeed } from '../../.
 import { isGitHubPrerelease, isMainVersion, requiredUpdateReason } from '../../../scripts/distribution/release-version.js'
 import { verifyRuntimeManifest } from '../../../scripts/distribution/signatures.js'
 import { collectRuntimeAssets } from '../../../scripts/distribution/collect-assets.js'
+import { copyRuntimeDependencies } from '../../../scripts/distribution/dependencies.js'
 import { REQUIRED_RUNTIME_PLATFORMS, RUNTIME_RELEASE_ASSET } from '../../../bridges/runtime/contracts/distribution.js'
 
 const VERSION = '2.0.0-alpha.0.2'
@@ -103,6 +104,39 @@ describe('release distribution content', () => {
   })
 })
 
+
+describe('packaged hardware inspection', () => {
+  it.each([
+    ['darwin-arm64', ['mac-arm64-metal']],
+    ['linux-arm64', ['linux-arm64']],
+    ['linux-x64', ['linux-x64', 'linux-x64-vulkan']],
+    ['win32-x64', ['win-x64', 'win-x64-vulkan']]
+  ] as const)('keeps only the prebuilt inspection backends for %s', async (platform, expected) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-bindings-'))
+    const modules = path.join(root, 'node_modules')
+    const llama = path.join(modules, 'node-llama-cpp')
+    const destination = path.join(root, 'output')
+    const packaged = path.join(destination, 'node-llama-cpp')
+    try {
+      const { optionalDependencies } = JSON.parse(await fs.readFile('node_modules/node-llama-cpp/package.json', 'utf8'))
+      await fs.mkdir(path.join(llama, 'llama'), { recursive: true })
+      await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { 'node-llama-cpp': '*' } }))
+      await fs.writeFile(path.join(llama, 'package.json'), JSON.stringify({ name: 'node-llama-cpp', optionalDependencies }))
+      await fs.writeFile(path.join(llama, 'llama/gitRelease.bundle'), 'source')
+      for (const name of Object.keys(optionalDependencies)) {
+        const binding = path.join(modules, name)
+        await fs.mkdir(binding, { recursive: true })
+        await fs.writeFile(path.join(binding, 'package.json'), JSON.stringify({ name }))
+      }
+
+      await copyRuntimeDependencies(root, destination, platform)
+      expect((await fs.readdir(path.join(packaged, 'node_modules/@node-llama-cpp'))).sort()).toEqual(expected)
+      await expect(fs.stat(path.join(packaged, 'llama/gitRelease.bundle'))).rejects.toHaveProperty('code', 'ENOENT')
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('verified release publication', () => {
   let directory: string

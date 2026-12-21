@@ -20,7 +20,7 @@ export default async function inspectLocalAICapability() {
       SystemHelper.getGPUDeviceNames(),
       SystemHelper.getGraphicsComputeAPI(),
       SystemHelper.getTotalVRAM(),
-      isLinux ? SystemHelper.getNvidiaGPUInfo() : null
+      isLinux || SystemHelper.isWindows() ? SystemHelper.getNvidiaGPUInfo() : null
     ])
 
   const hasGPU = hasProbedGPU || Boolean(nvidia)
