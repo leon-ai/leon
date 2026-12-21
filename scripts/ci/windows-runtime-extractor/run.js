@@ -1,21 +1,22 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
-export const WINDOWS_EXTRACTOR_PROGRESS = 'Windows extractor prototype reported'
 
 /**
  * Runs the standalone extractor in the platform rehearsal and validates its progress stream.
  */
 export async function runWindowsExtractor({ executable, archive, destination, bytes, entries, signal, onExtract }) {
-  const process = execute(executable, [archive, destination, String(bytes), String(entries)], {
+  const execution = execute(executable, [archive, destination, String(bytes), String(entries)], {
     maxBuffer: 32_768,
     signal,
     windowsHide: true
   })
-  const output = createInterface({ input: process.child.stdout })
+  const output = createInterface({ input: execution.child.stdout })
   let last = -1
   let events = 0
   let failure
@@ -36,12 +37,18 @@ export async function runWindowsExtractor({ executable, archive, destination, by
     }
   })
   try {
-    await process
+    await execution
     if (failure) {
       throw failure
     }
     assert(events > 1, 'The extractor did not report advancing progress.')
-    console.log(`${WINDOWS_EXTRACTOR_PROGRESS} ${events} progress events through ${last}%.`)
+    const receipt = process.env.LEON_WINDOWS_EXTRACTOR_RECEIPT
+    if (receipt) {
+      // The managed launcher keeps server logs out of its stdout. Record proof of
+      // extraction in the verifier's isolated home before the update becomes ready.
+      await writeFile(receipt, JSON.stringify({ archive: path.basename(archive), events, last }), { flag: 'wx' })
+    }
+    console.log(`Windows extractor prototype reported ${events} progress events through ${last}%.`)
   } finally {
     output.close()
   }

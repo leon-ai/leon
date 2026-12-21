@@ -21,7 +21,6 @@ import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePla
   activateRuntime, runtimeEnvironment, readInstalledRuntime, listRuntimeReleases, readRuntimeManifest, selectRuntimeAsset,
   publishDirectory, readRuntimeMetadata, restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
 import { createVerificationTimer } from './verification-timing.js'
-import { WINDOWS_EXTRACTOR_PROGRESS } from '../ci/windows-runtime-extractor/run.js'
 
 const BOOTSTRAP_VERSION = '0.0.0-runtime.0'
 const TIMEOUT_MS = 180_000
@@ -36,6 +35,7 @@ export async function verifyRuntimeOTA(directory, { usePublishedBaseline = true 
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-runtime-ota-'))
   const installation = path.join(home, 'runtimes/core')
   const fixturePath = path.join(home, 'release.json')
+  const prototypeReceipt = process.env.LEON_WINDOWS_EXTRACTOR_PROTOTYPE && path.join(home, 'extractor-receipt.json')
   const download = FileDownloader.downloadFile.bind(FileDownloader)
   let server
   let child
@@ -150,6 +150,7 @@ export async function verifyRuntimeOTA(directory, { usePublishedBaseline = true 
       html_url: `${baseURL}release`, draft: false, prerelease: isGitHubPrerelease(metadata.version) }] })
     child = spawn(initial.node, [path.join(initial.root, 'scripts/run-runtime.js')], { cwd: initial.root,
       windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env,
+        ...(prototypeReceipt && { LEON_WINDOWS_EXTRACTOR_RECEIPT: prototypeReceipt }),
         LEON_RUNTIME_FIXTURE: fixturePath, NODE_OPTIONS: `--import=${pathToFileURL(path.join(source, 'scripts/ci/runtime-server-bootstrap.js')).href}` } })
     const closed = new Promise((resolve) => child.once('close', resolve))
     child.stdout.on('data', (chunk) => {
@@ -231,8 +232,11 @@ export async function verifyRuntimeOTA(directory, { usePublishedBaseline = true 
 
       // Match Desktop: keep long downloads outside the restart request.
       await waitForPhase(UpdatePhase.Ready)
-      if (process.env.LEON_WINDOWS_EXTRACTOR_PROTOTYPE) {
-        assert(output.includes(WINDOWS_EXTRACTOR_PROGRESS), 'The running baseline did not use the prototype for OTA.')
+      if (prototypeReceipt) {
+        const receipt = JSON.parse(await fs.readFile(prototypeReceipt, 'utf8'))
+        assert.equal(receipt.archive, metadata.assets[0].name, 'The running baseline must extract the candidate archive.')
+        assert(receipt.events > 1 && receipt.last === 99, 'The OTA extractor must report progress to the end.')
+        console.log(`Server OTA candidate used the Windows prototype with ${receipt.events} progress events.`)
       }
       report('Prepared candidate')
       const accepted = await request('updates/apply', { tag, id })

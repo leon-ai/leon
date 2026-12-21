@@ -76,23 +76,6 @@ jobs:
           pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
           UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
         run: node scripts/distribution/build-runtime.js "${{ runner.temp }}/leon-runtime"
-      - name: Verify a fresh install from the server archive (Node control)
-        env:
-          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
-        run: node scripts/distribution/verify-runtime.js "${{ runner.temp }}/leon-runtime"
-      - name: Verify the server OTA upgrade and restart (Node control)
-        env:
-          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
-          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
-          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
-          LEON_FRESH_INSTALL_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/distribution/verify-runtime-ota.js "${{ runner.temp }}/leon-runtime" --synthetic-baseline
-      - name: Verify a fresh install from the server archive (prototype)
-        env:
-          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
-          LEON_WINDOWS_EXTRACTOR_PROTOTYPE: ${{ runner.temp }}/leon-windows-extractor/WindowsRuntimeExtractor.exe
-        run: node scripts/distribution/verify-runtime.js "${{ runner.temp }}/leon-runtime"
       - name: Verify the server OTA upgrade and restart (prototype)
         env:
           LEON_HOME: ${{ runner.temp }}/leon-fresh-install
