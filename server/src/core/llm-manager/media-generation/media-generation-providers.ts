@@ -1,8 +1,5 @@
 import fs from 'node:fs/promises'
-import {
-  InferenceClient,
-  type InferenceProviderOrPolicy
-} from '@huggingface/inference'
+import { InferenceClient } from '@huggingface/inference'
 
 import { CONFIG_MANAGER } from '@/config'
 import { readResponsesJSON, resolveProviderConnection } from '../provider-requests'
@@ -86,7 +83,7 @@ export async function generateWithProvider(
       inputs: prompt,
       parameters,
       ...(typeof inference_provider === 'string'
-        ? { provider: inference_provider as InferenceProviderOrPolicy }
+        ? { provider: inference_provider }
         : {}),
       ...(endpointUrl ? { endpointUrl } : {})
     }
