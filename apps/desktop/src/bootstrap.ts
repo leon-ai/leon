@@ -23,6 +23,7 @@ import type { DesktopDeviceRuntime, HostError, ServiceConfiguration } from './ty
 import { publicUpdateState, UpdatePhase, type RuntimeUpdateJob, type UpdateState, type UpdateJob } from '../../../bridges/runtime/contracts/updates'
 
 interface BootstrapDependencies {
+  confirmServerSwitch?: (toSource: boolean) => Promise<boolean>
   initialPort?: number
   probe?: typeof coreReady
   command?: typeof runCommand
@@ -138,6 +139,9 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
   const installation = path.join(home, 'runtimes', 'core')
   const setupLogPath = path.join(directory, 'setup.log')
   const settingsPath = path.join(directory, 'installation.json')
+  // Only an explicit source launch may select a checkout. Older versions saved
+  // that path alongside release settings in the same Leon home.
+  const checkout = process.env['LEON_CODEBASE_PATH']?.trim()
   const lockPath = path.join(directory, 'install.lock')
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const saved: InstallationSettings = await readFile(settingsPath, 'utf8').then(JSON.parse).catch((error) => {
@@ -147,8 +151,11 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
     throw error
   })
   const store = createProgressStore()
+  if (!saved.runtimeHome) {
+    delete saved.codebase
+  }
   // First installs use the full configuration view. Existing profiles keep the compact launcher.
-  if (!origin && !process.env['LEON_CODEBASE_PATH'] && !saved.codebase &&
+  if (!origin && !checkout && !saved.codebase &&
       !await stat(getProfilePaths().config).catch((error: HostError) => {
         if (error.code !== 'ENOENT') {
           throw error
@@ -170,7 +177,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
     }
     throw error
   }))
-  store.update({ installation: saved.codebase ?? null, service: saved.startAtLogin === true })
+  store.update({ installation: checkout || saved.codebase || null, service: saved.startAtLogin === true })
   const probe = dependencies.probe ?? coreReady
   const command = dependencies.command ?? runCommand
   const createService = dependencies.service ?? createCoreService
@@ -389,13 +396,26 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       })
       const running = await runningConfiguration()
       const runningHome = running?.environment?.['LEON_HOME']
-      const managed = (!origin || new URL(origin).origin === new URL(await profileOrigin()).origin) &&
+      let managed = (!origin || new URL(origin).origin === new URL(await profileOrigin()).origin) &&
         running?.environment?.['LEON_PROFILE'] === LEON_PROFILE_NAME && runningHome &&
         await realpath(runningHome).catch(() => null) === await realpath(home) ? running : undefined
       if (ready && dependencies.initialPort && !managed) {
         throw new Error('Another server is using the test port. Start a fresh setup to try again.')
       }
-      if (ready) {
+      // A compatible server can still belong to the other installation. Never
+      // replace a live supervisor without the owner's consent.
+      if (managed && (checkout
+        ? managed.runtimeHome || await realpath(managed.codebase) !== await realpath(checkout)
+        : !managed.runtimeHome)) {
+        if (!await dependencies.confirmServerSwitch?.(Boolean(checkout))) {
+          throw new Error('I left the other server running. You can retry when you’re ready to switch.')
+        }
+        signal.throwIfAborted()
+        await stopManaged(managed)
+        managed = undefined
+        mismatch = undefined
+      }
+      if (ready && !stopped) {
         service = managed ? await createService({ ...managed, home, profile: LEON_PROFILE_NAME }) : undefined
         await installPrepared(signal)
         store.update({ phase: SetupPhase.Complete, firstRun: undefined, external: !service, server })
@@ -404,7 +424,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       if (mismatch && (!managed || !mismatch.coreVersion)) {
         throw mismatch
       }
-      if (running && !managed) {
+      if (running && !managed && !stopped) {
         throw new Error('Another managed server is using this Leon home.')
       }
       if (origin) {
@@ -414,13 +434,8 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       let node: string
       let pnpm: string
       let runtimeHome: string | undefined
-      const sourcePath = process.env['LEON_CODEBASE_PATH'] || (!saved.runtimeHome ? saved.codebase : null) ||
-        (managed && !managed.runtimeHome ? managed.codebase : undefined)
-      if (sourcePath) {
-        codebase = await realpath(sourcePath)
-        if (managed && (managed.runtimeHome || await realpath(managed.codebase) !== codebase)) {
-          throw mismatch ?? new Error('Another managed installation is using this Leon home.')
-        }
+      if (checkout) {
+        codebase = await realpath(checkout)
         node = managed?.node ?? path.join(home, 'bin/node', process.platform === 'win32' ? 'node.exe' : 'bin/node')
         pnpm = managed?.pnpm ?? path.join(home, 'bin/pnpm', process.platform === 'win32' ? 'pnpm.exe' : 'pnpm')
         await step('source', 'Checking my installation', async () => {
@@ -537,8 +552,10 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
           await delay(READY_INTERVAL_MS, undefined, { signal })
         }
       })
-      Object.assign(saved, { codebase, runtimeHome })
-      await persist()
+      if (runtimeHome) {
+        Object.assign(saved, { codebase, runtimeHome })
+        await persist()
+      }
       if (!recovery) {
         // Once ready, the supervisor owns any accepted update even if Desktop quits.
         started = false
@@ -561,10 +578,13 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
           }
           await writeRuntimeJSON(statePath, { ...job, phase: UpdatePhase.Failed, error: store.redact(message) })
           activeRuntime = null
-        } else if (signal.aborted && started && service && !stopped) {
+        } else if (stopped && started && service) {
+          // Release the shared profile port before restoring the prior server.
+          await stopCoreAndWait(service.configuration)
+        } else if (signal.aborted && started && service) {
           await controlCore(service.configuration, 'stop')
         }
-        if (stopped && (recovery || !started)) {
+        if (stopped) {
           service = await createService({ ...stopped, home, profile: LEON_PROFILE_NAME })
           await service.start()
         }
@@ -659,7 +679,6 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
     },
     async deviceRuntime(signal): Promise<DesktopDeviceRuntime> {
       const config = service?.configuration
-      const checkout = process.env['LEON_CODEBASE_PATH'] || (config && !config.runtimeHome ? config.codebase : undefined)
       const environment = { LEON_HOME: home, LEON_PROFILE: LEON_PROFILE_NAME }
       if (checkout) {
         const root = await realpath(checkout)

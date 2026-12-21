@@ -36,6 +36,8 @@ Quitting Desktop leaves the server running. Use the **Server** menu to stop it, 
 
 Under `~/.leon/` (or `LEON_HOME`), `profiles/` holds owner data, `runtimes/core/` holds server versions and shared binaries, and `desktop/` holds settings and logs.
 
+Open the installed app to use the released server. Run `pnpm start:desktop` to use your checkout. Both use the same profiles by default. Desktop asks before switching a running server.
+
 ## Device tools
 
 Leon Desktop and the web app can use Cua and Browser Use directly when connected to the Leon server on localhost. This works even if the server was already running. On Linux the server needs a graphical session. Explicit tool routes, saved device grants and a chat’s paired computer take precedence. On a fresh profile, Leon can help you choose a browser and approve access before the first browser action.
