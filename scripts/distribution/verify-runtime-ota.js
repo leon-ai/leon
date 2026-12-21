@@ -15,11 +15,11 @@ import { parse as parseEnvironment } from 'dotenv'
 import semver from 'semver'
 
 import { isGitHubPrerelease, isMainVersion } from './release-version.js'
-import { UPDATE_SETUP_TIMEOUT_MS } from '../../bridges/runtime/contracts/update-status.js'
+import { UpdatePhase, UPDATE_SETUP_TIMEOUT_MS } from '../../bridges/runtime/contracts/update-status.js'
 import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-downloader.js'
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform, installRuntimeArchive,
   activateRuntime, runtimeEnvironment, readInstalledRuntime, listRuntimeReleases, readRuntimeManifest, selectRuntimeAsset,
-  readRuntimeMetadata, restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
+  publishDirectory, readRuntimeMetadata, restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
 
 const BOOTSTRAP_VERSION = '0.0.0-runtime.0'
 const TIMEOUT_MS = 180_000
@@ -38,6 +38,13 @@ export async function verifyRuntimeOTA(directory) {
   let server
   let child
   let output = ''
+  let started = performance.now()
+  const report = (phase) => {
+    const now = performance.now()
+    console.log(`Server OTA: ${phase} (${Math.round(now - started)} ms)`)
+    started = now
+  }
+
   try {
     let previous = null
     if (process.env.GITHUB_REPOSITORY) {
@@ -61,22 +68,25 @@ export async function verifyRuntimeOTA(directory) {
         ...metadata.assets[0], version: metadata.version, url: path.join(directory, metadata.assets[0].name)
       }, download })
       const root = path.join(installation, 'versions', BOOTSTRAP_VERSION)
-      await fs.mkdir(path.dirname(root), { recursive: true })
-      await fs.cp(bootstrap.root, root, { recursive: true,
-        filter: async (name) => !(await fs.lstat(name)).isSymbolicLink() })
+      report('Installed first archive')
+      // Moving the tree frees the candidate path without copying every dependency.
+      await publishDirectory(bootstrap.root, root)
       const manifest = { ...bootstrap.manifest, version: BOOTSTRAP_VERSION }
       await writeRuntimeJSON(path.join(root, RUNTIME_MANIFEST), manifest)
       const packageJSON = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
       await writeRuntimeJSON(path.join(root, 'package.json'), { ...packageJSON, version: BOOTSTRAP_VERSION })
-      // Recreate the links to the shared cache and force OTA to install the real candidate.
-      for (const name of Object.keys(manifest.binaries ?? {})) {
-        const target = await fs.realpath(path.join(bootstrap.root, 'runtime', name))
-        await fs.symlink(target, path.join(root, 'runtime', name), process.platform === 'win32' ? 'junction' : 'dir')
+      // Only Windows dependency junctions point inside the old version by absolute path.
+      // Relative links and the shared binary cache still resolve after the move.
+      if (process.platform === 'win32') {
+        const links = manifest.links.filter((link) => link.directory)
+        for (const link of links) {
+          await fs.unlink(path.join(root, link.path))
+        }
+        await restoreRuntimeLinks(root, { links })
       }
-      await fs.rm(bootstrap.root, { recursive: true, force: true })
-      await restoreRuntimeLinks(root, manifest)
       initial = await readInstalledRuntime(root)
     }
+    report('Prepared baseline')
     const profile = 'runtime-ota'
     const profileRoot = path.join(home, 'profiles', profile)
     await fs.mkdir(profileRoot, { recursive: true })
@@ -115,6 +125,7 @@ export async function verifyRuntimeOTA(directory) {
     })
     await execute(initial.node, [initial.setup])
     await execute(initial.node, [initial.setup], initial.root, { ...env, LEON_PROFILE: other.profile })
+    report('Set up both profiles')
     if (process.env.LEON_FRESH_INSTALL_API_KEY) {
       // Reuse the existing provider/profile configuration used by fresh-install gates.
       const loader = import.meta.resolve('@oxc-node/core/register')
@@ -151,6 +162,8 @@ export async function verifyRuntimeOTA(directory) {
         method, headers: { 'content-type': 'application/json',
           'x-leon-profile-token': `${identity.profile}:${identity.token}` }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(TIMEOUT_MS)
+      }).catch((cause) => {
+        throw new Error(`Packaged server request failed: ${method} ${resource}`, { cause })
       })
       assert(response.ok, `Packaged server returned ${response.status} for ${resource}: ${output}`)
       return response.json()
@@ -188,16 +201,27 @@ export async function verifyRuntimeOTA(directory) {
         const environment = parseEnvironment(await fs.readFile(path.join(home, 'profiles', identity.profile, '.env'), 'utf8'))
         preserved.push({ identity, workspace, environment, session: { id, title, workspaceId: workspace.id, isPinned: true } })
       }
+      report('Started server and saved test data')
       const check = await request('updates/check', {})
       assert(check.check.canInstall && semver.eq(check.check.release.version, metadata.version), 'The old runtime must offer the exact candidate')
-      const accepted = await request('updates/apply', { tag: `v${metadata.version}` })
-      await until(async () => {
-        const snapshot = await request('updates')
-        if (snapshot.state?.phase === 'failed') {
-          throw new Error(`${snapshot.state.error}: ${output}`, { cause: 'terminal' })
+      const tag = `v${metadata.version}`
+      const id = check.state?.id
+      assert(id && check.state.tag === tag, 'The update check must identify the candidate job')
+      const waitForPhase = (phase) => until(async () => {
+        const { state } = await request('updates')
+        if (state?.phase === UpdatePhase.Failed) {
+          throw new Error(`${state.error}: ${output}`, { cause: 'terminal' })
         }
-        return snapshot.state?.id === accepted.state.id && snapshot.state?.phase === 'completed'
+        return state?.id === id && state.phase === phase
       }, UPDATE_SETUP_TIMEOUT_MS + TIMEOUT_MS)
+
+      // Match Desktop: keep long downloads outside the restart request.
+      await waitForPhase(UpdatePhase.Ready)
+      report('Prepared candidate')
+      const accepted = await request('updates/apply', { tag, id })
+      assert.equal(accepted.state.id, id)
+      await waitForPhase(UpdatePhase.Completed)
+      report('Restarted on candidate')
       assert.equal(JSON.parse(await fs.readFile(path.join(installation, 'active.json'), 'utf8')).version, metadata.version)
       assert((await fs.readFile(path.join(profileRoot, '.env'), 'utf8')).includes(token), 'Profile credentials must survive server replacement')
       assert((await fs.readFile(path.join(otherRoot, '.env'), 'utf8')).includes(other.token), 'Other profile credentials must survive server replacement')
@@ -228,6 +252,7 @@ export async function verifyRuntimeOTA(directory) {
         assert.equal(ping.output.trim(), challenge)
         assert(ping.usedOutputTokens > 0)
       }
+      report('Verified profiles and server')
       const result = { version: metadata.version, platform: metadata.assets[0].platform,
         sha256: metadata.assets[0].sha256, commit: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null,
         mode: previous ? 'upgrade' : 'bootstrap', liveInference: Boolean(process.env.LEON_FRESH_INSTALL_API_KEY),

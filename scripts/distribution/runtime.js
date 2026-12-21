@@ -222,8 +222,10 @@ async function readRuntimeIdentity(root, expected) {
   return manifest
 }
 
-// Windows may still have a newly extracted DLL open when we publish its directory.
-async function publishDirectory(source, destination, signal) {
+/**
+ * Retry the directory move while Windows still has a newly extracted DLL open.
+ */
+export async function publishDirectory(source, destination, signal) {
   for (let attempt = 0; ; attempt += 1) {
     signal?.throwIfAborted()
     try {
