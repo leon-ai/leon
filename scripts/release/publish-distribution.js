@@ -162,7 +162,7 @@ export async function publishDistribution({ publicKey } = {}) {
   })
   const assets = builds?.assets ?? []
   const feeds = builds ? await builds.writeFeeds(await read(RUNTIME_RELEASE_ASSET)) : []
-  const files = [path.join(directory, RELEASE_ASSET_NAME), evaluationFile, ...runtimeFiles, ...assets]
+  const files = [path.join(directory, RELEASE_ASSET_NAME), evaluationFile, ...runtimeFiles, ...assets, ...feeds]
   const names = files.map((file) => path.basename(file))
   assert.equal(new Set(names).size, files.length, 'Duplicated release asset')
 

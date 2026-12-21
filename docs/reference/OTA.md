@@ -2,7 +2,7 @@
 
 Leon Desktop installs the Leon server separately. **Web app updates ship with the server.** Desktop updates include Electron.
 
-[Desktop installers and automatic Desktop updates](RELEASING.md#desktop-delivery) remain disabled until the installation and upgrade checks pass.
+[Desktop releases](RELEASING.md#desktop-delivery) include installers and update metadata. Installed apps use the fixed `updates-main` URL to find the newest version.
 
 On Linux, the AppImage uses Chromium's sandbox when the system allows unprivileged user namespaces. It can launch without Chromium's sandbox on systems that block them. On Ubuntu, the `.deb` installs a Leon-specific AppArmor profile for a sandboxed launch.
 
