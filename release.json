@@ -7,26 +7,57 @@
   },
   "title": "Meet Leon Desktop",
   "summary": [
-    "I’m ready to move in. Open Leon on macOS, Windows or Linux and I’ll set up the Leon server on your computer, help you choose a model and check that we can talk.",
-    "Then we can get to know each other. Tell me what to call you, what you’re working on or what you’d like to make more time for. You can skip any question and we’ll pick things up as we go."
+    "I’m ready to move in. Open Leon Desktop on macOS, Windows or Linux and I’ll set up the Leon server, help you choose a model and make sure we can talk.",
+    "We can start with what to call you and what you’d like to make more time for. If you’ve already shared some of that with another AI fellow, you can ask me to look it up. You decide what I keep.",
+    "The next time you ask me to repeat a task, I can use what worked last time and check what’s changed on screen. You can follow my pointer as I work across your apps and browser."
   ],
   "changes": {
     "new": [
-      "**Added desktop installers for macOS, Windows and Linux.** I’ll download the programs, artwork and tools I need and show you what’s happening as I go.",
-      "**Added guided model setup.** Connect a subscription, use an API key, choose a connection from another AI fellow or run a model locally. I’ll recommend a local model based on your hardware and show how much you need to download.",
-      "**Added a personal introduction.** With your permission, I can look through notes and conversations from supported AI fellows on your computer. You decide what I remember.",
-      "**Added automatic updates.** I’ll download and verify updates in the background. Click the blue cloud to restart when you’re ready. I’ll show you what changed when I’m back."
+      "**Added Leon Desktop installers for macOS, Windows and Linux.** I’ll show you each download as it happens. You can turn off anonymous setup and usage metrics in Settings → Privacy and security.",
+      "**Added guided model setup.** Connect a subscription, enter an API key, reuse a connection from another AI fellow or run a local model. I’ll test the connection before we move on.",
+      "**Added a first conversation to get to know you.** You can answer in your own words, skip questions and review the details I suggest saving.",
+      "**Added the option to learn from other AI fellows.** With your permission, I can search their local notes and conversations for details about you and your projects.",
+      "**Added automatic updates.** I’ll download and verify updates in the background. Click the blue cloud to restart when you’re ready, then see what changed when I’m back.",
+      "**Added a visible pointer for computer use.** You can follow my clicks and drags as I work. On macOS, I’ll walk you through granting access when a task needs it.",
+      "**Added support for GNOME 50 on Wayland.** With your permission, I can read and interact with windows on your Linux desktop.",
+      "**Added Muse Glimmer 1.5 30B for local use.** I now compare it with Qwen4 35B A3B and Ornith 1.5 9B to recommend a model that fits your computer.",
+      "**Added GPT-6.3 Astra and updated DeepSeek V4.1 Flash.** Astra is available through OpenAI and OpenRouter. You can use Flash 1214 through DeepSeek, OpenRouter or Hugging Face.",
+      "**Added video analysis through the OpenAI API.** I can temporarily upload a video you attach so GPT-6.3 Astra can answer questions about it.",
+      "**Added a closer look at conversation context in Insights.** You can see how much context I carry between replies and how it changes with each turn.",
+      "**Added profile updates during conversations.** If you tell me you’ve moved or changed jobs, I can check the details against your message and use them in the same reply."
     ],
     "improvements": [
-      "**Made it easier to work in your browser.** I can find compatible Chromium browsers and guide you through granting access when I can’t connect.",
-      "**Made desktop actions easier to follow.** My pointer shows where I’m working. On macOS, I’ll guide you through the permissions I need when a task requires them.",
-      "**Reduced the server download size.** Local models and memory search now share a single copy of the same native library."
+      "**Made desktop actions faster.** I can group clicks and drags on a stable window and stop the sequence if the target changes.",
+      "**Improved how I repeat familiar tasks.** I can reuse steps that worked before, check them against the current screen and leave out earlier detours.",
+      "**Made browser connections easier.** I can find compatible Chromium browsers and explain how to grant access when I can’t connect.",
+      "**Improved browser navigation.** I can reach controls inside embedded pages and keep track of completed steps if a sequence stops midway.",
+      "**Improved memory search.** I can find a conversation from a few matching words and recognize short Chinese terms in mixed-language questions.",
+      "**Balanced daily summaries.** I now include more from earlier in the day, especially conversations where I learned something worth remembering.",
+      "**Sped up independent lookups.** I can check several sources at once and use a quick web search for a simple question. Supported providers also let me adjust how deeply I search.",
+      "**Reduced repeated work on long desktop tasks.** I can set aside older screenshots once a fresh view of the same window gives me what I need.",
+      "**Made local model recommendations clearer.** I’ll explain how memory, disk space and expected speed affect my choice, and show how much is left to download.",
+      "**Made long local prompts more reliable.** I can tell when your model is still processing the prompt and give it time to start answering.",
+      "**Lightened the initial download.** I fetch Vibes artwork for the current season first and get other seasons as needed. Local models and memory search also share one copy of the same library.",
+      "**Strengthened download checks.** I verify the update list’s signature and check downloaded files against their expected checksums before installation.",
+      "**Simplified access to the web app.** Open the server address directly. Existing bookmarks under `/web-app/` still work.",
+      "**Made activity easier to follow.** Expanded tool details stay open as new results arrive, and long storage scans show which folders I’ve checked.",
+      "**Reduced the work needed for spoken replies.** I can get playback timing directly from the voice synthesizer without starting a separate program for each answer."
     ],
     "fixes": [
-      "**Fixed setup getting stuck on Windows.** I retry when a file is temporarily locked and keep progress moving during large installations.",
+      "**Fixed setup stalls on Windows.** I retry temporary file locks, show progress while unpacking the server and keep a local log if setup fails.",
+      "**Fixed Linux launcher icons after updates.** The AppImage keeps its launcher path and icon when I replace it with a newer version.",
       "**Fixed sign-in ending too early.** You can return to chat while a sign-in window is open without cancelling the connection.",
-      "**Fixed Linux launcher icons.** AppImage updates keep the same launcher path and icon."
+      "**Restored “Set it up for me” on connection cards.** I get the right setup instructions for the service you picked, and the card refreshes when it’s ready to connect.",
+      "**Fixed forgotten model preferences.** Your reasoning level and service tier carry over when you reload or start another conversation.",
+      "**Fixed repeated desktop navigation.** I can spot when I’m circling through the same screens and try another route.",
+      "**Fixed missed edits in macOS popovers.** I can find the active field, replace selected text and check the controls again after an edit.",
+      "**Restored local Desktop pairing.** I can reconnect over IPv4 or IPv6 and switch to polling if the server declines a WebSocket connection.",
+      "**Fixed retries after provider errors.** I respect the provider’s suggested wait time and distinguish temporary overload from an exhausted quota.",
+      "**Fixed words running together in spoken answers.** I preserve pauses around nested lists and code blocks."
     ],
-    "removed": []
+    "removed": [
+      "**Disabled connections from other devices by default.** The Leon server now listens on localhost. To allow network access, set `server.local_only` to `false`. All clients will then need a profile token.",
+      "**Removed the upfront FFmpeg and FFprobe downloads.** I’ll fetch these media tools the first time I need them."
+    ]
   }
 }
