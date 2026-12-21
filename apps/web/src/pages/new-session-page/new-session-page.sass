@@ -4,6 +4,13 @@
   width: 100%
   min-height: calc(var(--app-viewport-height) * .85)
 
+  > .feed-scrim
+    // Center the fixed overlay on the same column as the composer.
+    inset-inline: calc(var(--active-sidebar-width) + var(--app-main-inline-padding)) var(--app-main-inline-padding)
+    width: auto
+    max-width: var(--content-width)
+    margin-inline: auto
+
 .new-session-page-composer
   position: relative
   width: 100%

@@ -26,6 +26,7 @@ import { Button } from '@/components/button'
 import { Loader } from '@/components/loader'
 import { createFastScrollDriver } from './fast-scroll'
 
+import './feed-scrim.sass'
 import './feed.sass'
 
 const FEED_TURN_ESTIMATED_HEIGHT = 608
@@ -507,7 +508,6 @@ export function Feed({
             <div
               ref={scrimRef}
               className="feed-scrim"
-              hidden={entries.length === 0}
               aria-hidden="true"
             />
             {(history?.canLoad || requestedHistoryRef.current) && (

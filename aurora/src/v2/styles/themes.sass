@@ -1,5 +1,7 @@
 @use './palette'
 
+$soft-feed-scrim-opacity: .3
+
 \:root,
 [data-theme='dark']
   color-scheme: dark
@@ -21,7 +23,7 @@
   --color-text-secondary: #888
   --color-feed-text: var(--color-text-secondary)
   --color-feed-mask: var(--color-background)
-  --color-feed-scrim: rgba(0, 0, 0, .3)
+  --color-feed-scrim: rgba(0, 0, 0, #{$soft-feed-scrim-opacity})
   --feed-mask-backdrop-filter: none
   --color-text-tertiary: rgba(245, 245, 247, .33)
   --color-text-disabled: rgba(245, 245, 247, .33)
@@ -112,7 +114,7 @@
   --color-text-secondary: #888
   --color-feed-text: #3F3F3F
   --color-feed-mask: rgba(255, 255, 255, .68)
-  --color-feed-scrim: rgba(255, 255, 255, .45)
+  --color-feed-scrim: rgba(255, 255, 255, .85)
   --feed-mask-backdrop-filter: blur(10px) brightness(1.04)
   --color-text-tertiary: rgba(21, 21, 21, .5)
   --color-text-disabled: rgba(21, 21, 21, .33)
@@ -178,3 +180,7 @@
   --gradient-secondary-button-border: linear-gradient(to bottom, #AAA 0%, #DDD 100%)
   --gradient-danger-button-border: linear-gradient(to bottom, #8F3838 0%, transparent 100%)
   --color-shortcut-shadow: #BBB
+
+  @media (max-width: 1280px)
+    // Vibes overlaps more of the feed when the side gutters are narrow.
+    --color-feed-scrim: rgba(255, 255, 255, #{$soft-feed-scrim-opacity})

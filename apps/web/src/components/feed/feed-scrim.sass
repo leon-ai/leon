@@ -1,0 +1,20 @@
+.feed,
+.feed-scrim
+  --feed-scrim-edge-width: 64px
+
+.feed-scrim
+  // Keep the decoration outside the scrollable content on small screens.
+  position: fixed
+  top: var(--desktop-titlebar-height)
+  bottom: 0
+  left: 0
+  z-index: -1
+  width: 100%
+  pointer-events: none
+
+  &::before
+    content: ''
+    position: absolute
+    inset: 0 calc(var(--feed-scrim-edge-width) * -1)
+    // Full coverage reaches both text edges; only the outer margins fade away.
+    background: linear-gradient(90deg, transparent, var(--color-feed-scrim) var(--feed-scrim-edge-width), var(--color-feed-scrim) calc(100% - var(--feed-scrim-edge-width)), transparent)
