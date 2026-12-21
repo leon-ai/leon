@@ -1,42 +1,32 @@
 {
   "schemaVersion": 1,
-  "version": "2.0.0-alpha.0.33",
-  "date": "2026-12-06",
+  "version": "2.0.0-alpha.0.34",
+  "date": "2026-12-21",
   "desktop": {
-    "minimumServerVersion": "2.0.0-alpha.0.17"
+    "minimumServerVersion": "2.0.0-alpha.0.34"
   },
-  "title": "Qwen4 on your machine, timely Pulse finds and easier mobile conversations",
+  "title": "Meet Leon Desktop",
   "summary": [
-    "I can run Qwen4 on your own hardware, with controls for how much time I spend reasoning. I also keep more of a long conversation in reach so we can continue working from the context we already have.",
-    "When you step away from your desk, it’s easier to return to a conversation from your phone. With Pulse, I can also look for opportunities related to your plans and bring you the ones that are worth a closer look."
+    "I’m ready to move in. Open Leon on macOS, Windows or Linux and I’ll set up the Leon server on your computer, help you choose a model and check that we can talk.",
+    "Then we can get to know each other. Tell me what to call you, what you’re working on or what you’d like to make more time for. You can skip any question and we’ll pick things up as we go."
   ],
   "changes": {
     "new": [
-      "**Added Qwen4 for local conversations.** Setup fits Qwen4 35B A3B or Ornith 1.5 9B to your hardware with llama.cpp `b13002`. In the model picker, you can choose a reasoning level for Qwen4 or switch reasoning on or off for Ornith. Your choice applies on the next turn. You can also see when I’m loading the model or processing a long prompt.",
-      "**Added opportunity discovery to Pulse.** With Keenable available, I can use Pulse to check public sources for opportunities that fit a project, activity or plan you’ve shared. I check the details before bringing you a match and stay quiet when a result only shares the same topic.",
-      "**Added MiniMax M4 and GLM-5.4.** You can select either model through OpenRouter or use its direct provider, MiniMax or Z.ai respectively.",
-      "**Enabled computer use from the local web app.** When you open the web app on localhost, I can use Cua on the machine running the Leon server. Your explicit tool routes and paired computers keep priority.",
-      "**Added scene previews with audio.** With HyperFrames `0.10.15`, I can render a timed excerpt so you can review a cut before rendering the full video.",
-      "**Added design handoff formats.** I can export design variables and their aliases as design-token JSON with FigCraft `0.19.0`, or deliver editable Illustrator files with VectorCraft `0.25.2`."
+      "**Added desktop installers for macOS, Windows and Linux.** I’ll download the programs, artwork and tools I need and show you what’s happening as I go.",
+      "**Added guided model setup.** Connect a subscription, use an API key, choose a connection from another AI fellow or run a model locally. I’ll recommend a local model based on your hardware and show how much you need to download.",
+      "**Added a personal introduction.** With your permission, I can look through notes and conversations from supported AI fellows on your computer. You decide what I remember.",
+      "**Added automatic updates.** I’ll download and verify updates in the background. Click the blue cloud to restart when you’re ready. I’ll show you what changed when I’m back."
     ],
     "improvements": [
-      "**Made conversations easier to pick up on your phone.** Open the sidebar drawer in portrait or landscape to switch conversations or workspaces. The composer and dialogs stay above the keyboard, and a section picker gives Settings more room on small screens.",
-      "**Kept more of a long conversation in reach.** I use the model’s token budget to decide when to condense older turns and preserve the latest turn. On supported OpenAI routes I can use the provider’s own compaction.",
-      "**Reused more of the prompt between tool calls.** As I discover tools or review a draft, supported models can reuse earlier prompt text from cache. On CUDA, I also fit Qwen4’s expert cache and Ornith’s draft decoding to the available memory.",
-      "**Carried your theme into slides and videos.** Slidev and HyperFrames can use the active light or dark scheme and accent when you haven’t specified a look. Slidev `53.2.1` exports can wait for late-rendering content before capturing a slide.",
-      "**Made code searches more precise.** With ast-grep `0.51.3`, I can read a complete TypeScript export signature from an outline. With ripgrep `16.0.0`, I can limit a search to the first few bytes of each file when looking for a header.",
-      "**Shared the work on large downloads.** Idle download workers can take over part of a slow transfer while preserving bytes already saved. In China, more public GitHub release assets are eligible for a mirror when I can verify their SHA-256 digest.",
-      "**Focused research on gaps in the evidence.** I can reuse sources that already answer part of your question and keep file previews short while checking what’s missing.",
-      "**Updated the prebuilt Leon server archives.** The archives share Node.js `26.13.1`, pnpm `12.23.0`, Python `3.11.18+20261110`, uv `0.13.3` and jq `1.8.2`. The archives cover macOS (ARM64), Linux (x64 and ARM64), and Windows (x64)."
+      "**Made it easier to work in your browser.** I can find compatible Chromium browsers and guide you through granting access when I can’t connect.",
+      "**Made desktop actions easier to follow.** My pointer shows where I’m working. On macOS, I’ll guide you through the permissions I need when a task requires them.",
+      "**Reduced the server download size.** Local models and memory search now share a single copy of the same native library."
     ],
     "fixes": [
-      "**Kept tool results visible.** Expanded tool calls stay open as new activity arrives, and the inspector shows structured results even when a command produces no streamed text.",
-      "**Surfaced provider rejection reasons.** If a provider stops a turn over billing or another account issue, I can show its explanation alongside the work already completed.",
-      "**Improved desktop window selection and typing.** With Cua Driver `0.73.0`, I can preserve literal markup when typing and skip macOS sharing indicators when choosing a window.",
-      "**Restored photo exports from the selected library.** I can export edited LightCraft photos and contact sheets from the library you chose. On Linux, PhotoCraft setup selects the CLI even when the archive includes a shell completion file with the same name."
+      "**Fixed setup getting stuck on Windows.** I retry when a file is temporarily locked and keep progress moving during large installations.",
+      "**Fixed sign-in ending too early.** You can return to chat while a sign-in window is open without cancelling the connection.",
+      "**Fixed Linux launcher icons.** AppImage updates keep the same launcher path and icon."
     ],
-    "removed": [
-      "**Replaced Ternary Bonsai 2.5 27B in new setups.** Qwen4 35B A3B is now the larger local model option alongside Ornith 1.5 9B."
-    ]
+    "removed": []
   }
 }
