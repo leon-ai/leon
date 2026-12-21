@@ -1,0 +1,104 @@
+name: Windows .NET extractor rehearsal
+on:
+  push:
+    branches:
+      - ci/prototype-windows-extractor
+permissions:
+  contents: read
+jobs:
+  platform-install:
+    name: Compare full Windows server verification
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-2025
+    steps:
+      - name: Check out Leon
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'develop' || github.ref }}
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          check-latest: true
+          package-manager-cache: false
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          run_install: false
+      - name: Build the self-contained Windows helper
+        run: dotnet publish scripts/ci/windows-runtime-extractor/WindowsRuntimeExtractor.csproj -c Release -r win-x64 -p:PublishAot=true -p:DebugType=None -o "${{ runner.temp }}/leon-windows-extractor"
+      - name: Install and build from scratch
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
+          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+        run: |
+          node --input-type=module -e "
+            import fs from 'node:fs';
+            import { spawnSync } from 'node:child_process';
+            import { getFullInstallEnvironment } from './scripts/setup/setup-ci.js';
+            for (const directory of ['node_modules', process.env.LEON_HOME, process.env.pnpm_config_store_dir, process.env.UV_CACHE_DIR]) {
+              if (fs.existsSync(directory) && fs.readdirSync(directory).length > 0) {
+                throw new Error('Fresh installation requires an empty directory: ' + directory);
+              }
+            }
+            const env = getFullInstallEnvironment();
+            // Package-manager actions can expose pnpm through a Windows command shim.
+            const isWindows = process.platform === 'win32';
+            const command = isWindows ? process.env.ComSpec || 'cmd.exe' : 'pnpm';
+            const args = [...(isWindows ? ['/d', '/s', '/c', 'pnpm'] : []), 'install', '--frozen-lockfile'];
+            const result = spawnSync(command, args, { env, stdio: 'inherit', windowsHide: true });
+            if (result.error) {
+              throw result.error;
+            }
+            process.exit(result.status ?? 1);
+          "
+      - name: Verify installed server and DeepSeek inferences
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
+          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+          LEON_FRESH_INSTALL_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
+          LEON_FRESH_INSTALL_LOG_PATH: ${{ runner.temp }}/leon-fresh-inferences.log
+        run: node scripts/ci/test-fresh-install.js --verify
+      - name: Check helper size, validation and progress
+        env:
+          LEON_WINDOWS_EXTRACTOR_PROTOTYPE: ${{ runner.temp }}/leon-windows-extractor/WindowsRuntimeExtractor.exe
+        run: node scripts/ci/windows-runtime-extractor/check.js
+      - name: Package the Leon server
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
+          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+        run: node scripts/distribution/build-runtime.js "${{ runner.temp }}/leon-runtime"
+      - name: Verify a fresh install from the server archive (Node control)
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+        run: node scripts/distribution/verify-runtime.js "${{ runner.temp }}/leon-runtime"
+      - name: Verify the server OTA upgrade and restart (Node control)
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
+          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+          LEON_FRESH_INSTALL_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/distribution/verify-runtime-ota.js "${{ runner.temp }}/leon-runtime" --synthetic-baseline
+      - name: Verify a fresh install from the server archive (prototype)
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+          LEON_WINDOWS_EXTRACTOR_PROTOTYPE: ${{ runner.temp }}/leon-windows-extractor/WindowsRuntimeExtractor.exe
+        run: node scripts/distribution/verify-runtime.js "${{ runner.temp }}/leon-runtime"
+      - name: Verify the server OTA upgrade and restart (prototype)
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
+          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+          LEON_FRESH_INSTALL_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          LEON_WINDOWS_EXTRACTOR_PROTOTYPE: ${{ runner.temp }}/leon-windows-extractor/WindowsRuntimeExtractor.exe
+        run: node scripts/distribution/verify-runtime-ota.js "${{ runner.temp }}/leon-runtime" --synthetic-baseline

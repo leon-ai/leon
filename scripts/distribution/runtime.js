@@ -402,24 +402,38 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
     }
 
     started = performance.now()
-    await extract({
-      input: contents(),
-      cwd: staging,
-      strict: true,
-      preservePaths: false,
-      chmod: true,
-      filter(name, entry) {
-        bytes += entry.size
-        entries += 1
-        const valid = bytes <= MAXIMUM_EXTRACTED_BYTES && entries <= MAXIMUM_ARCHIVE_ENTRIES &&
-          !path.posix.isAbsolute(name) && !path.win32.isAbsolute(name) &&
-          !name.split(/[\\/]/).includes('..') && ['File', 'Directory', 'Link', 'OldFile'].includes(entry.type)
-        if (!valid) {
-          throw new Error('The runtime archive contains an unsafe or oversized entry.')
+    const prototype = process.platform === 'win32' && process.env.LEON_WINDOWS_EXTRACTOR_PROTOTYPE
+    if (prototype) {
+      const { runWindowsExtractor } = await import('../ci/windows-runtime-extractor/run.js')
+      await runWindowsExtractor({
+        executable: prototype,
+        archive,
+        destination: staging,
+        bytes: MAXIMUM_EXTRACTED_BYTES,
+        entries: MAXIMUM_ARCHIVE_ENTRIES,
+        signal,
+        onExtract
+      })
+    } else {
+      await extract({
+        input: contents(),
+        cwd: staging,
+        strict: true,
+        preservePaths: false,
+        chmod: true,
+        filter(name, entry) {
+          bytes += entry.size
+          entries += 1
+          const valid = bytes <= MAXIMUM_EXTRACTED_BYTES && entries <= MAXIMUM_ARCHIVE_ENTRIES &&
+            !path.posix.isAbsolute(name) && !path.win32.isAbsolute(name) &&
+            !name.split(/[\\/]/).includes('..') && ['File', 'Directory', 'Link', 'OldFile'].includes(entry.type)
+          if (!valid) {
+            throw new Error('The runtime archive contains an unsafe or oversized entry.')
+          }
+          return true
         }
-        return true
-      }
-    })
+      })
+    }
     onTiming?.('Extracted archive', performance.now() - started)
     signal?.throwIfAborted()
     onExtract?.(100)

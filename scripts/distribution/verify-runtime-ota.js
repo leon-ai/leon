@@ -21,6 +21,7 @@ import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePla
   activateRuntime, runtimeEnvironment, readInstalledRuntime, listRuntimeReleases, readRuntimeManifest, selectRuntimeAsset,
   publishDirectory, readRuntimeMetadata, restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
 import { createVerificationTimer } from './verification-timing.js'
+import { WINDOWS_EXTRACTOR_PROGRESS } from '../ci/windows-runtime-extractor/run.js'
 
 const BOOTSTRAP_VERSION = '0.0.0-runtime.0'
 const TIMEOUT_MS = 180_000
@@ -29,7 +30,7 @@ const TIMEOUT_MS = 180_000
  * Runs the actual server HTTP apply flow against built releases. The first archive
  * release records a synthetic older baseline; published predecessors are reused.
  */
-export async function verifyRuntimeOTA(directory) {
+export async function verifyRuntimeOTA(directory, { usePublishedBaseline = true } = {}) {
   const source = process.cwd()
   const metadata = JSON.parse(await fs.readFile(path.join(directory, RUNTIME_RELEASE_ASSET), 'utf8'))
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-runtime-ota-'))
@@ -44,7 +45,7 @@ export async function verifyRuntimeOTA(directory) {
 
   try {
     let previous = null
-    if (process.env.GITHUB_REPOSITORY) {
+    if (usePublishedBaseline && process.env.GITHUB_REPOSITORY) {
       // Hosted runners share a small anonymous request quota. Authenticate only the API listing.
       const releases = await listRuntimeReleases(process.env.GITHUB_REPOSITORY, (url) =>
         readRuntimeMetadata(url, { githubToken: process.env.GH_TOKEN }))
@@ -230,6 +231,9 @@ export async function verifyRuntimeOTA(directory) {
 
       // Match Desktop: keep long downloads outside the restart request.
       await waitForPhase(UpdatePhase.Ready)
+      if (process.env.LEON_WINDOWS_EXTRACTOR_PROTOTYPE) {
+        assert(output.includes(WINDOWS_EXTRACTOR_PROGRESS), 'The running baseline did not use the prototype for OTA.')
+      }
       report('Prepared candidate')
       const accepted = await request('updates/apply', { tag, id })
       assert.equal(accepted.state.id, id)
@@ -291,5 +295,6 @@ export async function verifyRuntimeOTA(directory) {
 }
 
 if (process.argv[1] && await fs.realpath(process.argv[1]) === await fs.realpath(fileURLToPath(import.meta.url))) {
-  console.log(JSON.stringify(await verifyRuntimeOTA(path.resolve(process.argv[2])), null, 2))
+  const usePublishedBaseline = process.argv[3] !== '--synthetic-baseline'
+  console.log(JSON.stringify(await verifyRuntimeOTA(path.resolve(process.argv[2]), { usePublishedBaseline }), null, 2))
 }
