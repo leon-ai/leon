@@ -13,7 +13,7 @@ it('archives concurrent eval attempts on a single branch and skips identical ret
   const repository = path.join(directory, 'reports.git')
   const script = path.resolve('scripts/ci/archive-quick-eval.js')
   const sha = 'a'.repeat(40)
-  const env = { ...process.env, GITHUB_SHA: sha, GITHUB_RUN_ID: '42' }
+  const env = { ...process.env, GITHUB_SHA: sha, GITHUB_RUN_ID: '42', GITHUB_REF_TYPE: 'branch' }
   const archive = (file: string): Promise<unknown> => execute(process.execPath, [script, file, repository], { env })
   const git = async (...args: string[]): Promise<string> => (await execute('git', ['-C', repository, ...args])).stdout.trim()
 
