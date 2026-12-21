@@ -14,6 +14,7 @@ import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-do
 import { PROFILE_AUTH_BOOTSTRAP_ID } from '../../server/dist/core/http-server/profile-auth-contract.js'
 import { listRuntimeSources } from './build-runtime.js'
 import { RUNTIME_RELEASE_ASSET, installRuntimeArchive, activateRuntime, runtimeEnvironment } from './runtime.js'
+import { createVerificationTimer } from './verification-timing.js'
 
 const READY_TIMEOUT_MS = 120_000
 const MAXIMUM_ARCHIVE_BYTES = 396_000_000
@@ -29,20 +30,28 @@ export async function verifyRuntime(directory) {
   const installation = path.join(home, 'runtimes/core')
   let child
   let diagnostics = ''
+  const timer = createVerificationTimer('Server fresh install')
+  let started
   try {
     const asset = metadata.assets[0]
     const { size } = await fs.stat(path.join(directory, asset.name))
     console.log(`${asset.name} is ${size} bytes`)
     assert(size <= MAXIMUM_ARCHIVE_BYTES,
       `The Leon server archive exceeds ${MAXIMUM_ARCHIVE_BYTES} bytes. Check bundled dependencies.`)
-    const runtime = await installRuntimeArchive({ installation, asset: { ...asset, version: metadata.version,
-      url: path.join(directory, asset.name) }, download: FileDownloader.downloadFile.bind(FileDownloader) })
+    const runtime = await installRuntimeArchive({
+      installation,
+      asset: { ...asset, version: metadata.version, url: path.join(directory, asset.name) },
+      download: FileDownloader.downloadFile.bind(FileDownloader),
+      onTiming: timer.log
+    })
     // Check every tracked source before setup can generate or modify files.
+    started = performance.now()
     const { files } = await listRuntimeSources(process.cwd())
     for (const file of files) {
       assert.deepEqual(await fs.readFile(path.join(runtime.root, file)), await fs.readFile(file),
         `The installed source differs from the release checkout: ${file}`)
     }
+    timer.log('Compared packaged source files', performance.now() - started)
 
     const profile = 'runtime-verification'
     const profileRoot = path.join(home, 'profiles', profile)
@@ -60,6 +69,7 @@ export async function verifyRuntime(directory) {
       LEON_SETUP_PROGRESS: 'json', UV_CACHE_DIR: path.join(home, 'cache/uv'),
       pnpm_config_store_dir: path.join(home, 'cache/pnpm') })
     // Exercise first-run dependency installation without the build worker's stores.
+    started = performance.now()
     await new Promise((resolve, reject) => {
       const preparation = spawn(runtime.node, [runtime.setup], { cwd: runtime.root, env, windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'] })
@@ -72,6 +82,7 @@ export async function verifyRuntime(directory) {
       preparation.once('error', reject)
       preparation.once('close', (code) => code === 0 ? resolve() : reject(new Error(diagnostics)))
     })
+    timer.log('Ran first-install setup', performance.now() - started)
     // Use Leon's own file tool to inspect the release without reaching the checkout.
     const serverSource = 'server/src/'
     const example = files.find((file) => file.startsWith(serverSource) && file.endsWith('.ts'))
@@ -145,19 +156,25 @@ export async function verifyRuntime(directory) {
           }
         }
       }
+      started = performance.now()
       await measure(runtime.root)
       await measure(path.join(installation, 'binaries'))
+      timer.log('Measured installed size', performance.now() - started)
       const result = { schemaVersion: 1, version: metadata.version, platform: asset.platform,
         sha256: asset.sha256, bytes: asset.bytes, runId: process.env.GITHUB_RUN_ID ?? null, commit: process.env.GITHUB_SHA ?? null,
         isolatedStartup: true, installedBytes, allocatedBytes }
       await fs.writeFile(path.join(directory, 'runtime-verification.json'), JSON.stringify(result, null, 2) + '\n')
       return result
     } finally {
+      started = performance.now()
       child.kill('SIGTERM')
       await closed
+      timer.log('Stopped server', performance.now() - started)
     }
   } finally {
+    started = performance.now()
     await fs.rm(home, { recursive: true, force: true })
+    timer.log('Removed test installation', performance.now() - started)
   }
 }
 

@@ -20,6 +20,7 @@ import { FileDownloader } from '../../server/dist/bridges/runtime/nodejs/file-do
 import { RUNTIME_MANIFEST, RUNTIME_RELEASE_ASSET, runtimeArchiveName, runtimePlatform, installRuntimeArchive,
   activateRuntime, runtimeEnvironment, readInstalledRuntime, listRuntimeReleases, readRuntimeManifest, selectRuntimeAsset,
   publishDirectory, readRuntimeMetadata, restoreRuntimeLinks, writeRuntimeJSON } from './runtime.js'
+import { createVerificationTimer } from './verification-timing.js'
 
 const BOOTSTRAP_VERSION = '0.0.0-runtime.0'
 const TIMEOUT_MS = 180_000
@@ -38,12 +39,8 @@ export async function verifyRuntimeOTA(directory) {
   let server
   let child
   let output = ''
-  let started = performance.now()
-  const report = (phase) => {
-    const now = performance.now()
-    console.log(`Server OTA: ${phase} (${Math.round(now - started)} ms)`)
-    started = now
-  }
+  const { checkpoint: report, log } = createVerificationTimer('Server OTA')
+  const baseline = createVerificationTimer('Server OTA baseline')
 
   try {
     let previous = null
@@ -62,11 +59,11 @@ export async function verifyRuntimeOTA(directory) {
       const baseURL = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${previous.tag_name}/`
       const prior = await readRuntimeManifest(new URL(RUNTIME_RELEASE_ASSET, baseURL))
       initial = await installRuntimeArchive({ installation, asset: selectRuntimeAsset(prior,
-        semver.valid(previous.tag_name), runtimePlatform(), baseURL), download })
+        semver.valid(previous.tag_name), runtimePlatform(), baseURL), download, onTiming: baseline.log })
     } else {
       const bootstrap = await installRuntimeArchive({ installation, asset: {
         ...metadata.assets[0], version: metadata.version, url: path.join(directory, metadata.assets[0].name)
-      }, download })
+      }, download, onTiming: baseline.log })
       const root = path.join(installation, 'versions', BOOTSTRAP_VERSION)
       report('Installed first archive')
       // Moving the tree frees the candidate path without copying every dependency.
@@ -210,12 +207,25 @@ export async function verifyRuntimeOTA(directory) {
       const tag = `v${metadata.version}`
       const id = check.state?.id
       assert(id && check.state.tag === tag, 'The update check must identify the candidate job')
+      // A published baseline exposes its own progress stages through the update API.
+      // Time the observed stage transitions without changing that installation.
+      const candidate = createVerificationTimer('Server OTA candidate')
+      let stage = check.state.progress?.phase
       const waitForPhase = (phase) => until(async () => {
         const { state } = await request('updates')
         if (state?.phase === UpdatePhase.Failed) {
           throw new Error(`${state.error}: ${output}`, { cause: 'terminal' })
         }
-        return state?.id === id && state.phase === phase
+        if (state?.id !== id) {
+          return false
+        }
+        if (phase === UpdatePhase.Ready && state.progress?.phase !== stage) {
+          if (stage) {
+            candidate.checkpoint(stage)
+          }
+          stage = state.progress?.phase
+        }
+        return state.phase === phase
       }, UPDATE_SETUP_TIMEOUT_MS + TIMEOUT_MS)
 
       // Match Desktop: keep long downloads outside the restart request.
@@ -264,15 +274,19 @@ export async function verifyRuntimeOTA(directory) {
       await writeRuntimeJSON(path.join(directory, 'runtime-ota-verification.json'), result)
       return result
     } finally {
+      const started = performance.now()
       child.kill('SIGTERM')
       await closed
+      log('Stopped server', performance.now() - started)
     }
   } finally {
     server?.closeAllConnections()
     if (server?.listening) {
       await new Promise((resolve) => server.close(resolve))
     }
+    const started = performance.now()
     await fs.rm(home, { recursive: true, force: true })
+    log('Removed test installation', performance.now() - started)
   }
 }
 

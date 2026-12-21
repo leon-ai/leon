@@ -322,21 +322,22 @@ export async function currentRuntime(installation) {
  * @param {(percent: number) => void} [options.onExtract]
  * @param {(stage: string) => void | Promise<void>} [options.onStage]
  * @param {(name: string, phase: 'running' | 'complete', file?: string, progress?: import('../../bridges/runtime/nodejs/file-downloader').DownloadFileProgress) => void} [options.onBinary]
+ * @param {(phase: string, milliseconds: number) => void} [options.onTiming]
  */
-export async function installRuntimeArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary }) {
+export async function installRuntimeArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary, onTiming }) {
   validateRuntimeVersion(asset.version)
   assert(asset.platform === runtimePlatform() && asset.name === runtimeArchiveName(asset.version, asset.platform),
     'The archive does not match this platform and version.')
   await fs.mkdir(installation, { recursive: true, mode: 0o700 })
   const unlock = await acquireRuntimeLock(path.join(installation, ARCHIVE_LOCK))
   try {
-    return await stageArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary })
+    return await stageArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary, onTiming })
   } finally {
     await unlock()
   }
 }
 
-async function stageArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary }) {
+async function stageArchive({ installation, asset, download, signal, onProgress, onStage, onExtract, onBinary, onTiming }) {
   const destination = path.join(installation, 'versions', asset.version)
   const existing = await fs.stat(destination).catch((error) => {
     if (error.code !== 'ENOENT') {
@@ -365,9 +366,12 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
   await fs.mkdir(cache, { recursive: true, mode: 0o700 })
   const archive = path.join(cache, asset.name)
   await onStage?.('downloading')
+  let started = performance.now()
   await download(asset.url, archive, { signal, cliProgress: false, skipExisting: false, onProgress })
+  onTiming?.('Transferred archive', performance.now() - started)
   signal?.throwIfAborted()
   await onStage?.('verifying')
+  started = performance.now()
   assert((await fs.stat(archive)).size === asset.bytes, 'The runtime archive size does not match its release.')
   const digest = createHash('sha256')
   for await (const chunk of createReadStream(archive)) {
@@ -375,6 +379,7 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
     digest.update(chunk)
   }
   assert(digest.digest('hex') === asset.sha256, 'The runtime archive checksum does not match its release.')
+  onTiming?.('Verified archive checksum', performance.now() - started)
   await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 })
   const staging = await fs.mkdtemp(`${destination}${PENDING_SUFFIX}`)
   try {
@@ -396,6 +401,7 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
       }
     }
 
+    started = performance.now()
     await extract({
       input: contents(),
       cwd: staging,
@@ -414,19 +420,24 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
         return true
       }
     })
+    onTiming?.('Extracted archive', performance.now() - started)
     signal?.throwIfAborted()
     onExtract?.(100)
     const manifest = await readRuntimeIdentity(staging, asset)
     if (manifest.binaries) {
       await onStage?.('provisioning')
+      started = performance.now()
       await provisionBinaries(installation, staging, manifest.binaries, download, signal, onBinary)
+      onTiming?.('Provisioned binaries', performance.now() - started)
     }
     signal?.throwIfAborted()
     await readInstalledRuntime(staging, asset)
     // No live version is overwritten, including an executable locked by Windows.
     await publishDirectory(staging, destination, signal)
     try {
+      started = performance.now()
       await restoreRuntimeLinks(destination, manifest)
+      onTiming?.('Restored dependency links', performance.now() - started)
       await writeRuntimeJSON(path.join(destination, RUNTIME_MANIFEST), { ...manifest, archiveSHA256: asset.sha256 })
     } catch (error) {
       await discardStaging(destination)
