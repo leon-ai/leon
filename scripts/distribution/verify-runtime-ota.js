@@ -109,7 +109,10 @@ export async function verifyRuntimeOTA(directory) {
     await fs.writeFile(path.join(otherRoot, 'config.yml'), stringify(config))
     await fs.writeFile(path.join(otherRoot, '.env'), `LEON_PROFILE_TOKEN=${other.token}\n`, { mode: 0o600 })
     await activateRuntime(installation, initial.manifest.version)
-    const env = runtimeEnvironment(initial, installation, { ...process.env, LEON_HOME: home, LEON_PROFILE: profile, UV_CACHE_DIR: path.join(home, 'cache/uv') })
+    const env = runtimeEnvironment(initial, installation, {
+      ...process.env, LEON_HOME: home, LEON_PROFILE: profile,
+      UV_CACHE_DIR: process.env.UV_CACHE_DIR || path.join(home, 'cache/uv')
+    })
     delete env.GH_TOKEN
 
     const execute = (command, args, workingDirectory = initial.root, environment = env) => new Promise((resolve, reject) => {
