@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       verify-ota:
-        description: Verify the release upgrade on Linux
+        description: Verify the release upgrade on all supported platforms
         type: boolean
         default: false
     secrets:
@@ -58,22 +58,41 @@ jobs:
           LEON_FRESH_INSTALL_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
           LEON_FRESH_INSTALL_LOG_PATH: /tmp/leon-fresh-install.log
           LEON_HOME: ${{ runner.temp }}/leon-fresh-install
-          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
-          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+          pnpm_config_store_dir: &pnpm-store ${{ runner.temp }}/leon-fresh-pnpm-store
+          UV_CACHE_DIR: &uv-cache ${{ runner.temp }}/leon-fresh-uv-cache
         run: node scripts/ci/test-fresh-install.js
 
-      - name: Package and verify prebuilt server
+      # Only reuse downloads from this job. The cold install verifier creates
+      # its own empty stores and the upgrade starts from a separate installation.
+      - &package-server
+        name: Package the Leon server
         if: inputs.verify-ota
         env:
           LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+          pnpm_config_store_dir: *pnpm-store
+          UV_CACHE_DIR: *uv-cache
+        run: node scripts/distribution/build-runtime.js "${{ runner.temp }}/leon-runtime"
+
+      - &verify-server
+        name: Verify a fresh install from the server archive
+        if: inputs.verify-ota
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+        run: node scripts/distribution/verify-runtime.js "${{ runner.temp }}/leon-runtime"
+
+      - &verify-server-ota
+        name: Verify the server OTA upgrade and restart
+        if: inputs.verify-ota
+        env:
+          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
+          pnpm_config_store_dir: *pnpm-store
+          UV_CACHE_DIR: *uv-cache
           LEON_FRESH_INSTALL_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/distribution/build-runtime.js "${{ runner.temp }}/leon-runtime"
-          node scripts/distribution/verify-runtime.js "${{ runner.temp }}/leon-runtime"
-          node scripts/distribution/verify-runtime-ota.js "${{ runner.temp }}/leon-runtime"
+        run: node scripts/distribution/verify-runtime-ota.js "${{ runner.temp }}/leon-runtime"
 
-      - name: Retain verified server archive
+      - &retain-server
+        name: Retain verified server archive
         if: inputs.verify-ota
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -91,8 +110,8 @@ jobs:
           LEON_PROFILE: ota-ci
           LEON_OTA_LOG_PATH: ${{ runner.temp }}/leon-ota.log
           LEON_RELEASE_OUTPUT: ${{ runner.temp }}/leon-release
-          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
-          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+          pnpm_config_store_dir: *pnpm-store
+          UV_CACHE_DIR: *uv-cache
         run: pnpm exec oxnode scripts/ci/test-release-ota.ts
 
       - name: Retain verified release content
@@ -148,8 +167,8 @@ jobs:
       - name: Install and build from scratch
         env:
           LEON_HOME: ${{ runner.temp }}/leon-fresh-install
-          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
-          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+          pnpm_config_store_dir: *pnpm-store
+          UV_CACHE_DIR: *uv-cache
         run: |
           node --input-type=module -e "
             import fs from 'node:fs';
@@ -175,31 +194,16 @@ jobs:
       - name: Verify installed server and DeepSeek inferences
         env:
           LEON_HOME: ${{ runner.temp }}/leon-fresh-install
-          pnpm_config_store_dir: ${{ runner.temp }}/leon-fresh-pnpm-store
-          UV_CACHE_DIR: ${{ runner.temp }}/leon-fresh-uv-cache
+          pnpm_config_store_dir: *pnpm-store
+          UV_CACHE_DIR: *uv-cache
           LEON_FRESH_INSTALL_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
           LEON_FRESH_INSTALL_LOG_PATH: ${{ runner.temp }}/leon-fresh-inferences.log
         run: node scripts/ci/test-fresh-install.js --verify
 
-      - name: Package and verify prebuilt server
-        if: inputs.verify-ota
-        env:
-          LEON_HOME: ${{ runner.temp }}/leon-fresh-install
-          LEON_FRESH_INSTALL_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/distribution/build-runtime.js "${{ runner.temp }}/leon-runtime"
-          node scripts/distribution/verify-runtime.js "${{ runner.temp }}/leon-runtime"
-          node scripts/distribution/verify-runtime-ota.js "${{ runner.temp }}/leon-runtime"
-
-      - name: Retain verified server archive
-        if: inputs.verify-ota
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: core-runtime-${{ runner.os }}-${{ runner.arch }}
-          path: ${{ runner.temp }}/leon-runtime
-          if-no-files-found: error
-          retention-days: 7
+      - *package-server
+      - *verify-server
+      - *verify-server-ota
+      - *retain-server
 
       - name: Upload inference log on failure
         if: failure()
