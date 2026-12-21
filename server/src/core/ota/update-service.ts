@@ -64,6 +64,7 @@ export class UpdateService {
   private checking: Promise<UpdateCheck> | null = null
   private latest: UpdateCheck | null = null
   private applying = false
+  private startingDownload: Promise<void> | null = null
   private preparation: Promise<void> | null = null
   private readonly runtimeHome: string | undefined
   private readonly runtimeAssets: UpdateServiceOptions['runtimeAssets']
@@ -208,15 +209,24 @@ export class UpdateService {
    * untouched and keep a verified candidate pinned until the owner restarts.
    */
   public async downloadAvailable(check: UpdateCheck): Promise<void> {
-    if (!this.runtimeHome || !check.canInstall || !check.release || this.applying) {
+    if (!this.runtimeHome || !check.canInstall || !check.release) {
       return
     }
+    // Startup and manual checks must see the same job before either returns.
+    this.startingDownload ??= this.startDownload(check.release.tag).finally(() => {
+      this.startingDownload = null
+    })
+
+    return this.startingDownload
+  }
+
+  private async startDownload(tag: string): Promise<void> {
     const job = await this.job()
-    if (job && job.phase !== UpdatePhase.Completed && job.phase !== UpdatePhase.Failed) {
+    if (this.applying || (job && job.phase !== UpdatePhase.Completed && job.phase !== UpdatePhase.Failed)) {
       return
     }
     // Return as soon as staging starts so manual checks can show live progress.
-    await this.prepare(check.release.tag)
+    await this.prepare(tag)
   }
 
   /** Waits for the archive and its dependencies without stopping the server. */

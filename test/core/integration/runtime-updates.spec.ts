@@ -267,8 +267,15 @@ it.each([
   const app = Fastify()
   await app.register(updatesPlugin, { apiVersion: 'v1', service })
   try {
-    const response = await app.inject({ method: 'POST', url: '/api/v1/updates/check' })
-    expect(response.json().state.phase).toBe(UpdatePhase.Preparing)
+    // A manual check can arrive while the startup check is starting the download.
+    const request = { method: 'POST', url: '/api/v1/updates/check' } as const
+    const [first, second] = await Promise.all([app.inject(request), app.inject(request)])
+
+    for (const response of [first, second]) {
+      expect(response.statusCode, response.body).toBe(200)
+      expect(response.json().state.phase).toBe(UpdatePhase.Preparing)
+    }
+    expect(second.json().state.id).toBe(first.json().state.id)
     await expect.poll(async () => (await service.snapshot()).state?.phase).toBe(UpdatePhase.Preparing)
     await expect(service.schedule(release.tag_name, (await service.snapshot()).state!.id)).rejects.toThrow()
     await expect(fs.stat(path.join(installation, 'versions', versions[1]))).rejects.toThrow()
