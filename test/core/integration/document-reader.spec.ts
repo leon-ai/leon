@@ -4,13 +4,13 @@ import path from 'node:path'
 
 import { afterEach, expect, it, vi } from 'vitest'
 
+import FileTool from '@@/tools/file_system/file/src/nodejs/file-tool'
 import { DocumentReader } from '@@/tools/file_system/file/src/nodejs/lib/document-reader'
 import { LocalOcr } from '@@/tools/file_system/file/src/nodejs/lib/local-ocr'
 import { prepareDocumentSearch } from '@@/tools/file_system/file/src/nodejs/lib/document-search'
 import { UrlReader } from '@@/tools/search_web/crawlberg/src/nodejs/lib/url-reader'
 import { sliceLayout } from '@@/tools/file_system/file/src/nodejs/lib/document-layout'
 import { prepareOwnerAttachments } from '@/core/owner-attachments/owner-attachments'
-import { LEON_TOOLKITS_PATH } from '@bridge/constants'
 
 const profile = vi.hoisted(() => ({ sessions: '' }))
 vi.mock('@/constants', () => ({ OWNER_ATTACHMENT_MAX_BYTES: 8 * 1_024 * 1_024 }))
@@ -19,10 +19,18 @@ vi.mock('@/core/profile-runtime/profile-paths', () => ({ getProfilePaths: (): ty
 let directory: string | undefined
 let reader: DocumentReader
 
-// Prepared through FileTool.getResourcePath, not RapidOCR's private cache.
-const resolveOcrResources = async (): Promise<string[]> => [
-  'PaddleOCR-v6-small-det', 'PaddleOCR-v6-small-rec', 'RapidOCR-text-orientation'
-].map((resource) => path.join(LEON_TOOLKITS_PATH, 'file_system', 'assets', resource))
+/**
+ * Resolve the managed models on first use, including on a clean runner.
+ */
+async function resolveOcrResources(): Promise<string[]> {
+  const tool = new FileTool()
+
+  return Promise.all([
+    tool.getResourcePath('PaddleOCR-v6-small-det'),
+    tool.getResourcePath('PaddleOCR-v6-small-rec'),
+    tool.getResourcePath('RapidOCR-text-orientation')
+  ])
+}
 
 afterEach(async () => {
   await reader?.dispose()
