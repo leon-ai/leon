@@ -48,8 +48,8 @@ export function readCompletionAccounting(usage: unknown): CompletionAccounting {
   const normalized = object(data['accounting'])
   const raw = object(data['raw'])
   const input = object(data['inputTokens'])
-  const details = object(data['prompt_tokens_details'] ?? data['input_tokens_details'])
-  const rawDetails = object(raw['prompt_tokens_details'] ?? raw['input_tokens_details'])
+  const details = object(data['prompt_tokens_details'] ?? data['input_tokens_details'] ?? data['prompt_token_details'])
+  const rawDetails = object(raw['prompt_tokens_details'] ?? raw['input_tokens_details'] ?? raw['prompt_token_details'])
   const writes = object(details['cache_write_tokens_details'])
   const rawWrites = object(rawDetails['cache_write_tokens_details'])
   const output = object(data['outputTokens'])
@@ -66,6 +66,7 @@ export function readCompletionAccounting(usage: unknown): CompletionAccounting {
   )
   const cachedInputTokens = count(
     normalized['cachedInputTokens'],
+    data['num_cached_tokens'], raw['num_cached_tokens'],
     details['cached_tokens'], rawDetails['cached_tokens'],
     data['cached_tokens'], raw['cached_tokens'], metadataInputDetails['cachedTokens'],
     data['cache_read_input_tokens'], data['prompt_cache_hit_tokens'],

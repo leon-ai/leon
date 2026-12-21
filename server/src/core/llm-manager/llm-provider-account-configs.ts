@@ -81,6 +81,14 @@ export const LLM_PROVIDER_ACCOUNT_CONFIGS: ReadonlyArray<LLMProviderAccountConfi
       apiKeyURL: 'https://platform.moonshot.ai/console/api-keys'
     },
     {
+      label: 'Mistral',
+      value: LLMProviders.Mistral,
+      baseURL: 'https://api.mistral.ai/v1',
+      fellowAPIKeyEnvs: ['MISTRAL_API_KEY'],
+      apiKeyEnv: 'LEON_MISTRAL_API_KEY',
+      apiKeyURL: 'https://console.mistral.ai/api-keys/'
+    },
+    {
       label: 'Groq',
       value: LLMProviders.Groq,
       baseURL: 'https://api.groq.com/openai/v1',

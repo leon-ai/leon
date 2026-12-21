@@ -156,6 +156,13 @@ const DEFAULT_CONFIG: LeonConfig = {
           ).apiKeyEnv
         }
       },
+      mistral: {
+        api_key: {
+          env: getRequiredLLMProviderAccountConfig(
+            LLMProviders.Mistral
+          ).apiKeyEnv
+        }
+      },
       moonshotai: {
         api_key: {
           env: getRequiredLLMProviderAccountConfig(

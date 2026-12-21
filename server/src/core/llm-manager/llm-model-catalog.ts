@@ -9,6 +9,7 @@ const SETUP_PROVIDER_ORDER = [
   LLMProviders.ZAI,
   LLMProviders.MoonshotAI,
   LLMProviders.MiniMax,
+  LLMProviders.Mistral,
   LLMProviders.Celeris,
   LLMProviders.HuggingFace,
   LLMProviders.Groq,
@@ -1643,6 +1644,30 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     reasoning: AUTO_REASONING,
     speed: AUTO_SPEED,
     inputMediaTypes: []
+  },
+
+  /**
+   * @see https://docs.mistral.ai/models/mistral-5-flash
+   */
+  {
+    ...MISTRAL_5_CAPABILITIES,
+    provider: LLMProviders.Mistral,
+    model: 'mistral-5-flash',
+    contextWindowTokens: 1_000_000,
+    label: 'Mistral 5 Flash (preview)',
+    recommended: true,
+    speed: AUTO_SPEED
+  },
+  /**
+   * @see https://docs.mistral.ai/models/mistral-5-nano
+   */
+  {
+    ...MISTRAL_5_CAPABILITIES,
+    provider: LLMProviders.Mistral,
+    model: 'mistral-5-nano',
+    contextWindowTokens: 1_000_000,
+    label: 'Mistral 5 Nano (preview)',
+    speed: AUTO_SPEED
   },
 
   /**

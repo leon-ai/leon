@@ -28,6 +28,9 @@ importers:
       '@ai-sdk/minimax':
         specifier: 3.0.102
         version: 3.0.102(zod@4.6.7)
+      '@ai-sdk/mistral':
+        specifier: 4.0.104
+        version: 4.0.104(zod@4.6.7)
       '@ai-sdk/moonshotai':
         specifier: 3.0.108
         version: 3.0.108(zod@4.6.7)
@@ -386,6 +389,16 @@ packages:
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/mistral@4.0.104':
+    resolution: {integrity: sha512-4UDvDiEj7QpxsN9iAysUx7tKjgP8EeOCrPhX8xaKqUlOxwrewfA30Jm7aLpvog7P8uTfYMDd3gM4HKLksSf/VA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      livekit-client: ^2.23.0
+      zod: ^3.25.76 || ^4.1.8
+    peerDependenciesMeta:
+      livekit-client:
+        optional: true
 
   '@ai-sdk/moonshotai@3.0.108':
     resolution: {integrity: sha512-lHXyd+b68ZoJI/PCoVDNzCmRVWbJUAgLP0xRA7fUCo+URrst9LuDlgEib9YaJDhfKRc9gZomr6fH45nm1Crubg==}
@@ -5383,6 +5396,12 @@ snapshots:
   '@ai-sdk/minimax@3.0.102(zod@4.6.7)':
     dependencies:
       '@ai-sdk/anthropic': 4.0.125(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/mistral@4.0.104(zod@4.6.7)':
+    dependencies:
       '@ai-sdk/provider': 4.0.43
       '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
       zod: 4.6.7

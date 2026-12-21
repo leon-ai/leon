@@ -203,6 +203,7 @@ export const configSchemaObject = strictObject({
       openai: llmProvider,
       anthropic: llmProvider,
       moonshotai: llmProvider,
+      mistral: llmProvider,
       huggingface: llmProvider,
       cerebras: llmProvider,
       groq: llmProvider,

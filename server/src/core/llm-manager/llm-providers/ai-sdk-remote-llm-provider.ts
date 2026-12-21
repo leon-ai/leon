@@ -22,6 +22,7 @@ import { createOpenResponses } from '@ai-sdk/open-responses'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createMiniMax } from '@ai-sdk/minimax'
+import { createMistral } from '@ai-sdk/mistral'
 import { createZai } from '@ai-sdk/zai'
 import { createDeepSeek } from '@ai-sdk/deepseek'
 import { createMoonshotAI } from '@ai-sdk/moonshotai'
@@ -83,6 +84,7 @@ type AISDKFlavor =
   | 'openai-compatible'
   | 'anthropic'
   | 'minimax'
+  | 'mistral'
   | 'zai'
   | 'deepseek'
   | 'moonshotai'
@@ -159,6 +161,7 @@ const SDK_CLIENTS = {
   zai: createZai,
   deepseek: createDeepSeek,
   moonshotai: createMoonshotAI,
+  mistral: createMistral,
   cerebras: createCerebras,
   groq: createGroq
 }
@@ -519,14 +522,15 @@ export default class AISDKRemoteLLMProvider {
       return provider(this.model)
     }
 
-    const createProvider = SDK_CLIENTS[flavor]
-
-    return createProvider({
+    const settings = {
       fetch,
       apiKey,
       baseURL: this.config.baseURL,
       ...(headers ? { headers } : {})
-    })(this.model)
+    }
+    const createProvider: (options: typeof settings) => (model: string) => LanguageModelV4 = SDK_CLIENTS[flavor]
+
+    return createProvider(settings)(this.model)
   }
 
   private getLanguageModel(
@@ -1264,7 +1268,8 @@ export default class AISDKRemoteLLMProvider {
         // system prefix instead of adding redundant JSON instructions to it.
         Boolean(normalizedSchema) &&
           this.config.flavor !== 'openai-responses' &&
-          this.config.flavor !== 'anthropic',
+          this.config.flavor !== 'anthropic' &&
+          this.config.flavor !== 'mistral',
         deferredTools,
         toolLoading
       ),

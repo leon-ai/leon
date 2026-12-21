@@ -373,7 +373,17 @@ describe('ConfigManager', () => {
 
     const validate = ajv.compile(configSchemaObject)
     expect(validate(configManager.getConfig()), JSON.stringify(validate.errors)).toBe(true)
-    expect(configManager.getConfig()).toEqual(profileConfig)
+    // Existing profiles pick up the Mistral connection defaults when loaded.
+    expect(configManager.getConfig()).toEqual({
+      ...profileConfig,
+      llm: {
+        ...profileConfig.llm,
+        providers: {
+          ...profileConfig.llm.providers,
+          mistral: { api_key: { env: 'LEON_MISTRAL_API_KEY' } }
+        }
+      }
+    })
     expect(process.env['LEON_LANG']).toBe('fr-FR')
     expect(process.env['LEON_HOST']).toBe('http://127.0.0.1')
     expect(process.env['LEON_PORT']).toBe('5499')

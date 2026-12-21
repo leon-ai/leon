@@ -13,6 +13,7 @@ import OpenRouterLLMProvider from '@/core/llm-manager/llm-providers/openrouter/o
 import OpenAILLMProvider from '@/core/llm-manager/llm-providers/openai/openai-llm-provider'
 import CelerisLLMProvider from '@/core/llm-manager/llm-providers/celeris/celeris-llm-provider'
 import MiniMaxLLMProvider from '@/core/llm-manager/llm-providers/minimax/minimax-llm-provider'
+import MistralLLMProvider from '@/core/llm-manager/llm-providers/mistral/mistral-llm-provider'
 import ZAILLMProvider from '@/core/llm-manager/llm-providers/zai/zai-llm-provider'
 import GroqLLMProvider from '@/core/llm-manager/llm-providers/groq/groq-llm-provider'
 import DeepSeekLLMProvider from '@/core/llm-manager/llm-providers/deepseek/deepseek-llm-provider'
@@ -1046,6 +1047,71 @@ describe('AISDKRemoteLLMProvider', () => {
       expect(body.reasoning_effort).toBeUndefined()
       expect(body.reasoning_format).toBe('hidden')
     }
+  })
+
+  it('streams Mistral tool calls and replays their results using the selected connection', async () => {
+    const model = 'mistral-5-flash'
+    const connection = { api_key: 'mistral-key', base_url: 'https://mistral.example/v1' }
+    const call = { id: 'toolAB123', type: 'function', function: { name: TOOL.function.name, arguments: '{}' } }
+    const usage = {
+      prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, num_cached_tokens: 80
+    }
+    const completion = (choice: Record<string, unknown>): Record<string, unknown> => ({
+      id: 'mistral-response', model, created: 1, choices: [{ index: 0, ...choice }]
+    })
+    const events = [
+      completion({ delta: { content: [{ type: 'thinking', thinking: [{ type: 'text', text: 'Inspect.' }] }] } }),
+      completion({ delta: { tool_calls: [{ index: 0, ...call }] } }),
+      { ...completion({ delta: {}, finish_reason: 'tool_calls' }), usage }
+    ]
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(
+      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    )).mockResolvedValueOnce(Response.json({
+      ...completion({ message: { role: 'assistant', content: '{"status":"done"}' }, finish_reason: 'stop' }),
+      object: 'chat.completion',
+      usage
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const provider = new MistralLLMProvider({
+      ...TARGET, provider: LLMProviders.Mistral, model, accountCredentials: connection
+    })
+    const onReasoningToken = vi.fn()
+    const result = normalizeCompletionResultForOpenAICompatibleProvider(
+      await provider.runChatCompletion('Inspect.', {
+        ...PARAMS, reasoningMode: 'off', shouldStream: true, onReasoningToken, promptCacheKey: AGENT_PROMPT_CACHE_KEY
+      })
+    )
+
+    expect(String(fetch.mock.calls[0]![0])).toBe(`${connection.base_url}/chat/completions`)
+    expect(new Headers(fetch.mock.calls[0]![1].headers).get('authorization')).toBe('Bearer mistral-key')
+    expect(JSON.parse(fetch.mock.calls[0]![1].body)).toMatchObject({
+      model, stream: true, reasoning_effort: 'low', prompt_cache_key: 'media-session'
+    })
+    expect(onReasoningToken).toHaveBeenCalledWith('Inspect.')
+    expect(result).toMatchObject({
+      toolCalls: [call], accounting: { cachedInputTokens: 80 }, usedInputTokens: 100, usedOutputTokens: 20
+    })
+
+    const schema = {
+      type: 'object', properties: { status: { type: 'string' } }, required: ['status']
+    }
+    await provider.runChatCompletion([
+      { role: 'user', content: 'Inspect.' },
+      { role: 'assistant', content: '', toolCalls: result.toolCalls },
+      { role: 'tool', toolName: TOOL.function.name, toolCallId: call.id, content: 'Done.' }
+    ], { ...createCompletionParams(schema), shouldStream: false, reasoningEffort: 'max' })
+
+    const next = JSON.parse(fetch.mock.calls[1]![1].body)
+    expect(next).toMatchObject({
+      reasoning_effort: 'max',
+      response_format: { type: 'json_schema', json_schema: { schema } }
+    })
+    expect(next.messages[0]).toEqual({ role: 'system', content: 'Plan the next step.' })
+    expect(next.messages.slice(-2)).toMatchObject([
+      { role: 'assistant', tool_calls: [call] },
+      { role: 'tool', tool_call_id: call.id, content: 'Done.' }
+    ])
   })
 
   it.each([

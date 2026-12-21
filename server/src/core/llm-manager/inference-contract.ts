@@ -47,5 +47,6 @@ export enum LLMProviders {
   MoonshotAI = 'moonshotai',
   Cerebras = 'cerebras',
   HuggingFace = 'huggingface',
-  Celeris = 'celeris'
+  Celeris = 'celeris',
+  Mistral = 'mistral'
 }
