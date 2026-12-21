@@ -83,7 +83,12 @@ beforeEach(async () => {
       const digest = 'sha256:' + require('node:crypto').createHash('sha256').update(fs.readFileSync(manifest)).digest('hex');
       if (!state.assets.some(asset => asset.name === 'leon-runtime-assets.json' && asset.digest === digest)) process.exit(1);
       if (process.env.FAIL_FEED) process.exit(1);
-      const feeds = args.filter(arg => arg.endsWith('.yml')).map(file => fs.readFileSync(file, 'utf8'));
+      const feeds = args.filter(arg => arg.endsWith('.yml')).map(file => {
+        const body = fs.readFileSync(file, 'utf8');
+        const digest = 'sha256:' + require('node:crypto').createHash('sha256').update(body).digest('hex');
+        if (!state.assets.some(asset => asset.name === require('node:path').basename(file) && asset.digest === digest)) process.exit(1);
+        return body;
+      });
       if (feeds.length !== (state.installers ? 4 : 0) || !feeds.every(body => body.includes('https://github.com/fixture/leon/releases/download/${TAG}/') &&
         body.includes('My latest improvements.') && !body.includes('Download Leon Desktop'))) process.exit(1);
       state.feedVersion = '${VERSION}';
@@ -100,7 +105,8 @@ beforeEach(async () => {
       if (content.version !== '${VERSION}') process.exit(1);
       const evaluation = JSON.parse(fs.readFileSync(args[4]));
       if (evaluation.sha !== process.env.GITHUB_SHA || evaluation.version !== '${VERSION}') process.exit(1);
-      if (args.filter(name => name.endsWith('.tar.gz')).length !== 4 || args.some(name => name.endsWith('.yml'))) process.exit(1);
+      if (args.filter(name => name.endsWith('.tar.gz')).length !== 4 ||
+          args.filter(name => name.endsWith('.yml')).length !== (process.env.LEON_DESKTOP_ASSETS ? 4 : 0)) process.exit(1);
       const manifest = JSON.parse(fs.readFileSync(args.find(name => name.endsWith('leon-runtime-assets.json'))));
       if (!manifest.signature || manifest.assets.length !== 4 || manifest.release.notes.includes('Download Leon')) process.exit(1);
       if (process.env.LEON_DESKTOP_ASSETS) {

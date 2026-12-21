@@ -42,7 +42,7 @@ export function desktopMetadataName(platform) {
 
 /**
  * Validate every native receipt before creating the product draft. Feed files
- * point at immutable product assets and are kept out of the versioned release.
+ * point at immutable product assets and are shared with the main update feed.
  */
 export async function collectDesktopAssets(directory, verified, output, repository, title, approvedTag) {
   const { version, tag } = verified

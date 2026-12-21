@@ -22,7 +22,7 @@ The Leon server, web app and Desktop share one version and one set of release no
 
 After builds, lint, tests, Quick Evals, fresh installs and OTA checks pass, CI verifies the draft’s assets and hashes, publishes the release, then updates `updates-main`. If the feed upload fails, retry publication with the original artifacts.
 
-Each release includes evaluation results, a signed manifest and a server archive for each platform. The archives include the tagged source for Leon’s self-awareness. Leon can inspect its source code without extra network requests.
+Each release includes evaluation results, a signed manifest and a server archive for each platform. Desktop releases also include the same four YML files served by `updates-main`. The archives include the tagged source so Leon can inspect its code without extra network requests.
 
 ## Desktop delivery
 
