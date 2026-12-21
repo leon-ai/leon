@@ -43,6 +43,8 @@ try {
   const config = distributionConfig({ root, staging: app, output, manifest: { ...manifest, ...identity },
     contract, release: false })
   config.win.target = ['nsis']
+  // This installer has no update feed. Avoid hashing the embedded server for a blockmap.
+  config.nsis.differentialPackage = false
   config.artifactName = 'leon-preview-${version}-win-${arch}.exe'
   config.extraResources = [{ from: archive, to: asset.name }]
   await build({ projectDir: root, config, publish: 'never' })

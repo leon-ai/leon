@@ -110,7 +110,7 @@ jobs:
       - name: Check desktop host lifecycle and updates
         run: pnpm run test:desktop
       - name: Build desktop application
-        run: pnpm run build:desktop
+        run: pnpm --filter leon-desktop build
       - name: Build packaged desktop for automation
         run: pnpm --filter leon-desktop build:diagnostics
       - name: Install test browser
@@ -211,17 +211,34 @@ jobs:
     steps:
       - *checkout
       - *pnpm
-      - *node
+      # This job also installs the bridge. Keep its store separate from the
+      # parallel Windows host check so both jobs can save their caches.
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            bridges/nodejs/package.json
       - name: Build the server, bridges and web app
         run: pnpm install --frozen-lockfile
       - *desktop-dependencies
-      - name: Package and boot the matching Leon server
+      - name: Package the Leon server
+        run: node scripts/distribution/build-runtime.js "$env:RUNNER_TEMP/leon-runtime"
+      - name: Verify a fresh server installation and build the Windows installer
         run: |
-          node scripts/distribution/build-runtime.js "$env:RUNNER_TEMP/leon-runtime"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node scripts/distribution/verify-runtime.js "$env:RUNNER_TEMP/leon-runtime"
-      - name: Build the isolated Windows installer
-        run: node apps/desktop/scripts/windows-preview.mjs "$env:RUNNER_TEMP/leon-runtime"
+          # Both processes read the same immutable archive and use separate staging directories.
+          $runtime = "$env:RUNNER_TEMP/leon-runtime"
+          $installer = Start-Process node -ArgumentList 'apps/desktop/scripts/windows-preview.mjs', "`"$runtime`"" -NoNewWindow -PassThru
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          node scripts/distribution/verify-runtime.js "$runtime"
+          $verification = $LASTEXITCODE
+          Write-Host "Server verification took $($timer.Elapsed)"
+          $installer.WaitForExit()
+          Write-Host "Installer build took $($installer.ExitTime - $installer.StartTime)"
+          if ($verification -ne 0 -or $installer.ExitCode -ne 0) {
+            throw "Server verification exited $verification, installer build exited $($installer.ExitCode)"
+          }
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: leon-preview-win32-x64
