@@ -45,9 +45,21 @@ try {
   config.win.target = ['nsis']
   // This installer has no update feed. Avoid hashing the embedded server for a blockmap.
   config.nsis.differentialPackage = false
+  // Let NSIS copy the gzip archive directly instead of compressing it again with Electron.
+  config.nsis.preCompressedFileExtensions = [path.extname(archive)]
   config.artifactName = 'leon-preview-${version}-win-${arch}.exe'
   config.extraResources = [{ from: archive, to: asset.name }]
-  await build({ projectDir: root, config, publish: 'never' })
+  const artifacts = await build({ projectDir: root, config, publish: 'never' })
+
+  // Only the disposable runner installs the preview. Check the file at Desktop's actual resource path.
+  if (process.argv.includes('--verify-install')) {
+    const installer = artifacts.find((filename) => filename.endsWith('.exe'))
+    const destination = path.join(staging, 'installed')
+    assert(installer, 'Missing Windows installer')
+    execFileSync(installer, ['/S', '/D=' + destination], { timeout: 180_000 })
+    assert.equal(await fileDigest(path.join(destination, 'resources', asset.name), 'sha256'), asset.sha256)
+    console.log('Verified the installed Leon server archive')
+  }
 } finally {
   await rm(staging, { recursive: true, force: true, maxRetries: 10 })
 }

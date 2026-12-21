@@ -229,7 +229,7 @@ jobs:
         run: |
           # Both processes read the same immutable archive and use separate staging directories.
           $runtime = "$env:RUNNER_TEMP/leon-runtime"
-          $installer = Start-Process node -ArgumentList 'apps/desktop/scripts/windows-preview.mjs', "`"$runtime`"" -NoNewWindow -PassThru
+          $installer = Start-Process node -ArgumentList 'apps/desktop/scripts/windows-preview.mjs', "`"$runtime`"", '--verify-install' -NoNewWindow -PassThru
           $timer = [Diagnostics.Stopwatch]::StartNew()
           node scripts/distribution/verify-runtime.js "$runtime"
           $verification = $LASTEXITCODE
