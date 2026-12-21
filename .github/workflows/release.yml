@@ -50,6 +50,15 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/desktop-build.yml
+    # GitHub requires the caller to name even the secrets supplied by signing environments.
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     with:
       package-linux: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
       sign-macos: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}

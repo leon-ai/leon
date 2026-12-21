@@ -28,6 +28,21 @@ on:
         type: boolean
         default: false
   workflow_call:
+    secrets:
+      CSC_LINK:
+        required: true
+      CSC_KEY_PASSWORD:
+        required: true
+      APPLE_TEAM_ID:
+        required: true
+      APPLE_API_KEY_P8:
+        required: true
+      APPLE_API_KEY_ID:
+        required: true
+      APPLE_API_ISSUER:
+        required: true
+      SIGNPATH_API_TOKEN:
+        required: true
     inputs:
       unsigned-windows:
         type: boolean
