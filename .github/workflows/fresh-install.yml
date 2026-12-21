@@ -201,6 +201,13 @@ jobs:
         run: node scripts/ci/test-fresh-install.js --verify
 
       - *package-server
+      - name: Use runner storage for Windows server verification
+        if: inputs.verify-ota && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+
       - *verify-server
       - *verify-server-ota
       - *retain-server
