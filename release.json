@@ -1,22 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "2.0.0-alpha.0.38",
-  "date": "2026-12-21",
+  "version": "2.0.0-alpha.0.39",
+  "date": "2026-12-22",
   "desktop": {
     "minimumServerVersion": "2.0.0-alpha.0.34"
   },
-  "title": "Smaller downloads for Leon Desktop",
+  "title": "A clearer startup and faster first replies",
   "summary": [
-    "I’ve trimmed my server downloads, especially on Windows and Linux x64. If you run me from source too, you can switch back to the installed release and keep your profiles."
+    "You can now follow each step as I start up or install an update. When you start a new chat, I can also connect to your AI provider while you type to help shorten the wait for my first reply."
   ],
   "changes": {
-    "new": [],
+    "new": [
+      "**Added a live timeline to the Desktop launcher.** I show the latest three steps, with download percentages when I know the file size. Scroll up to see what’s already done."
+    ],
     "improvements": [
-      "**Reduced the size of server downloads.** I only include the hardware detection files for your platform. If you use a local model, I’ll get the matching runtime during setup.",
-      "**Added the four Desktop update files to each Desktop release.** Existing installations keep using the same update feed."
+      "**Made update progress easier to spot.** The cloud turns blue and animates while I download an update. When you see **New**, I’m ready to restart.",
+      "**Started connecting to supported AI providers earlier.** I open the connection while you type and wait until you press Send to share your message.",
+      "**Made it clearer when I start thinking.** I show activity as soon as the model starts reasoning, even before the first words appear."
     ],
     "fixes": [
-      "**Fixed Desktop reopening a development checkout.** I’ll ask before switching a running server, so you can finish any active tasks first."
+      "**Restored the release notes layout after Desktop updates.** I show the highlights first and group the changes so you can quickly find what matters to you.",
+      "**Made Vibes easier to see in light mode.** I use lighter shading behind the conversation on small screens and keep it consistent as you switch between new and existing chats."
     ],
     "removed": []
   }
