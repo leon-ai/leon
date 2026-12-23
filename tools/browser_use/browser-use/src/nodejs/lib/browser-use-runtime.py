@@ -749,7 +749,7 @@ def _leon_target(target, filling=False):
     descriptor = target if isinstance(target, dict) else {'selector': target}
     selector = descriptor['selector']
 
-    def resolve():
+    def resolve(refocus=None):
         return js("(() => {" + _LEON_DOM + f"""
       const target = {json.dumps(descriptor)};
       const nodes = Array.from(document.querySelectorAll({json.dumps(selector)})).filter(rendered)
@@ -769,9 +769,22 @@ def _leon_target(target, filling=False):
       const y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2;
       const hit = document.elementFromPoint(x, y);
       if (!hit || !e.contains(hit)) return {{code:'target_covered'}};
-      return {{point:[x, y], selector:selectorFor(e), tag:e.localName, state:controlState(e)}};
+      const selector = selectorFor(e);
+      const field = {json.dumps(filling)} ? [performance.timeOrigin, location.href, selector,
+        e.localName, e.type, e.name, labelFor(e, {_LEON_LABEL_LIMIT})] : null;
+      const previous = {json.dumps(refocus)};
+      if (previous) {{
+        if (document.activeElement !== document.body || !document.hasFocus() ||
+            JSON.stringify(previous) !== JSON.stringify(field)) return {{code:'focus_lost'}};
+        e.focus({{preventScroll:true}});
+      }}
+      return {{point:[x, y], selector, tag:e.localName, state:controlState(e), field}};
     }})()""")
     result = resolve()
+    # A known reference is not a selector. Never retarget input from a cached hint.
+    if result.get('code') == 'target_not_ready' and isinstance(target, str) and target in _leon_ref_hints()[1]:
+        raise BrowserWorkflowError('invalid_target', 'No input sent. This is a ref, not a CSS selector. '
+                                   'Pass the matching item from leon_observe()["items"] or use act with the ref.')
     if result.get('code') in ('target_not_ready', 'target_covered'):
         # Only readiness is retried, never the input itself.
         try:
@@ -780,6 +793,8 @@ def _leon_target(target, filling=False):
             pass
     if result.get('code'):
         raise BrowserWorkflowError(result['code'], 'No input sent. Inspect the returned controls and use an observed target.')
+    if filling:
+        result['refocus'] = lambda field=result['field']: resolve(field)
     return result
 
 
