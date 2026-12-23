@@ -757,6 +757,12 @@ def _leon_target(target, filling=False):
           (!target.tag || e.localName === target.tag) && (!target.label ||
           labelFor(e, {_LEON_LABEL_LIMIT}) === target.label) &&
           (!target.context || context(e, {_LEON_ITEM_TEXT_LIMIT}) === target.context));
+      // Cards often link their image and title to the same destination.
+      // Report the observed URL without guessing which control to click.
+      if (nodes.length > 1 && nodes.every(a => a.matches('a[href]:not([download])') &&
+          !a.closest('[aria-disabled="true"]') && a.href === nodes[0].href &&
+          ['https:', 'http:'].includes(a.protocol) && !a.username && !a.password))
+        return {{code:'ambiguous_target', href:nodes[0].href}};
       if (nodes.length !== 1) return {{code: nodes.length ? 'ambiguous_target' : 'target_not_ready'}};
       const e = nodes[0];
       if (!visible(e) || e.matches(':disabled') || e.closest('[aria-disabled="true"]'))
@@ -791,6 +797,10 @@ def _leon_target(target, filling=False):
             result = leon_wait(lambda: (r if not r.get('code') else None) if (r := resolve()) else None, timeout=2)
         except TimeoutError:
             pass
+    if result.get('href'):
+        raise BrowserWorkflowError('ambiguous_target', 'No input sent. Multiple links share this destination: '
+                                   + json.dumps(result['href']) + '. For read-only navigation use goto_url with '
+                                   'that URL and verify it. For a required click, narrow the selector.')
     if result.get('code'):
         raise BrowserWorkflowError(result['code'], 'No input sent. Inspect the returned controls and use an observed target.')
     if filling:
