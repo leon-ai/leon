@@ -6,7 +6,7 @@ import { BROWSER_USE_DEVICE_TOOL, BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID } 
 import { AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 import { findCompletedToolExchanges, getLoadedToolkitId } from './agent-context-budget'
 import type { ExecutionRecord } from './agent-types'
-import { hasRepeatedBrowserFailure } from './computer-use-convergence'
+import { hasRepeatedBrowserFailure, hasRepeatedBrowserRead } from './computer-use-convergence'
 import { asRecord, parseToolCallArguments } from './agent-utils'
 
 const PREFIX = `${BROWSER_USE_TOOLKIT_ID}__${BROWSER_USE_TOOL_ID}__`
@@ -34,18 +34,18 @@ export function browserActionParameters(parameters: Record<string, unknown>): Re
   }
 }
 
-/** Offer a fresh observation or controls after failed scripts. */
+/** Offer a fresh observation after unchanged reads or controls after failed scripts. */
 export function projectBrowserRecoveryTools(tools: OpenAITool[], history: ExecutionRecord[]): OpenAITool[] {
   const last = history.at(-1)
   const inspected = last?.function === BROWSER_INSPECT && last.status === 'success'
   const failed = hasRepeatedBrowserFailure(inspected ? history.slice(-3, -1) : history)
-  if (!failed) return tools
+  if (!failed && !hasRepeatedBrowserRead(history)) return tools
 
   // Without act, a screenshot can break a failed targeting loop. Restore
   // scripting after the next observation so the agent can use the evidence.
   const canInspect = tools.some((tool) => tool.function.name === INSPECT)
   const canRecover = failed && canInspect && tools.some((tool) => tool.function.name === ACT)
-  const canRefresh = !inspected && tools.some((tool) => tool.function.name === SCREENSHOT)
+  const canRefresh = !inspected && ((!failed && canInspect) || tools.some((tool) => tool.function.name === SCREENSHOT))
   if (!canRecover && !canRefresh) return tools
   return tools.filter((tool) => tool.function.name !== RUN)
 }

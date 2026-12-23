@@ -526,6 +526,26 @@ function findRepeatedDesktopSequence(
   return null
 }
 
+/** Detect a read loop before the next identical script would hit the retry guard. */
+export function hasRepeatedBrowserRead(history: ExecutionRecord[]): boolean {
+  const last = history.at(-1)
+  if (last?.function !== BROWSER_RUN || last.status !== 'success' || !last.requestedToolInput) return false
+  if (repeatsObservation(history, BROWSER_RUN, last.requestedToolInput)) return true
+
+  // A repeated script can alternate with an unchanged verification read.
+  // Offer inspection for one turn, without blocking or replaying any input.
+  const cycle = history.slice(-(2 * UNCHANGED_OBSERVATION_LIMIT - 1))
+  const between = cycle[1]
+  if (cycle.length < 2 * UNCHANGED_OBSERVATION_LIMIT - 1 || !between?.requestedToolInput ||
+      between.requestedToolInput === last.requestedToolInput) return false
+  const evidence = observationEvidence(between, undefined, true)
+  return evidence !== undefined && cycle.every((record, index) => index % 2 === 0 ||
+    (record.function === BROWSER_RUN && record.status === 'success' &&
+      record.requestedToolInput === between.requestedToolInput &&
+      isDeepStrictEqual(observationEvidence(record, undefined, true), evidence))) &&
+    repeatsObservation(cycle.filter((_, index) => index % 2 === 0), BROWSER_RUN, last.requestedToolInput)
+}
+
 /** A script can fail before the browser journals any actions. */
 export function hasRepeatedBrowserFailure(history: ExecutionRecord[]): boolean {
   return history.length >= 2 && history.at(-1)?.function === BROWSER_RUN &&
@@ -624,6 +644,13 @@ export function getComputerUseConvergence(
   const latest = executionHistory.at(-1)
   if (!latest?.function || !isInterfaceExecution(latest.function)) {
     return null
+  }
+
+  // Explain the tool change before the model can replay an unchanged read.
+  if (hasRepeatedBrowserRead(executionHistory)) {
+    return {
+      hint: `<computer_use_convergence>The same browser read returned unchanged evidence. Stop repeating it. ${BROWSER_LINK_RECOVERY}</computer_use_convergence>`
+    }
   }
 
   // A rejected script can fail before any browser action is journaled.
@@ -743,7 +770,7 @@ function recentDesktopCost(history: ExecutionRecord[]): string {
 
 // Ignore capture IDs, timings and artifact paths. A successful command alone
 // says nothing about whether the user interface advanced.
-function observationEvidence(record: ExecutionRecord, query: unknown): unknown {
+function observationEvidence(record: ExecutionRecord, query: unknown, compareActivity = false): unknown {
   const envelope = parseJsonRecord(record.observation)
   if (!envelope || envelope['observation_compacted'] || envelope['execution']) return
   const output = asRecord(asRecord(envelope['data'])?.['output'])
@@ -760,7 +787,7 @@ function observationEvidence(record: ExecutionRecord, query: unknown): unknown {
 
   if (record.function === BROWSER_RUN) {
     // A batch may perform real work even when its printed output is constant.
-    if (result['browser_actions'] || result['input_activity_path'] || result['pointer_events'] ||
+    if (result['browser_actions'] || (!compareActivity && result['input_activity_path']) || result['pointer_events'] ||
         result['output_truncated'] || record.modelFileCount) return
     const stdout = result['stdout']
     if (typeof stdout === 'string' && stdout.trim()) return [stdout, result['stderr'], result['observation']]
@@ -816,16 +843,19 @@ export function repeatsInteractionRead(history: ExecutionRecord[]): boolean {
   return false
 }
 
-// A window inventory and an inspection can alternate indefinitely. Only
-// suppress the next read when every leg of the recent cycle stayed identical.
+// Window reads and browser scripts can alternate indefinitely. Require
+// unchanged evidence on both legs and exclude recorded browser input.
 function repeatsObservation(history: ExecutionRecord[], name: string, input: string): boolean {
   if (!UI_OBSERVATIONS.has(name) || history.length < UNCHANGED_OBSERVATION_LIMIT) {
     return false
   }
   const args = parseJsonRecord(input)
-  const width = history.at(-1)?.function === name ? 1 : 2
+  const last = history.at(-1)
+  const browserPair = name === BROWSER_RUN && last?.function === name &&
+    !isDeepStrictEqual(parseJsonRecord(last.requestedToolInput), args)
+  const width = last?.function === name && !browserPair ? 1 : 2
   const count = width * UNCHANGED_OBSERVATION_LIMIT
-  if (!args || history.length < count || (width > 1 && !WINDOW_READS.has(name))) {
+  if (!args || history.length < count || (width > 1 && !browserPair && !WINDOW_READS.has(name))) {
     return false
   }
 
@@ -839,7 +869,7 @@ function repeatsObservation(history: ExecutionRecord[], name: string, input: str
   for (let offset = 0; offset < width; offset++) {
     const first = recent[offset]!
     const parameters = parseJsonRecord(first.requestedToolInput)
-    if (!parameters || (width > 1 && !WINDOW_READS.has(first.function))) {
+    if (!parameters || (width > 1 && (browserPair ? first.function !== BROWSER_RUN : !WINDOW_READS.has(first.function)))) {
       return false
     }
     const evidence = observationEvidence(first, parameters['query'])

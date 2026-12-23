@@ -906,7 +906,10 @@ def _leon_edit(target, value, *, append):
     try:
         leon_wait(_focus_check(resolved), timeout=2)
     except TimeoutError as error:
-        raise RuntimeError("Target did not receive focus. No text sent.") from error
+        # A render can drop focus onto the body. Recheck identity and hit testing
+        # before restoring focus once, without replaying the click.
+        if not resolved.get('refocus') or resolved['refocus']().get('code') or not js(_focus_check(resolved)):
+            raise RuntimeError("Target did not receive focus. No text sent.") from error
     if resolved.get('native') or (resolved['tag'] == 'textarea' and value):
         # Replace a verified text selection in one edit. Keep the upstream
         # key events for framework-controlled inputs and clearing fields.

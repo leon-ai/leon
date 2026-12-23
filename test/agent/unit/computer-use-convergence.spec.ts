@@ -284,6 +284,42 @@ describe('repeated successful UI observations', () => {
     expect(block(history, { ...run(), requestedToolInput: '{"code":"print(current_tab())"}' })).toBeNull()
   })
 
+  it.each(['inspect', 'screenshot'])('offers %s after identical browser reads and restores scripting on new evidence', (fallback) => {
+    const tools = ['run', fallback].map((action) => ({
+      type: 'function' as const, function: { name: 'browser_use__browser-use__' + action, parameters: {} }
+    }))
+    const history = [run(), run(), run()]
+    expect(getComputerUseConvergence(history.slice(1))).toBeNull()
+    expect(getComputerUseConvergence(history)?.hint).toContain('unchanged evidence')
+    expect(getComputerUseConvergence([...history, run({ stdout: 'Updated' })])).toBeNull()
+    expect(projectBrowserRecoveryTools(tools, history.slice(1))).toBe(tools)
+    expect(projectBrowserRecoveryTools(tools, history)).toEqual([tools[1]])
+    expect(projectBrowserRecoveryTools(tools, [...history, inspect('a')])).toBe(tools)
+    expect(projectBrowserRecoveryTools(tools, [...history, run({ stdout: 'Updated' })])).toBe(tools)
+    expect(projectBrowserRecoveryTools([tools[0]!], history)).toEqual([tools[0]])
+    expect(projectBrowserRecoveryTools(tools, [read(), read(), read()])).toBe(tools)
+  })
+
+  it('offers inspection for alternating unchanged checks without blocking another action', () => {
+    const submit = (stdout = 'Waiting'): ExecutionRecord => observation('browser_use.browser-use.run',
+      { code: 'submit()' }, { stdout, input_activity_path: 'activity' })
+    const history = [run(), submit(), run(), submit(), run()]
+    expect(getComputerUseConvergence(history)?.hint).toContain('unchanged evidence')
+    expect(block(history, submit())).toBeNull()
+    expect(getComputerUseConvergence([...history.slice(0, 4), run({ stdout: 'Done' })])).toBeNull()
+    expect(getComputerUseConvergence([...history.slice(0, 3), submit('Done'), run()])).toBeNull()
+    expect(getComputerUseConvergence([{ ...run(), startedAt: Date.now() - 60_000 }, ...history.slice(1)])).toBeNull()
+  })
+
+  it('stops alternating browser reads only after both scripts repeat without new evidence or recorded input', () => {
+    const tabs = { ...run(), requestedToolInput: JSON.stringify({ code: 'print(list_tabs())' }) }
+    const history = [run(), tabs, run(), tabs, run()]
+    expect(block([...history, tabs], run())).toContain('observed HTTP(S) link')
+    expect(block([...history, tabs].slice(1), run())).toBeNull()
+    expect(block([...history, { ...tabs, observation: run({ stdout: 'New tab' }).observation }], run())).toBeNull()
+    expect(block([...history, { ...tabs, observation: run({ input_activity_path: 'activity' }).observation }], run())).toBeNull()
+  })
+
   it('leaves browser actions, opaque output and unrelated tools alone', () => {
     for (const output of [{ stdout: '' }, { output_truncated: true }, { input_activity_path: 'activity' },
       { pointer_events: [{}] }, { browser_actions: [{ success: true }] }]) {
