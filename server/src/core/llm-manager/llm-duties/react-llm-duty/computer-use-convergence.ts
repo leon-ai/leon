@@ -57,6 +57,7 @@ const BROWSER_USE_FUNCTION_PREFIX = 'browser_use.playwright.'
 const BROWSER_CLI_FUNCTION_PREFIX = `${BROWSER_USE_DEVICE_TOOL}.`
 const BROWSER_RUN = `${BROWSER_CLI_FUNCTION_PREFIX}run`
 const BROWSER_INSPECT = `${BROWSER_CLI_FUNCTION_PREFIX}inspect`
+const BROWSER_LINK_RECOVERY = 'Check the current URL and open tabs first. For read-only navigation, switch to the destination or follow its already observed HTTP(S) link once if still on the source page. Otherwise inspect available controls and use act on a different verified target. Verify the requested result.'
 const WINDOW_LIST = `${COMPUTER_USE_DEVICE_TOOL}.list_windows`
 const WINDOW_READS = new Set([
   WINDOW_LIST, `${COMPUTER_USE_DEVICE_TOOL}.observe`, `${COMPUTER_USE_DEVICE_TOOL}.get_window_state`
@@ -629,7 +630,7 @@ export function getComputerUseConvergence(
   // Leave recovery available through the observed controls and other tools.
   if (hasRepeatedBrowserFailure(executionHistory)) {
     return {
-      hint: '<computer_use_convergence>Two browser scripts failed. Check what already changed with inspect, then use act on an observed control or switch tools. Do not replay a partially executed batch.</computer_use_convergence>'
+      hint: `<computer_use_convergence>Two browser scripts failed. Do not replay a partially executed batch. ${BROWSER_LINK_RECOVERY}</computer_use_convergence>`
     }
   }
 
@@ -970,6 +971,9 @@ export function getComputerUseRetryBlocker(
     }
   }
   if (repeatsObservation(executionHistory, qualifiedName, requestedToolInput)) {
+    if (qualifiedName === BROWSER_RUN || qualifiedName === BROWSER_INSPECT) {
+      return `Computer-use retry blocked: repeated calls returned unchanged evidence. ${BROWSER_LINK_RECOVERY}`
+    }
     return 'Computer-use retry blocked: repeated calls returned unchanged evidence. Use the result already available. If work remains, try a different grounded action, a bounded wait for a specific change, or another suitable tool. Do not claim an unverified outcome.'
   }
   const candidates = parseComputerUseExecutions({

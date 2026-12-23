@@ -189,6 +189,19 @@ describe('repeated successful UI observations', () => {
     expect(projectBrowserRecoveryTools(tools.slice(0, 2), attempts)).toEqual(tools.slice(0, 2))
   })
 
+  it('interrupts alternating failed targets when the loaded browser tools omit act', () => {
+    const tools = ['run', 'screenshot', 'inspect'].map((action) => ({
+      type: 'function' as const, function: { name: 'browser_use__browser-use__' + action, parameters: {} }
+    }))
+    const attempts = ['ambiguous_target', 'target_not_ready'].map((code) => ({
+      ...run({ error_code: code }), status: 'error', requestedToolInput: JSON.stringify({ code })
+    }))
+    expect(projectBrowserRecoveryTools(tools, attempts.slice(1))).toBe(tools)
+    expect(projectBrowserRecoveryTools(tools, attempts)).toEqual(tools.slice(1))
+    expect(projectBrowserRecoveryTools(tools, [...attempts, inspect('a')])).toBe(tools)
+    expect(projectBrowserRecoveryTools(tools.slice(0, 1), attempts)).toEqual(tools.slice(0, 1))
+  })
+
   it('blocks a failed input across repeating cleanup actions until evidence or the route changes', () => {
     const key = (value: string, windowId = 12): ExecutionRecord => observation('computer_use.cua.press_key',
       { key: value, target: { kind: 'window', pid: 41, window_id: windowId } }, {})

@@ -34,16 +34,19 @@ export function browserActionParameters(parameters: Record<string, unknown>): Re
   }
 }
 
-/** Offer the controls for one decision after failed scripts and their first inspection. */
+/** Offer a fresh observation or controls after failed scripts. */
 export function projectBrowserRecoveryTools(tools: OpenAITool[], history: ExecutionRecord[]): OpenAITool[] {
   const last = history.at(-1)
-  const inspected = last?.function === BROWSER_USE_DEVICE_TOOL + '.inspect' && last.status === 'success'
-  if (!hasRepeatedBrowserFailure(inspected ? history.slice(-3, -1) : history) ||
-      !tools.some((tool) => tool.function.name === INSPECT) ||
-      !tools.some((tool) => tool.function.name === ACT)) return tools
+  const inspected = last?.function === BROWSER_INSPECT && last.status === 'success'
+  const failed = hasRepeatedBrowserFailure(inspected ? history.slice(-3, -1) : history)
+  if (!failed) return tools
 
-  // Change only the proposed tool list. A different action restores the
-  // script, and direct reads and toolkit switching always remain available.
+  // Without act, a screenshot can break a failed targeting loop. Restore
+  // scripting after the next observation so the agent can use the evidence.
+  const canInspect = tools.some((tool) => tool.function.name === INSPECT)
+  const canRecover = failed && canInspect && tools.some((tool) => tool.function.name === ACT)
+  const canRefresh = !inspected && tools.some((tool) => tool.function.name === SCREENSHOT)
+  if (!canRecover && !canRefresh) return tools
   return tools.filter((tool) => tool.function.name !== RUN)
 }
 
