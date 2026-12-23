@@ -17,6 +17,7 @@ import { verifyWindowsFrame } from '../cua/windows/capture'
 import { startCuaSession } from '../cua/cua-cursor-theme'
 import { CuaDesktopSetupState } from '../cua/cua-desktop-setup'
 import { asRecord, getApplicationWindows, hasCuaError, hasText, parseJsonRecord } from '../utils'
+import type { SnapshotRevision } from './cua-runtime-observation-state'
 import type { RuntimeContext } from './cua-runtime-context'
 import { ClipboardWriteError } from './cua-runtime-recovery'
 
@@ -262,7 +263,7 @@ function shouldRestoreSession(
 
 // Driver frames already use full-resolution window pixels. Keeping only
 // their centers avoids retaining the accessibility tree between calls.
-function getDragPoints(state: Record<string, unknown>): Map<string, { x: number, y: number }> | undefined {
+function getDragPoints(state: Record<string, unknown>): SnapshotRevision['dragPoints'] {
   const elements = state['elements']
   const width = state['screenshot_width']
   const height = state['screenshot_height']
@@ -271,7 +272,7 @@ function getDragPoints(state: Record<string, unknown>): Map<string, { x: number,
     return undefined
   }
 
-  const points = new Map<string, { x: number, y: number }>()
+  const points: NonNullable<SnapshotRevision['dragPoints']> = new Map()
   for (const item of elements) {
     const element = asRecord(item)
     const token = element?.['element_token']
@@ -284,7 +285,18 @@ function getDragPoints(state: Record<string, unknown>): Map<string, { x: number,
         !(w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= width && y + h <= height)) {
       continue
     }
-    points.set(token, { x: Math.floor(x + w / 2), y: Math.floor(y + h / 2) })
+    const center = { x: Math.floor(x + w / 2), y: Math.floor(y + h / 2) }
+    points.set(token, center)
+    if (process.platform === 'darwin' && element?.['role'] === 'AXCell' && !element['selected'] &&
+        hasText(state['capture_id']) && Array.isArray(element['actions']) &&
+        element['actions'].length === 1 && element['actions'][0] === 'AXOpen') {
+      const row = asRecord(elements[Number(element['parent_index'])])
+      const outline = asRecord(elements[Number(row?.['parent_index'])])
+      if (row?.['role'] === 'AXRow' && row['element_index'] === element['parent_index'] &&
+          outline?.['role'] === 'AXOutline' && outline['element_index'] === row['parent_index']) {
+        points.set(token, { ...center, openCellCapture: state['capture_id'] })
+      }
+    }
   }
   return points
 }

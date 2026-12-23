@@ -178,7 +178,7 @@ export interface SnapshotRevision {
   menuItems?: Set<string>
   popupChoices?: PopupChoices
   popoverTokens?: PopoverTokens
-  dragPoints?: Map<string, { x: number, y: number }>
+  dragPoints?: Map<string, { x: number, y: number, openCellCapture?: string }>
 }
 
 interface InteractionWindow {
@@ -320,6 +320,20 @@ export class ObservationState {
       return parameters
     }
 
+    // An open-only outline cell can acknowledge AX input without selecting
+    // the row. Use its original pixels once, never a second click on retry.
+    const token = parameters['element_token']
+    if (action === 'click' && hasText(token) && transform.captureId && runtime.supportsCaptureId &&
+        !transform.fromZoom && !transform.sourceOffset && parameters['action'] == null &&
+        parameters['modifier'] == null && parameters['modifiers'] == null && (parameters['count'] ?? 1) === 1 &&
+        (parameters['button'] ?? 'left') === 'left' && parameters['x'] == null && parameters['y'] == null) {
+      const point = this.revisions.get(key)?.dragPoints?.get(token)
+      if (point?.openCellCapture === transform.captureId) {
+        const click = { ...parameters }
+        delete click['element_token']
+        return { ...click, x: point.x, y: point.y, capture_id: transform.captureId }
+      }
+    }
     const mappedParameters = { ...parameters }
     // Crop padding belongs to the native driver, not to Leon's image scaler.
     // Never let model-supplied flags reinterpret a full-window observation.
