@@ -33,7 +33,7 @@
   },
   "functions": {
     "observe": {
-      "description": "Read a window without activation. Live tracks the front window when supported. For a stable grid or canvas already open, use live=false and include_screenshot=true, then act with points. Start named changes with open_app.",
+      "description": "Read a window without activation. Live tracks the front window for simple clicks and text. For shortcuts, modified keys or dialogs, start with live=false. For a stable grid or canvas already open, use live=false and include_screenshot=true, then act with points. Start named changes with open_app.",
       "progressive_guidance": "Use browser inspection for webpages. Select by title, app or both IDs. Omit selectors for frontmost. Check app/title and reuse capture_target. Use query for missing controls and screenshots for visual work or pixels. For persistent visibility use bring_to_front with exact IDs only when authorized.",
       "deduplicate_calls": false,
       "parameters": {

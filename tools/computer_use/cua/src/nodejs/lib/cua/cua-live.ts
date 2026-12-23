@@ -21,7 +21,12 @@ const PREVIEW_RESOURCE = 'cua://live/preview'
 const LIVE_META = 'ai.cua/live'
 const BATCH_PACING_ENV = 'CUA_DRIVER_BATCH_PACING'
 const MAX_MESSAGE_BYTES = 10 * 1_024 * 1_024
-const UNSUPPORTED = 'Use observe with live=false for this action. No input was sent.'
+/** Raised only during translation, before dispatching any Live input. */
+export class UnsupportedLiveActionError extends Error {
+  public constructor() {
+    super('Use observe with live=false for this action. No input was sent.')
+  }
+}
 
 /**
  * Translate only inputs with the same semantics in both protocols. Never
@@ -32,7 +37,7 @@ function liveAction(step: SequenceStep): Record<string, unknown> {
   const { target, name, row, ...args } = parameters
   if (!target || Object.values(checks).some((value) => value !== undefined) ||
       (name != null && !hasText(name))) {
-    throw new Error(UNSUPPORTED)
+    throw new UnsupportedLiveActionError()
   }
 
   // Live indices belong to the current view, never to an SDK snapshot.
@@ -58,7 +63,7 @@ function liveAction(step: SequenceStep): Record<string, unknown> {
       return { key: args['key'] === 'return' ? 'enter' : args['key'] }
     }
   }
-  throw new Error(UNSUPPORTED)
+  throw new UnsupportedLiveActionError()
 }
 
 /**
@@ -122,14 +127,19 @@ export class CuaLive {
       target['kind'] === 'window' && target['pid'] === this.pid && target['window_id'] === this.windowId
   }
 
+  /** Validate ownership before exchanging a Live view for a native observation. */
+  public ownsView(input: CuaExecutionContext, target: Record<string, unknown>): boolean {
+    return !!this.handle && target['live_view'] === this.handle && this.matches(input, target) &&
+      target['display_id'] == null
+  }
+
   /** Consume the exact returned view once, even if transport fails after dispatch. */
   public async act(
     input: CuaExecutionContext,
     target: Record<string, unknown>,
     steps: SequenceStep[]
   ): Promise<ToolRuntimeResult> {
-    if (!this.handle || target['live_view'] !== this.handle || !this.matches(input, target) ||
-        target['display_id'] != null ||
+    if (!this.ownsView(input, target) ||
         steps.some((step) => step.parameters['target'] !== target)) {
       throw new Error('The live view expired or belongs to another window. Observe again. No input was sent.')
     }
@@ -189,7 +199,7 @@ export class CuaLive {
       pid: this.pid, window_id: this.windowId,
       visual_state_id: evidence.visualStateId, screenshot_frame_valid: true, elements_complete: false,
       capture_target: captureTarget, source: meta?.['source'],
-      guidance: 'Copy capture_target including live_view into act.target. Use a live row, exact name, or focus={x,y} with optional steps=[{text:"…"}]. Observe with live=false for shortcuts, drags or dialogs.',
+      guidance: 'Copy capture_target including live_view into act.target. Use a live row, exact name, or focus={x,y} with optional steps=[{text:"…"}]. For shortcuts, modified keys, drags, dialogs or custom capture options, observe with live=false first.',
       text: text.slice(0, COMPUTER_USE_MODEL_OUTPUT_MAX_CHARS)
     }
     // Only a complete receipt with zero attempts rules out partial delivery.

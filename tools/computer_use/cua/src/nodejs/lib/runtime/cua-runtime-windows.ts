@@ -56,7 +56,7 @@ export function verifyPointerBounds(before: Record<string, unknown> | null, afte
 }
 
 /**
- * Retire the watcher after two confirmed zero-input point refusals. Never replay the batch.
+ * Retire the watcher after a confirmed zero-input refusal. Never replay the batch.
  */
 export async function refreshRefusedWindow(
   context: RuntimeContext,
