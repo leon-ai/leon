@@ -123,6 +123,8 @@ export class ComputerUseResultCompactor {
       result['detail'],
       result['message'],
       result['suggestion'],
+      result['hint'],
+      result['reason'],
       escalation?.['reason']
     ].find((value) => hasText(value))
 
