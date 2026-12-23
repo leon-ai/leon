@@ -991,6 +991,19 @@ export function getComputerUseRetryBlocker(
   if (act && first && candidates.length === 1 && repeatsWindowPath(history, first)) {
     return 'No input was sent. These controls already led through the same screens. Check earlier results against the request before restarting. Use a different supported action for any remaining change or report what remains unverified.'
   }
+  // Full-screen pixels can change for unrelated reasons. Require independent,
+  // consecutive clicks at the exact same point before asking for a new route.
+  if (act && first?.action === 'click' && candidates.length === 1 &&
+      asRecord(request?.['target'])?.['kind'] === 'desktop' && first.x !== undefined && first.y !== undefined) {
+    const recent = history.slice(-AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD)
+    const start = executionHistory.at(-AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD)?.startedAt
+    if (start !== undefined && Date.now() - start <= OBSERVATION_BURST_MS &&
+        countObservations(recent) === AGENT_COMPUTER_USE_UNVERIFIED_ACTION_THRESHOLD &&
+        recent.every((step) => step.capture && step.effectUnverifiable && !step.effectConfirmed &&
+          step.x === first.x && step.y === first.y && isEquivalentAction(step, first))) {
+      return 'Computer-use retry blocked: the same desktop click was sent repeatedly without confirmation. Inspect the window controls, verify the edited values and use a different control for any remaining change.'
+    }
+  }
   const live = !!asRecord(request?.['target'])?.['live_view']
   for (const candidate of candidates) {
     if (qualifiedName.startsWith(COMPUTER_USE_DEVICE_TOOL + '.') && repeatsFailedInput(executionHistory, candidate)) {

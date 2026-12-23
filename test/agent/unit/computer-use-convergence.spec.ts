@@ -358,6 +358,26 @@ describe('computer-use retry guard', () => {
     expect(getComputerUseRetryBlocker([click(), click('changed')], CLICK, next)).toBeNull()
   })
 
+  it('stops repeated unverified desktop clicks despite incidental screen changes', () => {
+    const name = 'computer_use.cua.act'
+    const focus = (x: number): string => JSON.stringify({ target: TARGET, focus: { x, y: INPUT.y } })
+    const attempt = (id: string, effect = 'unverifiable'): ExecutionRecord => ({
+      function: name, status: 'success', startedAt: Date.now(), requestedToolInput: focus(INPUT.x),
+      observation: JSON.stringify({ data: { output: { result: {
+        steps: [{ action: 'click', success: true, result: { effect } }],
+        post_action_state: { visual_state_id: id, capture_target: TARGET }
+      } } } })
+    })
+    const history = [attempt('a'), attempt('b'), attempt('c')]
+    const check = (steps: ExecutionRecord[], x = INPUT.x): string | null =>
+      getComputerUseRetryBlocker(steps, name, focus(x))
+    expect(check(history)).toContain('retry blocked')
+    expect(check(history.slice(1))).toBeNull()
+    expect(check(history, INPUT.x + 1)).toBeNull()
+    expect(check([...history, attempt('d', 'confirmed')])).toBeNull()
+    expect(check([{ ...attempt('a'), startedAt: Date.now() - 60_000 }, ...history.slice(1)])).toBeNull()
+  })
+
   it('treats guesses within one control-sized region as the same retry', () => {
     const first = {
       ...click(),
