@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, MenuItem, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, Menu, MenuItem, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron'
 import { once } from 'node:events'
 import path from 'node:path'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -61,6 +61,7 @@ let state: DesktopState | undefined
 let device: ReturnType<typeof createDesktopDevice> | undefined
 let quitting = false
 let quitRequested = false
+let systemShutdownRequested = false
 let bootstrapController: BootstrapController | undefined
 let configuration: DiagnosticConfiguration = {}
 let desktopUpdater: DesktopUpdater
@@ -226,7 +227,7 @@ function createWindow(clientSession: Session, startup = false): BrowserWindow {
     }
   })
   target.webContents.on('will-prevent-unload', (event) => {
-    if (quitting) {
+    if (quitting || systemShutdownRequested) {
       event.preventDefault()
       return
     }
@@ -569,6 +570,22 @@ async function start(): Promise<void> {
     }
 
     console.warn('I’m running this AppImage without Chromium’s sandbox.')
+  }
+
+  if (process.platform === 'linux') {
+    const quitForShutdown = (event?: Electron.Event): void => {
+      event?.preventDefault()
+      if (!systemShutdownRequested && !quitting) {
+        systemShutdownRequested = true
+        app.quit()
+      }
+    }
+
+    // The first listener initializes Electron's power monitor. Subscribe again
+    // so it asks logind to wait for Desktop to exit before stopping its helpers.
+    powerMonitor.on('shutdown', quitForShutdown)
+    powerMonitor.off('shutdown', quitForShutdown)
+    powerMonitor.on('shutdown', quitForShutdown)
   }
 
   if (appImage) {
