@@ -631,6 +631,12 @@ export async function executeActionSequence(
       isComputerUseEffectUncertain(asRecord(step['result'])?.['effect'])
     )
   const complete = !failedStep && (!focusWarning || stepResults.length === steps.length)
+  // Return can trigger a default button even after the edits took effect.
+  if (complete && !uncertain && postActionState && asRecord(postActionState)?.['success'] !== false &&
+      steps.length > 1 &&
+      steps.every((step) => step.action === 'set_value')) {
+    nextStep = [nextStep, 'If the edited fields already match, do not press Enter to confirm them.'].filter(Boolean).join(' ')
+  }
   const summary = uncertain
     ? 'I sent the input but could not verify its effect. Check the resulting window before continuing.'
     : `Completed ${steps.length} computer-use actions.`
