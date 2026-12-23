@@ -699,7 +699,13 @@ def leon_wait(condition, timeout=_LEON_WAIT_SECONDS, *, wake_on_change=None):
         if result:
             return result
         if time.monotonic() >= deadline:
-            raise TimeoutError("Expected browser outcome was not observed. Inspect before retrying input.")
+            message = "Expected browser outcome was not observed. Inspect before retrying input."
+            if _LEON_FUNCTION == 'run' and isinstance(condition, str):
+                # A script may be watching the source tab after a link opened elsewhere.
+                message += (" For navigation, check list_tabs() and switch to a matching tab. If still on "
+                            "the source page and no click is required, use goto_url once with the observed "
+                            "link and verify the destination.")
+            raise TimeoutError(message)
         delay = min(_LEON_POLL_SECONDS, max(0, deadline - time.monotonic()))
         # Bound early reads on busy pages. A missed event, a new tab or an
         # attribute-only change still gets the normal polling fallback.
