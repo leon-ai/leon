@@ -683,11 +683,14 @@ def _leon_wait_for_mutation(delay):
         time.sleep(delay)
 
 
-def leon_wait(condition, timeout=_LEON_WAIT_SECONDS, *, wake_on_change=False):
+def leon_wait(condition, timeout=_LEON_WAIT_SECONDS, *, wake_on_change=None):
     """Wait for a read-only JS expression or Python predicate; never repeat input."""
     if not 0 < timeout <= _LEON_MAX_WAIT_SECONDS:
         raise ValueError(f"Wait timeout must be between 0 and {_LEON_MAX_WAIT_SECONDS} seconds.")
     deadline = time.monotonic() + timeout
+    # Only JS conditions are bound to this document. Python predicates can watch other tabs.
+    if wake_on_change is None:
+        wake_on_change = not callable(condition)
     wakes = _LEON_MUTATION_WAKES if wake_on_change else 0
     while True:
         if dialog := _leon_dialog_observation():
