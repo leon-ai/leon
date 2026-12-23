@@ -23,7 +23,7 @@ import { executionFailure } from './cua-runtime-recovery'
 import { hasOnlyWindowChrome } from './cua-runtime-observation-output'
 import { readWindowInventory, callAction } from './cua-runtime-driver'
 import { windowBounds, verifyPointerBounds, checkSequenceWindow } from './cua-runtime-windows'
-import { typeInFocusedSheet, setPopoverTime } from './cua-runtime-controls'
+import { typeInFocusedSheet, setPopoverValue } from './cua-runtime-controls'
 import { prepareParameters, prepareDelivery } from './cua-runtime-prepare'
 import { collectActionResult } from './cua-runtime-result'
 
@@ -157,7 +157,7 @@ export async function executeDriverAction(
           actionParameters, observationOptions.gnomeClick, input.signal
         )
       : picker
-        ? await setPopoverTime(runtime.driver, input, actionParameters, picker, foreground)
+        ? await setPopoverValue(runtime.driver, input, actionParameters, picker, foreground)
         : sheetEdit ?? await read(probe ? { ...actionParameters, include_screenshot: false } : actionParameters)
     let structuredResult =
       parseJsonRecord(result.structuredJson) || parseJsonRecord(result.rawJson)

@@ -257,7 +257,7 @@ export async function prepareDelivery(
     (actionParameters['count'] ?? 1) === 1 && (actionParameters['button'] ?? 'left') === 'left' &&
     ((action === 'click' && (cancelPopover || (clickAction === 'press' && popoverTokens.pressable.has(token)))) ||
       (action === 'set_value' && !actionParameters['action'] && runtime.revisionActions.has(action) &&
-        typeof actionParameters['value'] === 'string' && (popoverTokens.textFields.has(token) || !!picker?.time)))
+        typeof actionParameters['value'] === 'string' && (popoverTokens.textFields.has(token) || !!picker?.value)))
   const checkedClick = observationOptions.verifyClickInSequence &&
     (actionParameters['delivery_mode'] !== CUA_FOREGROUND_DELIVERY_MODE || observationOptions.nextNamedClick)
   const pointerContinuation = observationOptions.pointerBatch && observationOptions.pointerBatch !== 'last'
@@ -321,7 +321,7 @@ export async function prepareDelivery(
     }
   }
   if (picker && (!popoverInput || recording)) {
-    throw new Error('Only a verified time-only picker accepts HH:mm. Inspect the current controls. No input was sent.')
+    throw new Error('Use a verified date (YYYY-MM-DD) or time (HH:mm) picker. Inspect the current controls. No input was sent.')
   }
   if (edit && !popoverInput) {
     throw new Error('The refreshed control is unavailable. No click was sent.')

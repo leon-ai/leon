@@ -585,16 +585,16 @@ export class ObservationState {
             for (const [index, [token, picker]] of [...popover.pickers].entries()) {
               const value = values[index]
 
-              if (value?.time && Number.isFinite(value.timestamp)) {
+              if (value?.value && Number.isFinite(value.timestamp)) {
                 Object.assign(picker, value)
-                times.push(`${token}=${value.time}`)
+                times.push(`${token}=${value.value}`)
               }
             }
           }
           state['input_hint'] = 'Check the item shown in the popover before editing. Use this window target for its controls.' +
             (popover.cancel ? ` To dismiss an unintended popover, use click with element_token="${popover.cancel}" and action="cancel" alone. Observe the result before continuing.` : '') +
             (popover.textFields.size ? ' Replace an AXTextField directly with set_value and its element_token.' : '') +
-            (times.length ? ` Local times: ${times.join(', ')}. Use set_value with HH:mm on one time token per act. Check the returned times and use fresh tokens for the next change.` : '')
+            (times.length ? ` Local picker values: ${times.join(', ')}. Use set_value with YYYY-MM-DD or HH:mm on one matching token per act. Recheck related fields after each change, use fresh tokens and verify all requested values including any alerts.` : '')
         } else if (roles.has('AXWebArea') && asRecord(state['capture_coverage'])?.['browser_chrome']) {
           state['input_hint'] = 'For web page controls use browser inspect directly when available. Match the intended tab. Use native input for browser chrome and system dialogs.'
         } else if (roles.has('AXOutline') || roles.has('AXTable')) {

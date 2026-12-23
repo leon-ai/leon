@@ -474,9 +474,9 @@ export async function typeInFocusedSheet(
 }
 
 /**
- * Never retry a native time edit as text or send keys if the picker changed.
+ * Never retry a native picker edit as text or send keys if the picker changed.
  */
-export async function setPopoverTime(
+export async function setPopoverValue(
   driver: ComputerUseDriver,
   input: ToolExecutionContext,
   parameters: Record<string, unknown>,
@@ -489,15 +489,15 @@ export async function setPopoverTime(
 
   if (!driver.popoverTimes || !isWindowId(pid) || typeof value !== 'string' || !front ||
       front['pid'] !== pid || front['window_id'] === parameters['window_id']) {
-    throw new Error('The foreground time picker could not be verified. No input was sent.')
+    throw new Error('The foreground picker could not be verified. No input was sent.')
   }
   const [verified] = await driver.popoverTimes(pid, [picker], input.signal, value).catch(() => [])
   input.signal?.throwIfAborted()
-  if (!verified || verified.time !== value) {
-    throw new Error('Time change unverified. Inspect the time picker before continuing. Do not replay the edit.')
+  if (!verified || verified.value !== value) {
+    throw new Error('Change unverified. Inspect the picker before continuing. Do not replay the edit.')
   }
   return {
-    text: `Verified time ${verified.time}.`, images: [], isError: false, degraded: false,
-    rawJson: JSON.stringify({ success: true, effect: 'confirmed', route: 'accessibility', value: verified.time })
+    text: `Verified picker value ${verified.value}.`, images: [], isError: false, degraded: false,
+    rawJson: JSON.stringify({ success: true, effect: 'confirmed', route: 'accessibility', value: verified.value })
   }
 }
