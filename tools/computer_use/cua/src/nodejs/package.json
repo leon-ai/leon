@@ -4,6 +4,6 @@
   "type": "module",
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",
-    "@trycua/cua-driver": "0.81.1"
+    "@trycua/cua-driver": "0.85.0"
   }
 }

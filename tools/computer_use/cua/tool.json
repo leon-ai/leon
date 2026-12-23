@@ -3,7 +3,7 @@
   "tool_id": "cua",
   "toolkit_id": "computer_use",
   "name": "Cua Driver",
-  "version": "1.16.1",
+  "version": "1.17.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
   "progressive_guidance": "For exact text use accessibility, then the source app's Copy via copy_text, then OCR. Inspect the source tree or context menu before transcribing links. Empty trees don't rule out Copy. Zoom helps targeting.\nUse attached pixels directly, including zoom crops. Match window images to windows and desktop/menu images to desktop. Use only an element_token from the current window snapshot. Never build one from visual_state_id or a previous row. For named GNOME controls without tokens, click by exact name. For modified clicks include modifier in the click parameters. Use invoke_menu for observed menu-bar paths, even if listed in a window tree.\nInput is visible and can change focus. Reuse the final observation. Check uncertain effects before retrying. Target modals separately before resuming the parent.\nResolve identities before changing collections. Never add/remove items to investigate. Keep verified work and update plans at milestones. Identify fields before edits, verify values, clarify unresolved choices and honor no-submit limits. Verify actual playback beyond titles or static progress.\nBatch predictable act inputs. Copy the full capture_target, including kind=window with pid/window_id or kind=desktop with display_id. Use {action,parameters} for each non-keyboard step. For predictable positions on a stable surface, observe the window with live=false and include_screenshot=true, then group related clicks or drags in act.points. Use focus for a single click and steps for semantic controls or keys. Stop before layout changes, decisions or submission.",
@@ -3603,40 +3603,40 @@
   },
   "binaries": {
     "macosx-arm64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.81.1/cua-driver-rs-0.81.1-darwin-arm64-cli.tar.gz",
-      "executable": "cua-driver-rs-0.81.1-darwin-arm64-cli/CuaDriver.app/Contents/MacOS/cua-driver",
-      "sha256": "2203860f3b273f899c3ad3f2e68252cdd75e8c470307495d3880fbf83fded437"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-darwin-arm64-cli.tar.gz",
+      "executable": "cua-driver-rs-0.85.0-darwin-arm64-cli/CuaDriver.app/Contents/MacOS/cua-driver",
+      "sha256": "88d4c8f6171045948f8a67896ba61e52db949a586f45d9952456d53639704d9b"
     },
     "macosx-x86_64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.81.1/cua-driver-rs-0.81.1-darwin-x86_64-cli.tar.gz",
-      "executable": "cua-driver-rs-0.81.1-darwin-x86_64-cli/CuaDriver.app/Contents/MacOS/cua-driver",
-      "sha256": "fa101272d2a150f7e477d5f9cd161e63510d9c2f6f1b60df2cd34955653e871d"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-darwin-x86_64-cli.tar.gz",
+      "executable": "cua-driver-rs-0.85.0-darwin-x86_64-cli/CuaDriver.app/Contents/MacOS/cua-driver",
+      "sha256": "995b04cb00c815bcf3b117065d49263c107fb0cef78aca9344df31aa250022ac"
     },
     "linux-aarch64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.81.1/cua-driver-rs-0.81.1-linux-arm64-cli.tar.gz",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-linux-arm64-cli.tar.gz",
       "executable": "cua-driver",
-      "sha256": "62699d5277108fc980dfc6836c66471beb018bab1c968ed619369b95133da3e8"
+      "sha256": "1f2a4c2338b13534322f272e9e0a94f5efec5d5d10f358046a6947168e9eb54a"
     },
     "linux-x86_64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.81.1/cua-driver-rs-0.81.1-linux-x86_64-cli.tar.gz",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-linux-x86_64-cli.tar.gz",
       "executable": "cua-driver",
-      "sha256": "ae0f01fd89f91a85f9386071387bfb25a6c4e1e6466dae1e376b94d96cde8d27"
+      "sha256": "c4923535c44a171b6e688c4bcbda0ab104b928470b47de81828d83fd114b3880"
     },
     "win-amd64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.81.1/cua-driver-rs-0.81.1-windows-x86_64-cli.zip",
-      "executable": "cua-driver-rs-0.81.1-windows-x86_64-cli/cua-driver.exe",
-      "sha256": "8bb0c0bfebf7f369f07945f6696dea2878a22142de5ff92177b9671275f2107f"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-windows-x86_64-cli.zip",
+      "executable": "cua-driver-rs-0.85.0-windows-x86_64-cli/cua-driver.exe",
+      "sha256": "2220e19dd76c30886cac74245a850a4ba4584dd927a6469b887023b8d7c5f240"
     },
     "win-arm64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.81.1/cua-driver-rs-0.81.1-windows-arm64-cli.zip",
-      "executable": "cua-driver-rs-0.81.1-windows-arm64-cli/cua-driver.exe",
-      "sha256": "456c97102551fbc40eb7426629e62ae1675029b224fc6deddaddd84f86ad8364"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-windows-arm64-cli.zip",
+      "executable": "cua-driver-rs-0.85.0-windows-arm64-cli/cua-driver.exe",
+      "sha256": "a99660ac459b31349ff0fbc91afec534d03b59a76a8b2477b77b5d966517a114"
     }
   },
   "resources": {
     "gnome_wayland_v13": [
-      "https://raw.githubusercontent.com/trycua/cua/cd0e16f3d16a3c7dfd43bdbb1f549439cd01c67e/libs/cua-driver/wayland-helper/winrects@cua/metadata.json",
-      "https://raw.githubusercontent.com/trycua/cua/cd0e16f3d16a3c7dfd43bdbb1f549439cd01c67e/libs/cua-driver/wayland-helper/winrects@cua/extension.js"
+      "https://raw.githubusercontent.com/trycua/cua/202c54051f97dd5f1533a4377aa9bb3860662232/libs/cua-driver/wayland-helper/winrects@cua/metadata.json",
+      "https://raw.githubusercontent.com/trycua/cua/202c54051f97dd5f1533a4377aa9bb3860662232/libs/cua-driver/wayland-helper/winrects@cua/extension.js"
     ]
   },
   "concurrency": "serial"
