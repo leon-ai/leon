@@ -1,7 +1,7 @@
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 
-import { useOnboarding } from '@/data/onboarding'
+import { useOnboarding, useOnboardingView } from '@/data/onboarding'
 import { Vibes } from '@/components/vibes'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/button'
@@ -46,16 +46,17 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
   const { pending, query, status } = useOnboarding()
   const navigate = useNavigate()
   const introduction = status?.introduction
-  const [introduced, setIntroduced] = useState(false)
+  const [introduced, setIntroduced] = useState<{ shareMetrics: boolean }>()
+  useOnboardingView(introduced?.shareMetrics && !pending ? 'reached_home' : undefined)
   const opening = introduction && location.pathname !== `/session/${introduction.sessionId}`
   useEffect(() => {
     if (introduction) {
-      setIntroduced(true)
+      setIntroduced({ shareMetrics: Boolean(status?.shareMetrics) })
     }
     if (opening && introduction) {
       void navigate({ to: '/session/$sessionId', params: { sessionId: introduction.sessionId }, replace: true })
     }
-  }, [opening, introduction, navigate])
+  }, [opening, introduction, navigate, status?.shareMetrics])
 
   const { data: ambientConditions, isError: isAmbientUnavailable } = useAmbientConditions(
     !pending && previewConfiguration === undefined

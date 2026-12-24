@@ -14,7 +14,7 @@ import { classifySetupFailure } from '@/core/onboarding/failure'
 import { assessLocalModel } from '@/core/onboarding/local-model'
 import { checkModelKey } from '@/core/onboarding/model-check'
 import { hasOnboarding, readSetup, saveSetup, introduction } from '@/core/onboarding/state'
-import { getTelemetrySetting, recordOnboarding } from '@/core/telemetry/profile-telemetry'
+import { getTelemetrySetting, recordActivation, recordOnboarding } from '@/core/telemetry/profile-telemetry'
 import type { OnboardingMetric } from '@/core/telemetry/onboarding-contract'
 import { publishAgentEvent } from '../http-plugins/leon-services/agent-event-channel'
 import { serializeProgressMessage } from '../http-plugins/leon-services/agent-trace-serializer'
@@ -51,6 +51,7 @@ const command = Type.Union([
 /** Only pending first runs can discover or select model connections. Never return credential material. */
 export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, options) => {
   const route = `/api/${options.apiVersion}/onboarding`
+  const viewRoute = route + '/view'
   const active = new Set<string>()
   // Reuse setup discovery without reading credentials again during the conversation.
   // Runtime binaries and model files are shared across profiles. Serialize writes,
@@ -59,9 +60,9 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
   const signedIn = new Set<string>()
   const signIns = new Map<string, LLMAccountSignIn>()
 
-  app.addHook('onRequest', async (_request, reply) => {
+  app.addHook('onRequest', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
-    if (!hasOnboarding()) {
+    if (request.routeOptions.url !== viewRoute && !hasOnboarding()) {
       return reply.code(404).send({ message: 'I have no setup in progress.' })
     }
   })
@@ -70,6 +71,27 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
     for (const signIn of signIns.values()) {
       signIn.cancel()
     }
+  })
+
+  const viewBody = Type.Object({
+    view: Type.Union([Type.Literal('meet'), Type.Literal('reached_home'), step])
+  }, { additionalProperties: false })
+
+  // The main interface mounts after the setup marker is removed. Only a profile
+  // that completed personalization can have a pending home milestone.
+  app.post<{ Body: Static<typeof viewBody> }>(viewRoute, { schema: { body: viewBody } }, async (request) => {
+    const { view } = request.body
+    if (view === 'reached_home') {
+      recordActivation('reached_home')
+    } else if (hasOnboarding()) {
+      const state = readSetup()
+      if (view === 'meet' && state.connected && !state.step) {
+        recordOnboarding({ step: 'meet', outcome: 'presented' })
+      } else if (view === state.step) {
+        recordOnboarding({ step: 'question', question: view, outcome: 'presented' })
+      }
+    }
+    return {}
   })
 
   app.get(route + '/local-model', async (_request, reply) => {
@@ -81,16 +103,17 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
 
   app.get(route, async (request): Promise<OnboardingStatus> => {
     const state = readSetup()
+    const shareMetrics = !IS_CI && getTelemetrySetting().enabled
     if (state.step) {
       const loopback = NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
-      return { machine: 'computer', suggestions: [], localModels: [], introduction: introduction(state, loopback) }
+      return { shareMetrics, machine: 'computer', suggestions: [], localModels: [], introduction: introduction(state, loopback) }
     }
     const distribution = getLinuxDistribution()
     const [machine, discovery, localModels] = await Promise.all([
       getMachineKind(), discoverFellows().catch(() => ({ connections: [], fellows: [] })), listInstalledLLMModels(LLM_DIR_PATH)
     ])
     return {
-      shareMetrics: !IS_CI && getTelemetrySetting().enabled,
+      shareMetrics,
       ...(local?.profile === getActiveProfileName() && { localJob: local.job }),
       machine, localModels, ...(distribution ? { distribution } : {}), ...(state.connected ? { connected: state.connected } : {}),
       suggestions: discovery.connections.map(({ id, provider, authType, sources }) => ({
@@ -129,6 +152,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
       }
     }
 
+    let attempt: Pick<OnboardingMetric, 'step' | 'question'> | undefined
     try {
       const state = readSetup()
       const installed = local?.profile === profile && local.job.progress.stage === 'installed'
@@ -137,11 +161,18 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
         return reply.code(409).send({ message: 'Please cancel local setup before changing connections.' })
       }
       if (body.action === 'meet') {
+        if (state.connected && !state.step) {
+          attempt = { step: 'meet' }
+          recordOnboarding({ ...attempt, outcome: 'started' })
+        }
         const result = await meet(state)
         return { introduction: result }
       }
       if (state.step) {
         if ('step' in body) {
+          if (body.action !== 'undo' && body.step === state.step) {
+            attempt = { step: 'question', question: state.step }
+          }
           const localRequest = NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
           const turn = introductionReplyId(state.turn ?? 0)
           return { introduction: await respond(state, body, localRequest, { onProgress: (activity) => {
@@ -273,7 +304,12 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
       report('completed')
       return { connected: state.connected }
     } catch (error) {
-      report('failed', classifySetupFailure(error))
+      const reason = classifySetupFailure(error)
+      if (attempt) {
+        recordOnboarding({ ...attempt, outcome: 'failed', reason })
+      } else {
+        report('failed', reason)
+      }
       return reply.code(409).send({ message: 'I couldn’t finish this step. Please try again.' })
     } finally {
       active.delete(profile)

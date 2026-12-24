@@ -57,7 +57,7 @@ test('first install opens on progress without the ready screen notice or extra a
   await expect(setup.getByText('Downloading leon-server.tar.gz... 64%')).toBeVisible()
   await expect(setup.getByRole('checkbox')).toHaveCount(0)
   await expect(setup.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
-  await expect(setup.getByText(/I share anonymous usage metrics/)).toHaveCount(0)
+  await expect(setup.getByText(/I share anonymous setup and usage statistics/)).toHaveCount(0)
 })
 
 test('the next download extends the existing setup path as work starts', async ({ page }) => {
@@ -114,7 +114,7 @@ test('waiting for the server keeps the first install on Startup until model setu
 
   await page.goto('./')
   await expect(page.getByRole('status').filter({ hasText: 'I’m starting my server...' })).toBeVisible()
-  await expect(page.getByText(/I share anonymous usage metrics/)).toHaveCount(0)
+  await expect(page.getByText(/I share anonymous setup and usage statistics/)).toHaveCount(0)
 })
 
 test('discovered AI fellows reveal hidden choices and return to the first suggestion', async ({ page, ui }) => {
@@ -156,7 +156,7 @@ test('Desktop returns only after the selected subscription connects in the brows
   }))
   await page.route('**/api/v1/onboarding', (route) => {
     if (route.request().method() === 'GET') {
-      return route.fulfill({ json: { machine: 'computer', suggestions: [], localModels: [] } })
+      return route.fulfill({ json: { shareMetrics: false, machine: 'computer', suggestions: [], localModels: [] } })
     }
     const body = route.request().postDataJSON()
     if (body.action === 'cancel') {
@@ -201,6 +201,7 @@ test('Desktop returns only after the selected subscription connects in the brows
   expect(returns).toBe(0)
   result = 'connected'
   await expect(setup.getByRole('button', { name: 'Meet Leon' })).toBeAttached()
+  await expect(setup.getByText(/I share anonymous setup and usage statistics/)).toHaveCount(0)
   expect(returns).toBe(1)
 })
 
@@ -208,6 +209,13 @@ test('setup retries an invalid key and opens the first conversation without repl
   const session = ui.sessions[2]!
   const history = ui.history.get(session.id)!
   let pending = true
+  const views = new Set<string>()
+  await page.route('**/api/v1/onboarding/view', (route) => {
+    const body = route.request().postDataJSON()
+    expect(Object.keys(body)).toEqual(['view'])
+    views.add(body.view)
+    return route.fulfill({ json: {} })
+  })
   let step = 'name'
   let turn = 0
   const inference = Promise.withResolvers<void>()
@@ -220,7 +228,7 @@ test('setup retries an invalid key and opens the first conversation without repl
     const request = route.request()
     const introduction = { sessionId: session.id, step, turn, remembered: [] }
     if (request.method() === 'GET') {
-      return route.fulfill({ json: { machine: 'macbook', shareMetrics: false, localModels: [], suggestions: [],
+      return route.fulfill({ json: { machine: 'macbook', shareMetrics: true, localModels: [], suggestions: [],
         ...(history.length && { introduction }) } })
     }
 
@@ -291,14 +299,16 @@ test('setup retries an invalid key and opens the first conversation without repl
   await key.fill('valid')
   await connect.click()
   await expect(setup.getByRole('heading', { name: 'I’m ready to meet you.' })).toBeVisible()
-  await expect(setup.getByText(/I share anonymous usage metrics/)).toHaveCount(0)
+  await expect(setup.getByText(/I share anonymous setup and usage statistics/)).toBeVisible()
   await expect(setup.getByRole('checkbox')).toHaveCount(0)
+  await expect.poll(() => [...views]).toEqual(['meet'])
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await setup.getByRole('button', { name: 'Meet Leon' }).click()
   const feed = page.getByRole('region', { name: 'Session messages' })
   const arrivals = feed.locator('[data-entered="true"]')
   const answers = feed.locator('.final-answer-body')
   await expect(answers).toHaveCount(1)
+  expect(views.has('name')).toBe(false)
   await expect(answers.first()).toContainText('Hi, I’m Leon. I just came to life.')
   const hand = answers.first().locator('span').first()
   await expect(hand).toHaveCSS('animation-name', 'introduction-wave')
@@ -350,6 +360,7 @@ test('setup retries an invalid key and opens the first conversation without repl
   await expect(sidebar).toHaveCSS('opacity', '1')
   await expect(page.locator('.vibes')).toHaveCSS('opacity', '1')
   await expect(feed).toContainText('Welcome home.')
+  await expect.poll(() => [...views].sort()).toEqual(['about', 'city', 'home', 'meet', 'music', 'name', 'reached_home'])
   await expect(feed.getByRole('button', { name: 'Turn info' }).last()).toBeAttached()
   expect(await original.evaluate((element) => element.isConnected)).toBe(true)
 })

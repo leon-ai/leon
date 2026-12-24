@@ -20,6 +20,7 @@ export function buildOnboardingReport(
     installation: identity.installation, version, at, os: SERVER_OS,
     step: metric.step, outcome: metric.outcome,
     ...(metric.outcome === 'failed' ? { reason: isOnboardingFailure(metric.reason) ? metric.reason : 'unknown' } : {}),
+    ...(metric.question ? { question: metric.question } : {}),
     ...(metric.method ? { method: metric.method } : {})
   }
 }

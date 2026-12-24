@@ -9,14 +9,14 @@ import { LEON_PROFILES_PATH, isValidProfileName } from '@/leon-roots'
 import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { summarizeCompletedOwnerTurn, summarizeUsage } from '@/core/insights/usage'
-import { onCompletedMaintenance, onCompletedOwnerTurn, onStandaloneSkill, type CompletedOwnerTurn } from '@/core/turn-lifecycle/observability/timing'
+import { onCompletedMaintenance, onCompletedOwnerTurn, onOwnerQuery, onStandaloneSkill, type CompletedOwnerTurn } from '@/core/turn-lifecycle/observability/timing'
 import { TurnStage, type OwnerTurnFailureCode } from '@/core/turn-lifecycle/observability/timing-contract'
 import type { TelemetrySetting } from '@/core/insights/insights-contract'
 import { DateHelper } from '@/helpers/date-helper'
 import { FileHelper } from '@/helpers/file-helper'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { buildOnboardingReport } from './onboarding'
-import type { OnboardingMetric } from './onboarding-contract'
+import { ACTIVATION_STEPS, type ActivationStep, type OnboardingMetric } from './onboarding-contract'
 import { EVENT_ENDPOINT, getReportingInstallation, readJSON, sendReport, SERVER_OS } from './reporting'
 import { measurePulse, startPulseMeasurements, takePulseMeasurements } from './pulse-measurements'
 import { summarizeSessionActivity } from './session-activity'
@@ -38,7 +38,7 @@ const MAXIMUM_PENDING_EVENTS = 256
 const MAXIMUM_CONCURRENT_UPLOADS = 4
 const DELIVERY_STATE_FILE = 'telemetry-state.json'
 const active = new Map<AbortController, string>()
-const changingSettings = new Map<string, Promise<void>>()
+const stateWrites = new Map<string, Promise<void>>()
 const preparing = new Map<string, Promise<DeliveryState | undefined>>()
 const maintenanceBatches = new Map<string, Map<string, MaintenanceMetric>>()
 let presenceAbort: AbortController | undefined
@@ -69,6 +69,7 @@ interface DeliveryState {
   enabledAt: number | null
   firstReportingAt: number
   seed: string
+  pendingActivation?: ActivationStep[]
 }
 
 function deliveryStatePath(profile: string): string {
@@ -165,11 +166,27 @@ export function getTelemetrySetting(profile = getActiveProfileName()): Telemetry
 }
 
 /**
+ * Activation and opt-out share a delivery file. Serialize their updates per profile.
+ */
+async function updateDeliveryState(profile: string, update: () => Promise<void>): Promise<void> {
+  const previous = stateWrites.get(profile) ?? Promise.resolve()
+  const write = previous.catch(() => undefined).then(update)
+
+  stateWrites.set(profile, write)
+  try {
+    await write
+  } finally {
+    if (stateWrites.get(profile) === write) {
+      stateWrites.delete(profile)
+    }
+  }
+}
+
+/**
  * Updates the same preference used by config.yml and stops in-flight uploads on disable.
  */
 export async function setTelemetrySetting(enabled: boolean, profile = getActiveProfileName()): Promise<TelemetrySetting> {
-  const previous = changingSettings.get(profile) ?? Promise.resolve()
-  const write = previous.catch(() => undefined).then(async () => {
+  await updateDeliveryState(profile, async () => {
     if (getTelemetrySetting(profile).enabled === enabled) {
       return
     }
@@ -190,15 +207,6 @@ export async function setTelemetrySetting(enabled: boolean, profile = getActiveP
     maintenanceBatches.delete(profile)
     await syncDeliveryState(profile, enabled, Date.now())
   })
-
-  changingSettings.set(profile, write)
-  try {
-    await write
-  } finally {
-    if (changingSettings.get(profile) === write) {
-      changingSettings.delete(profile)
-    }
-  }
   return getTelemetrySetting(profile)
 }
 
@@ -374,13 +382,59 @@ function buildEvent(
   }
 }
 
+// Avoid disk reads on ordinary turns after each first-use milestone has been checked.
+const activationChecks = new Map<string, Set<ActivationStep>>()
 let queueOnboarding: ((job: PendingEvent) => void) | undefined
 
 /**
  * Use the same preference, opt-out boundary and retry queue as other profile events.
  */
 export function recordOnboarding(metric: OnboardingMetric, profile = getActiveProfileName()): void {
-  queueOnboarding?.({ profile, at: Date.now(), onboarding: metric, retryAt: 0 })
+  const at = Date.now()
+  if (queueOnboarding && metric.step === 'personalization' && metric.outcome === 'completed') {
+    activationChecks.delete(profile)
+    void updateDeliveryState(profile, async () => {
+      if (!getTelemetrySetting(profile).enabled) {
+        return
+      }
+      const state = await prepareProfile(profile, at)
+      if (state) {
+        await FileHelper.writeAtomicJSON(deliveryStatePath(profile), {
+          ...state, pendingActivation: ACTIVATION_STEPS
+        })
+      }
+    }).catch(() => undefined)
+  }
+  queueOnboarding?.({ profile, at, onboarding: metric, retryAt: 0 })
+}
+
+/**
+ * Only a profile that finished setup while sharing can report first use.
+ * Keep pending milestones across restarts without saving any query or answer.
+ */
+export function recordActivation(step: ActivationStep, profile = getActiveProfileName()): void {
+  if (!queueOnboarding || activationChecks.get(profile)?.has(step)) {
+    return
+  }
+  const checked = activationChecks.get(profile) ?? new Set<ActivationStep>()
+  const at = Date.now()
+  checked.add(step)
+  activationChecks.set(profile, checked)
+
+  void updateDeliveryState(profile, async () => {
+    if (!getTelemetrySetting(profile).enabled) {
+      return
+    }
+    const state = await readDeliveryState(profile)
+    if (state?.endpoint !== REPORT_ENDPOINT || state.enabledAt === null || !state.pendingActivation?.includes(step)) {
+      return
+    }
+    state.pendingActivation = state.pendingActivation.filter((item) => item !== step)
+    await FileHelper.writeAtomicJSON(deliveryStatePath(profile), state)
+    queueOnboarding?.({ profile, at, onboarding: { step, outcome: 'completed' }, retryAt: 0 })
+  }).catch(() => {
+    checked.delete(step)
+  })
 }
 
 /**
@@ -416,7 +470,7 @@ export function startProfileTelemetry(): (() => void) | undefined {
   }
 
   const deliver = async (job: PendingEvent, controller: AbortController): Promise<boolean> => {
-    await changingSettings.get(job.profile)
+    await stateWrites.get(job.profile)
     controller.signal.throwIfAborted()
     if (!getTelemetrySetting(job.profile).enabled) {
       announced.delete(job.profile)
@@ -500,6 +554,9 @@ export function startProfileTelemetry(): (() => void) | undefined {
     }
   }
 
+  const unsubscribeQuery = onOwnerQuery((profile) => {
+    recordActivation('first_query', profile)
+  })
   const unsubscribe = onCompletedOwnerTurn((completed) => {
     try {
       const { profile, startedAt, durationMs } = completed
@@ -507,6 +564,9 @@ export function startProfileTelemetry(): (() => void) | undefined {
         const at = startedAt + durationMs
         announceProfile(profile, at)
         const activity = summarizeCompletedOwnerTurn(completed)
+        if (activity.outcome === 'answered') {
+          recordActivation('first_answer', profile)
+        }
         if (completed.pulseQueue) {
           const { model, waitMs, pulseActive } = completed.pulseQueue
           const provider = LLMProviders.LlamaCPP
@@ -627,7 +687,9 @@ export function startProfileTelemetry(): (() => void) | undefined {
   return () => {
     closed = true
     queueOnboarding = undefined
+    activationChecks.clear()
     stopPulseMeasurements()
+    unsubscribeQuery()
     unsubscribe()
     unsubscribeSkill()
     unsubscribeMaintenance()

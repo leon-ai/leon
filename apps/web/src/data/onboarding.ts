@@ -1,6 +1,7 @@
+import { useEffect } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 
-import type { OnboardingStatus as ServerStatus } from '../../../../bridges/runtime/contracts/onboarding'
+import type { IntroductionStep, OnboardingStatus as ServerStatus } from '../../../../bridges/runtime/contracts/onboarding'
 import { requestAPI } from './api'
 import { useProfile } from './profile'
 import { profileAuthQueryOptions } from './profile-query'
@@ -27,4 +28,20 @@ export function useOnboarding(): {
   })
 
   return { pending, key, query, status: pending ? query.data : undefined }
+}
+
+/**
+ * Report only mounted onboarding screens. The collector counts a returning
+ * installation once, even after a reload or a retried request.
+ */
+export function useOnboardingView(view?: IntroductionStep | 'meet' | 'reached_home'): void {
+  useEffect(() => {
+    if (view) {
+      void requestAPI('onboarding/view', {
+        method: 'POST', body: JSON.stringify({ view })
+      }).catch(() => {
+        // Reporting must never interrupt setup.
+      })
+    }
+  }, [view])
 }

@@ -1,3 +1,4 @@
+import { recordOwnerQuery } from '@/core/turn-lifecycle/observability/timing'
 import { CONVERSATION_LOGGER } from '@/core'
 import { runAgent } from '@/core/http-server/http-plugins/leon-services/agent-service'
 import { publishAgentEvent } from '@/core/http-server/http-plugins/leon-services/agent-event-channel'
@@ -63,6 +64,8 @@ export class WebSessionRuntime {
       return
     }
 
+    // A queued command can be consumed by an active turn without starting another.
+    recordOwnerQuery()
     const { session_id: sessionId, id, query } = accepted.command
 
     CONVERSATION_SESSION_MANAGER.updateSessionFromStoredMessages(sessionId)
