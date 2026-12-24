@@ -18,6 +18,7 @@ import {
 } from '@/constants'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 
+import { packageInstallFailed } from './installer-failure'
 import {
   getPyprojectDependencies,
   getPythonProjectSyncFingerprint,
@@ -235,11 +236,14 @@ export const syncNodejsSourceDependencies = async (
     cwd: sourcePath,
     env: environment,
     stdio
-  })
+  }).catch(packageInstallFailed)
 
   const missingDependencies = getMissingNodejsDependencies(manifest, nodeModulesPath)
   if (missingDependencies.length > 0) {
-    throw new Error(`Dependency installation in "${sourcePath}" did not link: ${missingDependencies.join(', ')}`)
+    throw Object.assign(
+      new Error(`Dependency installation in "${sourcePath}" did not link: ${missingDependencies.join(', ')}`),
+      { setupReason: 'package_install' }
+    )
   }
 
   await markSourceDependenciesAsSynced(sourcePath, fingerprint)
@@ -276,7 +280,9 @@ export const syncPythonSourceDependencies = async (
       '--python',
       PYTHON_RUNTIME_BIN_PATH,
       venvPath
-    ], { cwd: sourcePath, stdio })
+    ], { cwd: sourcePath, stdio }).catch((error) => {
+      throw Object.assign(error, { setupReason: 'runtime_provisioning' })
+    })
 
   await installPythonProjectDependencies(sourcePath, dependencies, { stdio })
 

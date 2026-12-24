@@ -3,6 +3,7 @@ import {
   LLM_MANIFEST_PATH,
   IS_CI
 } from '@/constants'
+import { classifySetupFailure, INSTALLATION_HELP } from '@/core/onboarding/failure'
 import { LogHelper } from '@/helpers/log-helper'
 import { NetworkHelper } from '@/helpers/network-helper'
 import { readLLMManifest, resolveConfiguredLLMTarget } from '@/core/llm-manager/llm-routing'
@@ -390,6 +391,11 @@ async function syncLLMSetupChoice(preferences) {
         e instanceof Error ? e.stack || e.message : String(e)
       }`
     )
+    const help = INSTALLATION_HELP[classifySetupFailure(e)]
+    if (help) {
+      SetupUI.warning(help)
+    }
+
     cleanupSignalHandlers()
     process.exit(1)
   }

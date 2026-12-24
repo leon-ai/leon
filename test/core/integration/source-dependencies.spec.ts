@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { execa } from 'execa'
+import { classifySetupFailure } from '@/core/onboarding/failure'
 import { afterEach, expect, it, vi } from 'vitest'
 import YAML from 'yaml'
 
@@ -121,9 +122,13 @@ dependencies = ["idna==3.10"]
   expect(onInstall).not.toHaveBeenCalled()
 
   await fs.writeFile(path.join(source, manifest), JSON.stringify({ dependencies: { 'is-number': '6.0.0' } }))
-  await expect(syncNodejsSourceDependencies(source)).rejects.toThrow('ERR_PNPM_OUTDATED_LOCKFILE')
+  const mismatch = syncNodejsSourceDependencies(source)
+  await expect(mismatch).rejects.toThrow('ERR_PNPM_OUTDATED_LOCKFILE')
+  await expect(mismatch.catch(classifySetupFailure)).resolves.toBe('dependency_resolution')
   await fs.rm(path.join(source, 'leon-requirements.txt'))
-  await expect(syncPythonSourceDependencies(source)).rejects.toMatchObject({ code: 'ENOENT' })
+  const missingLock = syncPythonSourceDependencies(source)
+  await expect(missingLock).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(missingLock.catch(classifySetupFailure)).resolves.toBe('dependency_resolution')
 })
 
 it('applies source-local hooks and root release policy, and resyncs when they change', async () => {
@@ -232,7 +237,9 @@ it('inherits root build permissions for standalone profile sources and invalidat
     dangerouslyAllowAllBuilds: false,
     sideEffectsCache: false
   }))
-  await expect(syncNodejsSourceDependencies(source)).rejects.toThrow('ERR_PNPM_IGNORED_BUILDS')
+  const blockedBuild = syncNodejsSourceDependencies(source)
+  await expect(blockedBuild).rejects.toThrow('ERR_PNPM_IGNORED_BUILDS')
+  await expect(blockedBuild.catch(classifySetupFailure)).resolves.toBe('package_install')
   await expect(fs.stat(stamp)).rejects.toThrow()
 })
 
@@ -282,7 +289,9 @@ exclude-newer = false
 
     // Existing environments must be rechecked when the shared cutoff changes.
     await fs.writeFile(policy, 'exclude-newer = "1980-01-01T00:00:00Z"')
-    await expect(install(source)).rejects.toThrow('No solution found')
+    const conflict = install(source)
+    await expect(conflict).rejects.toThrow('No solution found')
+    await expect(conflict.catch(classifySetupFailure)).resolves.toBe('dependency_resolution')
     await expect(fs.stat(stamp)).rejects.toThrow()
 
     await fs.writeFile(policy, `
@@ -386,6 +395,9 @@ dependencies = ["fixture-wheel==1.0.0"]
 
   if (fails) {
     await expect(install).rejects.toThrow()
+    if (mode === 'public-unavailable') {
+      await expect(install.catch(classifySetupFailure)).resolves.toBe('registry')
+    }
     await expect(fs.stat(path.join(source, stampName))).rejects.toThrow()
   } else {
     await install

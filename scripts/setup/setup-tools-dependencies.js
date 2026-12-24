@@ -77,7 +77,8 @@ export default async function setupToolsDependencies(onProgress, { staging = fal
       )
       const progress = `Tool dependencies (${index + 1}/${toolPaths.length}): ${toolName}`
       const getInstallOptions = (language) => ({
-        stdio: ['ignore', 'inherit', 'inherit'],
+        // Preserve live installer output while keeping stderr available for diagnosis.
+        stdio: ['ignore', 'inherit', ['pipe', 'inherit']],
         onInstall() {
           // Installer output owns the terminal while downloads and builds run.
           onProgress?.(`Installing ${language} dependencies for ${path.basename(toolPath)} (${index + 1}/${toolPaths.length})`)

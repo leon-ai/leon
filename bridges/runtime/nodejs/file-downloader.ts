@@ -1314,7 +1314,9 @@ export class FileDownloader {
     }
 
     if (hash.digest('hex') !== checksum.toLowerCase()) {
-      throw new Error('Downloaded file checksum (SHA-256) does not match its trusted digest')
+      throw Object.assign(new Error('Downloaded file checksum (SHA-256) does not match its trusted digest'), {
+        code: 'ERR_DOWNLOAD_CHECKSUM'
+      })
     }
   }
 
