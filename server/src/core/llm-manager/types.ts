@@ -173,6 +173,7 @@ export interface LLMPromptAbortReason {
  */
 export interface CompletionStreamEvent {
   type: string
+  tokensPerMinute?: number
   promptProcessingMs?: number
   requestBytes?: number
   uploadDurationMs?: number

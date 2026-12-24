@@ -247,6 +247,36 @@ import {
   hidePendingImagePreviews
 } from './react-llm-duty/agent-image-batches'
 
+/**
+ * Keep the reusable prefix identical for local prefill and the first agent call.
+ */
+function getAgentSystemPrompt(prompt: string): string {
+  return PERSONA.getCompactDutySystemPrompt(prompt, {
+    includePersonality: true,
+    includeMood: true,
+    includeRuntimeContext: false,
+    cacheFriendly: true
+  })
+}
+
+/**
+ * Prepare only the initial tool definitions and instructions. The first owner
+ * request still determines which additional capabilities to load.
+ */
+export function getInitialAgentPrefix(): { systemPrompt: string, tools: OpenAITool[] } {
+  const progressive = CONFIG_MANAGER.getConfig().runtime.progressive_toolkit_loading
+  const catalog = buildAgentToolCatalog(undefined, [], progressive)
+
+  if (progressive && getSelectedDevice() === CORE_DEVICE_SELECTION) {
+    offerInteractionTools(catalog)
+  }
+
+  return {
+    systemPrompt: getAgentSystemPrompt(AGENT_SYSTEM_PROMPT),
+    tools: catalog.tools
+  }
+}
+
 export class ReActLLMDuty extends LLMDuty {
   private static instance: ReActLLMDuty
   private static readonly sessionState = new AgentSessionState()
@@ -649,12 +679,7 @@ export class ReActLLMDuty extends LLMDuty {
       }
 
       const withPersona = (prompt: string): string => this.appendAdditionalInstructions(
-        PERSONA.getCompactDutySystemPrompt(prompt, {
-          includePersonality: true,
-          includeMood: true,
-          includeRuntimeContext: false,
-          cacheFriendly: true
-        })
+        getAgentSystemPrompt(prompt)
       )
       const agentSystemPrompt = withPersona(AGENT_SYSTEM_PROMPT)
       let interactionSystemPrompt: string | undefined

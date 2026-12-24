@@ -4,6 +4,7 @@ import {
   CONNECTION_SETUP_MESSAGES, ConnectionSetupActionId, ConnectionSetupStep,
   type ConnectionSetupView
 } from '../../../../../aurora/src/contracts/connection-setup'
+import { LLMProviders } from '../../../../../server/src/core/llm-manager/inference-contract'
 import { SetupPhase } from '../../../../../bridges/runtime/contracts/desktop-setup'
 import type { LocalModelProgress } from '../../../../../bridges/runtime/contracts/onboarding'
 import { formatBytes } from '../../../../../aurora/src/v2/utils/format-bytes'
@@ -192,7 +193,9 @@ export function Intelligence({ suggestions, onChoose, children, localModels }: I
     }))
     return <>
       <h2 className="configuration-provider">{providerIcon(provider.id)}{provider.label}</h2>
-      <p>Which model should I use?</p>
+      <p>{provider.id === LLMProviders.Groq
+        ? 'I need a paid Groq plan. The free plan’s token limit is too low for my requests.'
+        : 'Which model should I use?'}</p>
       {picker('Model', models, (model) => onChoose({ method: 'key', provider, model }), () => setProvider(undefined))}
     </>
   }

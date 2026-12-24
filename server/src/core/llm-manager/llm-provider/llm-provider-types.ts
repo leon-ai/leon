@@ -82,6 +82,7 @@ export interface Provider {
   transport?: CompletionAttemptTiming['transport']
   compactionBinding?: string
   preconnectDraft?: (sessionId: string) => Promise<void>
+  prefillAgentPrompt?: () => Promise<void>
   beginForegroundTurn?: () => () => void
   acquireInference?: (params: CompletionParams) => Promise<() => void>
   runChatCompletion: (

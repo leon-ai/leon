@@ -422,8 +422,11 @@ export default class AISDKRemoteLLMProvider {
 
       const response = await globalThis.fetch(input, init)
 
+      const tokensPerMinute = Number(response.headers.get('x-ratelimit-limit-tokens'))
+
       onStreamEvent?.({
         type: 'response-headers',
+        ...(Number.isSafeInteger(tokensPerMinute) && tokensPerMinute > 0 ? { tokensPerMinute } : {}),
         transport: this.transport,
         ...((response.headers.get('x-request-id') || response.headers.get('request-id'))
           ? { requestId: (response.headers.get('x-request-id') || response.headers.get('request-id'))! }

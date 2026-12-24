@@ -22,20 +22,22 @@ it('rejects missing credentials and unknown models without sending a trial', asy
 })
 
 it.each([
-  [200, 'Pong!', null, null],
-  [200, 'Something else', 'expected reply', 'unexpected_reply'],
+  [200, 'Pong!', null, null, 250_000],
+  [200, 'pong', 'paid Groq plan', 'rate_limit', 8_000],
+  [200, 'pong', 'verify the token limit', 'unexpected_reply'],
+  [200, 'Something else', 'expected reply', 'unexpected_reply', 250_000],
   [401, key, 'model permissions', 'authorization'],
   [402, key, 'available credits', 'insufficient_credits'],
   [404, key, 'model access', 'model_unavailable'],
   [429, key, 'usage limit', 'rate_limit']
-] as const)('verifies the selected model in one isolated request (%i, %s)', async (status, content, message, reason) => {
+] as const)('verifies the selected model in one isolated request (%i, %s)', async (status, content, message, reason, capacity) => {
   // Use the actual adapter against a controlled transport, without loading a built server.
   vi.spyOn(FileHelper, 'dynamicImportFromFile').mockResolvedValue({ default: GroqLLMProvider })
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(
     status === 200 ? {
       id: 'chatcmpl-test', object: 'chat.completion', created: 0, model,
       choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }]
-    } : { error: { message: content, type: 'api_error' } }, { status }
+    } : { error: { message: content, type: 'api_error' } }, { status, headers: capacity ? { 'x-ratelimit-limit-tokens': String(capacity) } : {} }
   ))
 
   const error = await checkModelKey(provider, model, key)

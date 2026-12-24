@@ -935,19 +935,6 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     inputMediaTypes: []
   },
   /**
-   * @see https://openrouter.ai/z-ai/glm-5-turbo Model-specific reasoning support.
-   * @see https://openrouter.ai/docs/guides/routing/model-variants/nitro Model-specific fast routing.
-   */
-  {
-    provider: LLMProviders.OpenRouter,
-    model: 'z-ai/glm-5-turbo',
-    contextWindowTokens: 202_752,
-    label: 'z-ai/glm-5-turbo',
-    reasoning: TOGGLE_REASONING,
-    speed: ROUTABLE_SPEED,
-    inputMediaTypes: []
-  },
-  /**
    * @see https://openrouter.ai/moonshotai/kimi-k3.1-pro Model-specific reasoning support.
    * @see https://openrouter.ai/docs/guides/routing/model-variants/nitro Model-specific fast routing.
    */
@@ -1002,13 +989,13 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     inputMediaTypes: VIDEO_INPUTS
   },
   /**
-   * @see https://openrouter.ai/minimax/minimax-m3.1-flash:free
+   * @see https://openrouter.ai/minimax/minimax-m3.1-flash
    */
   {
     provider: LLMProviders.OpenRouter,
-    model: 'minimax/minimax-m3.1-flash:free',
-    contextWindowTokens: 1_000_000,
-    label: 'minimax/minimax-m3.1-flash:free',
+    model: 'minimax/minimax-m3.1-flash',
+    contextWindowTokens: 1_048_576,
+    label: 'minimax/minimax-m3.1-flash',
     reasoning: MANDATORY_XHIGH_REASONING,
     speed: AUTO_SPEED,
     inputMediaTypes: VIDEO_INPUTS
@@ -1226,19 +1213,6 @@ export const LLM_MODEL_CATALOG: readonly LLMModelCatalogEntry[] = [
     deferredToolLoading: DeferredToolLoading.AdditionalTools,
     contextWindowTokens: 400_000,
     label: 'GPT-5.4 mini',
-    reasoning: OPENAI_GPT_54_REASONING,
-    speed: AUTO_SPEED,
-    inputMediaTypes: DOCUMENT_INPUTS
-  },
-  /**
-   * @see https://developers.openai.com/api/docs/models/gpt-5.4-nano Model-specific reasoning support.
-   */
-  {
-    provider: LLMProviders.OpenAI,
-    supportsStructuredOutput: true,
-    model: 'gpt-5.4-nano',
-    contextWindowTokens: 400_000,
-    label: 'GPT-5.4 nano',
     reasoning: OPENAI_GPT_54_REASONING,
     speed: AUTO_SPEED,
     inputMediaTypes: DOCUMENT_INPUTS
