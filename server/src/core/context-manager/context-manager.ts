@@ -14,6 +14,7 @@ import {
 import { TOOLKIT_REGISTRY } from '@/core'
 import { LogHelper } from '@/helpers/log-helper'
 import { LeonRuntimeContextFile } from '@/core/context-manager/context-files/leon-runtime-context-file'
+import { LOCAL_INVENTORY_FILE, observedApplications } from './context-files/local-inventory-context-file'
 import { ContextFile } from '@/core/context-manager/context-file'
 import {
   createContextFiles,
@@ -263,7 +264,27 @@ export default class ContextManager {
     return content ? { [this.runtime.filename]: content } : {}
   }
 
-  /** Optional summaries can use fresh snapshots without starting host discovery. */
+  /**
+   * Prepare a cold profile through the existing worker. A bound device or
+   * disabled inventory must never trigger a scan of the server instead.
+   */
+  public prepareAppInventory(): void {
+    const inventory = this.resolveDefinition(LOCAL_INVENTORY_FILE)
+    if (inventory && !this.getContextDeviceIds(inventory.filename).length) {
+      this.queueRefresh('read', [inventory])
+    }
+  }
+
+  /**
+   * Read the profile's cached inventory without starting a synchronous probe.
+   */
+  public getObservedApplications(): string[] {
+    return observedApplications(this.getContextFileContent(LOCAL_INVENTORY_FILE, 'cached'))
+  }
+
+  /**
+   * Optional summaries can use fresh snapshots without starting host discovery.
+   */
   public getContextFileContent(filename: string, mode?: 'cached'): string | null {
     if (!this._isLoaded) {
       return null

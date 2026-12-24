@@ -2,9 +2,11 @@ import { clsx } from 'clsx'
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
+  type Ref,
   type FormEvent,
   type ChangeEvent,
   type KeyboardEvent
@@ -34,7 +36,13 @@ const DECORATION_ACTIVITY_MS = 6_000
 const HEIGHT_COMPARISON_TOLERANCE = 1
 const REDUCED_MOTION_MEDIA_QUERY = '(prefers-reduced-motion: reduce)'
 
+export interface QueryInputHandle {
+  suggest: (message: string) => void
+}
+
 interface QueryInputProps {
+  ref?: Ref<QueryInputHandle>
+  onDraftOccupied?: () => void
   sessionId?: string
   autoFocus?: boolean
   autoFocusKey?: string
@@ -53,6 +61,8 @@ interface QueryInputProps {
 }
 
 export function QueryInput({
+  ref,
+  onDraftOccupied,
   sessionId,
   autoFocus = false,
   autoFocusKey,
@@ -403,6 +413,25 @@ export function QueryInput({
       }
     }
   }
+
+  // Restoring a draft, recalling history or adding an attachment can start a
+  // message without a keystroke. Retire any pending choices in the feed.
+  const occupied = Boolean(draft || attachments.items.length || busy || onStop)
+  useLayoutEffect(() => {
+    if (occupied) {
+      onDraftOccupied?.()
+    }
+  }, [occupied, onDraftOccupied])
+
+  useImperativeHandle(ref, () => ({
+    suggest(message) {
+      if (message && !occupied) {
+        resetHistoryNavigation()
+        setQuery(message)
+      }
+      textareaRef.current?.focus({ preventScroll: true })
+    }
+  }))
 
   function resetHistoryNavigation(): void {
     historyIndexRef.current = -1

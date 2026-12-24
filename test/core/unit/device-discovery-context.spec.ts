@@ -108,6 +108,33 @@ it('does not substitute another device, merge ambiguous bindings, or ignore disa
   expect(disabled.getContextFileContent('ACTIVITY.md')).toBeNull()
 })
 
+it('limits app hints to installed apps seen running on the current device in presence order', () => {
+  const inventory = [
+    '## Apps Seen Running in Periodic Snapshots',
+    '- 1. obsidian | estimated process presence 5h',
+    '- 2. helper | estimated process presence 3h',
+    '- 3. Krita | estimated process presence 1h',
+    '- 4. /private/project',
+    '## Installed Apps Snapshot',
+    '- 1. Krita',
+    '- 2. Obsidian',
+    '- 3. Never opened',
+    '- 4. /private/project',
+    '## Peripherals and I/O',
+    '- 1. helper'
+  ].join('\n')
+  const manager = new ContextManager()
+  Object.assign(manager, { _isLoaded: true })
+  fs.writeFileSync(path.join(state.context, 'LOCAL_INVENTORY.md'), inventory)
+  expect(manager.getObservedApplications()).toEqual(['Obsidian', 'Krita'])
+  state.disabled = ['LOCAL_INVENTORY.md']
+  const disabled = new ContextManager()
+  Object.assign(disabled, { _isLoaded: true })
+  expect(disabled.getObservedApplications()).toEqual([])
+  state.bindings = { 'computer_use.cua': 'device-a' }
+  expect(manager.getObservedApplications()).toEqual([])
+})
+
 it('keeps local generation when no device binding exists and omits disabled device snapshot files', async () => {
   const manager = new ContextManager()
   Object.assign(manager, { _isLoaded: true })
