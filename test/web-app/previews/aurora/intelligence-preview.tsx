@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 
+import { LOCAL_LOAD_FAILURE, modelFailureMessage } from '../../../../server/src/core/onboarding/model-messages'
+import type { OnboardingFailure } from '../../../../server/src/core/telemetry/onboarding-reasons'
 import { Button } from '@/components/button'
 import type { ConnectionActivity } from '@/components/onboarding/machine'
 import {
-  ConnectionPanel, Intelligence, keyConnection, type ConnectionScreen, type ModelConnection
+  CONNECTION_CHECK_MESSAGE, LOCAL_LOADING_MESSAGE, ConnectionPanel, Intelligence,
+  keyConnection, type ConnectionScreen, type ModelConnection
 } from '@/components/onboarding/intelligence'
 import { getModelProviderLabel } from '@/data/model-catalog'
 import type { ConnectedModel } from '@/data/onboarding'
@@ -20,6 +23,16 @@ export const FELLOWS = [
   { id: 'codex', provider: 'openai', label: 'Connect my ChatGPT account', description: 'Found through Codex' },
   { id: 'opencode', provider: 'openrouter', label: 'Reuse my OpenRouter API key', description: 'Found through OpenCode' }
 ]
+export const CHECK_FAILURES = {
+  authorization: 'Invalid key or denied sign-in',
+  insufficient_credits: 'Insufficient credits',
+  rate_limit: 'Rate limit',
+  model_unavailable: 'Model unavailable or failed to load',
+  timeout: 'Timeout',
+  connection: 'Connection failed',
+  unexpected_reply: 'Unexpected reply'
+} satisfies Partial<Record<OnboardingFailure, string>>
+
 const CHECK_MS = 900
 const DOWNLOAD_INTERVAL_MS = 160
 const DOWNLOAD_STEP = 10
@@ -72,15 +85,16 @@ function account(provider: string, name: string): Example {
 interface PreviewProps {
   onActivity: (activity: ConnectionActivity) => void
   count: number
-  failNext: boolean
+  failure: keyof typeof CHECK_FAILURES | undefined
   onFailure: () => void
   onReady: () => void
 }
 
 /** The gallery owns every simulated transition. No credentials enter preview state. */
-export function IntelligencePreview({ count, failNext, onFailure, onReady, onActivity }: PreviewProps) {
+export function IntelligencePreview({ count, failure, onFailure, onReady, onActivity }: PreviewProps) {
   const [example, setExample] = useState<Example>()
   const [screen, setScreen] = useState<ConnectionScreen>()
+  const local = example?.provider === 'llamacpp'
 
   useEffect(() => {
     onActivity(!example ? 'confirm' : screen?.stage ?? 'confirm')
@@ -93,7 +107,7 @@ export function IntelligencePreview({ count, failNext, onFailure, onReady, onAct
   }
 
   function check(): void {
-    setScreen({ stage: 'checking', message: 'I’m checking that the model responds...' })
+    setScreen({ stage: 'checking', message: local ? LOCAL_LOADING_MESSAGE : CONNECTION_CHECK_MESSAGE })
   }
 
   useEffect(() => {
@@ -125,15 +139,17 @@ export function IntelligencePreview({ count, failNext, onFailure, onReady, onAct
       return
     }
     const timer = window.setTimeout(() => {
-      if (failNext) {
+      if (failure) {
+        const message = local ? LOCAL_LOAD_FAILURE
+          : modelFailureMessage(failure, example.signIn ? 'subscription' : 'key')
         onFailure()
-        setScreen({ stage: 'failed', message: 'I couldn’t reach the model. Try again or choose another connection.' })
+        setScreen({ stage: 'failed', message })
       } else {
         onReady()
       }
     }, CHECK_MS)
     return () => window.clearTimeout(timer)
-  }, [example, failNext, onFailure, onReady, screen])
+  }, [example, failure, local, onFailure, onReady, screen])
 
   return <Intelligence suggestions={FELLOWS.slice(0, count)} onChoose={choose}>
     {example && screen && <>

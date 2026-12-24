@@ -76,7 +76,7 @@ export function ConfigurationView({
             I share anonymous setup and usage statistics to help spot problems and improve reliability. I never include your messages, files or API keys.{' '}
             <a className="inline-link" href={TELEMETRY_GUIDE} target="_blank" rel="noreferrer">Learn more</a>
           </p>}
-          {failed && <p role="alert">I couldn’t start our conversation. Please try again.</p>}
+          {failed && <p role="alert">I couldn’t start our conversation. Try again or go back to change the connection.</p>}
           {onFinish && onBack && <div className="configuration-actions">
             <Button disabled={Boolean(busy)} onClick={onBack}>Back</Button>
             <Button disabled={Boolean(busy)} variant="primary" onClick={onFinish}>Meet Leon</Button>

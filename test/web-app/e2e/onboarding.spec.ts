@@ -168,6 +168,7 @@ test('Desktop returns only after the selected subscription connects in the brows
   })
   await page.route('**/api/v1/onboarding/sign-in', (route) => route.fulfill({ json: {
     waiting: result === 'waiting',
+    message: result === 'failed' ? 'I waited too long for sign-in. Please sign in again.' : undefined,
     connected: result === 'connected' ? { provider, name: 'ChatGPT' } : undefined
   } }))
   await page.route(DESKTOP_SIGN_IN_RETURN_PATH, (route) => {
@@ -188,7 +189,7 @@ test('Desktop returns only after the selected subscription connects in the brows
   await chat.click()
   result = 'failed'
   await start.click()
-  await expect(setup.getByRole('alert')).toContainText('couldn’t finish signing in')
+  await expect(setup.getByRole('alert')).toContainText('Please sign in again')
   expect(returns).toBe(0)
 
   result = 'waiting'
@@ -374,6 +375,7 @@ test('local setup waits for approval and follows each file through a reload befo
   let started = false
   let approved = false
   let activated = ''
+  let loadAttempts = 0
   await page.route('**/api/v1/profile-auth', (route) => route.fulfill({
     json: { authenticated: true, profile_name: ui.profile, onboarding: true }
   }))
@@ -385,6 +387,10 @@ test('local setup waits for approval and follows each file through a reload befo
     const { action, download, model } = route.request().postDataJSON()
     expect(action).toBe('local')
     if (model) {
+      loadAttempts += 1
+      if (loadAttempts === 1) {
+        return route.fulfill({ status: 422, json: { message: 'I couldn’t load this local model.' } })
+      }
       activated = model
       return route.fulfill({ json: { connected: { provider: 'llamacpp', name: model } } })
     }
@@ -420,6 +426,10 @@ test('local setup waits for approval and follows each file through a reload befo
   await expect(page.getByText('50%')).toBeVisible()
   expect(activated).toBe('')
   localJob.progress = { stage: 'installed', model: 'example/part-1.gguf' }
+  await expect(page.getByRole('alert')).toContainText('couldn’t load')
+  await expect(page.getByRole('button', { name: 'Meet Leon' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Choose another' })).toBeVisible()
+  await page.getByRole('button', { name: 'Retry' }).click()
   await expect(page.getByRole('button', { name: 'Meet Leon' })).toBeVisible()
   expect(activated).toBe('example/part-1.gguf')
   await page.getByRole('button', { name: 'Back' }).click()

@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { FileHelper } from '@/helpers/file-helper'
 import { getLLMModelCatalogEntries } from '@/core/llm-manager/llm-model-catalog'
+import { FellowAuthType } from '@/core/llm-manager/fellows/fellow-discovery'
+import DeepSeekLLMProvider from '@/core/llm-manager/llm-providers/deepseek/deepseek-llm-provider'
 import GroqLLMProvider from '@/core/llm-manager/llm-providers/groq/groq-llm-provider'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { checkModelKey } from '@/core/onboarding/model-check'
@@ -29,6 +31,7 @@ it.each([
   [401, key, 'model permissions', 'authorization'],
   [402, key, 'available credits', 'insufficient_credits'],
   [404, key, 'model access', 'model_unavailable'],
+  [408, key, 'waited too long', 'timeout'],
   [429, key, 'usage limit', 'rate_limit']
 ] as const)('verifies the selected model in one isolated request (%i, %s)', async (status, content, message, reason, capacity) => {
   // Use the actual adapter against a controlled transport, without loading a built server.
@@ -54,4 +57,24 @@ it.each([
   } else {
     expect(error).toBeNull()
   }
+})
+
+it('checks a discovered custom model at its own endpoint without exposing a rejected key', async () => {
+  const source = {
+    id: 'connection', sources: ['OpenCode'], authType: FellowAuthType.APIKey,
+    provider: LLMProviders.DeepSeek, model: 'custom-model', baseURL: 'https://provider.invalid/v1'
+  }
+  vi.spyOn(FileHelper, 'dynamicImportFromFile').mockResolvedValue({ default: DeepSeekLLMProvider })
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    Response.json({ error: { message: key, type: 'api_error' } }, { status: 402 })
+  )
+
+  const result = await checkModelKey(source.provider, source.model, key, undefined, source)
+
+  expect(fetch).toHaveBeenCalledTimes(1)
+  const [url, request] = fetch.mock.calls[0]!
+  expect(String(url)).toBe(source.baseURL + '/chat/completions')
+  expect(JSON.parse(String(request?.body)).model).toBe(source.model)
+  expect(result?.reason).toBe('insufficient_credits')
+  expect(JSON.stringify(result)).not.toContain(key)
 })

@@ -197,7 +197,7 @@ export default class LLMProvider {
   /**
    * Initialize the LLM provider
    */
-  public async init(): Promise<boolean> {
+  public async init(options?: { reuseLocal?: boolean }): Promise<boolean> {
     LogHelper.title('LLM Provider')
     LogHelper.info('Initializing LLM provider...')
     this.llamaCPPServerBootErrorMessage = null
@@ -253,6 +253,17 @@ export default class LLMProvider {
       workflowTarget,
       agentTarget
     )
+
+    // Onboarding already loaded the selected weights. Recheck the native
+    // server in case it stopped or another profile loaded a different model.
+    if (options?.reuseLocal && shouldShareLocalProvider &&
+        workflowTarget.provider === LLMProviders.LlamaCPP &&
+        this.workflowLLMProvider === this.agentLLMProvider &&
+        this.workflowLLMProvider?.modelName === workflowTarget.model &&
+        this.workflowLLMProvider.boot) {
+      await this.workflowLLMProvider.boot()
+      return true
+    }
 
     this.dispose()
 

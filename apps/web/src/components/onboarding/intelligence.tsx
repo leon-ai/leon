@@ -20,6 +20,9 @@ import { LLMProviderIcon } from '@/components/llm-provider-icon'
 import { modelProviders, type ModelProvider } from '@/data/model-catalog'
 import { SetupPlan } from './setup-plan'
 
+export const LOCAL_LOADING_MESSAGE = 'I’m loading the local model...'
+export const CONNECTION_CHECK_MESSAGE = 'I’m checking the connection...'
+
 const FIND_MODEL = 'recommend'
 const DOWNLOAD_LABELS = {
   weights: 'Downloading model',
@@ -119,7 +122,7 @@ export function ConnectionPanel({
     </>}
     {screen.stage === 'failed' && <p role="alert">{screen.message}</p>}
     <div className="configuration-actions">
-      <Button onClick={onBack}>{busy ? 'Cancel' : 'Back'}</Button>
+      <Button onClick={onBack}>{busy ? 'Cancel' : screen.stage === 'failed' ? 'Choose another' : 'Back'}</Button>
       {screen.stage === 'authorizing' && authorizationControls}
       {!busy && <Button variant="primary" onClick={() => void onContinue()}>
         {screen.stage === 'confirm' ? screen.action : screen.stage === 'recommended' ? 'Download model' : 'Retry'}

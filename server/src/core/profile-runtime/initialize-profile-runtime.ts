@@ -8,13 +8,13 @@ import {
 /**
  * Reload profile model services after a model or account changes.
  */
-export async function refreshActiveProfileLLMRuntime(): Promise<boolean> {
+export async function refreshActiveProfileLLMRuntime(options?: { reuseLocal?: boolean }): Promise<boolean> {
   // A command's temporary session model must not become the profile default.
   return runWithConversationSession({
     sessionId: getActiveConversationSessionId() || ''
   }, async () => {
     const { LLM_PROVIDER, LLM_MANAGER, PULSE_MANAGER } = await import('@/core')
-    const isProviderReady = await LLM_PROVIDER.init()
+    const isProviderReady = await LLM_PROVIDER.init(options)
 
     if (isProviderReady) {
       await LLM_MANAGER.init()

@@ -5,9 +5,9 @@ import type { OnboardingFailure } from '../telemetry/onboarding-reasons'
  * Classify structured errors without inspecting messages, URLs or provider response bodies.
  * Fetch wraps network errors in a TypeError with a system error as its cause.
  */
-export function classifySetupFailure(error: unknown): OnboardingFailure {
+export function classifySetupFailure(error: unknown, context?: 'model'): OnboardingFailure {
   for (const item of [error, (error as Error | null)?.cause]) {
-    const detail = item as (NodeJS.ErrnoException & { statusCode?: number, status?: number }) | null
+    const detail = item as (NodeJS.ErrnoException & { statusCode?: number, status?: number, response?: { status?: number } }) | null
     switch (detail?.code) {
       case 'ENOSPC':
       case 'EDQUOT':
@@ -27,7 +27,11 @@ export function classifySetupFailure(error: unknown): OnboardingFailure {
       case 'EHOSTUNREACH':
         return 'connection'
     }
-    if ((detail?.statusCode ?? detail?.status) === 402) {
+    const status = detail?.statusCode ?? detail?.status ?? detail?.response?.status
+    if (context === 'model' && status === 404) {
+      return 'model_unavailable'
+    }
+    if (status === 402) {
       return 'insufficient_credits'
     }
     const reason = classifyRequestFailure(item)
