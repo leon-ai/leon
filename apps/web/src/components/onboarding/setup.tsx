@@ -9,7 +9,10 @@ import { useOnboarding, useOnboardingView, type ConnectedModel, type Introductio
 import { useProfile } from '@/data/profile'
 import { Button } from '@/components/button'
 import { ConfigurationView } from './configuration'
-import { ConnectionPanel, Intelligence, keyConnection, type ModelConnection, type ConnectionScreen } from './intelligence'
+import {
+  CONNECTION_CHECK_MESSAGE, LOCAL_LOADING_MESSAGE, ConnectionPanel, Intelligence,
+  keyConnection, type ModelConnection, type ConnectionScreen
+} from './intelligence'
 
 interface Attempt extends ConnectedModel {
   choice: ModelConnection
@@ -46,7 +49,7 @@ function localAttempt(localJob: LocalModelJob): Attempt {
   const { progress } = localJob
   return {
     ...selected({ method: 'local' }), localJob,
-    screen: progress.stage === 'installed' ? { stage: 'checking', message: 'I’m connecting to the model...' } : progress
+    screen: progress.stage === 'installed' ? { stage: 'checking', message: LOCAL_LOADING_MESSAGE } : progress
   }
 }
 
@@ -60,6 +63,13 @@ export function Setup() {
   const connected = selection === null ? undefined : selection ?? status?.connected
   const request = useRef<AbortController | null>(null)
   const cancellation = useRef<Promise<unknown> | undefined>(undefined)
+
+  function cancelSetup(): void {
+    cancellation.current = requestAPI('onboarding', {
+      method: 'POST', body: JSON.stringify({ action: 'cancel' })
+    }).catch(() => undefined)
+  }
+
   const meet = useMutation({
     networkMode: 'always',
     mutationFn: () => requestAPI<{ introduction: Introduction }>('onboarding', {
@@ -96,7 +106,7 @@ export function Setup() {
   const login = useQuery({
     enabled: waiting,
     queryKey: ['onboarding-sign-in', profile, attempt?.provider, waiting],
-    queryFn: ({ signal }) => requestAPI<{ waiting: boolean, connected?: ConnectedModel }>('onboarding/sign-in', { signal }),
+    queryFn: ({ signal }) => requestAPI<{ waiting: boolean, connected?: ConnectedModel, message?: string }>('onboarding/sign-in', { signal }),
     // The browser can cover or minimize Desktop during the provider's sign-in.
     refetchIntervalInBackground: isDesktopClient(),
     refetchInterval: 1_000, retry: false, gcTime: 0
@@ -111,7 +121,13 @@ export function Setup() {
       setConnected(login.data.connected)
       setAttempt(undefined)
     } else {
-      setAttempt({ ...attempt, screen: { stage: 'failed', message: 'I couldn’t finish signing in. Please try again.' } })
+      if (login.isError) {
+        // A polling failure can leave the browser listener running.
+        cancelSetup()
+      }
+      const message = login.isError ? 'I lost contact with my server. Please try signing in again.'
+        : login.data?.message ?? 'I couldn’t finish signing in. Please try again.'
+      setAttempt({ ...attempt, screen: { stage: 'failed', message } })
     }
   }, [login.data, login.isError, login.isFetching, attempt, waiting])
 
@@ -129,9 +145,7 @@ export function Setup() {
     request.current?.abort()
     if (waiting || (attempt?.choice.method === 'local' && !attempt.choice.model)) {
       // Return to the picker immediately, but let the installer release its files before retrying.
-      cancellation.current = requestAPI('onboarding', {
-        method: 'POST', body: JSON.stringify({ action: 'cancel' })
-      }).catch(() => undefined)
+      cancelSetup()
     }
     setAttempt(undefined)
   }
@@ -147,8 +161,9 @@ export function Setup() {
     request.current = controller
     const pending = { choice, provider: current.provider, name: current.name }
     const assessing = choice.method === 'local' && !choice.model
+    const message = choice.method === 'local' ? LOCAL_LOADING_MESSAGE : CONNECTION_CHECK_MESSAGE
     setAttempt({ ...pending, screen: assessing ? { stage: 'fitting', steps: [] }
-      : { stage: 'checking', message: 'I’m checking the connection...' } })
+      : { stage: 'checking', message } })
     try {
       await cancellation.current
       controller.signal.throwIfAborted()
@@ -186,9 +201,17 @@ export function Setup() {
       setAttempt({ ...selected({ method: 'local' }),
         screen: { stage: 'failed', message: 'I lost track of the download. Please retry.' } })
     } else if (local.data?.progress.stage === 'installed') {
-      void connect(selected({ method: 'local', model: local.data.progress.model }))
+      const { model } = local.data.progress
+      // Keep the installed file selectable even if native startup fails.
+      client.setQueryData<typeof status>(key, (current) => {
+        if (!current || current.localModels.includes(model)) {
+          return current
+        }
+        return { ...current, localModels: [...current.localModels, model] }
+      })
+      void connect(selected({ method: 'local', model }))
     }
-  }, [job, local.data, local.isError, connect])
+  }, [job, local.data, local.isError, connect, client, key])
 
   const panel = job && local.data?.id === job.id ? localAttempt(local.data) : attempt
 
@@ -203,9 +226,7 @@ export function Setup() {
     distribution={status?.distribution} machine={status?.machine ?? 'computer'} step={connected ? 'ready' : 'model'}
     activity={panel?.screen.stage ?? 'confirm'}
     onBack={() => {
-      if (connected?.provider === 'llamacpp' && status && !status.localModels.includes(connected.name)) {
-        client.setQueryData(key, { ...status, localModels: [...status.localModels, connected.name] })
-      }
+      meet.reset()
       setConnected(null)
     }} onFinish={() => meet.mutate()} busy={meet.isPending} failed={meet.isError}>
     {status && <Intelligence suggestions={status.suggestions} localModels={status.localModels}

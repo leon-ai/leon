@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import http from 'node:http'
 
+import { classifyRequestFailure, RequestFailure } from '@/helpers/request-failure'
 import type { ConnectionSummary } from '@/core/connections/connection-store'
 import {
   getActiveProfileName,
@@ -45,12 +46,12 @@ export async function startOpenRouterSignIn(
   })
   void complete.catch(() => undefined)
   let consumed = false
-  const timer = setTimeout(() => cancel(), AUTH_TIMEOUT_MS)
-  const cancel = (): void => {
+  const timer = setTimeout(() => cancel('timeout'), AUTH_TIMEOUT_MS)
+  const cancel = (reason: RequestFailure['reason'] = 'unknown'): void => {
     cancellation.abort()
     clearTimeout(timer)
     server.close()
-    reject(new Error('OpenRouter sign-in ended. Use /connection ai connect openrouter to try again.'))
+    reject(new RequestFailure('OpenRouter sign-in ended. Use /connection ai connect openrouter to try again.', reason))
   }
 
   const server = http.createServer((request, response) => {
@@ -68,7 +69,7 @@ export async function startOpenRouterSignIn(
     const code = callback.searchParams.get('code')
     if (!code || callback.searchParams.has('error')) {
       response.writeHead(400).end('Sign-in was not completed. Return to Leon AI to try again.')
-      cancel()
+      cancel('authorization')
       return
     }
 
@@ -93,7 +94,7 @@ export async function startOpenRouterSignIn(
         redirect: 'error'
       })
       if (!exchange.ok) {
-        throw new Error('OpenRouter did not accept this sign-in.')
+        throw new RequestFailure('OpenRouter did not accept this sign-in.', classifyRequestFailure(exchange))
       }
 
       const token = await exchange.json() as { key?: string }
@@ -117,9 +118,10 @@ export async function startOpenRouterSignIn(
       })
       await useModelAccount(account.provider, model)
       resolve(account)
-    }).catch(() => {
-      reject(new Error(
-        'I could not finish OpenRouter sign-in. Please try /connection ai connect openrouter again.'
+    }).catch((error: unknown) => {
+      reject(new RequestFailure(
+        'I could not finish OpenRouter sign-in. Please try /connection ai connect openrouter again.',
+        classifyRequestFailure(error)
       ))
     })
   })

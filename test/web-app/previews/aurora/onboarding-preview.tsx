@@ -10,7 +10,7 @@ import {
   CONFIGURATION_STEPS, ConfigurationView, type ConfigurationStep
 } from '@/components/onboarding/configuration'
 import { installationTasks, type SetupTask } from '@/components/onboarding/setup-plan'
-import { FELLOWS, IntelligencePreview } from './intelligence-preview'
+import { CHECK_FAILURES, FELLOWS, IntelligencePreview } from './intelligence-preview'
 import { PersonalizationPreview } from './personalization-preview'
 
 const PREVIEW_STEP_MS = 2_400
@@ -67,7 +67,8 @@ export default function OnboardingPreview() {
   const [distribution, setDistribution] = useState<LinuxDistribution | ''>('ubuntu')
   const [count, setCount] = useState(2)
   const [suggestName, setSuggestName] = useState(true)
-  const [failNext, setFailNext] = useState(false)
+  const [failure, setFailure] = useState<keyof typeof CHECK_FAILURES | ''>('')
+  const [meetFailed, setMeetFailed] = useState(false)
   const [replay, setReplay] = useState(0)
   const [playing, setPlaying] = useState(animate)
   const [tick, setTick] = useState(0)
@@ -103,6 +104,7 @@ export default function OnboardingPreview() {
   function show(next: ConfigurationStep): void {
     setPlaying(false)
     setPersonalizing(false)
+    setMeetFailed(false)
     setStep(next)
   }
 
@@ -162,20 +164,25 @@ export default function OnboardingPreview() {
         </select></label>
         <label><input type="checkbox" checked={suggestName} onChange={(event) => setSuggestName(event.target.checked)} />
           Suggest a name</label>
-        <label><input type="checkbox" checked={failNext} onChange={(event) => setFailNext(event.target.checked)} />
-          Fail next check</label>
+        {step === 'ready'
+          ? <label><input type="checkbox" checked={meetFailed} onChange={(event) => setMeetFailed(event.target.checked)} />
+            Show conversation startup error</label>
+          : <label>Next model check <select value={failure} onChange={(event) => setFailure(event.target.value as typeof failure)}>
+            <option value="">Success</option>
+            {Object.entries(CHECK_FAILURES).map(([reason, label]) => <option key={reason} value={reason}>{label}</option>)}
+          </select></label>}
       </>}
       <Button variant="secondary" onClick={restart}>Replay from start</Button>
     </div>
     {personalizing ? <PersonalizationPreview key={replay} suggestedName={suggestName ? 'Alex' : undefined}
       onClose={() => show('model')} onRestart={() => setReplay(replay + 1)} />
       : <div className="configuration-preview" ref={frame} style={CONFIGURATION_WINDOW}>
-        <ConfigurationView key={replay} showMetricsNotice step={step} machine={machine} activity={activity}
+        <ConfigurationView key={replay} showMetricsNotice failed={meetFailed} step={step} machine={machine} activity={activity}
           tasks={previewTasks(step, playing && animate ? tick / PREVIEW_TICKS : sampleProgress)}
           distribution={machine.startsWith('linux-') && distribution || undefined}
           onBack={() => show('model')} onFinish={() => setPersonalizing(true)}>
-          {playing && animate ? null : <IntelligencePreview key={count} count={count} failNext={failNext} onActivity={setActivity}
-            onFailure={() => setFailNext(false)} onReady={() => setStep('ready')} />}
+          {playing && animate ? null : <IntelligencePreview key={count} count={count} failure={failure || undefined} onActivity={setActivity}
+            onFailure={() => setFailure('')} onReady={() => setStep('ready')} />}
         </ConfigurationView>
       </div>}
     <p className="gallery-notice">

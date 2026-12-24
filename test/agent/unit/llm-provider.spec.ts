@@ -794,6 +794,41 @@ describe('LLMProvider', () => {
     await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
   })
 
+  it('keeps the loaded local model through setup and replaces it when the full path changes', async () => {
+    const target = {
+      ...celerisTarget, provider: LLMProviders.LlamaCPP, isLocal: true,
+      model: path.resolve('first', 'model.gguf'), label: 'llamacpp/model.gguf'
+    }
+    const state = CONFIG_STATE.getModelState()
+    const localState = {
+      ...state, getWorkflowTarget: () => target, getAgentTarget: () => target
+    } as typeof state
+    const loaded: string[] = []
+
+    class LocalProvider {
+      public readonly modelName = target.model
+      public boot = vi.fn().mockResolvedValue(undefined)
+
+      public constructor() {
+        loaded.push(this.modelName)
+      }
+    }
+
+    vi.spyOn(FileHelper, 'dynamicImportFromFile').mockResolvedValue({ default: LocalProvider })
+    const manager = new LLMProvider()
+
+    await vi.mocked(CONFIG_STATE.getModelState).withImplementation(() => localState, async () => {
+      await manager.init()
+      await manager.init({ reuseLocal: true })
+      expect(loaded).toEqual([target.model])
+
+      target.model = path.resolve('second', 'model.gguf')
+      await manager.init({ reuseLocal: true })
+      expect(loaded).toEqual([path.resolve('first', 'model.gguf'), target.model])
+    })
+    manager.dispose()
+  })
+
   it.each([1, 2])('keeps initialization recoverable when account lookup %s fails', async (failedLookup) => {
     const dispose = vi.fn()
     class ReadyProvider {

@@ -62,7 +62,7 @@ describe('OpenRouter account sign-in', () => {
       expect(account.use).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^openrouter\./), 'anthropic/test-model')
       expect(signIn.url).not.toContain('private-router-key')
     } else {
-      await expect(signIn.complete).rejects.toThrow('finish OpenRouter sign-in')
+      await expect(signIn.complete).rejects.toMatchObject({ reason: 'authorization', message: expect.stringContaining('finish OpenRouter sign-in') })
       expect(account.save).not.toHaveBeenCalled()
       expect(account.use).not.toHaveBeenCalled()
     }

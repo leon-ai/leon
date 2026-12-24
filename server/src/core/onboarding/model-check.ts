@@ -1,6 +1,8 @@
 import type { AxiosResponse } from 'axios'
 
+import { modelFailureMessage } from './model-messages'
 import { classifySetupFailure } from './failure'
+import type { FellowConnection } from '../llm-manager/fellows/fellow-discovery'
 import { loadProvider } from '../llm-manager/load-provider'
 import { LLMDuties, LLMProviders } from '../llm-manager/types'
 import {
@@ -17,6 +19,24 @@ const CHECK_TOKEN_LIMIT = 64
 const EXPECTED_REPLY = 'pong'
 
 /**
+ * Keep inference diagnostics when available and handle wrapped transport errors.
+ */
+function classifyModelFailure(error: unknown): OnboardingFailure {
+  const failure = classifyInferenceFailure(error)
+  switch (failure) {
+    case 'connection_refused':
+      return 'connection'
+    case 'authorization':
+    case 'rate_limit':
+    case 'timeout':
+    case 'connection':
+      return failure
+    default:
+      return classifySetupFailure(error, 'model')
+  }
+}
+
+/**
  * Check the selected credentials without history, tools, saved credentials or retries.
  */
 export async function checkModelKey(
@@ -24,10 +44,12 @@ export async function checkModelKey(
   model: string,
   apiKey: string,
   signal?: AbortSignal,
-  baseURL?: string
+  source?: FellowConnection
 ): Promise<{ reason: OnboardingFailure, message: string } | null> {
   const entry = getLLMModelCatalogEntry(provider, model)
-  if (!entry) {
+  // Discovered connections can name a custom model on their own endpoint.
+  // Only the server can supply a discovery result. Manual choices must be in the catalog.
+  if (!model.trim() || (!entry && !source)) {
     return { reason: 'model_unavailable', message: 'I couldn’t find this model. Choose another model.' }
   }
   if (!apiKey.trim() || /[\r\n]/.test(apiKey)) {
@@ -36,15 +58,17 @@ export async function checkModelKey(
 
   const timeout = AbortSignal.timeout(CHECK_TIMEOUT_MS)
   const cancellation = signal ? AbortSignal.any([signal, timeout]) : timeout
-  const effort = getLowestSupportedReasoningEffort(entry.reasoning)
-  const adapter = await loadProvider({
-    provider, model, label: entry.label, isLocal: false, isEnabled: true, isResolved: true,
-    accountCredentials: { api_key: apiKey.trim(), ...(baseURL ? { base_url: baseURL } : {}) }
-  })
-
+  const effort = entry && getLowestSupportedReasoningEffort(entry.reasoning)
+  const baseURL = source?.baseURL
+  let adapter: Awaited<ReturnType<typeof loadProvider>> | undefined
   let capacity: number | undefined
 
   try {
+    adapter = await loadProvider({
+      provider, model, label: entry?.label ?? model, isLocal: false, isEnabled: true, isResolved: true,
+      accountCredentials: { api_key: apiKey.trim(), ...(baseURL ? { base_url: baseURL } : {}) }
+    })
+    cancellation.throwIfAborted()
     const response = await adapter.runChatCompletion(`Ping. Reply only with "${EXPECTED_REPLY}".`, {
       dutyType: LLMDuties.Inference, systemPrompt: '', maxTokens: CHECK_TOKEN_LIMIT,
       onStreamEvent(event) {
@@ -75,31 +99,11 @@ export async function checkModelKey(
 
     const { rawResult } = normalizeCompletionResultForOpenAICompatibleProvider(response as AxiosResponse)
     return rawResult.trim().toLowerCase().replace(/[.!]$/, '') === EXPECTED_REPLY
-      ? null : { reason: 'unexpected_reply', message: 'I didn’t get the expected reply. Try again or choose another model.' }
+      ? null : { reason: 'unexpected_reply', message: modelFailureMessage('unexpected_reply', 'key') }
   } catch (error) {
-    // Provider exceptions may include the entire request. Only return fixed messages.
-    const status = (error as { statusCode?: number } | null)?.statusCode
-    if (status === 402) {
-      return { reason: 'insufficient_credits', message: 'I need available credits on this account. Check your balance or choose another connection.' }
-    }
-    if (status === 404) {
-      return { reason: 'model_unavailable', message: 'I couldn’t reach this model. Check model access or choose another model.' }
-    }
-    const failure = timeout.aborted ? 'timeout' : classifyInferenceFailure(error)
-    switch (failure) {
-      case 'authorization':
-        return { reason: 'authorization', message: 'I couldn’t access this model. Check your API key and model permissions.' }
-      case 'rate_limit':
-        return { reason: 'rate_limit', message: 'I hit a usage limit. Check your quota or try again later.' }
-      case 'timeout':
-        return { reason: 'timeout', message: 'I waited too long for the model to reply. Please try again.' }
-      default:
-        return {
-          reason: failure === 'connection_refused' || failure === 'connection' ? 'connection' : classifySetupFailure(error),
-          message: 'I couldn’t reach the model. Check your connection and try again.'
-        }
-    }
+    const reason = timeout.aborted ? 'timeout' : classifyModelFailure(error)
+    return { reason, message: modelFailureMessage(reason, 'key') }
   } finally {
-    adapter.dispose?.()
+    adapter?.dispose?.()
   }
 }

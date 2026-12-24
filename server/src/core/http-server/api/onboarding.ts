@@ -8,11 +8,11 @@ import {
 } from '@@/bridges/runtime/contracts/onboarding'
 import { IS_CI, LLM_DIR_PATH } from '@/constants'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
-import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { getLinuxDistribution, getMachineKind } from '@@/bridges/runtime/nodejs/machine'
 import { classifySetupFailure } from '@/core/onboarding/failure'
-import { assessLocalModel } from '@/core/onboarding/local-model'
+import { assessLocalModel, connectLocalModel } from '@/core/onboarding/local-model'
 import { checkModelKey } from '@/core/onboarding/model-check'
+import { LOCAL_LOAD_FAILURE, modelFailureMessage } from '@/core/onboarding/model-messages'
 import { hasOnboarding, readSetup, saveSetup, introduction } from '@/core/onboarding/state'
 import { getTelemetrySetting, recordActivation, recordOnboarding } from '@/core/telemetry/profile-telemetry'
 import type { OnboardingMetric } from '@/core/telemetry/onboarding-contract'
@@ -57,7 +57,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
   // Runtime binaries and model files are shared across profiles. Serialize writes,
   // but expose progress and controls only to the profile that started the job.
   let local: ReturnType<typeof assessLocalModel> | undefined
-  const signedIn = new Set<string>()
+  const signInResults = new Map<string, Pick<OnboardingStatus, 'connected'> & { message?: string }>()
   const signIns = new Map<string, LLMAccountSignIn>()
 
   app.addHook('onRequest', async (request, reply) => {
@@ -136,7 +136,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
           local = undefined
         }
       }
-      signedIn.delete(profile)
+      signInResults.delete(profile)
       signIns.get(profile)?.cancel()
       signIns.delete(profile)
       return {}
@@ -152,6 +152,8 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
       }
     }
 
+    const controller = new AbortController()
+    reply.raw.once('close', () => controller.abort())
     let attempt: Pick<OnboardingMetric, 'step' | 'question'> | undefined
     try {
       const state = readSetup()
@@ -209,24 +211,15 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
       const fellow = body.action === 'fellow'
         ? (await discoverFellows()).connections.find((item) => item.id === body.id) : undefined
 
-      // A discovered Groq key must pass the same capacity check as a pasted key.
+      // Check the selected endpoint with the same key we will save. Listing
+      // models alone cannot confirm inference access or available credits.
       const credentials = body.action === 'key' ? body
-        : fellow?.provider === LLMProviders.Groq
+        : fellow?.authType === FellowAuthType.APIKey
           ? { ...fellow, key: await readFellowAPIKey(fellow) } : undefined
 
       if (credentials) {
         const { provider, model, key } = credentials
-        const baseURL = fellow?.baseURL
-        const entry = getLLMModelCatalogEntry(provider, model)
-
-        if (!entry) {
-          report('failed', 'model_unavailable')
-          return reply.code(400).send({ message: 'I couldn’t find this model.' })
-        }
-
-        const controller = new AbortController()
-        reply.raw.once('close', () => controller.abort())
-        const error = await checkModelKey(provider, model, key, controller.signal, baseURL)
+        const error = await checkModelKey(provider, model, key, controller.signal, fellow)
         if (error || controller.signal.aborted) {
           if (controller.signal.aborted) {
             report('cancelled')
@@ -235,22 +228,38 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
           }
           return reply.code(422).send({ message: error?.message ?? 'I stopped the check.' })
         }
+        const label = getLLMModelCatalogEntry(provider, model)?.label ?? model
         await saveModelAccount(provider, model, {
-          auth_kind: FellowAuthType.APIKey, api_key: key.trim(), model, ...(baseURL ? { base_url: baseURL } : {})
-        }, entry.label)
-        state.connected = { provider, name: entry.label }
+          auth_kind: FellowAuthType.APIKey, api_key: key.trim(), model, ...(fellow?.baseURL ? { base_url: fellow.baseURL } : {})
+        }, label)
+        state.connected = { provider, name: label }
       } else if (body.action === 'local') {
+        // Do not replay a completed download on reload if loading fails.
+        if (installed) {
+          local = undefined
+        }
         if (!body.model || !(await listInstalledLLMModels(LLM_DIR_PATH)).includes(body.model)) {
           report('failed', 'model_unavailable')
-          return reply.code(409).send({ message: 'I couldn’t find this model.' })
+          return reply.code(409).send({ message: 'I couldn’t find this model. Download it again or choose another model.' })
         }
-        const provider = LLMProviders.LlamaCPP
-        await CONFIG_STATE.getModelState().setUnifiedTarget(`${provider}/${body.model}`)
-        state.connected = { provider, name: body.model }
+
+        try {
+          await connectLocalModel(state.sessionId, body.model, controller.signal)
+        } catch (error) {
+          if (controller.signal.aborted) {
+            report('cancelled')
+            return reply.code(409).send({ message: 'I stopped loading the model.' })
+          }
+          const reason = classifySetupFailure(error)
+          report('failed', reason === 'unknown' ? 'model_unavailable' : reason)
+          return reply.code(422).send({ message: LOCAL_LOAD_FAILURE })
+        }
+        state.connected = { provider: LLMProviders.LlamaCPP, name: body.model }
       } else if (body.action === 'fellow' || body.action === 'subscription') {
         const provider = body.action === 'subscription' ? body.provider : fellow?.provider
         if (!provider) {
-          throw new Error('Unknown connection.')
+          report('failed', 'authorization')
+          return reply.code(409).send({ message: 'I couldn’t find this connection. Reconnect in the original app or choose another way.' })
         }
         if (fellow && fellow.authType !== FellowAuthType.ChatGPT) {
           await connectFellow(fellow)
@@ -271,19 +280,22 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
               ? 'My sign-in port is busy. Finish any other sign-in or close the app using it, then try again.'
               : 'I couldn’t start the browser sign-in. Please try again or choose another connection.' })
           }
-          signedIn.delete(profile)
+          signInResults.delete(profile)
           signIns.set(profile, signIn)
           void signIn.complete.then(async () => {
             if (signIns.get(profile) === signIn) {
-              await saveSetup({ ...state, connected: { provider, name } })
-              signedIn.add(profile)
+              const connected = { provider, name }
+              await saveSetup({ ...state, connected })
+              signInResults.set(profile, { connected })
               report('completed')
             } else {
               report('cancelled')
             }
           }).catch((error: unknown) => {
             if (signIns.get(profile) === signIn) {
-              report('failed', classifySetupFailure(error))
+              const reason = classifySetupFailure(error)
+              report('failed', reason)
+              signInResults.set(profile, { message: modelFailureMessage(reason, 'subscription') })
             } else {
               report('cancelled')
             }
@@ -310,6 +322,10 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
       } else {
         report('failed', reason)
       }
+      if (method === 'fellow' || method === 'key') {
+        return reply.code(409).send({ message: reason === 'unknown'
+          ? 'I couldn’t use this connection. Try again or choose another way.' : modelFailureMessage(reason, 'key') })
+      }
       return reply.code(409).send({ message: 'I couldn’t finish this step. Please try again.' })
     } finally {
       active.delete(profile)
@@ -319,6 +335,6 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
   app.get(route + '/sign-in', async () => {
     const profile = getActiveProfileName()
     // A failed attempt must never look successful because a previous account was saved.
-    return { waiting: signIns.has(profile), connected: signedIn.has(profile) ? readSetup().connected : undefined }
+    return { waiting: signIns.has(profile), ...signInResults.get(profile) }
   })
 }

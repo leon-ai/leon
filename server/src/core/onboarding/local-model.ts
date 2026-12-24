@@ -4,10 +4,35 @@ import path from 'node:path'
 
 import { CODEBASE_PATH, IS_PRODUCTION_ENV, SERVER_PATH } from '@/constants'
 import type { LocalModelJob, LocalModelProgress } from '@@/bridges/runtime/contracts/onboarding'
+import { runWithConversationSession } from '../session-manager/session-context'
+import { CONFIG_STATE } from '../config-states/config-state'
+import { LLMProviders } from '../llm-manager/types'
 import { recordOnboarding } from '../telemetry/profile-telemetry'
 import type { OnboardingFailure } from '../telemetry/onboarding-reasons'
 
 const INSTALLER = path.join(IS_PRODUCTION_ENV ? SERVER_PATH : CODEBASE_PATH, 'scripts/setup/onboarding-local-model.js')
+
+/**
+ * Try the selected weights in the onboarding session before changing the
+ * profile default. Keep the loaded provider for the introduction.
+ */
+export async function connectLocalModel(sessionId: string, model: string, signal: AbortSignal): Promise<void> {
+  const { LLM_PROVIDER } = await import('@/core')
+  const modelTarget = `${LLMProviders.LlamaCPP}/${model}`
+
+  try {
+    const ready = await runWithConversationSession({ sessionId, modelTarget }, () => LLM_PROVIDER.init())
+    signal.throwIfAborted()
+    if (!ready || !LLM_PROVIDER.isLlamaCPPServerReady) {
+      throw new Error('Local model unavailable.')
+    }
+
+    await CONFIG_STATE.getModelState().setUnifiedTarget(modelTarget)
+  } catch (error) {
+    LLM_PROVIDER.dispose()
+    throw error
+  }
+}
 
 interface LocalModelSetup {
   job: LocalModelJob

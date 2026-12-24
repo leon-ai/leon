@@ -39,7 +39,7 @@ export async function meet(state: SetupState): Promise<Introduction> {
   }
   if (!state.step) {
     // The server may have started without a model or with a different account.
-    if (!await refreshActiveProfileLLMRuntime()) {
+    if (!await refreshActiveProfileLLMRuntime({ reuseLocal: true })) {
       throw new Error('I couldn’t initialize the selected model.')
     }
 

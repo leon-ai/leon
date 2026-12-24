@@ -7,8 +7,7 @@ import { Feed } from '@/components/feed'
 
 import './session-page.sass'
 
-const GREETING_MS = 2_000
-const PHILOSOPHY_MS = 5_500
+const OPENING_MESSAGE_INTERVAL_MS = 2_000
 
 interface SessionViewProps extends ComponentProps<typeof Feed> {
   children?: ReactNode
@@ -21,7 +20,7 @@ interface SessionViewProps extends ComponentProps<typeof Feed> {
 export function SessionView({
   navigationKey, children, composer, playOpening, entries, responseChoices, ...feed
 }: SessionViewProps) {
-  // The server has already saved all three messages. Reveal them here without holding a request open.
+  // The server has already saved the opening messages. Reveal them here without holding a request open.
   const [visible, setVisible] = useState(() =>
     playOpening && getAnimationVisibility() ? 1 : INTRODUCTION_OPENING.length + 1
   )
@@ -34,8 +33,7 @@ export function SessionView({
     if (!waiting) {
       return
     }
-    const delay = visible === 1 ? GREETING_MS : PHILOSOPHY_MS
-    const timer = window.setTimeout(() => setVisible(visible + 1), delay)
+    const timer = window.setTimeout(() => setVisible(visible + 1), OPENING_MESSAGE_INTERVAL_MS)
     return () => window.clearTimeout(timer)
   }, [waiting, visible])
 
