@@ -33,14 +33,17 @@ const DEFAULT_PLACEHOLDERS = [
   'Don’t be shy',
   'What’s on your mind?',
   'I’m all ears',
-  'What shall we do today?',
   'Tell me anything',
-  'Where should we start?',
   'I’m here for you',
   'Let’s figure it out together',
   'Got something in mind?',
   'What can I help you with?',
-  'Go ahead, I’m listening'
+  'Go ahead, I’m listening',
+  'Take your time, I’m here',
+  'What’s been on your mind lately?',
+  'I’m happy you’re here',
+  'Let’s take it one step at a time',
+  'Anything you’d like to share?'
 ]
 const DEFAULT_MAXIMUM_LINE_COUNT = 12
 const PARTICLE_COUNT = 14
