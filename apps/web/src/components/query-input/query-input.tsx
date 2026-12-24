@@ -29,7 +29,19 @@ import { VisualPreviewProvider } from '@/components/visual-preview/visual-previe
 
 import './query-input.sass'
 
-const DEFAULT_PLACEHOLDER = 'Don’t be shy'
+const DEFAULT_PLACEHOLDERS = [
+  'Don’t be shy',
+  'What’s on your mind?',
+  'I’m all ears',
+  'What shall we do today?',
+  'Tell me anything',
+  'Where should we start?',
+  'I’m here for you',
+  'Let’s figure it out together',
+  'Got something in mind?',
+  'What can I help you with?',
+  'Go ahead, I’m listening'
+]
 const DEFAULT_MAXIMUM_LINE_COUNT = 12
 const PARTICLE_COUNT = 14
 const DECORATION_ACTIVITY_MS = 6_000
@@ -73,7 +85,7 @@ export function QueryInput({
   failed = false,
   replyLimit,
   maximumLineCount = DEFAULT_MAXIMUM_LINE_COUNT,
-  placeholder = DEFAULT_PLACEHOLDER,
+  placeholder,
   onSubmit,
   onDraftInput,
   model,
@@ -82,6 +94,11 @@ export function QueryInput({
   // Guided replies belong to one prompt and must never restore or replace a conversation draft.
   const guided = replyLimit !== undefined
   const [draft, setQuery, draftRestoration] = useComposerDraft(sessionId, !guided)
+  const [defaultPlaceholder] = useState(() => {
+    const index = Math.floor(Math.random() * DEFAULT_PLACEHOLDERS.length)
+
+    return DEFAULT_PLACEHOLDERS[index]
+  })
   const [submitting, setSubmitting] = useState(false)
   // Guided sends wait for inference. Clear immediately and retain the draft for a failed request.
   const query = guided && submitting ? '' : draft
@@ -552,7 +569,7 @@ export function QueryInput({
             rows={1}
             name="query"
             {...(guided ? { maxLength: replyLimit } : {})}
-            placeholder={placeholder}
+            placeholder={placeholder ?? defaultPlaceholder}
             value={query}
             autoComplete="off"
             disabled={disabled || loading}
