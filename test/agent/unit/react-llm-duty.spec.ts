@@ -8649,7 +8649,7 @@ describe('model response status', () => {
     },
     {
       provider: LLMProviders.OpenRouter,
-      model: 'z-ai/glm-5-turbo',
+      model: 'z-ai/glm-5.1',
       taskReasoning: 'on',
       reviewEffort: 'none',
       inspectionEffort: undefined
