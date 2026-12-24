@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { create } from 'tar'
+import { classifySetupFailure } from '@/core/onboarding/failure'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { BinaryFolderNames, SystemHelper } from '@/helpers/system-helper'
@@ -47,7 +48,7 @@ afterEach(async () => {
 
 it('keeps the working executable and manifest when a replacement cannot be downloaded', async () => {
   await pinAsset(options.downloadURL, '0'.repeat(64))
-  await expect(setupRuntimeBinary(options)).rejects.toThrow()
+  await expect(setupRuntimeBinary(options).catch(classifySetupFailure)).resolves.toBe('download')
   expect(await fs.readFile(binaryPath, 'utf8')).toBe('working executable')
   expect(JSON.parse(await fs.readFile(options.manifestPath, 'utf8')).version).toBe('1.0.0')
   expect((await fs.readdir(home)).sort()).toEqual(['runtime', 'versions.json'])
@@ -60,7 +61,8 @@ it('rejects an incomplete archive without changing the installed runtime', async
   const archive = path.join(home, 'runtime.tar.gz')
   await create({ file: archive, gzip: true, cwd: source }, ['unrelated'])
   await pinAsset(archive)
-  await expect(setupRuntimeBinary({ ...options, downloadURL: archive, archiveFileName: 'runtime.tar.gz' })).rejects.toThrow()
+  const replacement = setupRuntimeBinary({ ...options, downloadURL: archive, archiveFileName: 'runtime.tar.gz' })
+  await expect(replacement.catch(classifySetupFailure)).resolves.toBe('archive_verification')
   expect(await fs.readFile(binaryPath, 'utf8')).toBe('working executable')
   expect(JSON.parse(await fs.readFile(options.manifestPath, 'utf8')).version).toBe('1.0.0')
 })
@@ -109,11 +111,13 @@ it.each([false, true])('rejects a replacement with an incorrect digest (archive:
     await create({ file: downloadURL, gzip: true, cwd: home }, ['source'])
   }
   await pinAsset(downloadURL, '0'.repeat(64))
-  await expect(setupRuntimeBinary({
+  const replacement = setupRuntimeBinary({
     ...options,
     downloadURL,
     ...(archive ? { archiveFileName: 'runtime.tar.gz' } : {})
-  })).rejects.toThrow('checksum')
+  })
+  await expect(replacement).rejects.toThrow('checksum')
+  await expect(replacement.catch(classifySetupFailure)).resolves.toBe('archive_verification')
   expect(await fs.readFile(binaryPath, 'utf8')).toBe('working executable')
   expect(JSON.parse(await fs.readFile(options.manifestPath, 'utf8')).version).toBe('1.0.0')
   expect((await fs.readdir(home)).some((name) => name.startsWith('.runtime-'))).toBe(false)

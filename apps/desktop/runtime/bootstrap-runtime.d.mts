@@ -2,7 +2,11 @@ import type { FileDownloader } from '../../../bridges/runtime/nodejs/file-downlo
 import type { SetupPhase } from '../../../bridges/runtime/contracts/desktop-setup'
 import type { RuntimeUpdateJob } from '../../../bridges/runtime/contracts/updates'
 
+export type { InstallStep } from '../../../server/src/core/telemetry/onboarding-contract'
+export type { OnboardingFailure } from '../../../server/src/core/telemetry/onboarding-reasons'
 export { startSetupReporting } from '../../../server/src/core/telemetry/onboarding'
+export { classifySetupFailure, INSTALLATION_HELP } from '../../../server/src/core/onboarding/failure'
+export { isOnboardingFailure } from '../../../server/src/core/telemetry/onboarding-reasons'
 export { parseReleaseNotes } from '../../../server/src/core/ota/release-notes'
 export { FileDownloader } from '../../../bridges/runtime/nodejs/file-downloader'
 export { LEON_HOME_PATH, LEON_PROFILE_NAME, isValidProfileName } from '../../../server/src/leon-roots'

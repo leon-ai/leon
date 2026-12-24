@@ -17,6 +17,7 @@ import {
 } from '@/constants'
 import { SystemHelper } from '@/helpers/system-helper'
 
+import { packageInstallFailed } from './installer-failure'
 import { createSetupStatus } from './setup-status'
 import { SetupUI } from './setup-ui'
 import { releaseSourceLock } from './source-locks'
@@ -203,7 +204,7 @@ export async function installPythonProjectDependencies(
   await runPythonInstaller(projectPath, [
     'install', '--python', getProjectVenvPythonPath(projectPath),
     ...(lock ? ['--require-hashes', '-r', lock] : dependencies)
-  ], stdio)
+  ], stdio).catch(packageInstallFailed)
 }
 
 /**

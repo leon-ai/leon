@@ -213,6 +213,7 @@ it('reuses verified dependencies and reclaims only versions no longer needed for
 it('rejects checksum failures before selecting a runtime', async () => {
   archive.asset.sha256 = '0'.repeat(64)
   await expect(install()).rejects.toThrow('checksum')
+  await expect(fs.stat(path.join(installation, 'downloads', archive.asset.name))).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(fs.stat(path.join(installation, 'active.json'))).rejects.toThrow()
   await expect(fs.stat(path.join(installation, 'versions', versions[0]))).rejects.toThrow()
 })
@@ -234,7 +235,10 @@ it('discards cancelled extraction and can install the same verified release agai
   })).rejects.toThrow(/abort/i)
 
   expect(await fs.readdir(path.join(installation, 'versions'))).toEqual([])
+  const request = vi.fn()
+  api.on('request', request)
   expect((await install()).manifest.version).toBe(versions[0])
+  expect(request).not.toHaveBeenCalled()
 })
 
 it('rejects dependency links outside a runtime without replacing profile data', async () => {

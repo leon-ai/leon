@@ -91,7 +91,10 @@ async function acquireMigrationLock(profileRoot) {
         owners.length !== 1 || !Number.isSafeInteger(pid) || pid < 1 ||
         String(pid) !== previousOwner || processIsRunning(pid)
       ) {
-        throw new Error(`Setup migrations are already running or locked for ${profileRoot}.`)
+        throw Object.assign(
+          new Error(`Setup migrations are already running or locked for ${profileRoot}.`),
+          { setupReason: 'installation_locked' }
+        )
       }
 
       // Claim the dead owner's exact filename first. A competing recovery
@@ -111,7 +114,10 @@ async function acquireMigrationLock(profileRoot) {
     }
 
     if (!acquired) {
-      throw new Error(`Could not acquire setup migration lock for ${profileRoot}.`)
+      throw Object.assign(
+        new Error(`Could not acquire setup migration lock for ${profileRoot}.`),
+        { setupReason: 'installation_locked' }
+      )
     }
 
     return async () => {

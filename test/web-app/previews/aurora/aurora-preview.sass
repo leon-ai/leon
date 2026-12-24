@@ -90,7 +90,11 @@ body
   gap: var(--space-lg)
   min-width: 0
 
+.onboarding-preview
+  grid-template-columns: minmax(0, 1fr)
+
 .configuration-preview
+  --app-viewport-height: 100%
   @include dialog.frame(var(--color-background), var(--border-radius-xl))
   justify-self: center
   max-width: 100%

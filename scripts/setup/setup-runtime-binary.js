@@ -114,7 +114,9 @@ export async function setupRuntimeBinary({
   } catch (error) {
     status.fail(`Failed to set up ${name}`)
 
-    throw new Error(`Failed to set up ${name}: ${error}`)
+    throw Object.assign(new Error(`Failed to set up ${name}: ${error}`, { cause: error }), {
+      setupReason: 'runtime_provisioning'
+    })
   } finally {
     if (staging && !preserveBackup) {
       // Windows can retain a running executable in the old directory until its

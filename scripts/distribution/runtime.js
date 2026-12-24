@@ -367,18 +367,29 @@ async function stageArchive({ installation, asset, download, signal, onProgress,
   const archive = path.join(cache, asset.name)
   await onStage?.('downloading')
   let started = performance.now()
-  await download(asset.url, archive, { signal, cliProgress: false, skipExisting: false, onProgress })
+  // The downloader keeps partial transfers. Reuse a complete archive after
+  // interrupted extraction or provisioning, but always verify it again.
+  await download(asset.url, archive, { signal, cliProgress: false, skipExisting: true, onProgress })
   onTiming?.('Transferred archive', performance.now() - started)
   signal?.throwIfAborted()
   await onStage?.('verifying')
   started = performance.now()
-  assert((await fs.stat(archive)).size === asset.bytes, 'The runtime archive size does not match its release.')
+  async function rejectArchive(message) {
+    await fs.rm(archive, { force: true })
+    throw Object.assign(new Error(message), { setupReason: 'archive_verification' })
+  }
+
+  if ((await fs.stat(archive)).size !== asset.bytes) {
+    await rejectArchive('The runtime archive size does not match its release.')
+  }
   const digest = createHash('sha256')
   for await (const chunk of createReadStream(archive)) {
     signal?.throwIfAborted()
     digest.update(chunk)
   }
-  assert(digest.digest('hex') === asset.sha256, 'The runtime archive checksum does not match its release.')
+  if (digest.digest('hex') !== asset.sha256) {
+    await rejectArchive('The runtime archive checksum does not match its release.')
+  }
   onTiming?.('Verified archive checksum', performance.now() - started)
   await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 })
   const staging = await fs.mkdtemp(`${destination}${PENDING_SUFFIX}`)
@@ -476,7 +487,12 @@ export async function acquireRuntimeLock(file) {
       await fs.rm(file)
     }
   }
-  const lock = await fs.open(file, 'wx', 0o600)
+  const lock = await fs.open(file, 'wx', 0o600).catch((error) => {
+    if (error.code === 'EEXIST') {
+      error.setupReason = 'installation_locked'
+    }
+    throw error
+  })
   await lock.writeFile(String(process.pid))
   return async () => {
     await lock.close()

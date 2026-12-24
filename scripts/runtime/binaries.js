@@ -100,14 +100,22 @@ export async function stageRuntimeBinary({
     await fs.mkdir(path.dirname(file), { recursive: true })
   }
 
-  await download(downloadURL, file, { signal, sha256, cliProgress, onProgress, parallelStreams: 3, skipExisting: false })
+  try {
+    await download(downloadURL, file, { signal, sha256, cliProgress, onProgress, parallelStreams: 3, skipExisting: false })
+  } catch (error) {
+    throw Object.assign(error, { setupReason: 'download' })
+  }
   signal?.throwIfAborted()
   onDownloaded?.()
 
   let candidate = extracted
   if (archiveFileName) {
     // Native tar also handles the Windows zip builds. Keep sibling files and links intact.
-    await execute('tar', ['-xf', file, '-C', extracted], { windowsHide: true, signal })
+    try {
+      await execute('tar', ['-xf', file, '-C', extracted], { windowsHide: true, signal })
+    } catch (error) {
+      throw Object.assign(error, { setupReason: 'archive_extraction' })
+    }
     const entries = await fs.readdir(extracted, { withFileTypes: true })
     if (entries.length === 1 && entries[0].isDirectory() && entries[0].name !== executable.split(path.sep)[0]) {
       candidate = path.join(extracted, entries[0].name)
@@ -115,7 +123,11 @@ export async function stageRuntimeBinary({
   }
 
   const binary = path.join(candidate, executable)
-  assert((await fs.stat(binary)).isFile(), `Missing executable: ${executable}`)
+  try {
+    assert((await fs.stat(binary)).isFile(), `Missing executable: ${executable}`)
+  } catch (error) {
+    throw Object.assign(error, { setupReason: 'archive_verification' })
+  }
   if (process.platform !== 'win32') {
     await fs.chmod(binary, 0o755)
   }

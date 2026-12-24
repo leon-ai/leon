@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import semver from 'semver'
 import { create } from 'tar'
+import { runtimePaths } from '../../../scripts/distribution/runtime.js'
 
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'leon-desktop-bootstrap-'))
 process.env.LEON_HOME = path.join(temporary, 'home')
@@ -221,9 +222,11 @@ test('new installs report retries under one installation while diagnostics and C
         assert.equal(events.length, 0)
         await controller.start()
         assert.equal(controller.store.state.logAvailable, true)
+        assert.match(controller.store.state.error, /internet connection/)
         assert.match(await readFile(controller.log, 'utf8'), /private download error/)
         await controller.start()
         assert.equal(controller.store.state.phase, SetupPhase.Failed)
+        assert.match(controller.store.state.error, /fresh copy/)
         assert.match(await readFile(controller.log, 'utf8'), /checksum/)
         if (!diagnostics && !ci) {
           await until(() => events.filter((event) => event.outcome === 'failed').length === 2, 'setup failures')
@@ -249,6 +252,43 @@ test('new installs report retries under one installation while diagnostics and C
     } else {
       process.env.CI = previousCI
     }
+  }
+})
+
+test('setup recovery uses only the current subprocess failure even with reporting disabled', async () => {
+  const installation = path.join(process.env.LEON_HOME, 'runtimes/core')
+  const version = contract.sourceVersion
+  const directory = path.join(installation, 'versions', version)
+  const runtime = runtimePaths(directory)
+  const controller = await createBootstrap({ diagnostics: true, dependencies: { probe: async () => false } })
+
+  try {
+    await writeFiles(directory, {
+      'package.json': JSON.stringify({ version }),
+      'leon-runtime.json': JSON.stringify({ schemaVersion: 1, version, platform: runtimePlatform(),
+        desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, links: [] }),
+      [path.relative(directory, runtime.entry)]: '',
+      [path.relative(directory, runtime.pnpm)]: '',
+      'apps/web/dist/index.html': ''
+    })
+    await mkdir(path.dirname(runtime.node), { recursive: true })
+    await copyFile(process.execPath, runtime.node)
+
+    for (const [reason, guidance] of [['registry', /package registry/], ['private path', /exited/]]) {
+      await writeFile(runtime.setup, `
+        console.log(JSON.stringify({ kind: 'leon:setup', phase: 'configuration', id: 'tools' }))
+        console.log(JSON.stringify({ kind: 'leon:setup', phase: 'failed', reason: ${JSON.stringify(reason)} }))
+        process.exitCode = 1
+      `)
+      await activateRuntime(installation, version)
+      await controller.start()
+      assert.equal(controller.store.state.phase, SetupPhase.Failed)
+      assert.match(controller.store.state.error, guidance)
+      assert.doesNotMatch(controller.store.state.error, /private path/)
+    }
+  } finally {
+    await controller.close()
+    await rm(installation, { recursive: true, force: true })
   }
 })
 

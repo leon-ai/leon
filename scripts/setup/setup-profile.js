@@ -54,12 +54,17 @@ export async function setupProfile({
   reportSetupProgress({ phase: 'configuration', id: 'vibes' })
   await run('setupVibes', 'Prepare seasonal artwork', () => setupVibes())
   reportSetupProgress({ phase: 'configuration', id: 'tools' })
-  await prepareRuntime()
-  await run('setupPythonBridgeEnv', 'Set up the Python bridge', () => setupPythonBridgeEnv({
-    prebuiltPackagesPath: prebuiltBridge
-      ? path.join(CODEBASE_PATH, 'runtime/python-bridge/site-packages')
-      : undefined
-  }))
+  try {
+    await prepareRuntime()
+    await run('setupPythonBridgeEnv', 'Set up the Python bridge', () => setupPythonBridgeEnv({
+      prebuiltPackagesPath: prebuiltBridge
+        ? path.join(CODEBASE_PATH, 'runtime/python-bridge/site-packages')
+        : undefined
+    }))
+  } catch (error) {
+    error.setupReason ??= 'runtime_provisioning'
+    throw error
+  }
   await run('generateProfileToken', 'Create a profile token', () => generateProfileToken())
   await run('generateConnectionEncryptionKey', 'Secure saved connections', async () => {
     await ensureConnectionEncryptionKey()

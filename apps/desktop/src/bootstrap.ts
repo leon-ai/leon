@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { LEON_HOME_PATH, LEON_PROFILE_NAME, getProfilePaths, YAML, dotenv,
-  FileDownloader, startSetupReporting, readRuntimeFeed, listRuntimeReleases, readRuntimeMetadata, readRuntimeManifest, installRuntimeArchive,
+  FileDownloader, INSTALLATION_HELP, startSetupReporting, classifySetupFailure, isOnboardingFailure,
+  readRuntimeFeed, listRuntimeReleases, readRuntimeMetadata, readRuntimeManifest, installRuntimeArchive,
   currentRuntime, activateRuntime, runtimeEnvironment, acquireRuntimeLock, getUpdateStatePath,
   semver, writeRuntimeJSON, UPDATE_STAGE_LABELS } from '../runtime/bootstrap-runtime.mjs'
 import contract from '../runtime/bootstrap-contract.mjs'
@@ -18,7 +19,7 @@ import { controlCore, createCoreService, stopCoreAndWait, type CoreService } fro
 import { assertCoreCompatibility, CoreCompatibilityError, resolveCoreAsset, supportsCore } from './compatibility.js'
 import { SHARE_METRICS_FLAG } from '../../../bridges/runtime/contracts/desktop-setup'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
-import type { CoreRuntime, RuntimeAsset } from '../runtime/bootstrap-runtime.mjs'
+import type { CoreRuntime, RuntimeAsset, InstallStep, OnboardingFailure } from '../runtime/bootstrap-runtime.mjs'
 import type { DesktopDeviceRuntime, HostError, ServiceConfiguration } from './types.js'
 import { publicUpdateState, UpdatePhase, UpdateStage, type RuntimeUpdateJob, type UpdateState, type UpdateJob } from '../../../bridges/runtime/contracts/updates'
 
@@ -54,6 +55,13 @@ export interface BootstrapController {
 const STARTUP_TIMEOUT_MS = 120_000
 const READY_INTERVAL_MS = 500
 const MAXIMUM_READINESS_BYTES = 16_384
+
+const STAGE_FAILURE: Partial<Record<InstallStep, OnboardingFailure>> = {
+  download: 'download',
+  extracting: 'archive_extraction',
+  provisioning: 'runtime_provisioning',
+  start: 'server_startup'
+}
 
 /**
  * Reads the shared receipt used by the detached server supervisor.
@@ -134,6 +142,17 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
   const launchedAt = Date.now()
   let firstLaunch = true
   let reporting: ReturnType<typeof startSetupReporting> | undefined
+  let installStep: InstallStep = 'setup'
+  let preparationFailure: OnboardingFailure | undefined
+
+  function advance(next: InstallStep): void {
+    if (installStep !== next) {
+      installStep = next
+      preparationFailure = undefined
+      reporting?.(installStep, 'started')
+    }
+  }
+
   const home = LEON_HOME_PATH
   const directory = path.join(home, 'desktop')
   const installation = path.join(home, 'runtimes', 'core')
@@ -220,7 +239,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
     }
     logSetup(label)
     if (id === 'download' || id === 'prepare' || id === 'start') {
-      reporting?.advance(id)
+      advance(id)
     }
     store.step(id, label, { phase: SetupPhase.Running, value: null, total: null })
     const result = await execute()
@@ -261,7 +280,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         } else {
           store.step(installationStage, installationStage === 'download' ? 'Downloading my server' : UPDATE_STAGE_LABELS[installationStage], { phase: SetupPhase.Complete })
           logSetup(UPDATE_STAGE_LABELS[stage])
-          reporting?.advance(stage)
+          advance(stage)
           installationStage = stage
           store.step(stage, UPDATE_STAGE_LABELS[stage], { phase: SetupPhase.Running, value: null, total: null })
         }
@@ -300,12 +319,14 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         try {
           const event = JSON.parse(line)
           if (event.kind === 'leon:setup' && event.phase === 'failed' && !event.id) {
-            reporting?.preparationFailed(event.reason)
+            if (isOnboardingFailure(event.reason) && event.reason !== 'unknown') {
+              preparationFailure = event.reason
+            }
             return
           }
           if (event.kind === 'leon:setup' && event.phase === 'configuration' &&
               (event.id === 'vibes' || event.id === 'tools')) {
-            reporting?.advance(event.id)
+            advance(event.id)
             store.update({ preparing: event.id })
             return
           }
@@ -400,6 +421,9 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       })
     }
 
+    installStep = 'setup'
+    preparationFailure = undefined
+
     try {
       // The application lock serializes UI launches; this also protects installers.
       lock = await acquireRuntimeLock(lockPath)
@@ -488,6 +512,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         }
         if (store.state.firstRun?.shareMetrics) {
           reporting = startSetupReporting(contract.sourceVersion)
+          reporting(installStep, 'started')
         }
         let selected = await currentRuntime(installation).catch((error) => {
           if ((error as HostError).code === 'ENOENT') {
@@ -510,16 +535,19 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
             const statePath = getUpdateStatePath(home, installation, installation)
             await mkdir(path.dirname(statePath), { recursive: true, mode: 0o700 })
             updateLock = await acquireRuntimeLock(`${statePath}.lock`)
+            const busy = Object.assign(new Error(INSTALLATION_HELP.installation_locked), {
+              setupReason: 'installation_locked'
+            })
             const existing = await readUpdateJob(statePath)
             if (existing && [UpdatePhase.Preparing, UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === existing.phase)) {
               // A stopped supervisor cannot still be applying an update under
               // this lock. Its previous selection can be reused for this attempt.
               if (managed || !('kind' in existing) || existing.expectedVersion !== previous.manifest.version) {
-                throw new Error('My server installation is already changing. Retry when it finishes.')
+                throw busy
               }
             }
             if ((await currentRuntime(installation)).manifest.version !== previous.manifest.version) {
-              throw new Error('My server installation is already changing. Retry when it finishes.')
+              throw busy
             }
             if (managed) {
               await stopManaged(managed)
@@ -586,10 +614,12 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         await installPrepared(signal)
       }
       logSetup('Setup complete')
-      reporting?.finish('completed')
+      reporting?.(installStep, 'completed')
       store.update({ phase: SetupPhase.Complete, firstRun: undefined, external: false, server, installation: codebase })
     } catch (error) {
-      reporting?.finish(signal.aborted ? 'cancelled' : 'failed', error)
+      const failure = preparationFailure ?? classifySetupFailure(error)
+      const reason = failure !== 'unknown' ? failure : STAGE_FAILURE[installStep] ?? 'unknown'
+      reporting?.(installStep, signal.aborted ? 'cancelled' : 'failed', reason)
       let message = error instanceof Error ? error.message : String(error)
       try {
         if (recovery) {
@@ -621,6 +651,9 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         }
       }
       logSetup(message)
+      if (store.state.firstRun && !signal.aborted && !recovery && !stopped) {
+        message = INSTALLATION_HELP[reason] ?? message
+      }
       store.update({ phase: signal.aborted ? SetupPhase.Cancelled : SetupPhase.Failed, error: store.redact(message) })
     } finally {
       if (setupOutput) {

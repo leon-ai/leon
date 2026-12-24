@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/button'
-import { SetupPhase } from '../../../../bridges/runtime/contracts/desktop-setup'
+import { DesktopSetupView, SetupPhase } from '@/components/desktop-setup/desktop-setup'
+import { INSTALLATION_HELP } from '../../../../server/src/core/onboarding/failure'
 import { CONFIGURATION_WINDOW } from '../../../../bridges/runtime/contracts/desktop-client'
 import { LINUX_DISTRIBUTIONS, type LinuxDistribution, type MachineKind } from '../../../../bridges/runtime/contracts/onboarding'
 import type { ConnectionActivity } from '@/components/onboarding/machine'
@@ -16,6 +17,25 @@ import { PersonalizationPreview } from './personalization-preview'
 const PREVIEW_STEP_MS = 2_400
 const PREVIEW_TASK_MS = 800
 const PREVIEW_TICKS = 24
+// Retry from a representative stage without running the installer or touching a profile.
+const INSTALL_FAILURES = {
+  connection: ['Connection lost', 'download'],
+  timeout: ['Request timed out', 'download'],
+  download: ['Download failed', 'download'],
+  archive_verification: ['Integrity check failed', 'verifying'],
+  archive_extraction: ['Unpacking failed', 'extracting'],
+  disk_space: ['Insufficient disk space', 'extracting'],
+  runtime_provisioning: ['Runtime setup failed', 'provisioning'],
+  permission: ['File access denied', 'prepare'],
+  installation_locked: ['Installation locked', 'prepare'],
+  registry: ['Registry unavailable', 'tools'],
+  dependency_resolution: ['Incompatible dependencies', 'tools'],
+  package_install: ['Package installation failed', 'tools'],
+  server_startup: ['Server startup failed', 'start'],
+  port_in_use: ['Port in use', 'start']
+} as const satisfies Partial<Record<keyof typeof INSTALLATION_HELP, [string, ConfigurationStep]>>
+type InstallFailure = keyof typeof INSTALL_FAILURES
+
 const PROGRAMS = [
   ['node', 'node-darwin-arm64.tar.gz'], ['pnpm', 'pnpm-darwin-arm64.tar.gz'],
   ['python', 'cpython-aarch64-apple-darwin-install_only.tar.gz'], ['uv', 'uv-aarch64-apple-darwin.tar.gz'],
@@ -68,6 +88,8 @@ export default function OnboardingPreview() {
   const [count, setCount] = useState(2)
   const [suggestName, setSuggestName] = useState(true)
   const [failure, setFailure] = useState<keyof typeof CHECK_FAILURES | ''>('')
+  const [installFailure, setInstallFailure] = useState<InstallFailure | ''>('')
+  const [showLogs, setShowLogs] = useState(false)
   const [meetFailed, setMeetFailed] = useState(false)
   const [replay, setReplay] = useState(0)
   const [playing, setPlaying] = useState(animate)
@@ -105,7 +127,15 @@ export default function OnboardingPreview() {
     setPlaying(false)
     setPersonalizing(false)
     setMeetFailed(false)
+    setInstallFailure('')
+    setShowLogs(false)
     setStep(next)
+  }
+
+  function retryInstallation(): void {
+    show(step)
+    setTick(0)
+    setPlaying(animate)
   }
 
   function restart(): void {
@@ -116,7 +146,7 @@ export default function OnboardingPreview() {
     frame.current?.scrollIntoView({ block: 'center' })
   }
 
-  return <div className="demo-stack">
+  return <div className="demo-stack onboarding-preview">
     <h2>Onboarding</h2>
     <div className="demo-controls">
       <label>Phase <select value={personalizing ? 'personalization' : 'configuration'}
@@ -153,6 +183,15 @@ export default function OnboardingPreview() {
         </Button>
         <Button variant="secondary" disabled={index === CONFIGURATION_STEPS.length - 1}
           onClick={() => show(CONFIGURATION_STEPS[index + 1]!.id)}>Next step</Button>
+        <label>Installation failure <select value={installFailure} onChange={(event) => {
+          const reason = event.target.value as InstallFailure | ''
+          show(reason ? INSTALL_FAILURES[reason][1] : step)
+          setInstallFailure(reason)
+        }}>
+          <option value="">None</option>
+          {Object.entries(INSTALL_FAILURES).map(([reason, [label]]) =>
+            <option key={reason} value={reason}>{label}</option>)}
+        </select></label>
         <label>AI fellows <select value={count} onChange={(event) => {
           show('model')
           setCount(Number(event.target.value))
@@ -177,14 +216,20 @@ export default function OnboardingPreview() {
     {personalizing ? <PersonalizationPreview key={replay} suggestedName={suggestName ? 'Alex' : undefined}
       onClose={() => show('model')} onRestart={() => setReplay(replay + 1)} />
       : <div className="configuration-preview" ref={frame} style={CONFIGURATION_WINDOW}>
-        <ConfigurationView key={replay} showMetricsNotice failed={meetFailed} step={step} machine={machine} activity={activity}
+        {installFailure ? <DesktopSetupView
+          pending={false} onStart={retryInstallation} onLogs={() => setShowLogs(!showLogs)}
+          data={{
+            phase: SetupPhase.Failed, error: INSTALLATION_HELP[installFailure] ?? null,
+            service: false, steps: [], logAvailable: true
+          }} /> : <ConfigurationView key={replay} showMetricsNotice failed={meetFailed} step={step} machine={machine} activity={activity}
           tasks={previewTasks(step, playing && animate ? tick / PREVIEW_TICKS : sampleProgress)}
           distribution={machine.startsWith('linux-') && distribution || undefined}
           onBack={() => show('model')} onFinish={() => setPersonalizing(true)}>
           {playing && animate ? null : <IntelligencePreview key={count} count={count} failure={failure || undefined} onActivity={setActivity}
             onFailure={() => setFailure('')} onReady={() => setStep('ready')} />}
-        </ConfigurationView>
+        </ConfigurationView>}
       </div>}
+    {showLogs && installFailure && <pre className="demo-receipt" role="log">Sample setup log · {step} · {installFailure}</pre>}
     <p className="gallery-notice">
       Preview only. Use sample data. No accounts, downloads or profile changes.
     </p>

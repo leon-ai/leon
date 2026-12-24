@@ -111,7 +111,7 @@ it('uses both existing dependency installers for nested built-in and profile too
       const source = path.join(tool, 'src', language)
       const installOptions = expect.objectContaining({
         onInstall: expect.any(Function),
-        stdio: ['ignore', 'inherit', 'inherit']
+        stdio: ['ignore', 'inherit', ['pipe', 'inherit']]
       })
 
       expect(fixture.node).toHaveBeenCalledWith(source, installOptions)
