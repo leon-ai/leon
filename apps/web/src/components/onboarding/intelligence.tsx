@@ -55,12 +55,36 @@ export type ModelConnection =
 
 export type ConnectionScreen =
   | { stage: 'credentials', view: ConnectionSetupView }
-  | { stage: 'confirm', description: string, action: string }
   | { stage: 'authorizing' }
   | Exclude<LocalModelProgress, { stage: 'installed' }>
 
-/** The gallery and the installed app use the same masked connection form. */
-export function keyConnection(choice: Extract<ModelConnection, { method: 'key' }>) {
+/**
+ * Start with the action implied by the choice. Only a new key needs more input.
+ */
+export function initialConnection(choice: ModelConnection): {
+  provider: string
+  name: string
+  screen: ConnectionScreen
+} {
+  switch (choice.method) {
+    case 'key':
+      return keyConnection(choice)
+    case 'local':
+      return {
+        provider: 'llamacpp', name: choice.model ?? 'Local model',
+        screen: choice.model ? { stage: 'checking', message: LOCAL_LOADING_MESSAGE } : { stage: 'fitting', steps: [] }
+      }
+    case 'subscription':
+      return { provider: choice.provider.id, name: choice.provider.accountLabel!, screen: { stage: 'authorizing' } }
+    case 'fellow':
+      return {
+        provider: choice.fellow.provider, name: choice.fellow.label,
+        screen: choice.fellow.signIn ? { stage: 'authorizing' } : { stage: 'checking', message: CONNECTION_CHECK_MESSAGE }
+      }
+  }
+}
+
+function keyConnection(choice: Extract<ModelConnection, { method: 'key' }>) {
   const model = choice.provider.models.find((item) => item.model === choice.model)!
   const view: ConnectionSetupView = {
     state: { method: 'api_key', step: ConnectionSetupStep.Credentials },
@@ -91,6 +115,7 @@ export function ConnectionPanel({
       renderCredentials={(fields, submit) => <>
         <h2 className="configuration-provider">{icon}{screen.view.title}</h2>
         <p>{name}</p>
+        {provider === LLMProviders.Groq && <p>I need a paid Groq plan. The free plan’s token limit is too low for my requests.</p>}
         {fields}
         <div className="configuration-actions"><Button onClick={onBack}>Back</Button>{submit}</div>
       </>}
@@ -112,8 +137,9 @@ export function ConnectionPanel({
       {screen.vision && ' including the vision file'}
       {screen.draft && (screen.vision ? ' and draft model' : ' including the draft model')}.
     </p>}
-    {screen.stage === 'confirm' && <p>{screen.description}</p>}
-    {screen.stage === 'authorizing' && <p role="status">I’m waiting for you to finish signing in through your browser...</p>}
+    {screen.stage === 'authorizing' && <p role="status">
+      {authorizationControls ? 'I’m waiting for you to finish signing in through your browser...' : 'I’m opening sign-in...'}
+    </p>}
     {screen.stage === 'checking' && <p role="status">{screen.message}</p>}
     {screen.stage === 'downloading' && <>
       <p>{screen.fileName} · {formatBytes(screen.sizeBytes)}</p>
@@ -125,7 +151,7 @@ export function ConnectionPanel({
       <Button onClick={onBack}>{busy ? 'Cancel' : screen.stage === 'failed' ? 'Choose another' : 'Back'}</Button>
       {screen.stage === 'authorizing' && authorizationControls}
       {!busy && <Button variant="primary" onClick={() => void onContinue()}>
-        {screen.stage === 'confirm' ? screen.action : screen.stage === 'recommended' ? 'Download model' : 'Retry'}
+        {screen.stage === 'recommended' ? 'Download model' : 'Retry'}
       </Button>}
     </div>
   </>
@@ -196,9 +222,7 @@ export function Intelligence({ suggestions, onChoose, children, localModels }: I
     }))
     return <>
       <h2 className="configuration-provider">{providerIcon(provider.id)}{provider.label}</h2>
-      <p>{provider.id === LLMProviders.Groq
-        ? 'I need a paid Groq plan. The free plan’s token limit is too low for my requests.'
-        : 'Which model should I use?'}</p>
+      <p>Which model should I use?</p>
       {picker('Model', models, (model) => onChoose({ method: 'key', provider, model }), () => setProvider(undefined))}
     </>
   }
@@ -227,6 +251,8 @@ export function Intelligence({ suggestions, onChoose, children, localModels }: I
         }
         if (account) {
           onChoose({ method, provider: selected })
+        } else if (selected.models.length === 1) {
+          onChoose({ method: 'key', provider: selected, model: selected.models[0]!.model })
         } else {
           setProvider(selected)
         }

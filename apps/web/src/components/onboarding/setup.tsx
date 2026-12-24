@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { DESKTOP_PERSONALIZATION_PATH, DESKTOP_SIGN_IN_RETURN_PATH } from '../../../../../bridges/runtime/contracts/desktop-client'
 import type { LocalModelJob } from '../../../../../bridges/runtime/contracts/onboarding'
+import { isOAuthAuthorizationURL } from '../../../../../bridges/runtime/contracts/oauth-popup'
+import { reserveAuthorizationWindow } from '@/data/connection-authorization'
 import { isDesktopClient } from '@/data/turn-client'
 import { APIError, requestAPI } from '@/data/api'
 import { useOnboarding, useOnboardingView, type ConnectedModel, type Introduction } from '@/data/onboarding'
@@ -11,7 +13,7 @@ import { Button } from '@/components/button'
 import { ConfigurationView } from './configuration'
 import {
   CONNECTION_CHECK_MESSAGE, LOCAL_LOADING_MESSAGE, ConnectionPanel, Intelligence,
-  keyConnection, type ModelConnection, type ConnectionScreen
+  initialConnection, type ModelConnection, type ConnectionScreen
 } from './intelligence'
 
 interface Attempt extends ConnectedModel {
@@ -29,20 +31,11 @@ function notifyDesktop(path: typeof DESKTOP_PERSONALIZATION_PATH | typeof DESKTO
 }
 
 function selected(choice: ModelConnection): Attempt {
-  if (choice.method === 'key') {
-    return { choice, ...keyConnection(choice) }
-  }
-  const screen: ConnectionScreen = { stage: 'confirm', action: 'Connect', description: 'I’ll use this connection for our conversations.' }
-  if (choice.method === 'local') {
-    return { choice, provider: 'llamacpp', name: choice.model ?? 'Local model', screen }
-  }
-  if (choice.method === 'fellow') {
-    return { choice, provider: choice.fellow.provider, name: choice.fellow.label, screen }
-  }
-  const name = choice.provider.accountLabel!
-  return { choice, provider: choice.provider.id, name, screen: {
-    stage: 'confirm', action: `Continue with ${name}`, description: 'I’ll ask you to approve access in your browser.'
-  } }
+  return { choice, ...initialConnection(choice) }
+}
+
+function openSignIn(url: string): void {
+  window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 function localAttempt(localJob: LocalModelJob): Attempt {
@@ -102,7 +95,7 @@ export function Setup() {
     },
     networkMode: 'always', retry: 1, gcTime: 0
   })
-  const waiting = attempt?.screen.stage === 'authorizing'
+  const waiting = attempt?.screen.stage === 'authorizing' && Boolean(attempt.url)
   const login = useQuery({
     enabled: waiting,
     queryKey: ['onboarding-sign-in', profile, attempt?.provider, waiting],
@@ -143,27 +136,33 @@ export function Setup() {
 
   function back(): void {
     request.current?.abort()
-    if (waiting || (attempt?.choice.method === 'local' && !attempt.choice.model)) {
-      // Return to the picker immediately, but let the installer release its files before retrying.
+    if (attempt?.screen.stage === 'authorizing' || (attempt?.choice.method === 'local' && !attempt.choice.model)) {
+      // Return immediately, then let the server release its listener or files before retrying.
       cancelSetup()
     }
     setAttempt(undefined)
   }
 
-  const connect = useCallback(async (current: Attempt, fields?: Record<string, string>): Promise<void> => {
-    const { choice } = current
-    if (choice.method === 'key' && !fields) {
-      setAttempt(selected(choice))
-      return
+  const connect = useCallback(async (
+    choice: ModelConnection, fields?: Record<string, string>, download?: string
+  ): Promise<void> => {
+    const pending = selected(choice)
+    if (choice.method === 'key') {
+      if (!fields) {
+        setAttempt(pending)
+        return
+      }
+      pending.screen = { stage: 'checking', message: CONNECTION_CHECK_MESSAGE }
     }
 
+    // Desktop routes external URLs to the system browser. Web browsers need
+    // the original click to open a window, even if the server takes a while.
+    const desktop = isDesktopClient()
+    let popup = pending.screen.stage === 'authorizing' && !desktop ? reserveAuthorizationWindow() : null
     const controller = new AbortController()
     request.current = controller
-    const pending = { choice, provider: current.provider, name: current.name }
-    const assessing = choice.method === 'local' && !choice.model
-    const message = choice.method === 'local' ? LOCAL_LOADING_MESSAGE : CONNECTION_CHECK_MESSAGE
-    setAttempt({ ...pending, screen: assessing ? { stage: 'fitting', steps: [] }
-      : { stage: 'checking', message } })
+    setAttempt(pending)
+
     try {
       await cancellation.current
       controller.signal.throwIfAborted()
@@ -173,23 +172,37 @@ export function Setup() {
           ? { action: 'key', provider: choice.provider.id, model: choice.model, key: fields?.['api_key'] }
           : choice.method === 'fellow' ? { action: 'fellow', id: choice.fellow.id }
           : choice.method === 'subscription' ? { action: 'subscription', provider: choice.provider.id }
-          : { action: 'local', model: choice.model,
-            download: current.screen.stage === 'recommended' ? current.localJob?.id : undefined })
+          : { action: 'local', model: choice.model, download })
       })
       controller.signal.throwIfAborted()
       if (result.localJob) {
         setAttempt(localAttempt(result.localJob))
-      } else if (result.url) {
-        setAttempt({ ...current, url: result.url, screen: { stage: 'authorizing' } })
+      } else if (result.url && isOAuthAuthorizationURL(result.url)) {
+        setAttempt({ ...pending, url: result.url, screen: { stage: 'authorizing' } })
+        // A blocked or closed popup can still be opened from the waiting screen.
+        try {
+          if (desktop) {
+            openSignIn(result.url)
+          } else if (popup && !popup.closed) {
+            popup.location.replace(result.url)
+            popup = null
+          }
+        } catch {
+          // The manual sign-in action remains available.
+        }
       } else if (result.connected) {
         setConnected(result.connected)
         setAttempt(undefined)
+      } else {
+        throw new Error('Missing connection result.')
       }
     } catch (error) {
       if (!controller.signal.aborted) {
         setAttempt({ ...pending, screen: { stage: 'failed', message: error instanceof APIError
           ? error.message : 'I couldn’t reach my server. Please try again.' } })
       }
+    } finally {
+      popup?.close()
     }
   }, [])
 
@@ -209,11 +222,13 @@ export function Setup() {
         }
         return { ...current, localModels: [...current.localModels, model] }
       })
-      void connect(selected({ method: 'local', model }))
+      void connect({ method: 'local', model })
     }
   }, [job, local.data, local.isError, connect, client, key])
 
   const panel = job && local.data?.id === job.id ? localAttempt(local.data) : attempt
+
+  const signInURL = panel?.url
 
   // Only the isolated dev:setup build previews the notice with reporting disabled.
   const showMetricsNotice = status?.shareMetrics === true || import.meta.env.MODE === 'setup-preview'
@@ -224,23 +239,19 @@ export function Setup() {
 
   return <ConfigurationView showMetricsNotice={showMetricsNotice}
     distribution={status?.distribution} machine={status?.machine ?? 'computer'} step={connected ? 'ready' : 'model'}
-    activity={panel?.screen.stage ?? 'confirm'}
+    activity={panel?.screen.stage ?? 'choosing'}
     onBack={() => {
       meet.reset()
       setConnected(null)
     }} onFinish={() => meet.mutate()} busy={meet.isPending} failed={meet.isError}>
     {status && <Intelligence suggestions={status.suggestions} localModels={status.localModels}
-      onChoose={(choice) => {
-        if (choice.method === 'local' && !choice.model) {
-          void connect(selected(choice))
-        } else {
-          setAttempt(selected(choice))
-        }
-      }}>
-      {panel && <ConnectionPanel {...panel} onContinue={(fields) => connect(panel, fields)} onBack={back}
-        authorizationControls={panel.url && <Button variant="primary" onClick={() => {
-          window.open(panel.url, '_blank', 'noopener,noreferrer')
-        }}>Open sign-in</Button>} />}
+      onChoose={(choice) => void connect(choice)}>
+      {panel && <ConnectionPanel {...panel} onBack={back}
+        onContinue={(fields) => connect(panel.choice, fields,
+          panel.screen.stage === 'recommended' ? panel.localJob?.id : undefined)}
+        authorizationControls={signInURL && <Button variant="secondary" onClick={() => openSignIn(signInURL)}>
+          Open sign-in
+        </Button>} />}
     </Intelligence>}
   </ConfigurationView>
 }

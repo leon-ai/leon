@@ -82,7 +82,7 @@ export default function OnboardingPreview() {
   const animate = useAnimationVisibility()
   const [step, setStep] = useState<ConfigurationStep>(animate ? CONFIGURATION_STEPS[0].id : 'model')
   const [machine, setMachine] = useState<MachineKind>('macbook')
-  const [activity, setActivity] = useState<ConnectionActivity>('confirm')
+  const [activity, setActivity] = useState<ConnectionActivity>('choosing')
   const [personalizing, setPersonalizing] = useState(false)
   const [distribution, setDistribution] = useState<LinuxDistribution | ''>('ubuntu')
   const [count, setCount] = useState(2)

@@ -145,12 +145,45 @@ test('discovered AI fellows reveal hidden choices and return to the first sugges
   await expect(page.getByRole('radio', { name: 'Use account 1' })).toBeInViewport()
 })
 
+test('choosing a detected account opens an isolated sign-in window and keeps a manual fallback', async ({ page, ui }) => {
+  const url = 'https://example.invalid/sign-in'
+  const account = { id: 'account', provider: 'openai', label: 'Connect my ChatGPT account', signIn: true }
+  await page.context().route(url, (route) => route.fulfill({ contentType: 'text/html', body: 'Sign in' }))
+  await page.route('**/api/v1/profile-auth', (route) => route.fulfill({
+    json: { authenticated: true, profile_name: ui.profile, onboarding: true }
+  }))
+  await page.route('**/api/v1/onboarding', (route) => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { machine: 'computer', suggestions: [account], localModels: [] } })
+    }
+    expect(route.request().postDataJSON()).toEqual({ action: 'fellow', id: account.id })
+    return route.fulfill({ json: { url } })
+  })
+  await page.route('**/api/v1/onboarding/sign-in', (route) => route.fulfill({ json: { waiting: true } }))
+
+  await page.goto('./')
+  const opened = page.context().waitForEvent('page')
+  await page.getByRole('radio', { name: account.label }).click()
+  const popup = await opened
+  await expect(popup).toHaveURL(url)
+  expect(await popup.evaluate(() => window.opener === null)).toBe(true)
+  await popup.close()
+  const reopened = page.context().waitForEvent('page')
+  await page.getByRole('button', { name: 'Open sign-in' }).click()
+  await expect(await reopened).toHaveURL(url)
+})
+
 test('Desktop returns only after the selected subscription connects in the browser', async ({ page, ui }) => {
   await useDesktop(page)
   let provider = ''
   let cancelled = false
   let result: 'waiting' | 'failed' | 'connected' = 'waiting'
   let returns = 0
+  let opened = 0
+  await page.context().route('https://example.invalid/sign-in', (route) => {
+    opened += 1
+    return route.fulfill({ status: 200, body: 'Sign in' })
+  })
   await page.route('**/api/v1/profile-auth', (route) => route.fulfill({
     json: { authenticated: true, profile_name: ui.profile, onboarding: true }
   }))
@@ -181,14 +214,12 @@ test('Desktop returns only after the selected subscription connects in the brows
   const setup = page.getByRole('region', { name: 'Configuration', exact: true })
   await setup.getByRole('radio', { name: 'Connect a subscription' }).click()
   const chat = setup.getByRole('radio', { name: 'ChatGPT', exact: true })
-  const start = setup.getByRole('button', { name: 'Continue with ChatGPT' })
   await chat.click()
-  await start.click()
+  await expect.poll(() => opened).toBe(1)
   await setup.getByRole('button', { name: 'Cancel' }).click()
   await expect.poll(() => cancelled).toBe(true)
-  await chat.click()
   result = 'failed'
-  await start.click()
+  await chat.click()
   await expect(setup.getByRole('alert')).toContainText('Please sign in again')
   expect(returns).toBe(0)
 
@@ -286,9 +317,9 @@ test('setup retries an invalid key and opens the first conversation without repl
   await expect(sidebar).toHaveCount(0)
   await setup.getByRole('radio', { name: 'Groq' }).click()
   await expect(setup.getByText('I need a paid Groq plan.', { exact: false })).toBeVisible()
+  await expect(setup.getByLabel('API key', { exact: true })).toBeVisible()
   await setup.getByRole('button', { name: 'Back' }).click()
   await setup.getByRole('radio', { name: 'DeepSeek' }).click()
-  await setup.getByRole('group', { name: 'Model' }).getByRole('radio').first().click()
   const key = setup.getByLabel('API key', { exact: true })
   const connect = setup.getByRole('button', { name: 'Connect', exact: true })
   await expect(setup.locator('.aurora-surface')).toHaveCount(0)
@@ -440,5 +471,7 @@ test('local setup waits for approval and follows each file through a reload befo
   expect(activated).toBe('example/part-1.gguf')
   await page.getByRole('button', { name: 'Back' }).click()
   await page.getByRole('radio', { name: 'Run a local model' }).click()
-  await expect(page.getByRole('radio', { name: activated })).toBeVisible()
+  await page.getByRole('radio', { name: activated }).click()
+  await expect(page.getByRole('button', { name: 'Meet Leon' })).toBeVisible()
+  expect(loadAttempts).toBe(3)
 })
