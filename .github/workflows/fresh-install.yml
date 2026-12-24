@@ -64,9 +64,10 @@ jobs:
 
       # Only reuse downloads from this job. The cold install verifier creates
       # its own empty stores and the upgrade starts from a separate installation.
+      # Scheduled runs exercise packaged setup on Linux. Releases verify every target.
       - &package-server
         name: Package the Leon server
-        if: inputs.verify-ota
+        if: &check-archive inputs.verify-ota || (github.event_name == 'schedule' && runner.os == 'Linux')
         env:
           LEON_HOME: ${{ runner.temp }}/leon-fresh-install
           pnpm_config_store_dir: *pnpm-store
@@ -75,7 +76,7 @@ jobs:
 
       - &verify-server
         name: Verify a fresh install from the server archive
-        if: inputs.verify-ota
+        if: *check-archive
         env:
           LEON_HOME: ${{ runner.temp }}/leon-fresh-install
         run: node scripts/distribution/verify-runtime.js "${{ runner.temp }}/leon-runtime"
