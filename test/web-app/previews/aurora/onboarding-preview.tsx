@@ -82,8 +82,8 @@ export default function OnboardingPreview() {
   const animate = useAnimationVisibility()
   const [step, setStep] = useState<ConfigurationStep>(animate ? CONFIGURATION_STEPS[0].id : 'model')
   const [machine, setMachine] = useState<MachineKind>('macbook')
-  const [activity, setActivity] = useState<ConnectionActivity>('confirm')
-  const [personalizing, setPersonalizing] = useState(false)
+  const [activity, setActivity] = useState<ConnectionActivity>('choosing')
+  const [phase, setPhase] = useState<'configuration' | 'personalization' | 'home'>('configuration')
   const [distribution, setDistribution] = useState<LinuxDistribution | ''>('ubuntu')
   const [count, setCount] = useState(2)
   const [suggestName, setSuggestName] = useState(true)
@@ -125,7 +125,7 @@ export default function OnboardingPreview() {
 
   function show(next: ConfigurationStep): void {
     setPlaying(false)
-    setPersonalizing(false)
+    setPhase('configuration')
     setMeetFailed(false)
     setInstallFailure('')
     setShowLogs(false)
@@ -149,17 +149,16 @@ export default function OnboardingPreview() {
   return <div className="demo-stack onboarding-preview">
     <h2>Onboarding</h2>
     <div className="demo-controls">
-      <label>Phase <select value={personalizing ? 'personalization' : 'configuration'}
+      <label>Phase <select value={phase}
         onChange={(event) => {
           show('model')
-          if (event.target.value === 'personalization') {
-            setPersonalizing(true)
-          }
+          setPhase(event.target.value as typeof phase)
         }}>
         <option value="configuration">Configuration</option>
         <option value="personalization">Personalization</option>
+        <option value="home">Home</option>
       </select></label>
-      {!personalizing && <>
+      {phase === 'configuration' && <>
         <label>Computer <select value={machine} onChange={(event) => setMachine(event.target.value as MachineKind)}>
           <option value="macbook">MacBook Pro</option>
           <option value="imac">iMac</option>
@@ -213,8 +212,11 @@ export default function OnboardingPreview() {
       </>}
       <Button variant="secondary" onClick={restart}>Replay from start</Button>
     </div>
-    {personalizing ? <PersonalizationPreview key={replay} suggestedName={suggestName ? 'Alex' : undefined}
-      onClose={() => show('model')} onRestart={() => setReplay(replay + 1)} />
+    {phase !== 'configuration' ? <PersonalizationPreview key={replay} home={phase === 'home'} suggestedName={suggestName ? 'Alex' : undefined}
+      onClose={() => show('model')} onRestart={() => {
+        setPhase('personalization')
+        setReplay(replay + 1)
+      }} />
       : <div className="configuration-preview" ref={frame} style={CONFIGURATION_WINDOW}>
         {installFailure ? <DesktopSetupView
           pending={false} onStart={retryInstallation} onLogs={() => setShowLogs(!showLogs)}
@@ -224,7 +226,7 @@ export default function OnboardingPreview() {
           }} /> : <ConfigurationView key={replay} showMetricsNotice failed={meetFailed} step={step} machine={machine} activity={activity}
           tasks={previewTasks(step, playing && animate ? tick / PREVIEW_TICKS : sampleProgress)}
           distribution={machine.startsWith('linux-') && distribution || undefined}
-          onBack={() => show('model')} onFinish={() => setPersonalizing(true)}>
+          onBack={() => show('model')} onFinish={() => setPhase('personalization')}>
           {playing && animate ? null : <IntelligencePreview key={count} count={count} failure={failure || undefined} onActivity={setActivity}
             onFailure={() => setFailure('')} onReady={() => setStep('ready')} />}
         </ConfigurationView>}

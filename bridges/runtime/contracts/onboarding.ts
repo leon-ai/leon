@@ -28,7 +28,59 @@ export const INTRODUCTION_OPENING = [
   'The world can get noisy.\n\n' +
   'I want you to have more time for the people you love and the things that make you feel like yourself.'
 ]
-export const HOME_MESSAGE = 'It’s time to go home. 🏠 I’m glad we met.'
+const STARTER_DETAIL_LIMIT = 36
+export const STARTER_TIMEOUT_MS = 15_000
+export const STARTER_COUNT = 3
+export interface StarterCapabilities {
+  weather: boolean
+}
+
+/**
+ * Keep task manager setup out of the first conversation, including observed app hints.
+ */
+export function allowedStarter(text: string): boolean {
+  return !text.toLowerCase().includes('ticktick')
+}
+
+/**
+ * Close the introduction in the same conversation where the owner can ask for help.
+ */
+export function homeMessage(name?: string): string {
+  const greeting = name ? 'I’m glad we met, ' + name + '.' : 'I’m glad we met.'
+  return greeting + ' 🏠\n\nWhat shall we do first?'
+}
+
+/**
+ * Use only reviewed memories. Keep long descriptions and personal contact
+ * details out of the suggestions, even when a fellow supplied them.
+ */
+export function firstQuerySuggestions(
+  { interest, city, work }: IntroductionDetails,
+  available: StarterCapabilities
+): string[] {
+  const prompts: string[] = []
+
+  if (interest) {
+    prompts.push(interest.length <= STARTER_DETAIL_LIMIT
+      ? `Design a 20-minute ${interest} challenge for this weekend`
+      : 'Design a 20-minute challenge for one of my hobbies')
+  }
+  if (city && available.weather) {
+    prompts.push(city.length <= STARTER_DETAIL_LIMIT
+      ? `When’s the best time for a walk in ${city} today?`
+      : 'Pick a time for a walk based on today’s forecast')
+  }
+  if (work) {
+    prompts.push(work.length <= STARTER_DETAIL_LIMIT
+      ? `Make a checklist for my next ${work} project`
+      : 'Draft a checklist for the start of my workday')
+  }
+
+  return [...prompts, 'Help me plan my day', 'Teach me something in two minutes', 'Show me three things you can do']
+    .filter(allowedStarter)
+    .slice(0, STARTER_COUNT)
+}
+
 export const INTRODUCTION_QUESTIONS = {
   name: 'What would you like me to call you?',
   music: 'Let’s get cozy. May I put on a little music?',
@@ -61,7 +113,10 @@ export function introductionQuestion(step: IntroductionStep, details: Introducti
     return 'Once we’ve met, I’ll take you home to your full workspace.\n\n' + question
   }
   if (step === 'about') {
-    return INTRODUCTION_QUESTIONS.about + '\n\n' + remainingTopics(details).join('\n')
+    // With no answers, skipping this question also skips the review screen.
+    const notice = Object.keys(details).length ? '' :
+      '\n\nI may share app names with your chosen model to suggest things we can do together.'
+    return INTRODUCTION_QUESTIONS.about + '\n\n' + remainingTopics(details).join('\n') + notice
   }
   return INTRODUCTION_QUESTIONS[step]
 }

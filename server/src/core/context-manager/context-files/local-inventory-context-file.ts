@@ -43,6 +43,12 @@ interface PeripheralsSnapshot {
   defaultAudioOutput: string
 }
 
+export const LOCAL_INVENTORY_FILE = 'LOCAL_INVENTORY.md'
+const RUNNING_APPS = '## Apps Seen Running in Periodic Snapshots'
+const INSTALLED_APPS = '## Installed Apps Snapshot'
+const APP_ROW = /^- \d+\. (.+)$/
+const APP_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._+()-]{0,47}$/u
+const MAX_APP_HINTS = 6
 const MAX_RUNNING_APPS = 32
 const MAX_INSTALLED_APPS = 80
 const MAX_CATEGORY_LINES = 14
@@ -57,8 +63,33 @@ const FALLBACK_STATE: LocalInventoryState = {
   apps: {}
 }
 
+/**
+ * Only suggest applications observed running and independently listed as installed.
+ * Preserve presence order without sharing raw process names, times or device details.
+ */
+export function observedApplications(snapshot: string | null): string[] {
+  const installed = new Map<string, string>()
+  const running = new Set<string>()
+  let section = ''
+
+  for (const line of snapshot?.split('\n') ?? []) {
+    if (line.startsWith('## ')) {
+      section = line
+      continue
+    }
+    const value = APP_ROW.exec(line)?.[1]
+    if (value && section === INSTALLED_APPS && APP_NAME.test(value)) {
+      installed.set(value.toLowerCase(), value)
+    } else if (value && section === RUNNING_APPS) {
+      running.add(value.split(' | ', 1)[0]!.toLowerCase())
+    }
+  }
+
+  return [...running].flatMap((name) => installed.get(name) ?? []).slice(0, MAX_APP_HINTS)
+}
+
 export class LocalInventoryContextFile extends ContextFile {
-  public readonly filename = 'LOCAL_INVENTORY.md'
+  public readonly filename = LOCAL_INVENTORY_FILE
   public readonly ttlMs: number
 
   private readonly stateStore = new ContextStateStore<LocalInventoryState>(
@@ -124,9 +155,9 @@ export class LocalInventoryContextFile extends ContextFile {
       `- Tracking started at: ${DateHelper.getDateTime(updatedState.trackingStartedAt)}`,
       `- Running processes sampled: ${runningSnapshot.entries.length}`,
       `- Installed app entries: ${installedApps.length}`,
-      '## Apps Seen Running in Periodic Snapshots',
+      RUNNING_APPS,
       ...topPresenceLines,
-      '## Installed Apps Snapshot',
+      INSTALLED_APPS,
       ...installedAppLines,
       '## Installed App Entry Categories',
       ...installedCategories,

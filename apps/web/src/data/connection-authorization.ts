@@ -48,6 +48,25 @@ function openSystemBrowserAuthorization(provider: string, id: string, returnURL:
 }
 
 /**
+ * Reserve the popup during the click, before the server supplies its sign-in URL.
+ * The provider must never receive access to the originating window.
+ */
+export function reserveAuthorizationWindow(): Window | null {
+  let popup: Window | null = null
+  try {
+    popup = window.open('about:blank', '_blank', 'popup,width=560,height=720')
+    if (popup) {
+      popup.opener = null
+      popup.document.title = 'Connect account'
+    }
+    return popup
+  } catch {
+    popup?.close()
+    return null
+  }
+}
+
+/**
  * Reserves a window during the owner gesture. A same-origin, per-attempt channel
  * survives provider isolation headers without granting the provider an opener.
  * Completion is only a refresh signal; the authenticated server owns status.
@@ -61,14 +80,12 @@ export function openConnectionAuthorization(provider: string): ConnectionAuthori
     return openSystemBrowserAuthorization(provider, id, returnURL.href)
   }
 
-  const popup = window.open('about:blank', '_blank', 'popup,width=560,height=720')
+  const popup = reserveAuthorizationWindow()
   if (!popup) {
     throw new ConnectionAuthorizationError(CONNECTION_SETUP_MESSAGES.popupBlocked)
   }
   let channel: BroadcastChannel
   try {
-    popup.opener = null
-    popup.document.title = 'Connect account'
     channel = new BroadcastChannel(`${CONNECTION_AUTHORIZATION_CHANNEL}${id}`)
   } catch {
     popup.close()

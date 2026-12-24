@@ -1,19 +1,24 @@
 import {
-  HOME_MESSAGE, INTRODUCTION_OPENING, INTRODUCTION_FIELDS, INTRODUCTION_REPLY_LIMIT,
+  allowedStarter, homeMessage, firstQuerySuggestions, STARTER_COUNT, STARTER_TIMEOUT_MS, type StarterCapabilities,
+  INTRODUCTION_OPENING, INTRODUCTION_FIELDS, INTRODUCTION_REPLY_LIMIT,
   introductionFellowsQuestion, introductionReply, introductionReplyId,
   introductionAnswered, introductionQuestion, nextIntroductionStep, type Introduction, type IntroductionStep,
   type IntroductionField, type IntroductionResponse, type IntroductionDetails
 } from '@@/bridges/runtime/contracts/onboarding'
-import { CONVERSATION_LOGGER, LLM_PROVIDER, POST_TURN_MAINTENANCE_QUEUE } from '@/core'
+import { CONVERSATION_LOGGER, LLM_PROVIDER, POST_TURN_MAINTENANCE_QUEUE, TOOLKIT_REGISTRY } from '@/core'
 import { CONVERSATION_SESSION_MANAGER } from '../session-manager'
 import { refreshActiveProfileLLMRuntime } from '../profile-runtime/initialize-profile-runtime'
 import { buildOwnerDocument, readOwnerDocumentSync, readOwnerProfileSync } from '../context-manager/owner-profile'
 import { persistOwnerProfile } from '../context-manager/owner-profile-sync'
 import { recordOnboarding } from '../telemetry/profile-telemetry'
+import { LogHelper } from '@/helpers/log-helper'
+import { classifyRequestFailure } from '@/helpers/request-failure'
 import { StringHelper } from '@/helpers/string-helper'
 import { listFellowNotes, createFellowSearch } from '../llm-manager/fellows/fellow-notes'
 import type { FellowEnvironment } from '../llm-manager/fellows/fellow-catalog'
 import type { AgentProgressMessage } from '../llm-manager/agent-progress-contract'
+import { InferencePurpose, LLMDuties } from '../llm-manager/inference-contract'
+import { readStarters, STARTER_PROMPT, STARTER_SCHEMA } from './starters'
 import { checkedDetail, interpretIntroduction } from './personalization'
 import { suggestOwnerName } from './machine'
 import { finishSetup, introduction, saveSetup, type SetupState } from './state'
@@ -89,6 +94,82 @@ async function changeMemory(state: SetupState, values: IntroductionDetails, undo
   })
 }
 
+/**
+ * Check the active profile's installed functions and connection requirements
+ * without loading tools, contacting providers or delaying the first message.
+ */
+function homeCapabilities(memories: IntroductionDetails): StarterCapabilities {
+  if (!memories.city) {
+    return { weather: false }
+  }
+
+  try {
+    const functions = TOOLKIT_REGISTRY.getToolFunctions('weather', 'openmeteo', { forAgent: true })
+    return { weather: Boolean(functions?.['getWeather']) && TOOLKIT_REGISTRY.isToolAvailable('weather', 'openmeteo') }
+  } catch {
+    return { weather: false }
+  }
+}
+
+/**
+ * Keep a usable first message available even if the owner goes Home immediately.
+ */
+export function homeSuggestions(memories: IntroductionDetails): string[] {
+  return firstQuerySuggestions(memories, homeCapabilities(memories))
+}
+
+/**
+ * The owner has reviewed the saved facts. Exclude contact details, family,
+ * unconfirmed drafts and conversation history from this optional request.
+ */
+export async function tailorHomeSuggestions(
+  memories: IntroductionDetails, apps: string[], signal: AbortSignal
+): Promise<string[]> {
+  const { work, interest, city } = memories
+  const available = homeCapabilities(memories)
+  const fallback = firstQuerySuggestions(memories, available)
+
+  const hints = apps.filter(allowedStarter)
+  const details = Boolean(work || interest || city)
+  const source = details ? (hints.length ? 'details and apps' : 'details') : (hints.length ? 'apps' : 'none')
+  const timeout = AbortSignal.timeout(STARTER_TIMEOUT_MS)
+  const cancellationSignal = AbortSignal.any([signal, timeout])
+  const started = Date.now()
+  let outcome = 'skipped'
+
+  try {
+    if (!details && !hints.length) {
+      return fallback
+    }
+
+    const input = { work, interest, city, apps: hints, available }
+    const result = await LLM_PROVIDER.prompt(JSON.stringify(input), {
+      dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.OwnerProfile,
+      systemPrompt: STARTER_PROMPT, data: STARTER_SCHEMA, maxTokens: 320,
+      disableThinking: true, shouldStream: false, maxRetries: 0, trackProviderErrors: false,
+      timeout: STARTER_TIMEOUT_MS, cancellationSignal
+    })
+    cancellationSignal.throwIfAborted()
+    if (!result) {
+      outcome = 'provider unavailable or failed'
+      return fallback
+    }
+
+    const suggestions = readStarters(result.output)
+    outcome = suggestions.length ? 'generated ' + suggestions.length : 'invalid output'
+    return [...new Set([...suggestions, ...fallback])].slice(0, STARTER_COUNT)
+  } catch (error) {
+    outcome = timeout.aborted ? 'timeout' : signal.aborted ? 'cancelled' : classifyRequestFailure(error)
+    return fallback
+  } finally {
+    // Keep diagnostics local and omit app names, answers and model output.
+    LogHelper.debug(`Onboarding suggestions | source=${source} | outcome=${outcome} | elapsed=${Date.now() - started}ms`)
+    if (!signal.aborted) {
+      LLM_PROVIDER.prefillAgentPrompt()
+    }
+  }
+}
+
 /** Only the server decides which question comes next and which facts may be confirmed. */
 export async function respond(state: SetupState, input: IntroductionResponse & { step: IntroductionStep | IntroductionField },
   local: boolean, options: {
@@ -109,7 +190,7 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
     throw new Error('Stale onboarding step.')
   }
   if (step === 'home' && input.action === 'finish') {
-    await message(state, 'leon', 'introduction-farewell-leon', HOME_MESSAGE)
+    await message(state, 'leon', 'introduction-farewell-leon', homeMessage(state.memories.name))
     finishSetup()
     recordOnboarding({ step: 'question', question: step, outcome: 'answered' })
     recordOnboarding({ step: 'personalization', outcome: 'completed' })
@@ -239,9 +320,6 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
       step: 'question', question: step,
       outcome: skipped ? 'skipped' : next === step ? 'clarification' : 'answered'
     })
-  }
-  if (next === 'home') {
-    LLM_PROVIDER.prefillAgentPrompt()
   }
 
   return introduction(state, local)

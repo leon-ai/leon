@@ -75,6 +75,57 @@ const MIME_TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/
   '.mp3': 'audio/mpeg', '.mp4': 'video/mp4' }
 
 /**
+ * Chromium needs a partial response even for bytes=0- to enable media seeking.
+ * Return inclusive stream bounds only when the response needs a body.
+ */
+function prepareFileResponse(
+  request: IncomingMessage,
+  response: ServerResponse,
+  size: number,
+  headers: Record<string, string>
+): { start: number, end: number } | undefined {
+  const range = request.headers.range
+  let start = 0
+  let end = size - 1
+
+  if (range !== undefined) {
+    const parts = range.startsWith('bytes=') ? range.slice(6).split('-') : []
+    const [first = '', last = ''] = parts
+    const numeric = (value: string): boolean => {
+      return [...value].every((character) => character >= '0' && character <= '9')
+    }
+
+    // A missing start requests the final bytes. A missing end reads to EOF.
+    start = first ? Number(first) : Math.max(0, size - Number(last))
+    end = first && last ? Math.min(Number(last), size - 1) : size - 1
+
+    if (
+      parts.length !== 2 || !numeric(first) || !numeric(last) ||
+      !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end
+    ) {
+      response.writeHead(416, { 'content-range': `bytes */${size}` }).end()
+      return
+    }
+  }
+
+  response.writeHead(range ? 206 : 200, {
+    ...headers,
+    'content-length': end - start + 1,
+    'accept-ranges': 'bytes',
+    ...(range ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff'
+  })
+
+  if (request.method === 'HEAD' || !size) {
+    response.end()
+    return
+  }
+
+  return { start, end }
+}
+
+/**
  * Collects bounded upload bodies while leaving response streams unbuffered.
  */
 async function readBody(request: IncomingMessage, maximumBytes = MAXIMUM_REQUEST_BYTES): Promise<Buffer> {
@@ -278,38 +329,18 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
       return
     }
     const file = await files.open(id)
-    let start = 0
-    let end = file.size - 1
-    const range = request.headers.range
-    if (range !== undefined) {
-      const parts = range.startsWith('bytes=') ? range.slice(6).split('-') : []
-      const numeric = (value: string): boolean => value !== '' && [...value].every((character) => character >= '0' && character <= '9')
-      const [first = '', last = ''] = parts
-      if (parts.length !== 2 || first && !numeric(first) || last && !numeric(last) || !first && !last) {
-        await file.handle.close()
-        response.writeHead(416, { 'content-range': `bytes */${file.size}` }).end()
-        return
-      }
-      start = first ? Number(first) : Math.max(0, file.size - Number(last))
-      end = first && last ? Math.min(Number(last), file.size - 1) : file.size - 1
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= file.size) {
-        await file.handle.close()
-        response.writeHead(416, { 'content-range': `bytes */${file.size}` }).end()
-        return
-      }
-    }
-    response.writeHead(range ? 206 : 200, { 'content-type': file.mediaType,
-      'content-length': end - start + 1, 'accept-ranges': 'bytes',
-      ...(range ? { 'content-range': `bytes ${start}-${end}/${file.size}` } : {}),
-      'cache-control': 'no-store',
-      'content-security-policy': 'sandbox; default-src \'none\'', 'x-content-type-options': 'nosniff',
-      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(file.name)}` })
-    if (request.method === 'HEAD') {
+    const range = prepareFileResponse(request, response, file.size, {
+      'content-type': file.mediaType,
+      'content-security-policy': 'sandbox; default-src \'none\'',
+      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`
+    })
+
+    if (!range) {
       await file.handle.close()
-      response.end()
-    } else {
-      await pipeline(file.stream({ start, end }), response)
+      return
     }
+
+    await pipeline(file.stream(range), response)
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -520,15 +551,15 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
         'referrer-policy': 'no-referrer' }).end(request.method === 'HEAD' ? undefined : html)
       return
     }
-    response.writeHead(200, { 'content-type': MIME_TYPES[path.extname(file)] ?? 'application/octet-stream',
-      'content-length': info.size, 'cache-control': 'no-store',
+    const range = prepareFileResponse(request, response, info.size, {
+      'content-type': MIME_TYPES[path.extname(file)] ?? 'application/octet-stream',
       'content-security-policy': CONTENT_SECURITY_POLICY,
-      'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' })
-    if (request.method === 'HEAD') {
-      response.end()
-      return
+      'referrer-policy': 'no-referrer'
+    })
+
+    if (range) {
+      await pipeline(createReadStream(file, range), response)
     }
-    await pipeline(createReadStream(file), response)
   }
 
   const server = createServer((request, response) => {

@@ -6,10 +6,8 @@ import { Button } from '@/components/button'
 import type { ConnectionActivity } from '@/components/onboarding/machine'
 import {
   CONNECTION_CHECK_MESSAGE, LOCAL_LOADING_MESSAGE, ConnectionPanel, Intelligence,
-  keyConnection, type ConnectionScreen, type ModelConnection
+  initialConnection, type ConnectionScreen, type ModelConnection
 } from '@/components/onboarding/intelligence'
-import { getModelProviderLabel } from '@/data/model-catalog'
-import type { ConnectedModel } from '@/data/onboarding'
 
 declare const AURORA_LOCAL_MODEL: {
   name: string
@@ -20,7 +18,7 @@ declare const AURORA_LOCAL_MODEL: {
 
 export const FELLOWS = [
   { id: 'claude-code', provider: 'anthropic', label: 'Use my Claude Code subscription' },
-  { id: 'codex', provider: 'openai', label: 'Connect my ChatGPT account', description: 'Found through Codex' },
+  { id: 'codex', signIn: true, provider: 'openai', label: 'Connect my ChatGPT account', description: 'Found through Codex' },
   { id: 'opencode', provider: 'openrouter', label: 'Reuse my OpenRouter API key', description: 'Found through OpenCode' }
 ]
 export const CHECK_FAILURES = {
@@ -47,41 +45,6 @@ const WEIGHTS = {
 } as const
 const VISION = { kind: 'vision', fileName: MODEL.projectorFileName, sizeBytes: 500_000_000 } as const
 
-interface Example extends ConnectedModel {
-  signIn?: boolean
-  screen: ConnectionScreen
-}
-
-function exampleFor(choice: ModelConnection): Example {
-  switch (choice.method) {
-    case 'local':
-      return { provider: 'llamacpp', name: MODEL.name, screen: { stage: 'fitting', steps: ASSESSMENTS.slice(0, 1) } }
-    case 'fellow': {
-      const { provider, id } = choice.fellow
-      if (id === 'codex') {
-        return account(provider, 'ChatGPT')
-      }
-      const claude = id === 'claude-code'
-      return { provider, name: claude ? 'Claude Code' : getModelProviderLabel(provider), screen: {
-        stage: 'confirm', action: 'Connect',
-        description: claude ? 'I’ll use the account you’re signed in to with Claude Code.'
-          : 'I’ll use the key I found in OpenCode. You won’t need to paste it here.'
-      } }
-    }
-    case 'subscription':
-      return account(choice.provider.id, choice.provider.accountLabel!)
-    case 'key':
-      return keyConnection(choice)
-  }
-}
-
-function account(provider: string, name: string): Example {
-  return { provider, name, signIn: true, screen: {
-    stage: 'confirm', description: 'I’ll open your browser so you can sign in and approve my access.',
-    action: `Continue with ${name}`
-  } }
-}
-
 interface PreviewProps {
   onActivity: (activity: ConnectionActivity) => void
   count: number
@@ -92,18 +55,18 @@ interface PreviewProps {
 
 /** The gallery owns every simulated transition. No credentials enter preview state. */
 export function IntelligencePreview({ count, failure, onFailure, onReady, onActivity }: PreviewProps) {
-  const [example, setExample] = useState<Example>()
+  const [example, setExample] = useState<ReturnType<typeof initialConnection>>()
   const [screen, setScreen] = useState<ConnectionScreen>()
   const local = example?.provider === 'llamacpp'
 
   useEffect(() => {
-    onActivity(!example ? 'confirm' : screen?.stage ?? 'confirm')
+    onActivity(example && screen ? screen.stage : 'choosing')
   }, [example, screen?.stage, onActivity])
 
   function choose(choice: ModelConnection): void {
-    const next = exampleFor(choice)
+    const next = initialConnection(choice)
     setExample(next)
-    setScreen(next.screen)
+    setScreen(next.screen.stage === 'fitting' ? { ...next.screen, steps: ASSESSMENTS.slice(0, 1) } : next.screen)
   }
 
   function check(): void {
@@ -141,7 +104,7 @@ export function IntelligencePreview({ count, failure, onFailure, onReady, onActi
     const timer = window.setTimeout(() => {
       if (failure) {
         const message = local ? LOCAL_LOAD_FAILURE
-          : modelFailureMessage(failure, example.signIn ? 'subscription' : 'key')
+          : modelFailureMessage(failure, example.screen.stage === 'authorizing' ? 'subscription' : 'key')
         onFailure()
         setScreen({ stage: 'failed', message })
       } else {
@@ -157,10 +120,8 @@ export function IntelligencePreview({ count, failure, onFailure, onReady, onActi
       <ConnectionPanel name={example.name} provider={example.provider} screen={screen}
         authorizationControls={<Button variant="primary" onClick={check}>Finish sign-in</Button>}
         onBack={() => setExample(undefined)} onContinue={async () => {
-          if (screen.stage === 'failed' && example.screen.stage === 'credentials') {
+          if (screen.stage === 'failed' && (example.screen.stage === 'credentials' || example.screen.stage === 'authorizing')) {
             setScreen(example.screen)
-          } else if (example.signIn) {
-            setScreen({ stage: 'authorizing' })
           } else if (screen.stage === 'recommended') {
             setScreen({ stage: 'downloading', ...WEIGHTS, downloadedBytes: 0 })
           } else {

@@ -7,6 +7,7 @@ import {
   INTRODUCTION_REPLY_LIMIT, type OnboardingStatus
 } from '@@/bridges/runtime/contracts/onboarding'
 import { IS_CI, LLM_DIR_PATH } from '@/constants'
+import { CONTEXT_MANAGER } from '@/core'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getLinuxDistribution, getMachineKind } from '@@/bridges/runtime/nodejs/machine'
 import { classifySetupFailure } from '@/core/onboarding/failure'
@@ -18,7 +19,7 @@ import { getTelemetrySetting, recordActivation, recordOnboarding } from '@/core/
 import type { OnboardingMetric } from '@/core/telemetry/onboarding-contract'
 import { publishAgentEvent } from '../http-plugins/leon-services/agent-event-channel'
 import { serializeProgressMessage } from '../http-plugins/leon-services/agent-trace-serializer'
-import { meet, respond } from '@/core/onboarding/introduction'
+import { homeSuggestions, meet, respond, tailorHomeSuggestions } from '@/core/onboarding/introduction'
 import { MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
 import { discoverFellows, FellowAuthType, readFellowAPIKey } from '@/core/llm-manager/fellows/fellow-discovery'
 import { connectFellow, saveModelAccount, startModelAccountSignIn, type LLMAccountSignIn } from '@/core/llm-manager/llm-accounts'
@@ -92,6 +93,18 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
       }
     }
     return {}
+  })
+
+  // Prepare choices during review so the owner can still undo details before going Home.
+  app.post(route + '/starters', async (request, reply) => {
+    const state = readSetup()
+    if (state.step !== 'home') {
+      return reply.code(409).send({ message: 'I’m still getting to know you.' })
+    }
+
+    const localRequest = NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
+    const apps = localRequest ? CONTEXT_MANAGER.getObservedApplications() : []
+    return tailorHomeSuggestions(state.memories, apps, request.signal)
   })
 
   app.get(route + '/local-model', async (_request, reply) => {
@@ -168,6 +181,9 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
           recordOnboarding({ ...attempt, outcome: 'started' })
         }
         const result = await meet(state)
+        if (NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')) {
+          CONTEXT_MANAGER.prepareAppInventory()
+        }
         return { introduction: result }
       }
       if (state.step) {
@@ -177,12 +193,15 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
           }
           const localRequest = NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
           const turn = introductionReplyId(state.turn ?? 0)
-          return { introduction: await respond(state, body, localRequest, { onProgress: (activity) => {
+          const result = await respond(state, body, localRequest, { onProgress: (activity) => {
             publishAgentEvent(profile, {
               type: 'progress_message', session_id: state.sessionId, turn_id: turn,
               response_id: turn + ':leon', data: { message: serializeProgressMessage(activity) }
             })
-          } }) }
+          } })
+          return result ? { introduction: result } : {
+            introduction: null, starters: homeSuggestions(state.memories)
+          }
         }
         throw new Error('Setup already finished.')
       }

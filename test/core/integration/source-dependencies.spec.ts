@@ -84,6 +84,24 @@ afterEach(async () => {
   }
 })
 
+it('requires a pnpm lock only for release sources with a Node.js manifest', async () => {
+  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-release-source-'))
+  fixture.codebase = directory
+  const source = path.join(directory, 'tools/example/project/src/nodejs')
+
+  await fs.mkdir(source, { recursive: true })
+  await fs.writeFile(path.join(directory, RUNTIME_MANIFEST), '{}')
+  await fs.writeFile(path.join(source, 'pyproject.toml'), '[project]\nname = "example"\n')
+  await syncNodejsSourceDependencies(source)
+
+  await fs.writeFile(path.join(source, 'package.json'), '{}')
+  await expect(syncNodejsSourceDependencies(source)).rejects.toMatchObject({
+    code: 'ENOENT',
+    path: path.join(source, 'pnpm-lock.yaml'),
+    setupReason: 'dependency_resolution'
+  })
+})
+
 it('installs relocated release sources from their locks and refuses missing or mismatched pins', async () => {
   directory = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-release-locks-'))
   fixture.codebase = path.join(directory, 'staging')

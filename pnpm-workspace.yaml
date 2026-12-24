@@ -8,9 +8,6 @@ recursiveInstall: false
 dangerouslyAllowAllBuilds: true
 
 # Link contributor skills from the dependencies that provide them.
-skills:
-  dirs:
-    - .agents/skills
 permissions:
   '@tanstack/react-router':
     skills:
