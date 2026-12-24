@@ -20,7 +20,7 @@ import { publishAgentEvent } from '../http-plugins/leon-services/agent-event-cha
 import { serializeProgressMessage } from '../http-plugins/leon-services/agent-trace-serializer'
 import { meet, respond } from '@/core/onboarding/introduction'
 import { MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
-import { discoverFellows, FellowAuthType } from '@/core/llm-manager/fellows/fellow-discovery'
+import { discoverFellows, FellowAuthType, readFellowAPIKey } from '@/core/llm-manager/fellows/fellow-discovery'
 import { connectFellow, saveModelAccount, startModelAccountSignIn, type LLMAccountSignIn } from '@/core/llm-manager/llm-accounts'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
 import { listInstalledLLMModels } from '@/core/llm-manager/llm-routing'
@@ -175,9 +175,19 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
       if (!installed || body.action !== 'local') {
         report('started')
       }
-      if (body.action === 'key') {
-        const { provider, model } = body
+      const fellow = body.action === 'fellow'
+        ? (await discoverFellows()).connections.find((item) => item.id === body.id) : undefined
+
+      // A discovered Groq key must pass the same capacity check as a pasted key.
+      const credentials = body.action === 'key' ? body
+        : fellow?.provider === LLMProviders.Groq
+          ? { ...fellow, key: await readFellowAPIKey(fellow) } : undefined
+
+      if (credentials) {
+        const { provider, model, key } = credentials
+        const baseURL = fellow?.baseURL
         const entry = getLLMModelCatalogEntry(provider, model)
+
         if (!entry) {
           report('failed', 'model_unavailable')
           return reply.code(400).send({ message: 'I couldn’t find this model.' })
@@ -185,7 +195,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
 
         const controller = new AbortController()
         reply.raw.once('close', () => controller.abort())
-        const error = await checkModelKey(provider, model, body.key, controller.signal)
+        const error = await checkModelKey(provider, model, key, controller.signal, baseURL)
         if (error || controller.signal.aborted) {
           if (controller.signal.aborted) {
             report('cancelled')
@@ -195,7 +205,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
           return reply.code(422).send({ message: error?.message ?? 'I stopped the check.' })
         }
         await saveModelAccount(provider, model, {
-          auth_kind: FellowAuthType.APIKey, api_key: body.key.trim(), model
+          auth_kind: FellowAuthType.APIKey, api_key: key.trim(), model, ...(baseURL ? { base_url: baseURL } : {})
         }, entry.label)
         state.connected = { provider, name: entry.label }
       } else if (body.action === 'local') {
@@ -207,8 +217,6 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
         await CONFIG_STATE.getModelState().setUnifiedTarget(`${provider}/${body.model}`)
         state.connected = { provider, name: body.model }
       } else if (body.action === 'fellow' || body.action === 'subscription') {
-        const fellow = body.action === 'fellow'
-          ? (await discoverFellows()).connections.find((item) => item.id === body.id) : undefined
         const provider = body.action === 'subscription' ? body.provider : fellow?.provider
         if (!provider) {
           throw new Error('Unknown connection.')

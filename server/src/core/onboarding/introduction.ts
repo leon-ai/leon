@@ -39,7 +39,10 @@ export async function meet(state: SetupState): Promise<Introduction> {
   }
   if (!state.step) {
     // The server may have started without a model or with a different account.
-    await refreshActiveProfileLLMRuntime()
+    if (!await refreshActiveProfileLLMRuntime()) {
+      throw new Error('I couldn’t initialize the selected model.')
+    }
+
     CONVERSATION_SESSION_MANAGER.createSession(state.sessionId)
     for (const [index, line] of INTRODUCTION_OPENING.entries()) {
       await message(state, 'leon', `introduction-${index}-leon`, line)
