@@ -107,7 +107,7 @@ function QuestionView({ step }: Pick<Introduction, 'step'>): null {
 
 /** Keep choices and music identical in a session and the local Aurora preview. */
 export function useIntroductionControls(props?: IntroductionControlsProps) {
-  const music = useIntroductionMusic(Boolean(props))
+  const music = useIntroductionMusic(props?.step)
   if (!props) {
     return undefined
   }
@@ -135,6 +135,8 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
       <IntroductionChoices title="Music" options={MUSIC_CHOICES} onChoose={async (choice) => {
         if (choice === 'play') {
           music.play()
+        } else {
+          music.stop()
         }
         try {
           await onRespond(choice === 'play' ? { action: 'reply', answer: MUSIC_CHOICES[0]!.label } : { action: 'skip' })
