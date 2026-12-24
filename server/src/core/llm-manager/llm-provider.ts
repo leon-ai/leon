@@ -57,6 +57,16 @@ export default class LLMProvider {
     return !!this.workflowLLMProvider || !!this.agentLLMProvider
   }
 
+  /**
+   * Prepare the profile's first local turn without holding up onboarding.
+   */
+  public prefillAgentPrompt(): void {
+    void this.agentLLMProvider?.prefillAgentPrompt?.().catch(() => {
+      // A cold first request remains valid if the optional prefill fails.
+      LogHelper.debug('Skipped local agent prompt prefill.')
+    })
+  }
+
   public get agentLLMName(): string {
     const provider = this.getProviderForDuty(LLMDuties.ReAct)
     if (!provider) {

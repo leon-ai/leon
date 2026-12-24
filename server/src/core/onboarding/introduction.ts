@@ -4,7 +4,7 @@ import {
   introductionAnswered, introductionQuestion, nextIntroductionStep, type Introduction, type IntroductionStep,
   type IntroductionField, type IntroductionResponse, type IntroductionDetails
 } from '@@/bridges/runtime/contracts/onboarding'
-import { CONVERSATION_LOGGER, POST_TURN_MAINTENANCE_QUEUE } from '@/core'
+import { CONVERSATION_LOGGER, LLM_PROVIDER, POST_TURN_MAINTENANCE_QUEUE } from '@/core'
 import { CONVERSATION_SESSION_MANAGER } from '../session-manager'
 import { refreshActiveProfileLLMRuntime } from '../profile-runtime/initialize-profile-runtime'
 import { buildOwnerDocument, readOwnerDocumentSync, readOwnerProfileSync } from '../context-manager/owner-profile'
@@ -229,5 +229,9 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
   }
   await message(state, 'leon', id + ':leon', [reply, question].filter(Boolean).join('\n\n'), activities)
   await saveSetup(state)
+  if (next === 'home') {
+    LLM_PROVIDER.prefillAgentPrompt()
+  }
+
   return introduction(state, local)
 }

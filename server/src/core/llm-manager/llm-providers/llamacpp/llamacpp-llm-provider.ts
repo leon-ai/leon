@@ -22,7 +22,8 @@ import type {
   PromptOrChatHistory
 } from '@/core/llm-manager/types'
 import { InferencePurpose } from '@/core/llm-manager/types'
-import { AgentPromptPhase } from '@/core/llm-manager/inference-contract'
+import { AGENT_INFERENCE_TIMEOUT_MS } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
+import { AgentPromptPhase, LLMDuties } from '@/core/llm-manager/inference-contract'
 import {
   CODEBASE_PATH,
   LLAMACPP_MAX_OUTPUT_TOKENS
@@ -255,6 +256,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
   private static contextWindowTokens: number | undefined
   private static reasoningEffortLevels: string[] = []
   private static supportsVision = false
+  private static prefill: AbortController | undefined
   private static readonly inferenceScheduler = new LocalInferenceScheduler()
 
   private readonly modelPath: string
@@ -360,9 +362,60 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
   }
 
   /**
+   * Fill the managed server's prompt cache while the owner reviews their profile.
+   * The adapter only generates a single discarded token and never executes tools.
+   */
+  public async prefillAgentPrompt(): Promise<void> {
+    if (
+      !this.hasActiveModel ||
+      !LlamaCPPLLMProvider.serverReady ||
+      LlamaCPPLLMProvider.isUsingExternalServer ||
+      LlamaCPPLLMProvider.prefill
+    ) {
+      return
+    }
+
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(AGENT_INFERENCE_TIMEOUT_MS)])
+    LlamaCPPLLMProvider.prefill = controller
+
+    try {
+      const { getInitialAgentPrefix } = await import('../../llm-duties/react-llm-duty')
+      const release = await LlamaCPPLLMProvider.inferenceScheduler.acquire(
+        LocalInferencePriority.Background,
+        signal
+      )
+
+      try {
+        signal.throwIfAborted()
+        if (!this.hasActiveModel) {
+          return
+        }
+
+        await this.runChatCompletion([{ role: 'user', content: '' }], {
+          ...getInitialAgentPrefix(),
+          dutyType: LLMDuties.ReAct,
+          promptCachePhase: AgentPromptPhase.Acting,
+          toolChoice: 'auto',
+          maxTokens: 1,
+          maxRetries: 0,
+          shouldStream: false,
+          signal
+        })
+      } finally {
+        release()
+      }
+    } finally {
+      LlamaCPPLLMProvider.prefill = undefined
+    }
+  }
+
+  /**
    * Gives the owner's whole turn priority without interrupting active work.
    */
   public beginForegroundTurn(): () => void {
+    LlamaCPPLLMProvider.prefill?.abort()
+
     const model = getLocalLLMModelForFile(path.basename(this.modelPath))
     return LlamaCPPLLMProvider.inferenceScheduler.beginForegroundTurn(
       model?.id === GLIMMER_LOCAL_MODEL_ID ? GLIMMER_FOLLOWUP_GRACE_MS : 0
@@ -432,6 +485,7 @@ export default class LlamaCPPLLMProvider extends AISDKRemoteLLMProvider {
     )
 
     if (LlamaCPPLLMProvider.instanceCount === 0) {
+      LlamaCPPLLMProvider.prefill?.abort()
       void LlamaCPPLLMProvider.disposeSharedServer()
     }
   }
