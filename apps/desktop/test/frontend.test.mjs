@@ -87,6 +87,45 @@ test('a startup page retains its assets until navigation opens the ready fronten
   assert.equal(await client.text(), 'export default \'client-entry\'')
 })
 
+test('Desktop serves seekable media from bundled assets and granted files', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'leon-media-'))
+  const file = path.join(directory, 'track.mp3')
+  const gateway = await createGateway({ frontend: directory })
+
+  t.after(async () => {
+    gateway.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+
+  await writeFile(file, '0123456789')
+  const entry = await fetch(gateway.entry, { redirect: 'manual' })
+  const cookie = entry.headers.getSetCookie()[0].split(';')[0]
+  const { files } = await gateway.grantFiles([file])
+
+  for (const route of ['/track.mp3', files[0].url]) {
+    const url = new URL(route, gateway.origin)
+    const request = (range) => fetch(url, { headers: { cookie, range } })
+    const initial = await request('bytes=0-')
+
+    assert.equal(initial.status, 206)
+    assert.equal(initial.headers.get('accept-ranges'), 'bytes')
+    assert.equal(initial.headers.get('content-range'), 'bytes 0-9/10')
+    assert.equal(await initial.text(), '0123456789')
+
+    const seek = await request('bytes=3-5')
+
+    assert.equal(seek.status, 206)
+    assert.equal(seek.headers.get('content-length'), '3')
+    assert.equal(seek.headers.get('content-range'), 'bytes 3-5/10')
+    assert.equal(await seek.text(), '345')
+
+    const invalid = await request('bytes=10-')
+
+    assert.equal(invalid.status, 416)
+    assert.equal(invalid.headers.get('content-range'), 'bytes */10')
+  }
+})
+
 test('only the local desktop session can open the two computer access panes', async (t) => {
   const opened = []
   const gateway = await createGateway({
