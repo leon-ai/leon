@@ -181,6 +181,12 @@ export const syncNodejsSourceDependencies = async (
   sourcePath = path.resolve(sourcePath)
 
   const packageJSONPath = path.join(sourcePath, PACKAGE_JSON_FILE_NAME)
+
+  // Setup probes both languages, but only Node.js projects ship a pnpm lock.
+  if (!fs.existsSync(packageJSONPath) || (await isFileEmpty(packageJSONPath))) {
+    return
+  }
+
   const nodeModulesPath = path.join(sourcePath, NODE_MODULES_DIR_NAME)
   const stampPath = getSyncStampPath(sourcePath)
   const workspacePath = path.join(CODEBASE_PATH, PNPM_WORKSPACE_FILE_NAME)
@@ -192,10 +198,6 @@ export const syncNodejsSourceDependencies = async (
     ...(lock ? [lock] : []),
     ...(fs.existsSync(hookPath) ? [hookPath] : [])
   ]
-
-  if (!fs.existsSync(packageJSONPath) || (await isFileEmpty(packageJSONPath))) {
-    return
-  }
 
   const manifest = JSON.parse(await fs.promises.readFile(packageJSONPath, 'utf8'))
   const fingerprint = await getSyncFingerprint(sourcePath, configPaths)
