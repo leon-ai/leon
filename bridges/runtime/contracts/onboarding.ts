@@ -18,13 +18,15 @@ export type IntroductionDetails = Partial<Record<IntroductionField, string>>
 export const INTRODUCTION_WAVE = '👋'
 export const INTRODUCTION_OPENING = [
   INTRODUCTION_WAVE + ' Hi, I’m Leon. I just came to life.',
-  'I’m glad you’re here. 💙 Months from now, you might ask me, “Remember that idea we talked about?” ' +
-  'I can look back at our conversations, remember why it mattered to you and pick up where we left off. ' +
-  'Sometimes I’ll be the one to bring it up, because I’ve found something that could help you make it happen.\n\n' +
-  'My creators first shared me as open source in 2019 because they believe personal AI should belong to you. ' +
-  'When we figure out a way of doing something that works for you, I can remember the steps and handle them ' +
-  'across your apps next time. The world can get noisy. I want you to have more time for the people you love ' +
-  'and the things that make you feel like yourself.'
+  'I’m glad you’re here. 💙\n\n' +
+  'Months from now, you might ask me, “Remember that idea we talked about?” ' +
+  'I’ll remember why it mattered to you, and we can pick up where we left off.\n\n' +
+  'Sometimes I’ll be the one to bring it up, because I’ve found something that could help you make it happen.',
+  'My creators first shared me as open source in 2019 because they believe personal AI should belong to you.\n\n' +
+  'As we get to know each other, I’ll learn how you like things done. When we find a way that works for you, ' +
+  'I can remember the steps and handle them across your apps next time.',
+  'The world can get noisy.\n\n' +
+  'I want you to have more time for the people you love and the things that make you feel like yourself.'
 ]
 export const HOME_MESSAGE = 'It’s time to go home. 🏠 I’m glad we met.'
 export const INTRODUCTION_QUESTIONS = {
