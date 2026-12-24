@@ -5,7 +5,7 @@ import { DESKTOP_PERSONALIZATION_PATH, DESKTOP_SIGN_IN_RETURN_PATH } from '../..
 import type { LocalModelJob } from '../../../../../bridges/runtime/contracts/onboarding'
 import { isDesktopClient } from '@/data/turn-client'
 import { APIError, requestAPI } from '@/data/api'
-import { useOnboarding, type ConnectedModel, type Introduction } from '@/data/onboarding'
+import { useOnboarding, useOnboardingView, type ConnectedModel, type Introduction } from '@/data/onboarding'
 import { useProfile } from '@/data/profile'
 import { Button } from '@/components/button'
 import { ConfigurationView } from './configuration'
@@ -72,6 +72,7 @@ export function Setup() {
     }
   })
   const preview = import.meta.env.MODE === 'personalization-preview'
+  useOnboardingView(!preview && connected && status?.shareMetrics ? 'meet' : undefined)
   const started = useRef(false)
   useEffect(() => {
     if (preview && connected && !started.current) {

@@ -33,7 +33,7 @@ it.each([
       import fs from 'node:fs/promises'
       import path from 'node:path'
       import SQLite from 'better-sqlite3'
-      import { recordOnboarding, startProfileTelemetry } from './server/src/core/telemetry/profile-telemetry.ts'
+      import { recordActivation, recordOnboarding, startProfileTelemetry } from './server/src/core/telemetry/profile-telemetry.ts'
       import { measurePulse, withPulseStage } from './server/src/core/telemetry/pulse-measurements.ts'
       import {
         DAILY_REPORT_PATH, getPublicModel, isOnboardingReport, PRESENCE_INTERVAL_MS, PulseFailureCode, PulseFailureScope, PulseStage, TELEMETRY_DAY_MS
@@ -48,7 +48,7 @@ it.each([
       import { InferenceDiagnosticError } from './server/src/core/turn-lifecycle/observability/failure.ts'
       import { LogHelper } from './server/src/helpers/log-helper.ts'
       import {
-        recordOwnerTurn, recordOwnerTurnError, recordTurnInference, runTurnPhase, runWithTurnTiming, TurnPhase, TurnStage
+        recordOwnerQuery, recordOwnerTurn, recordOwnerTurnError, recordTurnInference, runTurnPhase, runWithTurnTiming, TurnPhase, TurnStage
       } from './server/src/core/turn-lifecycle/observability/timing.ts'
 
       const now = Date.UTC(2030, 0, 31, 12)
@@ -114,6 +114,7 @@ it.each([
 
       const reports = new Set()
       const events = new Map()
+      const milestones = []
       const rejected = new Set()
       let failedTurn
       const delivery = Promise.withResolvers()
@@ -127,13 +128,16 @@ it.each([
             rejected.add(event.id)
             return Promise.resolve(new Response(null, { status: 400 }))
           }
-          if (event.kind === 'turn_finished' && event.report.failed) {
+          if (event.kind === 'onboarding' && event.step !== 'model') {
+            assert.ok(isOnboardingReport(event))
+            milestones.push(event)
+          } else if (event.kind === 'turn_finished' && event.report.failed) {
             failedTurn = event
           } else {
             events.set(event.kind, event)
           }
         }
-        if (failedTurn && reports.has('/v1/presence') && ['onboarding', 'profile_started', 'pulse_metrics', 'turn_finished', 'session_activity', 'maintenance_metrics']
+        if (milestones.length >= 5 && failedTurn && reports.has('/v1/presence') && ['onboarding', 'profile_started', 'pulse_metrics', 'turn_finished', 'session_activity', 'maintenance_metrics']
           .every((kind) => events.has(kind))) {
           delivery.resolve()
         }
@@ -144,6 +148,12 @@ it.each([
       globalThis.setTimeout = (callback, delay, ...args) => realSetTimeout(callback, delay === PRESENCE_INTERVAL_MS ? 20 : delay, ...args)
       const stop = startProfileTelemetry()
       recordOnboarding({ step: 'model', method: 'key', outcome: 'failed', reason: 'rate_limit', error: 'private key' })
+      recordOwnerQuery()
+      recordOnboarding({ step: 'question', question: 'city', outcome: 'skipped', answer: 'private reply' })
+      recordOnboarding({ step: 'personalization', outcome: 'completed' })
+      recordActivation('reached_home')
+      recordOwnerQuery()
+      recordOwnerQuery()
       measurePulse({ counter: 'discovery_checked', count: 1 })
       measurePulse({ counter: 'discovery_checked', count: 2 })
       let inference
@@ -209,6 +219,10 @@ it.each([
             clearTimeout(deadline)
           }
           assert.deepEqual(reports, new Set(['/v1/presence', '/v2/event']))
+          assert.deepEqual(milestones.map((event) => event.step).sort(),
+            ['first_answer', 'first_query', 'personalization', 'question', 'reached_home'])
+          assert.equal(milestones.find((event) => event.step === 'question').question, 'city')
+          assert.ok(!JSON.stringify(milestones).includes('private reply'))
           const onboarding = events.get('onboarding')
           assert.ok(isOnboardingReport(onboarding))
           assert.equal(onboarding.installation, events.get('profile_started').report.installation)

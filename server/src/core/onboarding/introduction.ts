@@ -111,6 +111,7 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
   if (step === 'home' && input.action === 'finish') {
     await message(state, 'leon', 'introduction-farewell-leon', HOME_MESSAGE)
     finishSetup()
+    recordOnboarding({ step: 'question', question: step, outcome: 'answered' })
     recordOnboarding({ step: 'personalization', outcome: 'completed' })
     return null
   }
@@ -120,6 +121,7 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
 
   const draft = state.draft ??= {}
   let reply = ''
+  let skipped = input.action === 'skip' || (input.action === 'confirm' && !Object.keys(input.details).length)
   let retry = false
   const activities: AgentProgressMessage[] = []
   const progress = (content: string): void => {
@@ -173,6 +175,7 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
         draft[field] = result.details[field]!
         added = true
       }
+      skipped = result.skip
       reply = result.reply
       retry = !notes && !result.skip && (step === 'fellows' || step === 'about'
         ? !added : !introductionAnswered(step, draft) && !(step === 'name' && draft.fullName))
@@ -229,6 +232,14 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
   }
   await message(state, 'leon', id + ':leon', [reply, question].filter(Boolean).join('\n\n'), activities)
   await saveSetup(state)
+
+  // A request to consult another app can suspend the current question.
+  if (skipped || !searched || next === step || step === 'fellows') {
+    recordOnboarding({
+      step: 'question', question: step,
+      outcome: skipped ? 'skipped' : next === step ? 'clarification' : 'answered'
+    })
+  }
   if (next === 'home') {
     LLM_PROVIDER.prefillAgentPrompt()
   }

@@ -73,7 +73,7 @@ export function ConfigurationView({
           ? children ?? <h2 role="status">I’m looking for AI apps you already use...</h2> : <>
           <h2>I’m ready to meet you.</h2>
           {showMetricsNotice && <p className="configuration-notice">
-            I share anonymous usage metrics to help me improve. Your messages, files and API keys are never included.{' '}
+            I share anonymous setup and usage statistics to help spot problems and improve reliability. I never include your messages, files or API keys.{' '}
             <a className="inline-link" href={TELEMETRY_GUIDE} target="_blank" rel="noreferrer">Learn more</a>
           </p>}
           {failed && <p role="alert">I couldn’t start our conversation. Please try again.</p>}

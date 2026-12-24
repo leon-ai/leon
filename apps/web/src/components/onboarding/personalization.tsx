@@ -16,7 +16,7 @@ import { requestAPI } from '@/data/api'
 import { beginConversationTurn, conversationQueryOptions } from '@/data/conversation-queries'
 import { useProfile } from '@/data/profile'
 import { PROFILE_AUTH_QUERY_KEY } from '@/data/profile-query'
-import { useOnboarding, type Introduction } from '@/data/onboarding'
+import { useOnboarding, useOnboardingView, type Introduction } from '@/data/onboarding'
 import { previewCompletionSound } from '@/utils/sounds'
 
 import './personalization.sass'
@@ -76,6 +76,7 @@ export function useSessionIntroduction(sessionId: string) {
   })
   return useIntroductionControls(introduction?.sessionId === sessionId ? {
     ...introduction,
+    shareMetrics: Boolean(status?.shareMetrics),
     playOpening: Boolean(status?.playOpening),
     suggestedName: introduction.suggestedName,
     failed: response.isError,
@@ -89,12 +90,19 @@ export function useSessionIntroduction(sessionId: string) {
 }
 
 interface IntroductionControlsProps extends Pick<Introduction, 'step' | 'turn' | 'details' | 'sources'> {
+  shareMetrics?: boolean
   playOpening: boolean
   suggestedName?: string | undefined
   memories: ReactNode[]
   onRespond: (input: Exclude<IntroductionResponse, { action: 'undo' }>) => void | Promise<void>
   busy?: boolean
   failed?: boolean
+}
+
+// SessionView holds the first question back until the opening has played.
+function QuestionView({ step }: Pick<Introduction, 'step'>): null {
+  useOnboardingView(step)
+  return null
 }
 
 /** Keep choices and music identical in a session and the local Aurora preview. */
@@ -119,6 +127,7 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
   const waiting = busy && step !== 'review' && step !== 'home'
   const choices = waiting ? null : <section key={props.turn ?? step}
     className="introduction-choices" aria-label="Personalization" inert={Boolean(busy)}>
+    {props.shareMetrics && <QuestionView step={step} />}
     {failed && <p role="alert">I couldn’t finish that step. Please try again or skip it.</p>}
     {music.unavailable && <p role="status">I couldn’t play the music. We can still chat.</p>}
     {step === 'review' ? <ReviewDetails details={props.details ?? {}} onRespond={onRespond} />

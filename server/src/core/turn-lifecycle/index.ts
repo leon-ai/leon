@@ -10,7 +10,7 @@ import type { LLMDutyResult } from '@/core/llm-manager/llm-duty'
 import { LLM_PROVIDER, POST_TURN_MAINTENANCE_QUEUE } from '@/core'
 import { CONVERSATION_SESSION_MANAGER } from '@/core/session-manager'
 import {
-  getTurnTimingContext, recordOwnerTurn, recordOwnerTurnError, runWithTurnTiming, TurnPhase, TurnStage
+  getTurnTimingContext, recordOwnerQuery, recordOwnerTurn, recordOwnerTurnError, runWithTurnTiming, TurnPhase, TurnStage
 } from '@/core/turn-lifecycle/observability/timing'
 import { schedulePostTurn } from './post-turn'
 
@@ -30,6 +30,7 @@ interface AgentTurnContext {
 export async function runWithOwnerTurnTiming<T>(
   turnId: string, sessionId: string | null, execute: () => Promise<T>, signal?: AbortSignal
 ): Promise<T> {
+  recordOwnerQuery()
   return runWithTurnTiming(turnId, sessionId, async () => {
     try {
       return await execute()

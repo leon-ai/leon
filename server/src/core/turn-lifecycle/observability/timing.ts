@@ -91,9 +91,29 @@ interface TurnTimingScope extends TurnTimingContext {
 
 const storage = new AsyncLocalStorage<TurnTimingScope | undefined>()
 const pendingWrites = new Map<string, Promise<void>>()
+const ownerQueryListeners = new Set<(profile: string) => void>()
 const ownerTurnListeners = new Set<(turn: CompletedOwnerTurn) => void>()
 const standaloneSkillListeners = new Set<(profile: string, entry: CapabilityUsage) => void>()
 const maintenanceListeners = new Set<(task: CompletedMaintenanceTask) => void>()
+
+/**
+ * Observe accepted input even when preparation fails before the first model call.
+ */
+export function onOwnerQuery(listener: (profile: string) => void): () => void {
+  ownerQueryListeners.add(listener)
+  return () => {
+    ownerQueryListeners.delete(listener)
+  }
+}
+
+/**
+ * Keep the query content outside the reporting boundary.
+ */
+export function recordOwnerQuery(): void {
+  for (const listener of ownerQueryListeners) {
+    listener(getActiveProfileName())
+  }
+}
 
 /**
  * Observes completed foreground owner turns without awaiting subscriber work.

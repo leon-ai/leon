@@ -1218,7 +1218,7 @@ for (const [theme, reducedMotion] of [['light', 'reduce'], ['dark', 'no-preferen
     }
     await page.getByRole('button', { name: 'Onboarding', exact: true }).click()
     const view = page.getByRole('region', { name: 'Configuration', exact: true })
-    const notice = view.getByText(/I share anonymous usage metrics/)
+    const notice = view.getByText(/I share anonymous setup and usage statistics/)
     await expect(notice).toHaveCount(0)
     await expect(view.getByRole('checkbox')).toHaveCount(0)
     await page.getByRole('combobox', { name: 'Configuration step', exact: true }).selectOption('model')
@@ -1315,7 +1315,7 @@ test('onboarding hides the metrics notice while switching connections', async ({
   const view = page.getByRole('region', { name: 'Configuration', exact: true })
   await view.getByRole('radio', { name: 'Reuse my OpenRouter API key' }).click()
   await view.getByRole('button', { name: 'Connect', exact: true }).click()
-  const notice = view.getByText(/I share anonymous usage metrics/)
+  const notice = view.getByText(/I share anonymous setup and usage statistics/)
   await expect(notice).toBeVisible()
   await view.getByRole('button', { name: 'Back' }).click()
   await expect(notice).toHaveCount(0)
