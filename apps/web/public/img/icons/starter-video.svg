@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <defs><linearGradient id="film" x2=".8" y2="1"><stop stop-color="#FF75AE"/><stop offset="1" stop-color="#7842BD"/></linearGradient></defs>
+  <rect x="3" y="12" width="34" height="25" rx="5" fill="url(#film)"/>
+  <g transform="rotate(-11 3 10)">
+    <rect x="2" y="8" width="35" height="8" rx="2" fill="#1C75DB"/>
+    <path d="m6 8 4 8h5l-4-8zm11 0 4 8h5l-4-8zm11 0 4 8h4l-4-8z" fill="#65BBD3"/>
+  </g>
+  <path fill="white" d="M15 20q0-2 2-1l10 5q2 1 0 2l-10 5q-2 1-2-1z"/>
+</svg>

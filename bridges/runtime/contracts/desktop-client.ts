@@ -21,6 +21,7 @@ export enum WebPreferenceKey {
   Theme = 'leon.web-app.theme',
   Accent = 'leon.web-app.accent',
   SidebarExpanded = 'leon.web-app.sidebar-expanded',
+  SessionSuggestionsEnabled = 'leon.web-app.session-suggestions-enabled',
   SoundsEnabled = 'leon.web-app.sounds-enabled',
   InstalledRelease = 'leon.web-app.installed-release',
   RecentModels = 'leon.web-app.recent-models'

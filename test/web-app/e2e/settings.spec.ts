@@ -1095,3 +1095,29 @@ test('opens searchable Settings by keyboard and preserves the conversation draft
   const bounds = (await settings.boundingBox())!
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390)
 })
+
+test('disables new session suggestions and their generation across reloads', async ({ page, ui }) => {
+  await page.goto('/')
+  const list = page.getByRole('list', { name: 'Suggested messages' })
+  const settings = page.getByRole('link', { name: 'Settings', exact: true })
+  const toggle = page.getByRole('switch', { name: 'New session suggestions' })
+  const close = page.getByRole('button', { name: 'Close dialog' })
+
+  await expect(list).toBeVisible()
+  await settings.click()
+  await expect(toggle).toBeChecked()
+  await toggle.press('Space')
+  await expect(toggle).not.toBeChecked()
+  await close.click()
+  await expect(list).toBeHidden()
+
+  const beforeReload = ui.requests.length
+  await page.reload()
+  await settings.click()
+  await expect(toggle).not.toBeChecked()
+  expect(ui.requests.slice(beforeReload).some((url) => url.pathname.endsWith('/sessions/starters'))).toBe(false)
+
+  await toggle.click()
+  await close.click()
+  await expect(list).toBeVisible()
+})

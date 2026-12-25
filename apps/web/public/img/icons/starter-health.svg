@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <defs><linearGradient id="heart" x2=".6" y2="1"><stop stop-color="#FF75AE"/><stop offset="1" stop-color="#ED297A"/></linearGradient></defs>
+  <path fill="url(#heart)" d="M20 36C-13 13 8-4 20 10 32-4 53 13 20 36Z"/>
+  <path fill="none" stroke="white" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" d="M7 20h6l3-6 5 12 3-6h8"/>
+  <circle cx="31" cy="30" r="8" fill="#52B8AA"/>
+  <path stroke="white" stroke-width="2.6" stroke-linecap="round" d="M27 30h8m-4-4v8"/>
+</svg>

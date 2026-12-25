@@ -4,7 +4,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/r
 import { ChoiceWidget, type ChoiceOption } from '../../../../../aurora/src/v2/widgets/choice'
 import {
   INTRODUCTION_FIELDS, INTRODUCTION_DETAIL_LIMIT, INTRODUCTION_REPLY_LIMIT,
-  FELLOW_CONSENT, MUSIC_CHOICES, STARTER_TIMEOUT_MS,
+  FELLOW_CONSENT, MUSIC_CHOICES,
   introductionReply, introductionReplyId,
   type IntroductionResponse, type IntroductionDetails, type IntroductionField
 } from '../../../../../bridges/runtime/contracts/onboarding'
@@ -13,6 +13,7 @@ import { Button } from '@/components/button'
 import { Input } from '@/components/input'
 import { QueryInput, type QueryInputHandle } from '@/components/query-input'
 import { WorkingMessage } from '@/components/working-message'
+import { requestStarters } from '@/data/starters'
 import { requestAPI } from '@/data/api'
 import { beginConversationTurn, conversationQueryOptions } from '@/data/conversation-queries'
 import { useProfile } from '@/data/profile'
@@ -22,8 +23,6 @@ import { previewCompletionSound } from '@/utils/sounds'
 
 import './personalization.sass'
 
-// Give the server time to return its fallback after the inference deadline.
-const STARTER_REQUEST_TIMEOUT_MS = STARTER_TIMEOUT_MS + 1_000
 const HOME_CHOICES = [
   { value: 'home', label: 'Let’s go home' },
   { value: 'review', label: 'Review what I shared' }
@@ -49,8 +48,10 @@ export function useFirstMessages(messages?: string[]) {
   const ref = useRef<QueryInputHandle>(null)
   const [dismissed, setDismissed] = useState(false)
 
-  function dismiss(): void {
-    setDismissed(true)
+  function dismiss(occupied = true): void {
+    if (occupied) {
+      setDismissed(true)
+    }
   }
 
   function choose(message: string): void {
@@ -65,7 +66,7 @@ export function useFirstMessages(messages?: string[]) {
       </div>
     : undefined
 
-  const composerProps = choices ? { ref, onDraftOccupied: dismiss } : {}
+  const composerProps = choices ? { ref, onOccupancyChange: dismiss } : {}
   return { choices, composerProps }
 }
 
@@ -81,10 +82,7 @@ export function useSessionIntroduction(sessionId: string) {
   const prepare = introduction?.sessionId === sessionId && step === 'home'
   const starterOptions = queryOptions({
     queryKey: ['first-query-suggestions', profile, sessionId, revision],
-    queryFn: ({ signal }) => requestAPI<string[]>('onboarding/starters', {
-      method: 'POST',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(STARTER_REQUEST_TIMEOUT_MS)])
-    }),
+    queryFn: ({ signal }) => requestStarters<string>('onboarding/starters', signal),
     networkMode: 'always', retry: false, staleTime: Infinity, gcTime: 0, meta: { errorToast: false }
   })
   const starters = useQuery({ ...starterOptions, enabled: prepare })

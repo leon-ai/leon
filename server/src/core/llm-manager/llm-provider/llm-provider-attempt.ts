@@ -165,16 +165,21 @@ export async function runCompletionAttempt(
     reasoningWaitStartedAt = undefined
   }
 
-  const logAttempt = (outcome: string, error?: unknown): void => {
-    finishReasoningWait(outcome)
-    const failed = outcome !== 'started' && outcome !== 'completed'
-    const failureKind = error ? getCompletionFailureKind(error, providerName) : undefined
+  const logAttempt = (result: string, error?: unknown): void => {
+    // A disconnected client can cancel optional inference. Provider aborts and
+    // deadline signals still need their failure diagnostics.
+    const canceled = error instanceof Error && error.name === 'AbortError' &&
+      completionParams.cancellationSignal?.reason?.name === 'AbortError'
+    const outcome = canceled ? 'canceled' : result
+    const failed = outcome !== 'started' && outcome !== 'completed' && outcome !== 'canceled'
+    const failureKind = failed && error ? getCompletionFailureKind(error, providerName) : undefined
     const connectionErrorCode = getConnectionErrorCode(error)
     const diagnosticCode = outcome === 'canceled' || callerAbortSignal?.aborted ||
       (outcome === 'AbortError' && failureKind !== CompletionFailureKind.Timeout)
       ? undefined
       : classifyInferenceFailure(error, failureKind, connectionErrorCode)
 
+    finishReasoningWait(outcome)
     if (outcome !== 'started') {
       recordInferenceUsageOutcome(outcome)
     }
@@ -214,7 +219,7 @@ export async function runCompletionAttempt(
               !hasProviderExecutedTools && !activity.snapshot().providerCompleted
           }
         : {}),
-      ...retryDiagnostics,
+      ...(failed && retryDiagnostics),
       ...(promptCache ? { promptCache } : {}),
       ...(promptProcessingMs === undefined ? {} : { promptProcessingMs }),
       elapsedMs: Date.now() - completionStartedAt,

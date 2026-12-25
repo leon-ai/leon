@@ -692,6 +692,7 @@ describe('LLMProvider', () => {
 
   it('waits for canceled provider cleanup before releasing the caller', async () => {
     const controller = new AbortController()
+    const onAttempt = vi.fn()
     let finish!: () => void
     let entered!: () => void
     const started = new Promise<void>((resolve) => {
@@ -715,6 +716,7 @@ describe('LLMProvider', () => {
         dutyType: LLMDuties.ReAct,
         systemPrompt: '',
         shouldStream: false,
+        onAttempt,
         cancellationSignal: controller.signal
       })
       .catch((error) => {
@@ -723,13 +725,17 @@ describe('LLMProvider', () => {
       })
 
     await started
-    const reason = new Error('Owner canceled')
-    controller.abort(reason)
+    controller.abort()
     await Promise.resolve()
     await Promise.resolve()
     expect(settled).toBe(false)
     finish()
-    expect(await pending).toBe(reason)
+    expect(await pending).toBe(controller.signal.reason)
+    const attempt = onAttempt.mock.calls.at(-1)?.[0]
+    expect(attempt.outcome).toBe('canceled')
+    expect(attempt.failureKind).toBeUndefined()
+    expect(attempt.retryReason).toBeUndefined()
+    expect(LogHelper.error).not.toHaveBeenCalledWith(expect.stringContaining(attempt.attemptId))
     expect(runChatCompletion).toHaveBeenCalledOnce()
   })
 

@@ -15,6 +15,7 @@ import { toFeedEntries } from './conversation-feed'
 import { turnClientHeaders } from './turn-client'
 import { PROFILE_AUTH_QUERY_KEY, useProfile } from './profile'
 import { ConnectionError, requestErrors } from './request-errors'
+import { starterQueryKey } from './starters'
 import { sessionsQueryKey, SESSION_PAGE_SIZE, SessionStatus, type SessionsPage } from './sessions'
 import type { FeedEntry } from './feed'
 import { AMBIENT_CONDITIONS_QUERY_KEY } from './ambient-conditions'
@@ -382,6 +383,9 @@ export function useConversationEvents(sessionId: string | undefined, snapshot: C
       }
       if (event.type === 'owner_message' || event.type === 'error' && event.data['code'] === 'replay_snapshot_required') {
         void queryClient.invalidateQueries({ queryKey: queryHistoryKey(profile, event.session_id || sessionId || ''), exact: true })
+      }
+      if (event.type === 'turn_status' && event.data['status'] === 'completed') {
+        void queryClient.invalidateQueries({ queryKey: [...starterQueryKey, profile], refetchType: 'none' })
       }
       if (event.type === 'mood_changed') {
         void queryClient.invalidateQueries({ queryKey: [...AMBIENT_CONDITIONS_QUERY_KEY, profile], exact: true })

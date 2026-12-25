@@ -57,6 +57,8 @@ const fixture = vi.hoisted(() => ({
   root: '',
   logger: null as ConversationLogger | null,
   getNativeCapabilities: vi.fn(),
+  prompt: vi.fn(),
+  temporaryContext: vi.fn(),
   executions: [] as {
     profile: string
     session: string
@@ -74,7 +76,9 @@ vi.mock('@/core', () => ({
     getToolIconLogo: (): undefined => undefined,
     resolveToolById: (): null => null
   },
+  MEMORY_MANAGER: { getTemporaryContext: fixture.temporaryContext },
   LLM_PROVIDER: {
+    prompt: fixture.prompt,
     runForegroundTurn: <T>(execute: () => Promise<T>): Promise<T> => execute(),
     getAgentNativeModelCapabilities: fixture.getNativeCapabilities
   },
@@ -207,6 +211,42 @@ describe('web conversation runtime', () => {
     })
     await app.close()
     await fs.rm(fixture.root, { recursive: true, force: true })
+  })
+
+  it('grounds starter drafts in topics and interests without sending transcripts or identity details', async () => {
+    const id = randomUUID()
+    await request('POST', '/api/v1/sessions?compact=true', { id })
+    await runWithProfileContext({ profileName: profile }, async () => {
+      const session = CONVERSATION_REPOSITORY.readSession(id)!
+      CONVERSATION_REPOSITORY.saveSession({
+        ...session, title: 'Garden layout', isTitleGenerated: true
+      })
+      await fixture.logger!.upsert({
+        who: 'owner', messageId: randomUUID(), message: 'Private conversation', isAddedToHistory: true
+      }, { sessionId: id })
+    })
+    const context = path.join(fixture.root, profile, 'context')
+    await fs.mkdir(context, { recursive: true })
+    await fs.writeFile(path.join(context, '.owner-profile.json'), JSON.stringify({
+      identity: ['sam@example.com'], preferences: ['Watercolor']
+    }))
+    fixture.temporaryContext.mockResolvedValueOnce([{ content: 'Planting lavender' }])
+    fixture.prompt.mockResolvedValueOnce({ output: {
+      recent: [{ theme: 'planning', message: 'Plan the lavender beds' }],
+      profile: [{ theme: 'art', message: 'Design a watercolor exercise' }]
+    } })
+
+    const response = await request('POST', '/api/v1/sessions/starters')
+    expect(response.statusCode).toBe(200)
+    const input = fixture.prompt.mock.calls[0]?.[0]
+    expect(input).toContain('Garden layout')
+    expect(input).toContain('Planting lavender')
+    expect(input).toContain('Watercolor')
+    expect(input).not.toContain('Private conversation')
+    expect(input).not.toContain('sam@example.com')
+    expect(response.json()).toHaveLength(5)
+    expect(response.json()[0].message).toBe('Plan the lavender beds')
+    expect(response.json()[3].message).toBe('Design a watercolor exercise')
   })
 
   it('attaches validated context to sessions, refreshes edited briefs and preserves conversations after workspace removal', async () => {

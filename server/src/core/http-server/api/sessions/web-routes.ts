@@ -24,11 +24,13 @@ import { hasLocalDesktop } from '@/core/http-server/local-desktop'
 import { CORE_DEVICE_SELECTION, DEVICE_CREDENTIAL_HEADER, DEVICE_SELECTION_HEADER } from '@@/bridges/runtime/contracts/device-execution'
 import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { readDeviceSelection, runWithSelectedDevice } from '@/core/satellite/device-context'
+import { suggestSessionMessages } from '@/core/session-manager/session-starters'
 import { preconnectAgentDraft } from '@/core/llm-manager/preconnect-agent-draft'
 
 const HEARTBEAT_INTERVAL_MS = 15_000
 const MAXIMUM_STREAM_BACKLOG_BYTES = 1_024 * 1_024
 const sessionParams = Type.Object({ session_id: Type.String() })
+const starterQuery = Type.Object({ workspace_id: Type.Optional(Type.String({ format: 'uuid' })) })
 const draftSessionParams = Type.Object({ session_id: Type.String({ format: 'uuid' }) })
 const draftModelBody = Type.Object({
   provider: Type.String({ maxLength: 64 }),
@@ -112,6 +114,13 @@ export function getSessionSelection(session?: ConversationSession, targetValue?:
  */
 export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, options) => {
   const base = `/api/${options.apiVersion}/sessions`
+
+  fastify.post<{ Querystring: Static<typeof starterQuery> }>(
+    `${base}/starters`, { schema: { querystring: starterQuery } },
+    async (request) => {
+      return suggestSessionMessages(request.signal, request.query.workspace_id)
+    }
+  )
 
   fastify.post<{ Params: Static<typeof draftSessionParams>, Body: Static<typeof draftModelBody> | undefined }>(
     `${base}/:session_id/preconnect`, { schema: { params: draftSessionParams, body: Type.Optional(draftModelBody) } },

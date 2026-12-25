@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { WebPreferenceKey, saveWebPreference } from '@/utils/web-preferences'
 import { ACCENT_COLORS, type AccentColor } from '../../../bridges/runtime/contracts/workspace'
@@ -5,6 +6,7 @@ import { DEFAULT_WEB_THEME, WEB_THEMES, type WebColorScheme, type WebTheme } fro
 
 const DEFAULT_THEME = DEFAULT_WEB_THEME
 const DEFAULT_SIDEBAR_EXPANDED = true
+const DEFAULT_SESSION_SUGGESTIONS_ENABLED = true
 const DEFAULT_SOUNDS_ENABLED = true
 const THEMES = WEB_THEMES
 const REDUCED_MOTION_MEDIA_QUERY = '(prefers-reduced-motion: reduce)'
@@ -239,6 +241,36 @@ export function toggleTheme(): void {
   const theme = requestedTheme ?? getCurrentTheme()
 
   saveTheme(theme === 'dark' ? 'light' : 'dark')
+}
+
+function getSessionSuggestionsEnabled(): boolean {
+  return getStoredBoolean(WebPreferenceKey.SessionSuggestionsEnabled, DEFAULT_SESSION_SUGGESTIONS_ENABLED)
+}
+
+function subscribeSessionSuggestions(update: () => void): () => void {
+  // Storage events reach other tabs. The settings dialog also shares its tab with the composer.
+  window.addEventListener('storage', update)
+  window.addEventListener(WebPreferenceKey.SessionSuggestionsEnabled, update)
+
+  return () => {
+    window.removeEventListener('storage', update)
+    window.removeEventListener(WebPreferenceKey.SessionSuggestionsEnabled, update)
+  }
+}
+
+/**
+ * Keep the settings switch and the new session composer in sync.
+ */
+export function useSessionSuggestionsEnabled(): boolean {
+  return useSyncExternalStore(subscribeSessionSuggestions, getSessionSuggestionsEnabled)
+}
+
+/**
+ * Apply the preference immediately, including to an open new session.
+ */
+export function saveSessionSuggestionsEnabled(enabled: boolean): void {
+  saveBoolean(WebPreferenceKey.SessionSuggestionsEnabled, enabled)
+  window.dispatchEvent(new Event(WebPreferenceKey.SessionSuggestionsEnabled))
 }
 
 export function getStoredSoundsEnabled(): boolean {

@@ -57,11 +57,18 @@
 .dialog-section-surface > .catalog-list
   padding: var(--space-lg)
 
+.settings-sections
+  display: grid
+  gap: var(--space-lg)
+
 .setting-row
   display: grid
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr)
   align-items: center
   gap: var(--space-lg)
+
+  &:where(:has(.aurora-standalone-switch))
+    grid-template-columns: minmax(0, 1fr) auto
 
   // Reserve enough room for the palette beside the setting label.
   &:where(:has(.workspace-color-options))

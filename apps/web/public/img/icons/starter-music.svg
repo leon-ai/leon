@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <defs><linearGradient id="song" x2=".3" y2="1"><stop stop-color="#FF75AE"/><stop offset="1" stop-color="#AB73FF"/></linearGradient></defs>
+  <path fill="url(#song)" d="M12 11q0-3 3-4l17-4q4-1 4 3v21h-4V13l-16 4v14h-4z"/>
+  <ellipse cx="9" cy="31" rx="7" ry="6" fill="#65BBD3"/>
+  <ellipse cx="29" cy="27" rx="7" ry="6" fill="#FF75AE"/>
+  <path fill="#FFF698" d="M5 3q0 5 5 5-5 0-5 5 0-5-5-5 5 0 5-5Z"/>
+</svg>
