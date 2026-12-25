@@ -6,11 +6,13 @@ export const starterQueryKey = ['session-starters'] as const
 const STARTER_REQUEST_TIMEOUT_MS = STARTER_TIMEOUT_MS + 1_000
 
 /**
- * Cancel optional inference when its composer goes away or the server stops responding.
+ * Bound generation time even when the caller lets suggestions finish in the background.
  */
-export function requestStarters<T>(path: string, signal: AbortSignal): Promise<T[]> {
+export function requestStarters<T>(path: string, signal?: AbortSignal): Promise<T[]> {
+  const timeout = AbortSignal.timeout(STARTER_REQUEST_TIMEOUT_MS)
+
   return requestAPI<T[]>(path, {
     method: 'POST',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(STARTER_REQUEST_TIMEOUT_MS)])
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout
   })
 }

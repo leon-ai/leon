@@ -29,9 +29,10 @@ export function SessionStarters({ profile, workspaceId, onChoose }: {
   const iconFilter = useId()
   const { data, isError } = useQuery({
     queryKey: [...starterQueryKey, profile, workspaceId],
-    queryFn: ({ signal }) => {
+    // Leave the query signal unused so generation can finish after navigation.
+    queryFn: () => {
       const search = workspaceId ? '?workspace_id=' + encodeURIComponent(workspaceId) : ''
-      return requestStarters<SessionStarter>('sessions/starters' + search, signal)
+      return requestStarters<SessionStarter>('sessions/starters' + search)
     },
     meta: { profile, errorToast: false },
     // Keep suggestions cached while the owner writes a draft or browses other sessions.
