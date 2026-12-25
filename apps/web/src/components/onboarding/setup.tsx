@@ -243,7 +243,7 @@ export function Setup() {
     onBack={() => {
       meet.reset()
       setConnected(null)
-    }} onFinish={() => meet.mutate()} busy={meet.isPending} failed={meet.isError}>
+    }} onFinish={() => meet.mutate()} busy={meet.isPending || meet.isSuccess} failed={meet.isError}>
     {status && <Intelligence suggestions={status.suggestions} localModels={status.localModels}
       onChoose={(choice) => void connect(choice)}>
       {panel && <ConnectionPanel {...panel} onBack={back}

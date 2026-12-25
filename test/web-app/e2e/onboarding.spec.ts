@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import {
   CONFIGURATION_WINDOW, DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_META_NAME, DESKTOP_SIGN_IN_RETURN_PATH
 } from '../../../bridges/runtime/contracts/desktop-client'
@@ -237,7 +237,7 @@ test('Desktop returns only after the selected subscription connects in the brows
   expect(returns).toBe(1)
 })
 
-test('setup retries an invalid key and opens the first conversation without replacing its feed at home', async ({ page, ui }) => {
+test('setup retries an invalid key and keeps the introduction in history after opening Home', async ({ page, ui }) => {
   const session = ui.sessions[2]!
   const history = ui.history.get(session.id)!
   let pending = true
@@ -251,7 +251,6 @@ test('setup retries an invalid key and opens the first conversation without repl
   let step = 'name'
   let turn = 0
   const inference = Promise.withResolvers<void>()
-  await page.route('**/api/v1/onboarding/starters', (route) => route.abort('failed'))
   let failed = false
 
   await page.route('**/api/v1/profile-auth', (route) => route.fulfill({
@@ -302,7 +301,7 @@ test('setup retries an invalid key and opens the first conversation without repl
     })
     return route.fulfill({ json: pending
       ? { introduction: { ...introduction, step, turn } }
-      : { introduction: null, starters: ['Help me plan my day'] } })
+      : { introduction: null } })
   })
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -338,7 +337,17 @@ test('setup retries an invalid key and opens the first conversation without repl
   await expect(setup.getByRole('checkbox')).toHaveCount(0)
   await expect.poll(() => [...views]).toEqual(['meet'])
   await page.emulateMedia({ reducedMotion: 'no-preference' })
+  // Hold the lazy session route after the URL changes to expose the outgoing Home page.
+  const sessionModule = Promise.withResolvers<Route>()
+  await page.route('**/assets/session-page-*.js', (route) => sessionModule.resolve(route), { times: 1 })
   await setup.getByRole('button', { name: 'Meet Leon' }).click()
+  const route = await sessionModule.promise
+  await expect(page).toHaveURL('/session/' + session.id)
+  await expect(setup).toBeVisible()
+  await expect(setup.getByRole('button', { name: 'Meet Leon' })).toBeDisabled()
+  await expect(page.getByLabel('Message Leon')).toHaveCount(0)
+  await route.continue()
+
   const feed = page.getByRole('region', { name: 'Session messages' })
   const arrivals = feed.locator('[data-entered="true"]')
   const answers = feed.locator('.final-answer-body')
@@ -388,7 +397,6 @@ test('setup retries an invalid key and opens the first conversation without repl
   await page.getByRole('radio', { name: 'Skip', exact: true }).click()
   await expect(feed).toContainText('Next step city')
   await expect(sidebar).toHaveCount(0)
-  const original = await feed.elementHandle()
   const skip = feed.getByRole('radio', { name: 'Skip', exact: true })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await composer.fill('Unsent city')
@@ -400,29 +408,18 @@ test('setup retries an invalid key and opens the first conversation without repl
   await expect(sidebar).toBeVisible()
   await expect(sidebar).toHaveCSS('opacity', '1')
   await expect(page.locator('.vibes')).toHaveCSS('opacity', '1')
+  await expect(page).toHaveURL('/')
+  await expect(page.getByRole('list', { name: 'Suggested messages' })).toBeVisible()
+  await sidebar.getByRole('link', { name: session.title, exact: true }).click()
   await expect(feed).toContainText('Welcome home.')
   await expect.poll(() => [...views].sort()).toEqual(['about', 'city', 'home', 'meet', 'music', 'name', 'reached_home'])
   await expect(feed.getByRole('button', { name: 'Turn info' }).last()).toBeAttached()
-  expect(await original.evaluate((element) => element.isConnected)).toBe(true)
-
-  const suggestions = feed.getByRole('group', { name: 'Suggested messages' })
-  await suggestions.getByRole('radio', { name: 'Help me plan my day' }).click()
-  await expect(composer).toBeFocused()
-  await expect(composer).toHaveValue('Help me plan my day')
-  await expect(suggestions).toHaveCount(0)
-  await expect(owner.filter({ hasText: 'Help me plan my day' })).toHaveCount(0)
-  const message = 'Help me plan my morning'
-  await composer.fill(message)
-  await composer.press('Enter')
-  await expect(answers.last()).toContainText('Completed ' + message)
-  await expect(suggestions).toHaveCount(0)
-  expect(history.filter((entry) => entry.message === message)).toHaveLength(1)
+  await expect(feed.getByRole('group', { name: 'Suggested messages' })).toHaveCount(0)
 })
 
-test('Home waits for choices based on the details kept after an undo', async ({ page, ui }) => {
+test('Home opens before its single suggestion request finishes after undo', async ({ page, ui }) => {
   const session = ui.sessions[2]!
   const history = ui.history.get(session.id)!
-  const stale = Promise.withResolvers<void>()
   const fresh = Promise.withResolvers<void>()
   let remembered = ['city', 'name']
   let pending = true
@@ -438,7 +435,7 @@ test('Home waits for choices based on the details kept after an undo', async ({ 
       const { action } = route.request().postDataJSON()
       if (action === 'finish') {
         pending = false
-        return route.fulfill({ json: { introduction: null, starters: ['Help me plan my day'] } })
+        return route.fulfill({ json: { introduction: null } })
       }
       expect(action).toBe('undo')
       remembered = ['name']
@@ -449,31 +446,29 @@ test('Home waits for choices based on the details kept after an undo', async ({ 
     } })
   })
   const prompt = 'Make an Obsidian field journal for watercolor sketches'
-  await page.route('**/api/v1/onboarding/starters', async (route) => {
-    const first = ++requests === 1
-    await (first ? stale : fresh).promise
-    await route.fulfill({ json: [first ? 'Explore Oslo' : prompt] })
+  await page.route('**/api/v1/**/starters*', async (route) => {
+    requests++
+    expect(pending).toBe(false)
+    expect(remembered).toEqual(['name'])
+    expect(new URL(route.request().url()).pathname).toBe('/api/v1/sessions/starters')
+    await fresh.promise
+    await route.fulfill({ json: [{ theme: 'art', message: prompt }] })
   })
   await page.goto('./')
-  await expect.poll(() => requests).toBe(1)
   await page.getByRole('radio', { name: 'Review what I shared' }).click()
   await page.getByRole('button', { name: 'Undo · Home city' }).click()
-  await expect.poll(() => requests).toBe(2)
-  stale.resolve()
+  await expect(page.getByRole('button', { name: 'Undo · Home city' })).toHaveCount(0)
   await page.getByRole('radio', { name: 'Let’s go home' }).click()
-  const progress = page.getByRole('status').filter({ hasText: 'getting a few ideas' })
-  await expect(progress).toBeVisible()
-  await expect(page.getByRole('group', { name: 'Go home', includeHidden: true })).toHaveCount(0)
-  await expect(page.getByText('Saving…')).toHaveCount(0)
-  expect(pending).toBe(true)
+  await expect(page).toHaveURL('/')
+  const composer = page.getByLabel('Message Leon')
+  await expect(composer).toBeEditable()
+  await expect.poll(() => requests).toBe(1)
   fresh.resolve()
-  await expect(page.getByLabel('Message Leon')).toBeEditable()
-  await expect(progress).toHaveCount(0)
-  expect(requests).toBe(2)
-  await expect(page.getByRole('radio', { name: prompt })).toBeVisible()
-  await expect(page.getByText('Explore Oslo')).toHaveCount(0)
-  await page.getByLabel('Message Leon').fill('My own idea')
-  await expect(page.getByRole('group', { name: 'Suggested messages' })).toHaveCount(0)
+  await page.getByRole('button', { name: prompt }).click()
+  await expect(composer).toHaveValue(prompt)
+  await composer.fill('')
+  await expect(page.getByRole('list', { name: 'Suggested messages' })).toBeVisible()
+  expect(requests).toBe(1)
 })
 
 test('local setup waits for approval and follows each file through a reload before activation', async ({ page, ui }) => {

@@ -6,41 +6,24 @@ import Database from 'better-sqlite3'
 import { expect, it } from 'vitest'
 
 import {
-  firstQuerySuggestions, homeMessage, introductionFellowsQuestion, introductionQuestion, introductionReply, nextIntroductionStep
+  introductionFellowsQuestion, introductionQuestion, introductionReply, nextIntroductionStep
 } from '@@/bridges/runtime/contracts/onboarding'
 import { listFellowNotes, createFellowSearch, MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
-import { readStarters, sessionStarters } from '@/core/onboarding/starters'
+import { sessionStarters } from '@/core/onboarding/starters'
 import { checkedDetail, readPersonalization } from '@/core/onboarding/personalization'
 
-it('offers setup-free first messages without exposing private or lengthy details', () => {
-  const offline = { weather: false }
-  const defaults = firstQuerySuggestions({}, offline)
-  expect(new Set(defaults).size).toBe(3)
-  expect(firstQuerySuggestions({ city: 'Oslo', family: 'Mia', email: 'sam@example.com' }, offline)).toEqual(defaults)
-  expect(homeMessage()).toContain('What shall we do first?')
+it('leads with reviewed interests on a first visit and filters unsuitable drafts', () => {
+  const painting = { theme: 'art', message: 'Suggest a watercolor exercise' }
+  const output = {
+    recent: [{ theme: 'ideas', message: 'Repeat a private discussion' }],
+    profile: [{ theme: 'planning', message: 'Connect TickTick' }, painting]
+  }
+  const cards = sessionStarters(output, false, true)
 
-  const interest = 'landscape painting and drawing portraits with charcoal'
-  const choices = firstQuerySuggestions({ interest, work: 'illustration' }, offline)
-  expect(choices.join(' ')).toContain('illustration')
-  expect(choices.join(' ')).not.toContain(interest)
-})
-
-it('uses confirmed interests and only offers available tools on arrival at Home', () => {
-  const details = { city: 'Beijing', interest: 'running' }
-  const choices = firstQuerySuggestions(details, { weather: true })
-  expect(choices).toHaveLength(3)
-  expect(choices).toEqual(expect.arrayContaining([
-    expect.stringContaining('running'), expect.stringContaining('Beijing')
-  ]))
-  expect(firstQuerySuggestions({}, { weather: true }).join(' ')).not.toContain('weather')
-})
-
-it('keeps only distinct, usable first messages from the model', () => {
-  expect(readStarters('not JSON')).toEqual([])
-  expect(readStarters({ suggestions: ['Connect TickTick'] })).toEqual([])
-  const prompt = 'Create an Obsidian log for my watercolor studies'
-  const response = JSON.stringify({ suggestions: [prompt, prompt, 'two\nlines'] })
-  expect(readStarters(response)).toEqual([prompt])
+  expect(cards[0]).toEqual(painting)
+  expect(cards).not.toContainEqual(output.recent[0])
+  expect(cards).not.toContainEqual(output.profile[0])
+  expect(sessionStarters('not JSON', false, false)).toEqual(sessionStarters(undefined, false, false))
 })
 
 it('limits suggestions to explicit evidence and never repeats the response to imported notes', () => {

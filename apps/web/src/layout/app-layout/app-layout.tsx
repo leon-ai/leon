@@ -1,4 +1,4 @@
-import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
+import { Outlet, useNavigate, useParams, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 
 import { useOnboarding, useOnboardingView } from '@/data/onboarding'
@@ -48,15 +48,19 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
   const introduction = status?.introduction
   const [introduced, setIntroduced] = useState<{ shareMetrics: boolean }>()
   useOnboardingView(introduced?.shareMetrics && !pending ? 'reached_home' : undefined)
-  const opening = introduction && location.pathname !== `/session/${introduction.sessionId}`
+
+  // The URL changes before the lazy session route replaces the previous outlet.
+  const { sessionId } = useParams({ strict: false })
+  const waitingForSession = introduction && sessionId !== introduction.sessionId
+  const needsNavigation = introduction && location.pathname !== `/session/${introduction.sessionId}`
   useEffect(() => {
     if (introduction) {
       setIntroduced({ shareMetrics: Boolean(status?.shareMetrics) })
     }
-    if (opening && introduction) {
+    if (needsNavigation && introduction) {
       void navigate({ to: '/session/$sessionId', params: { sessionId: introduction.sessionId }, replace: true })
     }
-  }, [opening, introduction, navigate, status?.shareMetrics])
+  }, [needsNavigation, introduction, navigate, status?.shareMetrics])
 
   const { data: ambientConditions, isError: isAmbientUnavailable } = useAmbientConditions(
     !pending && previewConfiguration === undefined
@@ -206,9 +210,9 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
       <main className="app-main" inert={drawerOpen}>
         {previewOnly ? <PageContainer><Outlet /></PageContainer> : <ProfileAccessGate>
           <PageContainer inert={Boolean(dialog)}>
-            {pending && (!introduction || opening) ? <div className="setup-page">
+            {pending && (!introduction || waitingForSession) ? <div className="setup-page">
               {query.isError ? <Button onClick={() => void query.refetch()}>Retry setup</Button>
-                : !opening ? <Suspense fallback={<Loader label="Preparing setup…" />}>
+                : !introduction || status?.playOpening ? <Suspense fallback={<Loader label="Preparing setup…" />}>
                   <Setup />
                 </Suspense> : <Loader label="Preparing setup…" />}
             </div> : <Outlet />}

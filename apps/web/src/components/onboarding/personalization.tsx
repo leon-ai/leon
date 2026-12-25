@@ -1,5 +1,6 @@
-import { useRef, useState, type ReactNode } from 'react'
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { ChoiceWidget, type ChoiceOption } from '../../../../../aurora/src/v2/widgets/choice'
 import {
@@ -11,9 +12,9 @@ import {
 import { useIntroductionMusic } from './introduction-music'
 import { Button } from '@/components/button'
 import { Input } from '@/components/input'
-import { QueryInput, type QueryInputHandle } from '@/components/query-input'
-import { WorkingMessage } from '@/components/working-message'
-import { requestStarters } from '@/data/starters'
+import { QueryInput } from '@/components/query-input'
+import { starterOptions, starterQueryKey } from '@/data/starters'
+import { useSessionSuggestionsEnabled } from '@/theme'
 import { requestAPI } from '@/data/api'
 import { beginConversationTurn, conversationQueryOptions } from '@/data/conversation-queries'
 import { useProfile } from '@/data/profile'
@@ -41,36 +42,7 @@ export function IntroductionChoices({ title, options, onChoose }: {
   }} />
 }
 
-/**
- * Offer an editable first message in the last turn. Starting a draft clears the choices.
- */
-export function useFirstMessages(messages?: string[]) {
-  const ref = useRef<QueryInputHandle>(null)
-  const [dismissed, setDismissed] = useState(false)
-
-  function dismiss(occupied = true): void {
-    if (occupied) {
-      setDismissed(true)
-    }
-  }
-
-  function choose(message: string): void {
-    dismiss()
-    ref.current?.suggest(message)
-  }
-
-  const choices = messages?.length && !dismissed
-    ? <div className="introduction-choices">
-        <IntroductionChoices title="Suggested messages" onChoose={choose}
-          options={messages.map((label) => ({ label, value: label }))} />
-      </div>
-    : undefined
-
-  const composerProps = choices ? { ref, onOccupancyChange: dismiss } : {}
-  return { choices, composerProps }
-}
-
-/** Refresh the same session after each reply, including the last one. */
+/** Keep replies in the introduction until the owner finishes reviewing their details. */
 export function useSessionIntroduction(sessionId: string) {
   const profile = useProfile()
   const client = useQueryClient()
@@ -78,23 +50,11 @@ export function useSessionIntroduction(sessionId: string) {
   const introduction = status?.introduction
   const step = introduction?.step
   const conversation = conversationQueryOptions(profile, sessionId).queryKey
-  const [revision, setRevision] = useState(0)
-  const prepare = introduction?.sessionId === sessionId && step === 'home'
-  const starterOptions = queryOptions({
-    queryKey: ['first-query-suggestions', profile, sessionId, revision],
-    queryFn: ({ signal }) => requestStarters<string>('onboarding/starters', signal),
-    networkMode: 'always', retry: false, staleTime: Infinity, gcTime: 0, meta: { errorToast: false }
-  })
-  const starters = useQuery({ ...starterOptions, enabled: prepare })
+  const navigate = useNavigate()
+  const suggestionsEnabled = useSessionSuggestionsEnabled()
   const response = useMutation({
     networkMode: 'always', gcTime: 0, meta: { errorToast: false },
     onMutate: async (input: IntroductionResponse) => {
-      // Join the review’s in-flight request before finishing setup. A failed
-      // prefetch leaves the finish response’s fallback choices available.
-      if (input.action === 'finish' && prepare && !starters.isError) {
-        await client.prefetchQuery(starterOptions)
-      }
-
       // Review edits and undo stay mounted on failure. Only conversational replies start a turn.
       if (step && step !== 'review' && step !== 'home' && input.action !== 'undo') {
         await beginConversationTurn(profile, sessionId, {
@@ -105,45 +65,39 @@ export function useSessionIntroduction(sessionId: string) {
     },
     onError: () => client.invalidateQueries({ queryKey: conversation, exact: true }),
     mutationFn: (input: IntroductionResponse) =>
-      requestAPI<{ introduction: Introduction | null, starters?: string[] }>('onboarding', {
+      requestAPI<{ introduction: Introduction | null }>('onboarding', {
         method: 'POST', body: JSON.stringify({ step, ...input })
       }),
-    onSuccess: async (result, input) => {
+    onSuccess: async (result) => {
       await client.invalidateQueries({ queryKey: conversation, exact: true })
       if (result.introduction) {
         client.setQueryData(key, { ...status, introduction: result.introduction })
-        if (input.action === 'undo') {
-          // A delayed result must never put a removed detail back on screen.
-          setRevision((value) => value + 1)
-        }
       } else {
+        // Home joins the personalized request without delaying navigation.
+        client.removeQueries({ queryKey: [...starterQueryKey, profile] })
+        if (profile && suggestionsEnabled) {
+          void client.prefetchQuery(starterOptions(profile, null, true))
+        }
         previewCompletionSound()
         client.setQueryData(PROFILE_AUTH_QUERY_KEY, { authenticated: true, profile_name: profile })
         client.removeQueries({ queryKey: key })
+        await navigate({ to: '/', replace: true })
       }
     }
   })
-  const controls = useIntroductionControls(introduction?.sessionId === sessionId ? {
+  return useIntroductionControls(introduction?.sessionId === sessionId ? {
     ...introduction,
     shareMetrics: Boolean(status?.shareMetrics),
     playOpening: Boolean(status?.playOpening),
     suggestedName: introduction.suggestedName,
     failed: response.isError,
     busy: response.isPending,
-    // Keep the same activity visible through the final session refresh.
-    preparing: response.isPending && response.variables?.action === 'finish',
     onRespond: async (input) => {
       await response.mutateAsync(input)
     },
     memories: introduction.remembered.map((field) => <Button key={field}
       onClick={() => response.mutate({ action: 'undo', step: field })}>Undo · {INTRODUCTION_FIELDS[field]}</Button>)
   } : undefined)
-
-  const finished = response.data?.introduction === null
-  return {
-    controls,
-    starters: finished ? starters.data ?? response.data?.starters : undefined
-  }
 }
 
 interface IntroductionControlsProps extends Pick<Introduction, 'step' | 'turn' | 'details' | 'sources'> {
@@ -152,7 +106,6 @@ interface IntroductionControlsProps extends Pick<Introduction, 'step' | 'turn' |
   suggestedName?: string | undefined
   memories: ReactNode[]
   onRespond: (input: Exclude<IntroductionResponse, { action: 'undo' }>) => void | Promise<void>
-  preparing?: boolean
   busy?: boolean
   failed?: boolean
 }
@@ -177,15 +130,13 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
     : step === 'name' ? (suggestion ? 'Or type your preferred or full name' : 'Preferred or full name')
     : acceptsText ? INTRODUCTION_FIELDS[step] : 'Choose a reply above'
   const composer = <QueryInput key={props.turn ?? step} autoFocus disabled={!acceptsText || Boolean(busy)}
-    replyLimit={INTRODUCTION_REPLY_LIMIT} placeholder={props.preparing ? '' : placeholder}
+    replyLimit={INTRODUCTION_REPLY_LIMIT} placeholder={placeholder}
     onSubmit={(answer) => onRespond({ action: 'reply', answer })} />
   const musicControl = music.playing && <div className="introduction-music">
     <Button variant="secondary" iconName="volume-mute" onClick={music.stop}>Stop music</Button>
   </div>
   const waiting = busy && step !== 'review' && step !== 'home'
-  const choices = props.preparing ? <div role="status">
-    <WorkingMessage phaseId="onboarding-starters" label="I’m getting a few ideas ready for you…" />
-  </div> : waiting ? null : <section key={props.turn ?? step}
+  const choices = waiting ? null : <section key={props.turn ?? step}
     className="introduction-choices" aria-label="Personalization" inert={Boolean(busy)}>
     {props.shareMetrics && <QuestionView step={step} />}
     {failed && <p role="alert">I couldn’t finish that step. Please try again or skip it.</p>}

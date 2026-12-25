@@ -3,6 +3,8 @@ import { Type } from '@sinclair/typebox'
 import type { Static } from '@sinclair/typebox'
 
 import type { APIOptions } from '@/core/http-server/http-server'
+import { NetworkHelper } from '@/helpers/network-helper'
+import { CONTEXT_MANAGER } from '@/core'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { getPublicModelCatalog } from '@/core/llm-manager/public-model-catalog'
 import { LLM_MODEL_REASONING_VALUES, LLM_MODEL_SPEED_VALUES } from '@/core/llm-manager/llm-model-catalog'
@@ -34,7 +36,10 @@ const sessionParams = Type.Object({ session_id: Type.String() })
 const exportLogsBody = Type.Object({
   turnIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, uniqueItems: true })
 }, { additionalProperties: false })
-const starterQuery = Type.Object({ workspace_id: Type.Optional(Type.String({ format: 'uuid' })) })
+const starterQuery = Type.Object({
+  workspace_id: Type.Optional(Type.String({ format: 'uuid' })),
+  onboarding: Type.Optional(Type.Boolean())
+})
 const draftSessionParams = Type.Object({ session_id: Type.String({ format: 'uuid' }) })
 const draftModelBody = Type.Object({
   provider: Type.String({ maxLength: 64 }),
@@ -122,7 +127,12 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
   fastify.post<{ Querystring: Static<typeof starterQuery> }>(
     `${base}/starters`, { schema: { querystring: starterQuery } },
     async (request) => {
-      return suggestSessionMessages(request.signal, request.query.workspace_id)
+      const { workspace_id, onboarding } = request.query
+      const firstVisit = onboarding && !workspace_id
+      const local = firstVisit && NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
+      return suggestSessionMessages(request.signal, workspace_id, firstVisit ? {
+        apps: local ? CONTEXT_MANAGER.getObservedApplications() : []
+      } : undefined)
     }
   )
 

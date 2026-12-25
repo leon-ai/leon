@@ -1,18 +1,21 @@
-import { createContext, useContext, useEffect, useLayoutEffect, type ReactNode, useRef, useState } from 'react'
+import { createContext, useContext, useLayoutEffect, type ReactNode, useRef, useState } from 'react'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import {
   introductionFellowsQuestion, introductionQuestion, introductionReply, nextIntroductionStep, INTRODUCTION_OPENING,
-  firstQuerySuggestions, homeMessage, INTRODUCTION_REPLY_LIMIT, type IntroductionDetails, type IntroductionStep
+  homeMessage, INTRODUCTION_REPLY_LIMIT, type IntroductionDetails, type IntroductionStep
 } from '../../../../bridges/runtime/contracts/onboarding'
 import { AMBIENT_CONDITIONS_QUERY_KEY } from '@/data/ambient-conditions'
 import { sessionsQueryOptions, SessionStatus, type SessionsPage } from '@/data/sessions'
 import { workspaceListQueryKey } from '@/data/workspaces'
 import { FeedTurnStatus, type FeedEntry } from '@/data/feed'
-import { QueryInput } from '@/components/query-input'
+import { starterOptions } from '@/data/starters'
+import { SessionStarters } from '@/pages/new-session-page/session-starters'
+import '@/pages/new-session-page/new-session-page.sass'
+import { QueryInput, type QueryInputHandle } from '@/components/query-input'
 import { Button } from '@/components/button'
-import { useFirstMessages, useIntroductionControls } from '@/components/onboarding/personalization'
+import { useIntroductionControls } from '@/components/onboarding/personalization'
 import { Vibes } from '@/components/vibes'
 import { useMobileLayout } from '@/layout/app-layout/mobile-layout'
 import { Sidebar } from '@/layout/sidebar'
@@ -22,7 +25,6 @@ import { previewCompletionSound } from '@/utils/sounds'
 
 import '@/layout/app-layout/app-layout.sass'
 
-const PREVIEW_PREPARATION_MS = 1_500
 const Navigation = createContext<ReactNode>(null)
 
 function PreviewSidebar() {
@@ -41,6 +43,10 @@ function PreviewNavigation({ children }: { children: ReactNode }) {
 
 function previewClient(): QueryClient {
   const client = new QueryClient()
+  client.setQueryData(starterOptions('', null).queryKey, [
+    { theme: 'writing', message: 'Draft a reusable Obsidian note for planning third-grade science lessons.' },
+    { theme: 'art', message: 'Suggest a few birds I might see in Vancouver and a watercolor palette for each.' }
+  ])
   const now = Date.now()
   const page: SessionsPage = {
     sessions: [{
@@ -75,12 +81,6 @@ const SOURCES = [
   { id: 'codex', fellow: 'Codex', details: { work: 'illustration' } }
 ]
 const REVIEW = 'What do you remember about me?'
-const HOME_EXAMPLES = [
-  'Draft a reusable Obsidian note for planning third-grade science lessons and checking understanding.',
-  'Give me a few hands-on ways to get third graders to explain what they observe in science class.',
-  'Suggest a few birds I might see in Vancouver and a watercolor palette for each.'
-]
-
 /** Use the full session view with sample answers, isolated from the owner's history and profile. */
 export function PersonalizationPreview({ onRestart, onClose, suggestedName, home }: {
   home: boolean
@@ -98,7 +98,8 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
   }
   const [turns, setTurns] = useState<IntroductionTurn[]>([])
   const [mode, setMode] = useState<'talking' | 'finished' | 'review' | 'sent'>(home ? 'finished' : 'talking')
-  const [preparing, setPreparing] = useState(false)
+  const composerRef = useRef<QueryInputHandle>(null)
+  const [occupied, setOccupied] = useState(false)
   const [searched, setSearched] = useState(false)
   const [step, setStep] = useState<IntroductionStep>('name')
   const [details, setDetails] = useState<IntroductionDetails>(home
@@ -119,19 +120,6 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
     return () => preview.close()
   }, [])
 
-  // Simulate the model wait only in the walkthrough. The Home shortcut opens immediately.
-  useEffect(() => {
-    if (!preparing) {
-      return
-    }
-    const timer = window.setTimeout(() => {
-      previewCompletionSound()
-      setPreparing(false)
-      setMode('finished')
-    }, PREVIEW_PREPARATION_MS)
-    return () => window.clearTimeout(timer)
-  }, [preparing])
-
   const entries: FeedEntry[] = INTRODUCTION_OPENING.map((line, index) => leonMessage(`opening-${index}`, line))
   for (const [index, turn] of turns.entries()) {
     entries.push(leonMessage(`question-${index}`, turn.question, turns[index - 1]?.saved),
@@ -142,7 +130,7 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
 
   const introduction = useIntroductionControls(mode === 'talking' ? {
     step, details, sources: SOURCES, turn: turns.length,
-    playOpening: true, preparing,
+    playOpening: true,
     suggestedName,
     memories: Object.entries(details).map(([field, value]) => <Button key={field}
       onClick={() => setDetails(Object.fromEntries(Object.entries(details).filter(([id]) => id !== field)))}>
@@ -150,7 +138,8 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
     </Button>),
     onRespond: (input) => {
       if (input.action === 'finish') {
-        setPreparing(true)
+        previewCompletionSound()
+        setMode('finished')
         return
       }
 
@@ -184,24 +173,29 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
       setStep(nextIntroductionStep(step, next))
     }
   } : undefined)
-  const first = useFirstMessages(mode === 'finished'
-    ? home ? HOME_EXAMPLES : firstQuerySuggestions(details, { weather: true })
-    : undefined)
-  const composer = introduction?.composer ?? <>
-    {mode === 'finished' && <QueryInput replyLimit={INTRODUCTION_REPLY_LIMIT}
-      {...first.composerProps}
-      onSubmit={(answer) => {
-        setTurns([...turns, { question, answer }])
-        setMode('sent')
+  const composer = introduction?.composer ?? <Button onClick={onRestart}>Replay introduction</Button>
+  const homePage = <div className="new-session-page">
+    <div className="new-session-page-composer">
+      <QueryInput ref={composerRef} autoFocus introWave onOccupancyChange={setOccupied}
+        replyLimit={INTRODUCTION_REPLY_LIMIT} onSubmit={(answer) => {
+          setTurns([...turns, { question, answer }])
+          setMode('sent')
+        }} />
+      {!occupied && <SessionStarters profile="" workspaceId={null} onChoose={(message) => {
+        composerRef.current?.suggest(message)
       }} />}
+    </div>
+  </div>
+
+  const actions = (
     <div className="configuration-actions">
       <Button onClick={onRestart}>Replay introduction</Button>
-      {mode === 'finished' && <Button variant="primary" onClick={() => {
+      <Button variant="primary" onClick={() => {
         setTurns([...turns, { question, answer: REVIEW }])
         setMode('review')
-      }}>{REVIEW}</Button>}
+      }}>{REVIEW}</Button>
     </div>
-  </>
+  )
 
   return <dialog ref={dialog} className="personalization-preview" aria-label="Personalization preview" onCancel={onClose}>
     <div className="preview-exit">
@@ -225,10 +219,11 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
         </>}
         <main className="app-main" inert={drawerOpen}>
           <PageContainer>
-            <SessionView playOpening={introduction?.playOpening}
-              firstMessages={first.choices} responseChoices={introduction?.choices} entries={entries} historicalIds={entries.map((entry) => entry.id)} composer={composer}>
+            {mode === 'finished' && actions}
+            {mode === 'finished' ? homePage : <SessionView playOpening={introduction?.playOpening}
+              responseChoices={introduction?.choices} entries={entries} historicalIds={entries.map((entry) => entry.id)} composer={composer}>
               {introduction?.musicControl}
-            </SessionView>
+            </SessionView>}
           </PageContainer>
         </main>
       </div>
