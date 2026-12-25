@@ -126,6 +126,10 @@ export const Icon = memo(function Icon({ name, fallbackName = 'tools', className
   if (asset) {
     const src = getPublicAssetPath(asset.path)
 
+    if (asset.multicolor) {
+      return <img {...shared} alt={ariaLabel ?? ''} src={src} draggable={false} />
+    }
+
     return <span {...shared} className={clsx(shared.className, 'app-icon-mask')} data-icon-artwork="original"
       style={{ '--app-icon-image': `url(${JSON.stringify(src)})` } as CSSProperties} />
   }

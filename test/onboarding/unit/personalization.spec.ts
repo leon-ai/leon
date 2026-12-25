@@ -9,7 +9,7 @@ import {
   firstQuerySuggestions, homeMessage, introductionFellowsQuestion, introductionQuestion, introductionReply, nextIntroductionStep
 } from '@@/bridges/runtime/contracts/onboarding'
 import { listFellowNotes, createFellowSearch, MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
-import { readStarters } from '@/core/onboarding/starters'
+import { readStarters, sessionStarters } from '@/core/onboarding/starters'
 import { checkedDetail, readPersonalization } from '@/core/onboarding/personalization'
 
 it('offers setup-free first messages without exposing private or lengthy details', () => {
@@ -224,4 +224,20 @@ it('finds older disclosures beyond the overview and follows a lead in another fe
   } finally {
     await fs.rm(home, { recursive: true, force: true })
   }
+})
+
+it('reserves three recent drafts and two lasting interests without duplicates or unsupported claims', () => {
+  const project = { theme: 'code', message: 'Review my compiler design' }
+  const interest = { theme: 'art', message: 'Suggest a watercolor exercise' }
+  const output = {
+    recent: [project, { ...project, message: 'two\nlines' }],
+    profile: [project, interest]
+  }
+  const cards = sessionStarters(output, true, true)
+
+  expect(new Set(cards.map((card) => card.message)).size).toBe(5)
+  expect(cards[0]).toEqual(project)
+  expect(cards[3]).toEqual(interest)
+  expect(cards).not.toContainEqual(output.recent[1])
+  expect(sessionStarters(output, false, false)).toEqual(sessionStarters(undefined, false, false))
 })

@@ -2,7 +2,8 @@ import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 
-import { QueryInput } from '@/components/query-input'
+import { SessionStarters } from './session-starters'
+import { QueryInput, type QueryInputHandle } from '@/components/query-input'
 import { WorkspaceSelector } from '@/components/workspace-selector/workspace-selector'
 import '@/components/workspace-dialog/workspace-dialog.sass'
 import { RequestFeedback } from '@/components/request-feedback/request-feedback'
@@ -11,6 +12,7 @@ import { PROFILE_AUTH_QUERY_KEY, useProfile } from '@/data/profile'
 import { useComposerModel } from '@/data/composer-model'
 import { conversationQueryOptions, useSendMessage } from '@/data/conversation-queries'
 import type { ConversationSession } from '@/data/sessions'
+import { useSessionSuggestionsEnabled } from '@/theme'
 import { queryClient } from '@/query-client'
 import { prefetchModule } from '@/utils/prefetch'
 import { createUUID } from '@/utils/create-uuid'
@@ -32,6 +34,9 @@ export function NewSessionPage() {
   const { workspace } = useSearch({ strict: false })
   const workspaceId = workspace ?? null
   const model = useComposerModel()
+  const suggestionsEnabled = useSessionSuggestionsEnabled()
+  const composer = useRef<QueryInputHandle>(null)
+  const [occupied, setOccupied] = useState(false)
   const [intent, setIntent] = useState(() => ({ sessionId: createUUID(), workspaceId }))
   const { sessionId } = intent
   const lastPreconnect = useRef<{ sessionId: string, target: string, at: number }>(undefined)
@@ -122,9 +127,14 @@ export function NewSessionPage() {
       <div className="new-session-page-composer">
         <WorkspaceSelector value={workspaceId} onChange={(id) => void navigate({ to: '/', search: id ? { workspace: id } : {}, replace: true })}
           disabled={create.isPending} />
-        <QueryInput autoFocus introWave model={model} loading={create.isPending} canSubmit={!model.pending && intent.workspaceId === workspaceId}
+        <QueryInput ref={composer} onOccupancyChange={setOccupied} autoFocus introWave model={model} loading={create.isPending} canSubmit={!model.pending && intent.workspaceId === workspaceId}
           onDraftInput={preconnectDraft}
           onSubmit={(query, attachments, onUploadProgress, signal) => create.mutateAsync(createSendMessageInput(query, attachments, create.isError ? create.variables : undefined, onUploadProgress, signal))} />
+        {profile && suggestionsEnabled && !occupied && (
+          <SessionStarters profile={profile} workspaceId={workspaceId} onChoose={(message) => {
+            composer.current?.suggest(message)
+          }} />
+        )}
         {(create.isError || create.isPaused) && (
           <RequestFeedback error={create.error} paused={create.isPaused}
             onRetry={() => create.variables && create.mutate(create.variables)} />

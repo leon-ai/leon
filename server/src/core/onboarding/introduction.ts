@@ -1,5 +1,5 @@
 import {
-  allowedStarter, homeMessage, firstQuerySuggestions, STARTER_COUNT, STARTER_TIMEOUT_MS, type StarterCapabilities,
+  allowedStarter, homeMessage, firstQuerySuggestions, STARTER_COUNT, type StarterCapabilities,
   INTRODUCTION_OPENING, INTRODUCTION_FIELDS, INTRODUCTION_REPLY_LIMIT,
   introductionFellowsQuestion, introductionReply, introductionReplyId,
   introductionAnswered, introductionQuestion, nextIntroductionStep, type Introduction, type IntroductionStep,
@@ -11,13 +11,11 @@ import { refreshActiveProfileLLMRuntime } from '../profile-runtime/initialize-pr
 import { buildOwnerDocument, readOwnerDocumentSync, readOwnerProfileSync } from '../context-manager/owner-profile'
 import { persistOwnerProfile } from '../context-manager/owner-profile-sync'
 import { recordOnboarding } from '../telemetry/profile-telemetry'
-import { LogHelper } from '@/helpers/log-helper'
-import { classifyRequestFailure } from '@/helpers/request-failure'
 import { StringHelper } from '@/helpers/string-helper'
 import { listFellowNotes, createFellowSearch } from '../llm-manager/fellows/fellow-notes'
 import type { FellowEnvironment } from '../llm-manager/fellows/fellow-catalog'
 import type { AgentProgressMessage } from '../llm-manager/agent-progress-contract'
-import { InferencePurpose, LLMDuties } from '../llm-manager/inference-contract'
+import { generateStarters } from './generate-starters'
 import { readStarters, STARTER_PROMPT, STARTER_SCHEMA } from './starters'
 import { checkedDetail, interpretIntroduction } from './personalization'
 import { suggestOwnerName } from './machine'
@@ -131,11 +129,6 @@ export async function tailorHomeSuggestions(
 
   const hints = apps.filter(allowedStarter)
   const details = Boolean(work || interest || city)
-  const source = details ? (hints.length ? 'details and apps' : 'details') : (hints.length ? 'apps' : 'none')
-  const timeout = AbortSignal.timeout(STARTER_TIMEOUT_MS)
-  const cancellationSignal = AbortSignal.any([signal, timeout])
-  const started = Date.now()
-  let outcome = 'skipped'
 
   try {
     if (!details && !hints.length) {
@@ -143,27 +136,11 @@ export async function tailorHomeSuggestions(
     }
 
     const input = { work, interest, city, apps: hints, available }
-    const result = await LLM_PROVIDER.prompt(JSON.stringify(input), {
-      dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.OwnerProfile,
-      systemPrompt: STARTER_PROMPT, data: STARTER_SCHEMA, maxTokens: 320,
-      disableThinking: true, shouldStream: false, maxRetries: 0, trackProviderErrors: false,
-      timeout: STARTER_TIMEOUT_MS, cancellationSignal
-    })
-    cancellationSignal.throwIfAborted()
-    if (!result) {
-      outcome = 'provider unavailable or failed'
-      return fallback
-    }
+    const output = await generateStarters(input, STARTER_PROMPT, STARTER_SCHEMA, 320, signal)
+    const suggestions = readStarters(output)
 
-    const suggestions = readStarters(result.output)
-    outcome = suggestions.length ? 'generated ' + suggestions.length : 'invalid output'
     return [...new Set([...suggestions, ...fallback])].slice(0, STARTER_COUNT)
-  } catch (error) {
-    outcome = timeout.aborted ? 'timeout' : signal.aborted ? 'cancelled' : classifyRequestFailure(error)
-    return fallback
   } finally {
-    // Keep diagnostics local and omit app names, answers and model output.
-    LogHelper.debug(`Onboarding suggestions | source=${source} | outcome=${outcome} | elapsed=${Date.now() - started}ms`)
     if (!signal.aborted) {
       LLM_PROVIDER.prefillAgentPrompt()
     }

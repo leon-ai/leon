@@ -15,6 +15,7 @@ interface SettingsCategory {
 export const SETTINGS_SECTIONS: readonly SettingsCategory[] = [
   { id: 'general', label: 'General', icon: 'equalizer-2-line',
     aliases: ['language', 'locale', 'timezone', 'preferences'], targets: [
+      { id: 'session-suggestions', label: 'New session suggestions', aliases: ['suggested messages', 'conversation starters'] },
       { id: 'sounds', label: 'App sounds', aliases: ['sound effects', 'mute', 'notifications'] },
       { id: 'completion-sound', label: 'Completion sound', aliases: ['preview completion sound', 'completion chime'] }
     ] },

@@ -826,3 +826,79 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(settingsPopup).toBeHidden()
   })
 }
+
+test('offers five editable suggestions without sending or replacing a draft', async ({ page, ui }) => {
+  await page.goto('/')
+  const list = page.getByRole('list', { name: 'Suggested messages' })
+  const suggestions = list.getByRole('button')
+  const composer = page.getByRole('textbox', { name: 'Message Leon' })
+
+  async function checkPreview(): Promise<void> {
+    await expect(suggestions.nth(2)).toBeInViewport({ ratio: 0.99 })
+    await expect(suggestions.nth(3)).toBeInViewport()
+    await expect(suggestions.nth(3)).not.toBeInViewport({ ratio: 0.75 })
+    await expect(suggestions.last()).not.toBeInViewport()
+  }
+
+  await expect(suggestions).toHaveCount(5)
+  await expect(composer).toBeFocused()
+  await checkPreview()
+  await expect(suggestions.locator('img')).toHaveCount(5)
+  await suggestions.nth(1).hover()
+  await page.mouse.wheel(0, 200)
+  await expect(suggestions.last()).toBeInViewport({ ratio: 0.99 })
+  await page.mouse.wheel(0, -200)
+  await expect(suggestions.first()).toBeInViewport({ ratio: 0.99 })
+
+  await setFixtureTheme(page, 'light')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await checkPreview()
+
+  const suggestion = suggestions.last()
+  const message = await suggestion.innerText()
+
+  await suggestion.focus()
+  await expect(suggestion).toBeInViewport({ ratio: 0.99 })
+  await suggestion.press('Enter')
+  await expect(composer).toHaveValue(message)
+  await expect(composer).toBeFocused()
+  await expect(list).toBeHidden()
+  await composer.fill('Keep my own draft')
+  await expect(list).toBeHidden()
+  await composer.fill('')
+  await expect(suggestions).toHaveCount(5)
+  expect(ui.requests.filter((url) => url.pathname.endsWith('/starters'))).toHaveLength(1)
+})
+
+test('reuses suggestions for half an hour unless a conversation finishes', async ({ page, ui }) => {
+  await page.clock.install()
+  await page.goto('/')
+  const list = page.getByRole('list', { name: 'Suggested messages' })
+  const composer = page.getByRole('textbox', { name: 'Message Leon' })
+  const generations = (): number => {
+    return ui.completedRequests.filter((url) => url.pathname.endsWith('/sessions/starters')).length
+  }
+
+  await expect(list).toBeVisible()
+  await composer.fill('Working on a draft')
+  await expect(list).toBeHidden()
+  await page.clock.fastForward(29 * 60_000)
+  await composer.fill('')
+  await expect(list).toBeVisible()
+  expect(generations()).toBe(1)
+
+  await page.clock.fastForward(2 * 60_000)
+  expect(generations()).toBe(1)
+  await composer.fill('Another draft')
+  await composer.fill('')
+  await expect.poll(generations).toBe(2)
+
+  await composer.fill('Waiting for a conversation')
+  await ui.emit([{
+    type: 'turn_status', data: { status: 'completed' }, sequence: 1, session_id: SESSION_ID,
+    turn_id: 'finished-turn', response_id: 'finished-reply', created_at: Date.now()
+  }])
+  await composer.fill('')
+  await expect.poll(generations).toBe(3)
+})

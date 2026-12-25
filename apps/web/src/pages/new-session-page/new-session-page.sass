@@ -1,3 +1,5 @@
+@use '../../styles/_includes/list-row'
+
 .new-session-page
   display: flex
   align-items: center
@@ -53,3 +55,61 @@
 @media (max-width: 960px)
   .new-session-page
     min-height: calc(var(--app-content-height, var(--app-viewport-height)) * .85)
+
+.scroll-container.session-starters
+  --scroll-container-surface: var(--color-background)
+  --starter-height: 44px
+  --starter-preview: var(--space-xl)
+  position: absolute
+  top: calc(100% + var(--space-xl))
+  inset-inline: var(--space-sm)
+  height: calc(3 * var(--starter-height) + var(--starter-preview))
+
+  @media (max-width: 960px)
+    --starter-height: calc(2 * var(--line-height-md) + 2 * var(--space-sm) + 2px)
+    --starter-preview: var(--scroll-container-mask-height)
+
+  .scroll-container-viewport
+    scroll-padding-block: var(--scroll-container-mask-height)
+    scrollbar-width: none
+
+    &::-webkit-scrollbar
+      display: none
+
+  ul
+    margin: 0
+    padding: 0
+    list-style: none
+
+  .app-icon
+    filter: var(--starter-filter)
+
+  .button
+    @include list-row.interactions
+    --button-icon-font-size: var(--font-size-xl)
+    width: 100%
+    height: var(--starter-height)
+    outline-offset: -3px
+    justify-content: flex-start
+    gap: var(--space-md)
+    padding-block: var(--space-sm)
+    text-align: left
+
+    .button-label
+      color: var(--color-text-secondary)
+
+      @media (max-width: 960px)
+        display: -webkit-box
+        -webkit-box-orient: vertical
+        -webkit-line-clamp: 2
+        white-space: normal
+        overflow-wrap: anywhere
+
+  @media (prefers-reduced-motion: no-preference)
+    li
+      animation: starter-arrival .42s ease-out calc(var(--starter-index) * 90ms) backwards
+
+@keyframes starter-arrival
+  from
+    opacity: 0
+    transform: translateY(var(--space-sm))

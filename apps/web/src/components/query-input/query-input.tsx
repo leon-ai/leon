@@ -57,7 +57,7 @@ export interface QueryInputHandle {
 
 interface QueryInputProps {
   ref?: Ref<QueryInputHandle>
-  onDraftOccupied?: () => void
+  onOccupancyChange?: (occupied: boolean) => void
   sessionId?: string
   autoFocus?: boolean
   autoFocusKey?: string
@@ -77,7 +77,7 @@ interface QueryInputProps {
 
 export function QueryInput({
   ref,
-  onDraftOccupied,
+  onOccupancyChange,
   sessionId,
   autoFocus = false,
   autoFocusKey,
@@ -438,10 +438,8 @@ export function QueryInput({
   // message without a keystroke. Retire any pending choices in the feed.
   const occupied = Boolean(draft || attachments.items.length || busy || onStop)
   useLayoutEffect(() => {
-    if (occupied) {
-      onDraftOccupied?.()
-    }
-  }, [occupied, onDraftOccupied])
+    onOccupancyChange?.(occupied)
+  }, [occupied, onOccupancyChange])
 
   useImperativeHandle(ref, () => ({
     suggest(message) {

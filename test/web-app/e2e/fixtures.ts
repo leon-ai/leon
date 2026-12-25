@@ -7,6 +7,7 @@ import { hasToolChanges } from '../../../apps/web/src/utils/tool-changes'
 import type { Artifact } from '../../../server/src/core/artifacts/artifact-types'
 import type { ToolCallContents } from '../../../server/src/core/session-manager/tool-content-contract'
 import type { ConversationSession } from '../../../apps/web/src/data/sessions'
+import { DEFAULT_STARTERS } from '../../../bridges/runtime/contracts/session-starters'
 import type { Workspace, WorkspaceSummary } from '../../../bridges/runtime/contracts/workspace'
 import type { AmbientConditions } from '../../../apps/web/src/data/ambient-conditions'
 import type { UpdateSnapshot } from '../../../bridges/runtime/contracts/updates'
@@ -271,6 +272,10 @@ export const test = base.extend<{ ui: UIFixture }>({
           await route.fulfill({ contentType: upload.attachment.mime_type, body: upload.buffer })
           return
         }
+      }
+      if (parts[2] === 'sessions' && parts[3] === 'starters') {
+        await json(route, DEFAULT_STARTERS)
+        return
       }
       if (parts[2] === 'sessions' && parts.length === 3 && request.method() === 'POST') {
         const input = request.postDataJSON() as { id: string, workspace_id?: string }
