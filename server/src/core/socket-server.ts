@@ -1,3 +1,5 @@
+import type { IncomingHttpHeaders } from 'node:http'
+
 import { Server as SocketIOServer, Socket } from 'socket.io'
 import type { AgentModelFile } from '@/core/llm-manager/types'
 import axios from 'axios'
@@ -309,18 +311,13 @@ export default class SocketServer {
     return [...origins]
   }
 
-  private isSocketOriginAllowed(origin: string | undefined): boolean {
-    if (!origin) {
+  private isSocketOriginAllowed({ origin, host }: IncomingHttpHeaders): boolean {
+    // Clients that are not a web page do not send an origin.
+    if (!origin || this.getAllowedSocketOrigins().includes(origin)) {
       return true
     }
 
-    const allowedOrigins = this.getAllowedSocketOrigins()
-
-    if (allowedOrigins.length === 0) {
-      return true
-    }
-
-    return allowedOrigins.includes(origin)
+    return URL.canParse(origin) && new URL(origin).host === host
   }
 
   private getSocketAuthToken(
@@ -1037,10 +1034,12 @@ export default class SocketServer {
   public async init(): Promise<void> {
     const io = new SocketIOServer(HTTP_SERVER.httpServer, {
       maxHttpBufferSize: Math.max(SATELLITE_MAX_MESSAGE_BYTES, OWNER_ATTACHMENT_BODY_LIMIT),
+      // Browsers do not apply CORS to WebSocket, so refuse the handshake itself.
+      allowRequest: (request, callback): void => {
+        callback(null, this.isSocketOriginAllowed(request.headers))
+      },
       cors: {
-        origin: (origin, callback): void => {
-          callback(null, this.isSocketOriginAllowed(origin))
-        },
+        origin: this.getAllowedSocketOrigins(),
         credentials: true
       }
     })
