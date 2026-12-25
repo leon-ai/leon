@@ -953,6 +953,24 @@ describe('web conversation runtime', () => {
     }
   })
 
+  it('downloads session logs for recorded turns and rejects empty or unrelated selections', async () => {
+    const session = await create()
+    const id = randomUUID()
+    const url = `/api/v1/sessions/${session}`
+    await request('POST', `${url}/messages`, { id, query: 'A question' })
+    await vi.waitFor(() => expect(fixture.executions).toHaveLength(1))
+    fixture.executions[0]!.release()
+    await vi.waitFor(async () => expect((await request('GET', url)).json().is_running).toBe(false))
+
+    expect((await request('GET', `${url}/logs`)).json()).toMatchObject([{ id, message: 'A question' }])
+    expect((await request('POST', `${url}/logs`, { turnIds: [] })).statusCode).toBe(400)
+    expect((await request('POST', `${url}/logs`, { turnIds: [randomUUID()] })).statusCode).toBe(404)
+    const download = await request('POST', `${url}/logs`, { turnIds: [id] })
+    expect(download.statusCode).toBe(200)
+    expect(download.headers['content-type']).toBe('application/gzip')
+    expect(download.rawPayload.length).toBeGreaterThan(0)
+  })
+
   it('pages query text separately from answers and rejects missing sessions and invalid budgets', async () => {
     const id = await create()
     const other = await create()

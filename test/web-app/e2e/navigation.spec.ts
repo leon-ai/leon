@@ -2863,3 +2863,61 @@ for (const otherDuration of [undefined, 0, 500, 3_000]) {
     }
   })
 }
+
+for (const theme of ['light', 'dark']) {
+  test(`exports selected session logs in ${theme} mode`, async ({ page, ui }) => {
+    const turns = Array.from({ length: 40 }, (_, index) => ({
+      id: String(index), message: `Question ${index + 1} ${'long message '.repeat(12)}`, startedAt: Date.now()
+    }))
+    const exports: string[][] = []
+    await page.route(`**/api/v1/sessions/${SESSION_ID}/logs`, async (route) => {
+      if (route.request().method() === 'POST') {
+        exports.push(route.request().postDataJSON().turnIds)
+        await route.fulfill({ contentType: 'application/gzip', body: 'archive' })
+        return
+      }
+      await route.fulfill({ json: turns })
+    })
+    await page.goto('./')
+    await setFixtureTheme(page, theme)
+    const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: ui.sessions[0]!.title, exact: true }) })
+    const dialog = page.getByRole('dialog', { name: 'Export logs' })
+    const open = async (): Promise<void> => {
+      await row.hover()
+      await row.getByRole('button', { name: 'Session options' }).click()
+      await page.getByRole('menuitem', { name: 'Export logs' }).click()
+      await expect(dialog.getByRole('button', { name: 'Export all logs' })).toBeEnabled()
+    }
+
+    await open()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(exports).toEqual([])
+    await open()
+    if (theme === 'dark') {
+      await page.setViewportSize({ width: 390, height: 760 })
+    }
+    const selectAll = dialog.getByRole('checkbox', { name: 'Select all turns' })
+    await expect(selectAll).toBeChecked()
+    await dialog.getByText(/^Question 1 /).click()
+    await expect(dialog.getByRole('button', { name: 'Export 39 turns' })).toBeEnabled()
+    await selectAll.check()
+    await selectAll.uncheck()
+    await expect(dialog.getByRole('button', { name: 'Export logs' })).toBeDisabled()
+    await dialog.getByRole('checkbox', { name: 'Select turn 2', exact: true }).press('Space')
+    await expect(dialog.getByRole('button', { name: 'Export 1 turn' })).toBeEnabled()
+    const table = dialog.getByRole('table', { name: 'Session turns' })
+    await table.hover({ position: { x: 80, y: 120 } })
+    await page.mouse.wheel(0, 3_000)
+    await expect(table.getByRole('checkbox', { name: 'Select turn 40' })).toBeInViewport()
+    await expect(selectAll).toBeInViewport()
+    if (theme === 'light') {
+      await selectAll.check()
+    }
+    const download = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: theme === 'light' ? 'Export all logs' : 'Export 1 turn' }).click()
+    expect((await download).suggestedFilename()).toBe(`session-${SESSION_ID}-logs.tar.gz`)
+    expect(exports).toEqual([theme === 'light' ? turns.map(({ id }) => id) : ['1']])
+    await expect(dialog).toHaveCount(0)
+  })
+}

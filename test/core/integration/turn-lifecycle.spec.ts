@@ -2,6 +2,8 @@ import type { AgentProgressMessage } from '@/core/llm-manager/agent-progress-con
 import { FyiKind, type Fyi } from '@/core/fyi/fyi-contract'
 import { Moods } from '@/types'
 import fs from 'node:fs/promises'
+import { extract } from 'tar'
+import { createSessionLogArchive, listSessionLogTurns } from '@/core/session-manager/session-logs'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -685,5 +687,48 @@ it('attaches completed memory outcomes to their original answer without changing
     expect(after.agentResponseTrace?.progressMessages).toEqual(activities)
     expect(activities[0]?.memory?.entries[0]?.sourceRef).toContain(first.turnId)
     expect(activities[0]?.iconName).toBe('brain-2-line')
+  })
+})
+
+it('exports only selected turns from the requested session across shared journals', async () => {
+  const profile = randomUUID()
+  await createProfile(profile)
+  const first = await completeTurn(profile)
+  const second = await completeTurn(profile, false, undefined, first.sessionId)
+  const other = await completeTurn(profile)
+  await runWithProfileContext({ profileName: profile }, async () => {
+    await fixture.services.get(profile)!.queue.whenIdle()
+    const session = CONVERSATION_REPOSITORY.readSession(first.sessionId)!
+    const turns = await listSessionLogTurns(session)
+    expect(turns.map(({ id }) => id)).toEqual([first.turnId, second.turnId])
+    expect(turns[1]?.message).toContain(profile)
+    expect(await createSessionLogArchive(session, [first.turnId, other.turnId])).toBeNull()
+
+    const stream = await createSessionLogArchive(session, [second.turnId])
+    const cwd = await fs.mkdtemp(path.join(fixture.root, 'export-'))
+    const file = path.join(fixture.root, 'logs.tar.gz')
+    await fs.writeFile(file, stream!)
+    await extract({ cwd, file })
+    expect(await fs.readdir(cwd)).toEqual(['turn-2'])
+    const directory = path.join(cwd, 'turn-2')
+    const conversation = JSON.parse(await fs.readFile(path.join(directory, 'conversation.json'), 'utf8'))
+    expect(conversation.owner.messageId).toBe(second.turnId)
+    expect(conversation.answer.message).toBe(ACCEPTED_ANSWER)
+    for (const file of ['timing.jsonl', 'usage.jsonl']) {
+      const lines = await fs.readFile(path.join(directory, file), 'utf8')
+      for (const line of lines.trim().split('\n')) {
+        expect(JSON.parse(line)).toMatchObject({ turnId: second.turnId, sessionId: first.sessionId })
+      }
+    }
+
+    // Saved exchanges remain exportable after journal retention.
+    await fs.rename(getProfilePaths().logs, path.join(fixture.root, 'retired-logs'))
+    expect(await listSessionLogTurns(session)).toMatchObject([{ id: first.turnId }, { id: second.turnId }])
+    const all = await createSessionLogArchive(session, [first.turnId, second.turnId])
+    const saved = await fs.mkdtemp(path.join(fixture.root, 'saved-'))
+    await fs.writeFile(file, all!)
+    await extract({ cwd: saved, file })
+    expect((await fs.readdir(saved)).sort()).toEqual(['turn-1', 'turn-2'])
+    expect(await fs.readdir(path.join(saved, 'turn-1'))).toEqual(['conversation.json'])
   })
 })

@@ -30,6 +30,7 @@ import type {
   ArchiveSessionReadOptions
 } from '@@/bridges/runtime/contracts/conversation-archive'
 import { TOOL_CONTENT_PREVIEW_CHARACTERS } from './tool-content-contract'
+import type { SessionLogTurn } from './session-log-contract'
 import type { ToolCallContents, ToolContentPart } from './tool-content-contract'
 
 import type { ConversationSession } from './index'
@@ -802,6 +803,20 @@ export class ConversationRepository {
         messageId: String(row['id']), who: row['role'] as MessageLog['who'],
         message: String(row['content']), sentAt: Number(row['sent_at']), isAddedToHistory: row['visible'] === 1
       })).reverse()
+  }
+
+  /**
+   * Includes saved exchanges even when timing logs have expired. Steering
+   * messages share an answer with their parent and do not start another turn.
+   */
+  public readSavedTurns(sessionId: string, previewLength: number): SessionLogTurn[] {
+    return this.db.prepare(`SELECT owner.id, owner.sent_at, substr(owner.content, 1, ?) AS message
+      FROM conversation_messages owner JOIN conversation_messages answer
+        ON answer.session_id = owner.session_id AND answer.id = owner.id || ':leon'
+      WHERE owner.session_id = ? AND owner.role = 'owner' AND answer.role = 'leon'
+      ORDER BY owner.sequence`).all(previewLength, sessionId).map((row) => ({
+      id: String(row['id']), startedAt: Number(row['sent_at']), message: String(row['message'])
+    }))
   }
 
   /**

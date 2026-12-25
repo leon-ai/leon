@@ -10,6 +10,7 @@ import { subscribeAgentEvents } from '@/core/http-server/http-plugins/leon-servi
 import { CONVERSATION_SESSION_MANAGER } from '@/core/session-manager'
 import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-repository'
 import type { ConversationSession } from '@/core/session-manager'
+import { createSessionLogArchive, listSessionLogTurns } from '@/core/session-manager/session-logs'
 import { WEB_SESSION_RUNTIME } from '@/core/session-manager/web-session-runtime'
 import { runWithConversationSession } from '@/core/session-manager/session-context'
 import type { LLMModelSettings } from '@/core/config-states/model-settings-state'
@@ -30,6 +31,9 @@ import { preconnectAgentDraft } from '@/core/llm-manager/preconnect-agent-draft'
 const HEARTBEAT_INTERVAL_MS = 15_000
 const MAXIMUM_STREAM_BACKLOG_BYTES = 1_024 * 1_024
 const sessionParams = Type.Object({ session_id: Type.String() })
+const exportLogsBody = Type.Object({
+  turnIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, uniqueItems: true })
+}, { additionalProperties: false })
 const starterQuery = Type.Object({ workspace_id: Type.Optional(Type.String({ format: 'uuid' })) })
 const draftSessionParams = Type.Object({ session_id: Type.String({ format: 'uuid' }) })
 const draftModelBody = Type.Object({
@@ -255,6 +259,36 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
       } catch (error) {
         return reply.code(409).send({ message: String(error) })
       }
+    }
+  )
+
+  fastify.get<{ Params: Static<typeof sessionParams> }>(
+    `${base}/:session_id/logs`, { schema: { params: sessionParams } }, async (request, reply) => {
+      const session = CONVERSATION_REPOSITORY.readSession(request.params.session_id)
+      if (!session) {
+        return reply.code(404).send({ message: 'Session not found.' })
+      }
+
+      reply.header('Cache-Control', 'no-store')
+      return listSessionLogTurns(session, request.signal)
+    }
+  )
+
+  fastify.post<{ Params: Static<typeof sessionParams>, Body: Static<typeof exportLogsBody> }>(
+    `${base}/:session_id/logs`, { schema: { params: sessionParams, body: exportLogsBody } }, async (request, reply) => {
+      const session = CONVERSATION_REPOSITORY.readSession(request.params.session_id)
+      if (!session) {
+        return reply.code(404).send({ message: 'Session not found.' })
+      }
+
+      const archive = await createSessionLogArchive(session, request.body.turnIds, request.signal)
+      if (!archive) {
+        return reply.code(404).send({ message: 'I couldn’t find all the selected logs. Reopen the dialog and try again.' })
+      }
+
+      return reply.header('Cache-Control', 'no-store')
+        .header('Content-Disposition', 'attachment; filename="session-logs.tar.gz"')
+        .type('application/gzip').send(archive)
     }
   )
 

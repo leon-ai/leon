@@ -46,6 +46,7 @@ interface SessionListItemProps {
   isUnread: boolean
   isListScrolling: () => boolean
   status: SessionStatus
+  onExportLogs?: (sessionId: string) => void
   onDelete: (sessionId: string) => void
   onRename?: (sessionId: string, title: string) => void
   onPin?: (sessionId: string, isPinned: boolean) => void
@@ -71,6 +72,7 @@ export const SessionListItem = memo(function SessionListItem({
   isUnread,
   isListScrolling,
   status,
+  onExportLogs,
   onDelete,
   onRename,
   onPin,
@@ -458,6 +460,7 @@ export const SessionListItem = memo(function SessionListItem({
               onSelect: startEditing
             },
             { ...pinDropdownItem, onSelect: () => onPin?.(id, isPinned) },
+            { iconName: 'share-circle', label: 'Export logs', onSelect: () => onExportLogs?.(id) },
             {
               iconName: 'delete-bin',
               label: 'Delete',

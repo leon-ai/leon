@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { lazy, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useNavigate, useParams } from '@tanstack/react-router'
 
@@ -16,6 +16,7 @@ import { formatRelativeDate } from '@/utils/format-date'
 
 import './session-list.sass'
 
+const ExportLogsDialog = lazy(() => import('./export-logs-dialog'))
 const ROW_HEIGHT = 41
 const OVERSCAN = 5
 const SCROLL_MASK_FADE_DISTANCE_PX = 54
@@ -99,6 +100,7 @@ function SessionCatalog({ active, collapsed = false, prefetchHistory, scrollElem
   const [recentsExpanded, setRecentsExpanded] = useState(() => readRecentsExpanded(profile))
   const [expanded, setExpanded] = useState(() => readExpanded(profile))
   const [groups, setGroups] = useState<Record<string, GroupPage>>({})
+  const [exportSessionId, setExportSessionId] = useState<string | null>(null)
   const [editing, setEditing] = useState<WorkspaceSummary | 'new' | null>(null)
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null)
   const [now, setNow] = useState(Date.now)
@@ -353,7 +355,7 @@ function SessionCatalog({ active, collapsed = false, prefetchHistory, scrollElem
             isUnread={session.id !== viewedSessionId && Object.hasOwn(readState.unread, session.id)} status={session.status}
             timestamp={session.lastMessageAt ?? session.createdAt}
             relativeTime={formatRelativeDate(session.lastMessageAt ?? session.createdAt, now, 'compact')}
-            isListScrolling={isListScrolling} onDelete={deleteSession} onRename={renameSession} onPin={pinSession}
+            isListScrolling={isListScrolling} onExportLogs={setExportSessionId} onDelete={deleteSession} onRename={renameSession} onPin={pinSession}
             height={virtualRow.size} offset={offset} />
         }
         if (row.kind === 'more') {
@@ -385,6 +387,9 @@ function SessionCatalog({ active, collapsed = false, prefetchHistory, scrollElem
     {recentsExpanded && query.isPending && <Loader size="sm" label="Loading sessions…" />}
     {recentsExpanded && query.isError && <Button onClick={() => void query.refetch()}>Retry loading sessions</Button>}
     <div ref={scrollMaskRef} hidden={!recentsExpanded} className="session-list-mask" aria-hidden="true" />
+    {exportSessionId && <Suspense fallback={null}>
+      <ExportLogsDialog sessionId={exportSessionId} onClose={() => setExportSessionId(null)} />
+    </Suspense>}
     {editing && <WorkspaceDialog key={editing === 'new' ? 'new' : editing.id}
       {...(editing === 'new' ? {} : { workspace: editing })} onClose={() => setEditing(null)} />}
   </nav>
