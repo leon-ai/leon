@@ -39,12 +39,12 @@
 
 **Windows** may show a warning. The installer is unsigned while we wait for our signing certificate.
 
-[mac-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.39/leon-desktop-2.0.0-alpha.0.39-mac-arm64.dmg
-[win-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.39/leon-desktop-2.0.0-alpha.0.39-win-x64.exe
-[appimage-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.39/leon-desktop-x86_64.AppImage
-[deb-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.39/leon-desktop-2.0.0-alpha.0.39-linux-amd64.deb
-[appimage-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.39/leon-desktop-arm64.AppImage
-[deb-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.39/leon-desktop-2.0.0-alpha.0.39-linux-arm64.deb
+[mac-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.40/leon-desktop-2.0.0-alpha.0.40-mac-arm64.dmg
+[win-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.40/leon-desktop-2.0.0-alpha.0.40-win-x64.exe
+[appimage-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.40/leon-desktop-x86_64.AppImage
+[deb-x64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.40/leon-desktop-2.0.0-alpha.0.40-linux-amd64.deb
+[appimage-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.40/leon-desktop-arm64.AppImage
+[deb-arm64]: https://github.com/leon-ai/leon/releases/download/v2.0.0-alpha.0.40/leon-desktop-2.0.0-alpha.0.40-linux-arm64.deb
 
 <details>
 <summary>Run from source</summary>
