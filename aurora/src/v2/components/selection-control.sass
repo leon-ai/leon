@@ -21,7 +21,7 @@
     cursor: pointer
     transition: background-color var(--transition-duration-main) var(--transition-timing-main), border-color var(--transition-duration-main) var(--transition-timing-main)
 
-    &:checked
+    &:checked, &[type='checkbox']:indeterminate
       border-color: var(--color-accent)
       background: var(--color-accent)
 
@@ -34,6 +34,13 @@
 
     &[type='radio']
       border-radius: var(--border-radius-pill)
+
+  &:has(> input[type='checkbox']:indeterminate)::after
+    position: absolute
+    inset: 8px 4px
+    background: currentColor
+    content: ''
+    pointer-events: none
 
   > svg
     position: absolute
@@ -103,7 +110,7 @@
   .aurora-selection-control
     color: HighlightText
 
-    > input:checked
+    > input:checked, > input[type='checkbox']:indeterminate
       forced-color-adjust: none
       border-color: Highlight
       background: Highlight

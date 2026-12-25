@@ -7,6 +7,7 @@ const UPLOAD_IDLE_TIMEOUT_MS = 60_000
 const UPLOAD_RESPONSE_TIMEOUT_MS = 120_000
 
 interface APIRequestOptions extends RequestInit {
+  responseType?: 'blob'
   onUploadProgress?: (loaded: number, total?: number) => void
 }
 
@@ -96,7 +97,7 @@ function uploadRequest(url: string, options: APIRequestOptions, headers: Headers
  */
 export async function requestAPI<T>(path: string, options: APIRequestOptions = {}): Promise<T> {
   let response: Response
-  const { onUploadProgress, ...requestOptions } = options
+  const { onUploadProgress, responseType, ...requestOptions } = options
   const url = `${LEON_SERVER_URL}/api/v1/${path}`
   const headers = new Headers(options.headers)
   if (options.body && !headers.has('Content-Type')) {
@@ -117,6 +118,9 @@ export async function requestAPI<T>(path: string, options: APIRequestOptions = {
 
   let result: T & { message?: string }
   try {
+    if (response.ok && responseType === 'blob') {
+      return await response.blob() as T
+    }
     result = await response.json() as typeof result
   } catch (error) {
     if (options.signal?.aborted || error instanceof Error && error.name === 'AbortError') {

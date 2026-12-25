@@ -1,0 +1,60 @@
+@use '../../../styles/_includes/list-row'
+
+.export-logs-dialog
+  .dialog-body
+    display: flex
+    flex-direction: column
+    overflow: hidden
+
+  .dialog-section-surface
+    max-height: 52dvh
+
+  .dialog-section-table
+    // The shared scroll container owns vertical scrolling and edge fades.
+    overflow: visible
+
+    table
+      width: 100%
+      table-layout: fixed
+
+    thead
+      position: sticky
+      top: 0
+      z-index: 2
+      background: var(--color-surface-elevated)
+
+    thead th
+      box-sizing: border-box
+
+    thead th:first-child
+      width: 48px
+
+    thead th:nth-child(2)
+      width: 4.5em
+
+    thead th:last-child
+      width: 12em
+
+    tbody tr[data-index]
+      @include list-row.interactions
+      cursor: pointer
+
+    td:nth-child(3) > span
+      display: block
+      overflow: hidden
+      white-space: nowrap
+      text-overflow: ellipsis
+
+    small
+      display: none
+
+  @media (max-width: 600px)
+    .dialog-section-table
+      tr > :last-child
+        display: none
+
+      small
+        display: block
+
+    .dialog-footer
+      flex-wrap: wrap
