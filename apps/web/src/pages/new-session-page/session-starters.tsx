@@ -1,13 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useId, type CSSProperties } from 'react'
 
-import { DEFAULT_STARTERS, type SessionStarter } from '../../../../../bridges/runtime/contracts/session-starters'
+import { DEFAULT_STARTERS } from '../../../../../bridges/runtime/contracts/session-starters'
 import { Button } from '@/components/button'
 import { Icon } from '@/components/icon'
 import { ScrollList } from '@/components/scroll-list'
-import { requestStarters, starterQueryKey } from '@/data/starters'
-
-const STARTER_CACHE_MS = 30 * 60_000
+import { starterOptions } from '@/data/starters'
 
 // Weight green more heavily to separate similarly bright teal, pink and violet
 // shapes at icon size. The final row preserves the original alpha channel.
@@ -27,21 +25,7 @@ export function SessionStarters({ profile, workspaceId, onChoose }: {
   onChoose: (message: string) => void
 }) {
   const iconFilter = useId()
-  const { data, isError } = useQuery({
-    queryKey: [...starterQueryKey, profile, workspaceId],
-    // Leave the query signal unused so generation can finish after navigation.
-    queryFn: () => {
-      const search = workspaceId ? '?workspace_id=' + encodeURIComponent(workspaceId) : ''
-      return requestStarters<SessionStarter>('sessions/starters' + search)
-    },
-    meta: { profile, errorToast: false },
-    // Keep suggestions cached while the owner writes a draft or browses other sessions.
-    staleTime: STARTER_CACHE_MS,
-    gcTime: STARTER_CACHE_MS,
-    refetchOnWindowFocus: false,
-    networkMode: 'always',
-    retry: false
-  })
+  const { data, isError } = useQuery(starterOptions(profile, workspaceId))
   const suggestions = data ?? (isError ? DEFAULT_STARTERS : undefined)
 
   if (!suggestions?.length) {

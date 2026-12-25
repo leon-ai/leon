@@ -1,3 +1,4 @@
+export const STARTER_TIMEOUT_MS = 15_000
 export const RECENT_COUNT = 3
 export const PROFILE_COUNT = 2
 
@@ -21,3 +22,10 @@ export const DEFAULT_STARTERS: SessionStarter[] = [
   { theme: 'planning', message: 'Help me plan my day around my priorities' },
   { theme: 'learning', message: 'Teach me something surprising about one of my interests' }
 ]
+
+/**
+ * Keep task manager setup out of the first conversation, including observed app hints.
+ */
+export function allowedStarter(text: string): boolean {
+  return !text.toLowerCase().includes('ticktick')
+}

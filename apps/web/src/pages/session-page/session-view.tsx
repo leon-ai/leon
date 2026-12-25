@@ -12,14 +12,13 @@ const OPENING_MESSAGE_INTERVAL_MS = 2_000
 interface SessionViewProps extends ComponentProps<typeof Feed> {
   children?: ReactNode
   composer: ReactNode
-  firstMessages?: ReactNode
   navigationKey?: string
   playOpening?: boolean | undefined
 }
 
 /** Share the live session's scroll viewport and measured composer position with previews. */
 export function SessionView({
-  navigationKey, children, composer, playOpening, entries, responseChoices, firstMessages, ...feed
+  navigationKey, children, composer, playOpening, entries, responseChoices, ...feed
 }: SessionViewProps) {
   // The server has already saved the opening messages. Reveal them here without holding a request open.
   const [visible, setVisible] = useState(() =>
@@ -64,7 +63,7 @@ export function SessionView({
     {children}
     <GuidedConversation value={greeting ? 'greeting' : guided ? 'guided' : null}>
       <Feed key={navigationKey} {...feed} entries={shown} enteringId={arrival}
-        responseChoices={hideControls ? null : responseChoices ?? firstMessages} />
+        responseChoices={hideControls ? null : responseChoices} />
     </GuidedConversation>
     <div className="session-page-composer">{!hideControls && composer}</div>
   </div>

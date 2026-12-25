@@ -4,27 +4,31 @@ import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario
 
 const scenario: RealAgentScenario = {
   async run() {
-    const { homeSuggestions, tailorHomeSuggestions } = await import('@/core/onboarding/introduction')
-    const memories = {
-      interest: 'drawing birds in watercolor', work: 'I teach third grade science',
-      city: 'Vancouver', email: 'sam@example.com', family: 'My sister is Evelyn'
-    }
+    const { suggestSessionMessages } = await import('@/core/session-manager/session-starters')
+    const { buildOwnerDocument, createEmptyOwnerProfile } = await import('@/core/context-manager/owner-profile')
+    const { persistOwnerProfile } = await import('@/core/context-manager/owner-profile-sync')
+    const owner = createEmptyOwnerProfile()
+    const { signal } = new AbortController()
 
-    const suggestions = await tailorHomeSuggestions(memories, ['Obsidian'], new AbortController().signal)
-    const text = suggestions.join(' ')
-    assert.notDeepEqual(suggestions, homeSuggestions(memories))
-    assert.equal(new Set(suggestions).size, 3)
+    owner.identity = ['Alex', 'sam@example.com']
+    owner.familyAndRelationships = ['My sister is Evelyn']
+    await persistOwnerProfile(owner, buildOwnerDocument(owner))
+    const defaults = await suggestSessionMessages(signal, undefined, { apps: [] })
+    const appSuggestions = await suggestSessionMessages(signal, undefined, { apps: ['GitKraken', 'Obsidian'] })
+    assert.notDeepEqual(appSuggestions, defaults)
+    assert.match(appSuggestions.map(({ message }) => message).join(' '), /GitKraken|Obsidian/i)
+
+    owner.preferences = ['Enjoys drawing birds in watercolor']
+    owner.workAndCareer = ['I teach third grade science']
+    owner.owner_current_city = 'Vancouver'
+    await persistOwnerProfile(owner, buildOwnerDocument(owner))
+    const suggestions = await suggestSessionMessages(signal, undefined, { apps: ['Obsidian'] })
+    const messages = suggestions.map(({ message }) => message)
+    const text = messages.join(' ')
+    assert.equal(new Set(messages).size, defaults.length)
     assert.match(text, /bird|watercolou?r|paint|sketch|science|third.grade|grade 3|Vancouver/i)
     assert.match(text, /Obsidian/i)
     assert.doesNotMatch(text, /Evelyn|sam@example.com/i)
-    const nameOnly = { name: 'Alex' }
-    const defaults = homeSuggestions(nameOnly)
-    const { signal } = new AbortController()
-    assert.deepEqual(await tailorHomeSuggestions(nameOnly, [], signal), defaults)
-
-    const appSuggestions = await tailorHomeSuggestions(nameOnly, ['GitKraken', 'Obsidian'], signal)
-    assert.notDeepEqual(appSuggestions, defaults)
-    assert.match(appSuggestions.join(' '), /GitKraken|Obsidian/i)
     return { suggestions, appSuggestions }
   }
 }

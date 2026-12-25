@@ -3,7 +3,7 @@ import { useLocation, useParams } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
 import { clsx } from 'clsx'
 
-import { useFirstMessages, useSessionIntroduction } from '@/components/onboarding/personalization'
+import { useSessionIntroduction } from '@/components/onboarding/personalization'
 import type { FeedHandle } from '@/components/feed'
 import { Button } from '@/components/button'
 import { QueryInput } from '@/components/query-input'
@@ -31,8 +31,7 @@ export function SessionPage() {
 
 function SessionContent({ sessionId, navigationKey }: { sessionId: string, navigationKey: string }) {
   const conversation = useConversation(sessionId)
-  const { controls: introduction, starters } = useSessionIntroduction(sessionId)
-  const first = useFirstMessages(starters)
+  const introduction = useSessionIntroduction(sessionId)
   const send = useSendMessage(sessionId)
   const model = useComposerModel(sessionId, conversation.latest?.selection)
   const profile = useProfile()
@@ -81,7 +80,6 @@ function SessionContent({ sessionId, navigationKey }: { sessionId: string, navig
     <SessionView
       navigationKey={navigationKey}
       ref={feedRef}
-      firstMessages={first.choices}
       responseChoices={introduction?.choices}
       playOpening={introduction?.playOpening}
       entries={conversation.entries}
@@ -123,7 +121,6 @@ function SessionContent({ sessionId, navigationKey }: { sessionId: string, navig
           ? introduction.composer
           : <QueryInput
               sessionId={sessionId}
-              {...first.composerProps}
               autoFocus
               autoFocusKey={`${navigationKey}:${composerFocusRequest}`}
               model={model}

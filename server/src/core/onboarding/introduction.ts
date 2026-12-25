@@ -1,11 +1,10 @@
 import {
-  allowedStarter, homeMessage, firstQuerySuggestions, STARTER_COUNT, type StarterCapabilities,
-  INTRODUCTION_OPENING, INTRODUCTION_FIELDS, INTRODUCTION_REPLY_LIMIT,
+  homeMessage, INTRODUCTION_OPENING, INTRODUCTION_FIELDS, INTRODUCTION_REPLY_LIMIT,
   introductionFellowsQuestion, introductionReply, introductionReplyId,
   introductionAnswered, introductionQuestion, nextIntroductionStep, type Introduction, type IntroductionStep,
   type IntroductionField, type IntroductionResponse, type IntroductionDetails
 } from '@@/bridges/runtime/contracts/onboarding'
-import { CONVERSATION_LOGGER, LLM_PROVIDER, POST_TURN_MAINTENANCE_QUEUE, TOOLKIT_REGISTRY } from '@/core'
+import { CONVERSATION_LOGGER, POST_TURN_MAINTENANCE_QUEUE } from '@/core'
 import { CONVERSATION_SESSION_MANAGER } from '../session-manager'
 import { refreshActiveProfileLLMRuntime } from '../profile-runtime/initialize-profile-runtime'
 import { buildOwnerDocument, readOwnerDocumentSync, readOwnerProfileSync } from '../context-manager/owner-profile'
@@ -15,8 +14,6 @@ import { StringHelper } from '@/helpers/string-helper'
 import { listFellowNotes, createFellowSearch } from '../llm-manager/fellows/fellow-notes'
 import type { FellowEnvironment } from '../llm-manager/fellows/fellow-catalog'
 import type { AgentProgressMessage } from '../llm-manager/agent-progress-contract'
-import { generateStarters } from './generate-starters'
-import { readStarters, STARTER_PROMPT, STARTER_SCHEMA } from './starters'
 import { checkedDetail, interpretIntroduction } from './personalization'
 import { suggestOwnerName } from './machine'
 import { finishSetup, introduction, saveSetup, type SetupState } from './state'
@@ -90,61 +87,6 @@ async function changeMemory(state: SetupState, values: IntroductionDetails, undo
     profile.updatedAt = new Date().toISOString()
     await persistOwnerProfile(profile, buildOwnerDocument(profile))
   })
-}
-
-/**
- * Check the active profile's installed functions and connection requirements
- * without loading tools, contacting providers or delaying the first message.
- */
-function homeCapabilities(memories: IntroductionDetails): StarterCapabilities {
-  if (!memories.city) {
-    return { weather: false }
-  }
-
-  try {
-    const functions = TOOLKIT_REGISTRY.getToolFunctions('weather', 'openmeteo', { forAgent: true })
-    return { weather: Boolean(functions?.['getWeather']) && TOOLKIT_REGISTRY.isToolAvailable('weather', 'openmeteo') }
-  } catch {
-    return { weather: false }
-  }
-}
-
-/**
- * Keep a usable first message available even if the owner goes Home immediately.
- */
-export function homeSuggestions(memories: IntroductionDetails): string[] {
-  return firstQuerySuggestions(memories, homeCapabilities(memories))
-}
-
-/**
- * The owner has reviewed the saved facts. Exclude contact details, family,
- * unconfirmed drafts and conversation history from this optional request.
- */
-export async function tailorHomeSuggestions(
-  memories: IntroductionDetails, apps: string[], signal: AbortSignal
-): Promise<string[]> {
-  const { work, interest, city } = memories
-  const available = homeCapabilities(memories)
-  const fallback = firstQuerySuggestions(memories, available)
-
-  const hints = apps.filter(allowedStarter)
-  const details = Boolean(work || interest || city)
-
-  try {
-    if (!details && !hints.length) {
-      return fallback
-    }
-
-    const input = { work, interest, city, apps: hints, available }
-    const output = await generateStarters(input, STARTER_PROMPT, STARTER_SCHEMA, 320, signal)
-    const suggestions = readStarters(output)
-
-    return [...new Set([...suggestions, ...fallback])].slice(0, STARTER_COUNT)
-  } finally {
-    if (!signal.aborted) {
-      LLM_PROVIDER.prefillAgentPrompt()
-    }
-  }
 }
 
 /** Only the server decides which question comes next and which facts may be confirmed. */

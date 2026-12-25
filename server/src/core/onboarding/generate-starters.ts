@@ -1,18 +1,15 @@
-import { STARTER_TIMEOUT_MS } from '@@/bridges/runtime/contracts/onboarding'
+import { STARTER_TIMEOUT_MS } from '@@/bridges/runtime/contracts/session-starters'
 import { LLM_PROVIDER } from '@/core'
 import { InferencePurpose, LLMDuties } from '../llm-manager/inference-contract'
 import { LogHelper } from '@/helpers/log-helper'
 import { classifyRequestFailure } from '@/helpers/request-failure'
-import type { SESSION_SCHEMA, STARTER_SCHEMA } from './starters'
+import { SESSION_SCHEMA, SESSION_PROMPT } from './starters'
 
 /**
  * Bound optional suggestions independently of owner turns. Keep private input and output out of diagnostics.
  */
 export async function generateStarters(
   input: object,
-  systemPrompt: string,
-  data: typeof STARTER_SCHEMA | typeof SESSION_SCHEMA,
-  maxTokens: number,
   signal: AbortSignal
 ): Promise<unknown> {
   const timeout = AbortSignal.timeout(STARTER_TIMEOUT_MS)
@@ -21,7 +18,7 @@ export async function generateStarters(
   try {
     const result = await LLM_PROVIDER.prompt(JSON.stringify(input), {
       dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.OwnerProfile,
-      systemPrompt, data, maxTokens,
+      systemPrompt: SESSION_PROMPT, data: SESSION_SCHEMA, maxTokens: 640,
       disableThinking: true, shouldStream: false, maxRetries: 0, trackProviderErrors: false,
       timeout: STARTER_TIMEOUT_MS, cancellationSignal
     })

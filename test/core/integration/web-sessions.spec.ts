@@ -76,9 +76,11 @@ vi.mock('@/core', () => ({
     getToolIconLogo: (): undefined => undefined,
     resolveToolById: (): null => null
   },
+  CONTEXT_MANAGER: { getObservedApplications: (): string[] => ['Obsidian', 'TickTick'] },
   MEMORY_MANAGER: { getTemporaryContext: fixture.temporaryContext },
   LLM_PROVIDER: {
     prompt: fixture.prompt,
+    prefillAgentPrompt: vi.fn(),
     runForegroundTurn: <T>(execute: () => Promise<T>): Promise<T> => execute(),
     getAgentNativeModelCapabilities: fixture.getNativeCapabilities
   },
@@ -247,6 +249,34 @@ describe('web conversation runtime', () => {
     expect(response.json()).toHaveLength(5)
     expect(response.json()[0].message).toBe('Plan the lavender beds')
     expect(response.json()[3].message).toBe('Design a watercolor exercise')
+  })
+
+  it('uses only saved profile hints and local apps for the first drafts after setup', async () => {
+    const context = path.join(fixture.root, profile, 'context')
+    await fs.mkdir(context, { recursive: true })
+    await fs.writeFile(path.join(context, '.owner-profile.json'), JSON.stringify({
+      identity: ['sam@example.com'], familyAndRelationships: ['Evelyn'],
+      preferences: ['Watercolor'], owner_current_city: 'Oslo'
+    }))
+    const draft = { theme: 'art', message: 'Plan a watercolor sketchbook in Obsidian' }
+    fixture.prompt.mockResolvedValueOnce({ output: { recent: [], profile: [draft] } })
+
+    const response = await request('POST', '/api/v1/sessions/starters?onboarding=true')
+    expect(response.statusCode).toBe(200)
+    expect(response.json()[0]).toEqual(draft)
+    const input = fixture.prompt.mock.calls.at(-1)?.[0]
+    expect(input).toContain('Watercolor')
+    expect(input).toContain('Oslo')
+    expect(input).toContain('Obsidian')
+    expect(input).not.toMatch(/TickTick|Evelyn|sam@example.com/)
+
+    await app.inject({
+      method: 'POST', url: '/api/v1/sessions/starters?onboarding=true',
+      headers: { 'x-test-profile': profile }, remoteAddress: '192.0.2.1'
+    })
+    const remote = fixture.prompt.mock.calls.at(-1)?.[0]
+    expect(remote).toContain('Watercolor')
+    expect(remote).not.toContain('Obsidian')
   })
 
   it('attaches validated context to sessions, refreshes edited briefs and preserves conversations after workspace removal', async () => {

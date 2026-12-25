@@ -19,7 +19,7 @@ import { getTelemetrySetting, recordActivation, recordOnboarding } from '@/core/
 import type { OnboardingMetric } from '@/core/telemetry/onboarding-contract'
 import { publishAgentEvent } from '../http-plugins/leon-services/agent-event-channel'
 import { serializeProgressMessage } from '../http-plugins/leon-services/agent-trace-serializer'
-import { homeSuggestions, meet, respond, tailorHomeSuggestions } from '@/core/onboarding/introduction'
+import { meet, respond } from '@/core/onboarding/introduction'
 import { MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
 import { discoverFellows, FellowAuthType, readFellowAPIKey } from '@/core/llm-manager/fellows/fellow-discovery'
 import { connectFellow, saveModelAccount, startModelAccountSignIn, type LLMAccountSignIn } from '@/core/llm-manager/llm-accounts'
@@ -93,18 +93,6 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
       }
     }
     return {}
-  })
-
-  // Prepare choices during review so the owner can still undo details before going Home.
-  app.post(route + '/starters', async (request, reply) => {
-    const state = readSetup()
-    if (state.step !== 'home') {
-      return reply.code(409).send({ message: 'I’m still getting to know you.' })
-    }
-
-    const localRequest = NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
-    const apps = localRequest ? CONTEXT_MANAGER.getObservedApplications() : []
-    return tailorHomeSuggestions(state.memories, apps, request.signal)
   })
 
   app.get(route + '/local-model', async (_request, reply) => {
@@ -199,9 +187,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
               response_id: turn + ':leon', data: { message: serializeProgressMessage(activity) }
             })
           } })
-          return result ? { introduction: result } : {
-            introduction: null, starters: homeSuggestions(state.memories)
-          }
+          return { introduction: result }
         }
         throw new Error('Setup already finished.')
       }
