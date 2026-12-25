@@ -871,6 +871,28 @@ test('offers five editable suggestions without sending or replacing a draft', as
   expect(ui.requests.filter((url) => url.pathname.endsWith('/starters'))).toHaveLength(1)
 })
 
+test('keeps generating suggestions while browsing another session', async ({ page }) => {
+  const generation = Promise.withResolvers<void>()
+  const endpoint = '**/sessions/starters'
+  const started = page.waitForRequest(endpoint)
+  let requests = 0
+
+  await page.route(endpoint, async (route) => {
+    requests++
+    await generation.promise
+    await route.fallback()
+  })
+  await page.goto('/')
+  await started
+  await page.getByRole('link', { name: 'Test session 0', exact: true }).click()
+  await expect(page.getByText(LATEST_ANSWER, { exact: true })).toBeVisible()
+  generation.resolve()
+  await page.getByRole('link', { name: 'New session', exact: true }).click()
+
+  await expect(page.getByRole('list', { name: 'Suggested messages' })).toBeVisible()
+  expect(requests).toBe(1)
+})
+
 test('reuses suggestions for half an hour unless a conversation finishes', async ({ page, ui }) => {
   await page.clock.install()
   await page.goto('/')
