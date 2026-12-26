@@ -3,7 +3,7 @@
   "tool_id": "keenable",
   "toolkit_id": "search_web",
   "name": "Keenable",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Direct web search and indexed or live page retrieval. API key optional.",
   "icon_name": "global-line",
   "distribution": "built-in",
@@ -45,6 +45,11 @@
               "publishedBefore": {
                 "type": "string",
                 "description": "Include pages published on or before this UTC date (YYYY-MM-DD)."
+              },
+              "objective": {
+                "type": "string",
+                "maxLength": 1000,
+                "description": "One to three sentences written by the model explaining what the search is trying to achieve, used to rerank results. Keep private data out."
               }
             },
             "additionalProperties": false

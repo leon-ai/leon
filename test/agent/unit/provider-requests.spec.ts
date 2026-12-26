@@ -238,6 +238,49 @@ describe('profile provider requests', () => {
     }
   })
 
+  it('keeps hosted search provider requests unchanged when Keenable-only objective is passed', async () => {
+    const server = Fastify()
+
+    await server.register(providerRequestsPlugin, { apiVersion: 'v1' })
+    mocks.target.mockReturnValue({ provider: LLMProviders.DeepSeek, model: 'deepseek-flash' })
+    mocks.credentials.mockResolvedValue({ auth_kind: 'api_key', api_key: 'bound-key' })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ results: [] })
+    )
+
+    try {
+      const withObjective = await server.inject({
+        method: 'POST',
+        url: '/api/v1/inference/hosted-web',
+        payload: {
+          operation: 'search',
+          input: 'release dates',
+          options: { depth: 'medium', objective: 'Find official release notes.' }
+        }
+      })
+      const withoutObjective = await server.inject({
+        method: 'POST',
+        url: '/api/v1/inference/hosted-web',
+        payload: {
+          operation: 'search',
+          input: 'release dates',
+          options: { depth: 'medium' }
+        }
+      })
+
+      expect(withObjective.statusCode).toBe(200)
+      expect(withoutObjective.statusCode).toBe(200)
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+
+      const firstBody = String(fetchSpy.mock.calls[0]?.[1]?.body)
+      const secondBody = String(fetchSpy.mock.calls[1]?.[1]?.body)
+      expect(firstBody).toBe(secondBody)
+      expect(JSON.parse(firstBody)).not.toHaveProperty('objective')
+    } finally {
+      await server.close()
+    }
+  })
+
   it('reads hosted URLs through the server with the bound account and preserves native evidence', async () => {
     const url = 'https://example.com/weather'
     const output = [
