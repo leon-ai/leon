@@ -213,6 +213,16 @@ describe('ConfigManager', () => {
     expect(() => manager.reload()).toThrow('satellite.tools')
   })
 
+  it('allows external keys for blank placeholders and honors existing profile-only settings', async () => {
+    process.env['LEON_OPENAI_API_KEY'] = 'external'
+    fs.writeFileSync(path.join(tmpDir, '.env'), 'LEON_OPENAI_API_KEY=\n')
+    const manager = await loadConfigManager()
+
+    expect(manager.getProviderAPIKey('openai')).toBe('external')
+    await manager.setValue(['llm', 'providers', 'openai', 'api_key', 'profile_only'], true)
+    expect(manager.getProviderAPIKey('openai')).toBe('')
+  })
+
   it('ignores a startup key after reset and accepts a new profile key', async () => {
     const file = path.join(tmpDir, '.env')
     process.env['LEON_OPENAI_API_KEY'] = 'startup-key'
@@ -226,11 +236,16 @@ describe('ConfigManager', () => {
     const config = manager.reload()
     expect(validate(config), JSON.stringify(validate.errors)).toBe(true)
     expect(manager.getProviderAPIKey('openai')).toBe('')
-    expect(fs.readFileSync(file, 'utf8')).toBe('LEON_OPENAI_API_KEY=\n')
+    expect(fs.existsSync(profilePaths.configPath)).toBe(false)
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('startup-key')
+    vi.resetModules()
+    const restarted = await loadConfigManager()
+    expect(restarted.getProviderAPIKey('openai')).toBe('')
     expect(process.env['LEON_OPENAI_API_KEY']).toBe('startup-key')
 
     await ProfileHelper.updateDotEnvVariable('LEON_OPENAI_API_KEY', 'replacement')
-    expect(manager.getProviderAPIKey('openai')).toBe('replacement')
+    restarted.reload()
+    expect(restarted.getProviderAPIKey('openai')).toBe('replacement')
   })
 
   it('returns profile config values and syncs runtime env mappings', async () => {

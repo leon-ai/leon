@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import dotenv from 'dotenv'
 
-import { CONFIG_MANAGER } from '@/config'
+import { CONFIG_MANAGER, PROVIDER_KEY_RESET_COMMENT } from '@/config'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 
 const ENV_LINE_SEPARATOR_PATTERN = /\r?\n/
@@ -282,15 +282,8 @@ export class ProfileHelper {
       return
     }
 
-    await this.updateDotEnvVariable(name, '')
-
-    // dotenv may have copied the old key into the startup process. Keep
-    // accepting new profile keys without falling back to that copy.
-    if (CONFIG_MANAGER.getProviderAPIKey(provider).trim()) {
-      await CONFIG_MANAGER.setValue(
-        ['llm', 'providers', provider, 'api_key', 'profile_only'], true
-      )
-    }
+    // A replacement assignment removes the comment along with the empty value.
+    await this.updateDotEnvVariable(name, ` ${PROVIDER_KEY_RESET_COMMENT}`)
   }
 
   /**

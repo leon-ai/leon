@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+import dotenv from 'dotenv'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1279,7 +1280,9 @@ describe('web conversation runtime', () => {
       .toMatchObject({ connected: false, managed: false, environment: false })
     // The account store also keeps its encryption key in this file.
     const afterReset = await fs.readFile(file, 'utf8')
-    expect(afterReset === beforeReset.replace('fallback-key', '')).toBe(true)
+    expect(dotenv.parse(afterReset)).toEqual({
+      ...dotenv.parse(beforeReset), LEON_OPENROUTER_API_KEY: ''
+    })
   })
 
   it('preserves a variable shared by two providers on reset', async () => {

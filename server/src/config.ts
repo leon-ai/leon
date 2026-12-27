@@ -23,6 +23,10 @@ export type SecretReference = SecretReferenceSchema
 type LLMProviderConfig = LLMProviderConfigSchema
 type OptionalStringConfigValue = LeonConfig['llm']['default']
 
+// Setup creates blank placeholders that still accept externally supplied keys.
+// An explicit reset must also suppress that fallback across restarts.
+export const PROVIDER_KEY_RESET_COMMENT = '# Reset by Leon. Ignore the process environment.'
+
 const DEFAULT_CONFIG: LeonConfig = {
   language: 'en-US',
   server: {
@@ -251,6 +255,7 @@ function toEnvString(value: OptionalStringConfigValue): string {
 class ConfigManager {
   private static instance: ConfigManager
 
+  private readonly resetProviderKeys = new Set<string>()
   private readonly configs = new Map<string, LeonConfig>()
   private readonly profileEnvValues = new Map<string, Record<string, string>>()
 
@@ -333,9 +338,15 @@ class ConfigManager {
       return ''
     }
 
-    return reference.profile_only
-      ? this.getProfileEnvValues(getActiveProfileName())[reference.env] || ''
-      : this.resolveSecretReference(reference)
+    const profile = getActiveProfileName()
+    const profileValue = this.getProfileEnvValues(profile)[reference.env]
+    const reset = profile === LEON_PROFILE_NAME && this.resetProviderKeys.has(reference.env)
+
+    if (reference.profile_only || reset) {
+      return profileValue || ''
+    }
+
+    return this.resolveSecretReference(reference, profile)
   }
 
   public getProviderBaseURL(provider: string): string {
@@ -495,9 +506,21 @@ class ConfigManager {
     }
 
     const dotEnvPath = getProfilePaths(profileName).dotEnv
-    const values = fs.existsSync(dotEnvPath)
-      ? dotenv.parse(fs.readFileSync(dotEnvPath, 'utf8'))
-      : {}
+    const content = fs.existsSync(dotEnvPath) ? fs.readFileSync(dotEnvPath, 'utf8') : ''
+    const values = dotenv.parse(content)
+
+    if (profileName === LEON_PROFILE_NAME) {
+      this.resetProviderKeys.clear()
+      for (const line of content.split('\n')) {
+        if (!line.trimEnd().endsWith(PROVIDER_KEY_RESET_COMMENT)) {
+          continue
+        }
+
+        for (const name of Object.keys(dotenv.parse(line))) {
+          this.resetProviderKeys.add(name)
+        }
+      }
+    }
 
     this.profileEnvValues.set(profileName, values)
 
