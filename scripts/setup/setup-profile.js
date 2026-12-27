@@ -73,7 +73,10 @@ export async function setupProfile({
   await run('createInstanceID', 'Create an installation ID', () => createInstanceID())
   await run('setupMigrations', 'Apply profile migrations', () => setupMigrations())
   await run('setupToolsDependencies', 'Install tool dependencies', (update) => {
-    return setupToolsDependencies(update, { measure: prebuiltBridge && shareMetrics })
+    return setupToolsDependencies(update, {
+      measure: prebuiltBridge && shareMetrics,
+      prebuilt: prebuiltBridge
+    })
   })
   await run('setupToolsSettings', 'Prepare tool settings', () => setupToolsSettings())
   await run('setupSkills', 'Set up skills', setupSkills)
