@@ -57,7 +57,8 @@
     min-height: calc(var(--app-content-height, var(--app-viewport-height)) * .85)
 
 .scroll-container.session-starters
-  --scroll-container-surface: var(--color-background)
+  // Fade the rows themselves so the Vibes scene stays visible through both edges.
+  --scroll-container-surface: transparent
   --starter-height: 44px
   --starter-preview: var(--space-xl)
   position: absolute
@@ -70,6 +71,9 @@
     --starter-preview: var(--scroll-container-mask-height)
 
   .scroll-container-viewport
+    --starter-fade-top: rgba(0, 0, 0, calc(1 - var(--scroll-container-top-opacity, 0)))
+    --starter-fade-bottom: rgba(0, 0, 0, calc(1 - var(--scroll-container-bottom-opacity, 0)))
+    mask-image: linear-gradient(to bottom, var(--starter-fade-top), #000 var(--scroll-container-mask-height), #000 calc(100% - var(--scroll-container-mask-height)), var(--starter-fade-bottom))
     scroll-padding-block: var(--scroll-container-mask-height)
     scrollbar-width: none
 
