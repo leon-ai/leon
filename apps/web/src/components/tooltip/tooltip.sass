@@ -89,3 +89,13 @@
 
   .tooltip-content-left.tooltip-content-open
     transform: translate3d(4px, -50%, 0)
+
+.tooltip-content-truncate
+  box-sizing: border-box
+  max-width: min(320px, calc(100vw - var(--space-xl) * 2))
+
+  .tooltip-message
+    display: -webkit-box
+    overflow: hidden
+    -webkit-box-orient: vertical
+    -webkit-line-clamp: 2

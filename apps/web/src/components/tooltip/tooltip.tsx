@@ -16,6 +16,7 @@ interface TooltipProps {
   targetSelector?: string
   position?: TooltipPosition
   className?: string
+  truncate?: boolean
   multiline?: boolean
   blurOnClick?: boolean
   closeOnClick?: boolean
@@ -65,6 +66,7 @@ export function Tooltip({
   targetSelector,
   position = 'bottom',
   className,
+  truncate = false,
   multiline = false,
   blurOnClick = true,
   closeOnClick = true,
@@ -233,7 +235,11 @@ export function Tooltip({
           className={clsx(
             'tooltip-content',
             `tooltip-content-${position}`,
-            { 'tooltip-content-open': open, 'tooltip-content-multiline': multiline }
+            {
+              'tooltip-content-open': open,
+              'tooltip-content-multiline': multiline,
+              'tooltip-content-truncate': truncate
+            }
           )}
           role="tooltip"
           style={tooltipStyle}

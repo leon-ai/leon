@@ -24,6 +24,7 @@ import { ActivityDetailsProvider } from '@/components/activity-details/activity-
 import { VisualPreviewProvider } from '@/components/visual-preview/visual-preview'
 import { Button } from '@/components/button'
 import { Loader } from '@/components/loader'
+import { TurnNavigator } from './turn-navigator'
 import { createFastScrollDriver } from './fast-scroll'
 
 import './feed-scrim.sass'
@@ -31,6 +32,8 @@ import './feed.sass'
 
 const FEED_TURN_ESTIMATED_HEIGHT = 608
 const FEED_OVERSCAN_COUNT = 1
+// Keep short turns active when their owner message is aligned at the top.
+const MAX_READING_LINE_PX = 160
 const OWNER_MESSAGE_REVEAL_SCROLL_PROGRESS = .33
 const REDUCED_MOTION_MEDIA_QUERY = '(prefers-reduced-motion: reduce)'
 const SCROLL_POSITION_TOLERANCE_PX = 1
@@ -125,6 +128,8 @@ export function Feed({
   history
 }: FeedProps) {
   const feedRef = useRef<HTMLElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [activeTurn, setActiveTurn] = useState(0)
   const bottomMaskRef = useRef<HTMLDivElement>(null)
   const previousTurnCountRef = useRef<number | null>(null)
   const previousFirstTurnRef = useRef<string | undefined>(undefined)
@@ -138,6 +143,11 @@ export function Feed({
   const fastScroll = useMemo(createFastScrollDriver, [])
   const turns = useMemo(() => groupEntriesByTurn(entries), [entries])
   const latestOwnerMessageId = useMemo(() => entries.findLast((entry) => entry.role === 'owner')?.id, [entries])
+  const destinations = useMemo(() => turns.flatMap((turn, index) => {
+    const owner = turn.entries[0]
+
+    return owner?.role === 'owner' ? [{ owner, index }] : []
+  }), [turns])
   const getTurnKey = useCallback((index: number) => turns[index]?.id ?? index, [turns])
   const turnCount = turns.length
   const historyRef = useRef(history)
@@ -178,7 +188,15 @@ export function Feed({
           ? Math.max(0, element.scrollHeight - element.clientHeight - offset)
           : Infinity
 
+        const readingLine = Math.min((element?.clientHeight ?? 0) / 3, MAX_READING_LINE_PX)
+        // The feed padding and history loader sit above the virtual rows.
+        const position = offset + Math.max(0, readingLine - (contentRef.current?.offsetTop ?? 0))
+
         onOffsetChange(offset, isScrolling)
+        if (instance.options.count > 1) {
+          setActiveTurn(instance.getVirtualItemForOffset(position)?.index ?? 0)
+        }
+
         if (inspectingDetailsRef.current && isScrolling &&
           instance.scrollDirection === 'forward' && distanceFromEnd <= SCROLL_POSITION_TOLERANCE_PX) {
           resumeFollowing()
@@ -233,17 +251,24 @@ export function Feed({
     }
   }, [history?.canLoad, history?.isLoading, history?.isError, history?.onLoad, totalSize, virtualizer])
 
-  useImperativeHandle(ref, () => ({
-    scrollToBottom: () => {
-      resumeFollowing()
-      fastScroll.cancel()
-      virtualizer.scrollToEnd({
-        behavior: window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches
-          ? 'auto'
-          : 'smooth'
-      })
+  const navigate = useCallback((index?: number): void => {
+    resumeFollowing()
+    fastScroll.cancel()
+
+    const behavior = window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches
+      ? 'auto'
+      : 'smooth'
+
+    if (index === undefined) {
+      virtualizer.scrollToEnd({ behavior })
+    } else {
+      virtualizer.scrollToIndex(index, { align: 'start', behavior })
     }
-  }), [fastScroll, virtualizer, resumeFollowing])
+  }, [fastScroll, virtualizer, resumeFollowing])
+
+  useImperativeHandle(ref, () => ({
+    scrollToBottom: () => navigate()
+  }), [navigate])
 
   useLayoutEffect(() => {
     if (isInspectingDetails && !scrollToBottomVisibleRef.current &&
@@ -502,6 +527,9 @@ export function Feed({
     <FeedAnimationProvider live={Boolean(sessionId)} {...(historicalIds ? { historicalIds } : {})}>
       <VisualPreviewProvider key={sessionId}>
         <ActivityDetailsProvider entries={entries} sessionId={sessionId}>
+          {destinations.length > 1 && (
+            <TurnNavigator turns={destinations} activeTurn={activeTurn} onNavigate={navigate} />
+          )}
           <section ref={feedRef} className={clsx('feed', {
             'feed-with-history': history?.canLoad || requestedHistoryRef.current
           })} aria-label="Session messages" onClickCapture={handleDisclosureClick}>
@@ -521,6 +549,7 @@ export function Feed({
               </div>
             )}
             <div
+              ref={contentRef}
               className="feed-virtual-content"
               style={{ height: `${totalSize}px` }}
             >

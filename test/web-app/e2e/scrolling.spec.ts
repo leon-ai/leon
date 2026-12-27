@@ -63,3 +63,52 @@ test('keeps session title motion idle during scrolling and resumes on pointer in
   await page.mouse.wheel(0, 30)
   await expect(sidebar.locator('.session-list-item-title-scrolling')).toHaveCount(0)
 })
+
+test('keeps turn navigation separate from the conversation until a turn is selected', async ({ page, ui }) => {
+  const history = ui.history.get(SESSION_ID)!
+  const latestQuestion = history.at(-2)!.message
+  const earlierQuestion = history.at(-32)!.message
+  const nextQuestion = history.at(-30)!.message
+
+  history.at(-31)!.message = 'A long answer. '.repeat(1_000)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto(SESSION_URL)
+  const turns = page.getByRole('navigation', { name: 'Conversation turns' })
+  const messages = page.getByRole('region', { name: 'Session messages' })
+  const latest = turns.getByRole('button', { name: latestQuestion })
+  const earlier = turns.getByRole('button', { name: earlierQuestion })
+
+  await expect(latest).toHaveAttribute('aria-current', 'location')
+  await expect(latest).toBeInViewport()
+  await turns.hover()
+  await page.mouse.wheel(0, -500)
+  await expect(earlier).toBeInViewport()
+  await expect(messages.getByText(latestQuestion, { exact: true })).toBeInViewport()
+  await earlier.hover()
+  await expect(page.getByRole('tooltip')).toHaveText(earlierQuestion)
+  await earlier.click()
+  await expect(messages.getByText(earlierQuestion, { exact: true })).toBeInViewport()
+  await expect(earlier).toHaveAttribute('aria-current', 'location')
+  await page.mouse.move(600, 400)
+  await page.mouse.wheel(0, 1_200)
+  await expect(messages.getByText(earlierQuestion, { exact: true })).not.toBeInViewport()
+  await expect(earlier).toHaveAttribute('aria-current', 'location')
+
+  await earlier.press('ArrowDown')
+  const next = turns.getByRole('button', { name: nextQuestion })
+  await expect(next).toBeFocused()
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await next.press('End')
+  await expect(latest).toBeFocused()
+  await latest.press('Enter')
+  await expect(messages.getByText(latestQuestion, { exact: true })).toBeInViewport()
+  await expect(latest).toHaveAttribute('aria-current', 'location')
+})
+
+test('omits turn navigation for a single exchange', async ({ page, ui }) => {
+  ui.history.set(SESSION_ID, ui.history.get(SESSION_ID)!.slice(-2))
+  await page.goto(SESSION_URL)
+  await expect(page.getByText(LATEST_ANSWER, { exact: true })).toBeInViewport()
+  await expect(page.getByRole('navigation', { name: 'Conversation turns' })).toHaveCount(0)
+})
