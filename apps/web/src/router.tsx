@@ -99,6 +99,9 @@ async function validateSettingsPath({ section, target }: { section: string, targ
   // Keep search labels and aliases out of the conversation startup bundle.
   const { isSettingsPath } = await import('@/data/settings-sections')
 
+  if (section === 'general' && target === 'completion-sound') {
+    throw redirect({ to: '/settings/$section/$target', params: { section, target: 'sounds' }, replace: true })
+  }
   if (!isSettingsPath(section, target)) {
     throw notFound()
   }

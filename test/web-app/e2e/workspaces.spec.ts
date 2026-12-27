@@ -446,10 +446,13 @@ test('plays only live turn completion and keeps routine actions, replay and mute
   await expect.poll(count).toBe(2)
   await ui.emit([pulse])
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: 'Mute sounds', exact: true }).click()
+  const sounds = page.getByRole('switch', { name: 'App sounds', exact: true })
+  await page.getByRole('button', { name: 'Play a sound', exact: true }).click()
+  await expect.poll(count).toBe(3)
+  await sounds.click()
+  await expect(sounds).not.toBeChecked()
   await ui.emit([{ ...pulse, sequence: 12 }])
-  await expect(page.getByRole('button', { name: 'Unmute sounds', exact: true })).toBeVisible()
-  expect(await count()).toBe(2)
+  expect(await count()).toBe(3)
 })
 
 test('matches workspace row geometry and keeps unread Pulse results visible when collapsed', async ({ page, ui }) => {
