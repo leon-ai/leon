@@ -7,6 +7,8 @@ import { NetworkHelper } from '@/helpers/network-helper'
 import { ProfileHelper } from '@/helpers/profile-helper'
 import { refreshActiveProfileLLMRuntime } from '@/core/profile-runtime/initialize-profile-runtime'
 import { CONTEXT_MANAGER, LLM_PROVIDER } from '@/core'
+import { getLlamaCPPHost, getLlamaCPPSettings } from '@/core/llm-manager/llamacpp-settings'
+import { llamaCPPSettingsSchema, type LlamaCPPSettings } from '@/schemas/llamacpp-settings'
 import { CONFIG_MANAGER } from '@/config'
 import { CONNECTION_KEY_ENV_NAME, ConnectionStatus } from '@/core/connections/connection-store'
 import { MODEL_ACCOUNT_STORE, unlinkModelAccount } from '@/core/llm-manager/llm-accounts'
@@ -131,6 +133,18 @@ function isDefaultProvider(provider: string): boolean {
   const state = CONFIG_STATE.getModelState()
 
   return state.getAgentProvider() === provider || state.getWorkflowProvider() === provider
+}
+
+// Manually configured endpoints may contain credentials. Keep those URLs out of the editor.
+function getEditableLlamaCPPURL(value: string): URL | null {
+  const url = URL.canParse(value) ? new URL(value) : null
+
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      url.search || url.hash || url.port === '0') {
+    return null
+  }
+
+  return url
 }
 
 /**
@@ -294,6 +308,36 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
       }
 
       return { selection: getSessionSelection() }
+    }
+  )
+
+  const localSettings = `/api/${options.apiVersion}/model-providers/${LLMProviders.LlamaCPP}`
+
+  fastify.get(localSettings, async () => {
+    const settings = getLlamaCPPSettings()
+
+    if (!getEditableLlamaCPPURL(settings.base_url)) {
+      settings.base_url = ''
+    }
+    return settings
+  })
+
+  fastify.put<{ Body: LlamaCPPSettings }>(
+    localSettings, { schema: { body: llamaCPPSettingsSchema } }, async (request, reply) => {
+      const settings = request.body
+      const url = getEditableLlamaCPPURL(settings.base_url)
+
+      if (!url) {
+        return reply.code(400).send({ message: 'Use an HTTP or HTTPS base URL without credentials, a query or a fragment.' })
+      }
+      // This host also determines where the native listener binds and receives the profile key.
+      if (settings.base_url !== getLlamaCPPSettings().base_url && url.hostname !== 'localhost' &&
+          !NetworkHelper.isLoopbackAddress(getLlamaCPPHost(url))) {
+        return reply.code(400).send({ message: 'Choose a local address for the llama.cpp server.' })
+      }
+
+      await CONFIG_MANAGER.setLlamaCPPSettings(settings)
+      return getLlamaCPPSettings()
     }
   )
 

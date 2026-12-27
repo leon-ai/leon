@@ -8,6 +8,7 @@ import {
   type TUnion
 } from '@sinclair/typebox'
 
+import { llamaCPPSettingsSchema } from './llamacpp-settings'
 import { DEFAULT_VIBE_VIEW_PATH } from '@/core/ambient/vibe-catalog'
 import {
   LLM_MODEL_REASONING_VALUES,
@@ -180,22 +181,10 @@ export const configSchemaObject = strictObject({
     providers: strictObject({
       llamacpp: strictObject({
         ...llmProviderWithBaseURLProperties,
-        vision_enabled: Type.Optional(Type.Boolean({
-          description: 'Load the local vision projector when available. Disable for text-only inference that leaves more memory for the model and its draft.'
-        })),
-        context_size: Type.Optional(Type.Integer({
-          minimum: 1,
-          description: 'Requested local context window in tokens. Omit to size it for the hardware automatically.'
-        })),
-        kv_cache_type: Type.Optional(Type.Union([
-          Type.Literal('q8_0'), Type.Literal('q4_0')
-        ], {
-          description: 'Quantization used for the local key-value cache. Lower precision reduces memory use.'
-        })),
-        memory_reserve_mib: Type.Optional(Type.Integer({
-          minimum: 1,
-          description: 'Memory in MiB to leave available when planning local model placement on the host and GPUs.'
-        }))
+        vision_enabled: Type.Optional(llamaCPPSettingsSchema.properties.vision_enabled),
+        context_size: llamaCPPSettingsSchema.properties.context_size,
+        kv_cache_type: Type.Optional(llamaCPPSettingsSchema.properties.kv_cache_type),
+        memory_reserve_mib: llamaCPPSettingsSchema.properties.memory_reserve_mib
       }, 'Connection and resource limits for local llama.cpp inference.'),
       sglang: llmProviderWithBaseURL,
       openrouter: llmProvider,

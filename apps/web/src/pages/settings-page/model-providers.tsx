@@ -16,6 +16,7 @@ import type { ModelChoice, ModelSettings } from '@/data/model-catalog'
 import { useProfile } from '@/data/profile'
 import { SettingListRow, SettingRow, SettingSection } from './setting-section'
 
+const LlamaCPPConfiguration = lazy(() => import('./llamacpp-configuration'))
 const ProviderConnection = lazy(() => import('./provider-connection'))
 
 /**
@@ -62,6 +63,9 @@ export default function ModelProviders({ target, navigate }: {
         <Button iconName="arrow-left-s" ariaLabel="Back to model providers" onClick={back} />
       </div>
       {selected.modelDirectory ? <>
+        <Suspense fallback={loading}>
+          <LlamaCPPConfiguration />
+        </Suspense>
         <SettingSection title="Installed models">
           <SettingRow id="provider-local-models" label={selected.models.length ? 'Models folder' : 'No models found'}
             description={<>Add GGUF models to <CopyButton inline label="Copy folder path" text={selected.modelDirectory} /></>} />

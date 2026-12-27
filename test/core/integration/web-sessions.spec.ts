@@ -1309,6 +1309,49 @@ describe('web conversation runtime', () => {
     expect((await request('GET', `/api/v1/sessions/${id}`)).json().selection.settings.speed).toBe('fast')
   })
 
+  it('saves llama.cpp settings per profile and clears automatic limits without replacing credentials', async () => {
+    const endpoint = '/api/v1/model-providers/llamacpp'
+    const root = path.join(fixture.root, profile)
+    const file = path.join(root, 'config.yml')
+    const defaults = { base_url: 'http://127.0.0.1:8080/v1', vision_enabled: true, kv_cache_type: 'q8_0' }
+    const settings = {
+      base_url: 'http://localhost:8090/v1', vision_enabled: false, kv_cache_type: 'q4_0',
+      context_size: 32_768, memory_reserve_mib: 1_024
+    }
+
+    await fs.mkdir(root, { recursive: true })
+    await fs.writeFile(file, 'llm:\n  providers:\n    llamacpp:\n      # Local credential\n      api_key: { env: LOCAL_KEY }\n')
+    expect((await request('GET', endpoint)).json()).toEqual(defaults)
+    expect((await request('PUT', endpoint, settings)).json()).toEqual(settings)
+    expect((await request('GET', endpoint)).json()).toEqual(settings)
+
+    for (const invalid of [
+      { context_size: 0 }, { memory_reserve_mib: 1.5 }, { kv_cache_type: 'unsupported' },
+      { base_url: 'file:///models' }, { base_url: 'http://user:key@localhost' }, { base_url: 'http://0.0.0.0:8080' }
+    ]) {
+      expect((await request('PUT', endpoint, { ...defaults, ...invalid })).statusCode).toBe(400)
+    }
+    expect((await request('GET', endpoint)).json()).toEqual(settings)
+    const original = profile
+    profile = randomUUID()
+    expect((await request('GET', endpoint)).json()).toEqual(defaults)
+    profile = original
+
+    expect((await request('PUT', endpoint, defaults)).json()).toEqual(defaults)
+    const saved = await fs.readFile(file, 'utf8')
+    expect(saved).toContain('# Local credential')
+    expect(saved).toContain('LOCAL_KEY')
+    expect(saved).not.toContain('context_size')
+    expect(saved).not.toContain('memory_reserve_mib')
+
+    profile = randomUUID()
+    const other = path.join(fixture.root, profile)
+    await fs.mkdir(other, { recursive: true })
+    await fs.writeFile(path.join(other, 'config.yml'),
+      'llm: { providers: { llamacpp: { base_url: "http://user:key@localhost:8080/v1" } } }\n')
+    expect((await request('GET', endpoint)).json().base_url).toBe('')
+  })
+
   it('lists installed llama.cpp files and scopes the selected default to one profile', async () => {
     const directory = path.join(fixture.root, 'models')
     const url = '/api/v1/sessions/models'

@@ -71,6 +71,96 @@ test('refreshes llama.cpp choices without offering a deleted chat model', async 
 })
 
 for (const theme of ['light', 'dark']) {
+  test(`configures llama.cpp independently of the read-only model list and default selector in ${theme} mode`, async ({ page, ui }) => {
+    await page.addInitScript((value) => localStorage.setItem('leon.web-app.theme', value), theme)
+    const directory = theme === 'dark'
+      ? String.raw`C:\Users\Owner\Documents\Local models\Leon\models\llm`
+      : '/Users/owner/Library/Application Support/Leon/models/llm'
+    const names = ['Local-Q4.gguf', 'A-very-long-local-model-name-with-a-precision-suffix-Q8_0.gguf']
+    const available = names.map((model, index) => ({
+      ...ui.models.providers[0]!.models[0]!, model, label: model, sizeBytes: (index + 1) * 4_500_000_000
+    }))
+    const local = { id: 'llamacpp', label: 'llama.cpp', connected: true, modelDirectory: directory, models: available }
+    ui.models.providers = [...ui.models.providers, local]
+    await page.route('**/api/v1/sessions/models', (route) => {
+      if (route.request().method() === 'PATCH') {
+        expect(route.request().postDataJSON()).toEqual({ provider: local.id, model: names[1] })
+        ui.models.selection = { ...ui.models.selection, provider: local.id, model: names[1]!, target: `${local.id}/${names[1]}` }
+      }
+      return route.fulfill({ json: ui.models })
+    })
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (text: string) => { sessionStorage.setItem('copiedPath', text) }
+      } })
+    })
+    let settings = { base_url: 'http://127.0.0.1:8080/v1', vision_enabled: true, kv_cache_type: 'q8_0' }
+    await page.route('**/api/v1/model-providers/llamacpp', (route) => {
+      if (route.request().method() === 'PUT') {
+        settings = route.request().postDataJSON()
+      }
+      return route.fulfill({ json: settings })
+    })
+    await page.goto('settings/models/llamacpp')
+    const configuration = page.getByRole('region', { name: 'llama.cpp provider' })
+    const apply = configuration.getByRole('button', { name: 'Apply changes' })
+    const context = configuration.getByRole('spinbutton', { name: 'Context size' })
+    const reserve = configuration.getByRole('spinbutton', { name: 'Memory reserve' })
+    await expect(apply).toBeDisabled()
+    await expect(context).toHaveAttribute('placeholder', 'Auto')
+    const section = page.getByRole('region', { name: 'Installed models' })
+    const copy = section.getByRole('button', { name: 'Copy folder path' })
+    await expect(copy).toHaveText(directory)
+    const first = section.getByRole('group', { name: names[0]!, exact: true })
+    const second = section.getByRole('group', { name: names[1]!, exact: true })
+    await expect(first).toContainText('4.5 GB')
+    await expect(second).toContainText('9 GB')
+    await expect(section.getByRole('button')).toHaveCount(1)
+    await page.screenshot({ path: `/tmp/leon-local-list-${theme}.png` })
+    await configuration.getByRole('switch', { name: 'Vision' }).click()
+    await configuration.getByRole('radio', { name: 'Q4' }).check()
+    await configuration.getByRole('textbox', { name: 'Base URL' }).fill('http://localhost:8081/v1')
+    await reserve.fill('1024')
+    await context.fill('0')
+    await apply.click()
+    await expect(context).toBeFocused()
+    expect(settings.vision_enabled).toBe(true)
+    await context.fill('32768')
+    await apply.click()
+    await expect(apply).toBeDisabled()
+    expect(settings).toEqual({
+      base_url: 'http://localhost:8081/v1', vision_enabled: false, kv_cache_type: 'q4_0',
+      context_size: 32_768, memory_reserve_mib: 1_024
+    })
+    await context.clear()
+    await reserve.clear()
+    await apply.click()
+    await expect(apply).toBeDisabled()
+    expect(settings).not.toHaveProperty('context_size')
+    expect(settings).not.toHaveProperty('memory_reserve_mib')
+    await copy.click()
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('copiedPath'))).toBe(directory)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(second).toBeVisible()
+    await apply.scrollIntoViewIfNeeded()
+    expect(await configuration.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    expect(await section.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.screenshot({ path: `/tmp/leon-local-mobile-${theme}.png` })
+    await second.click()
+    await page.getByRole('button', { name: 'Back to model providers' }).click()
+    const defaults = page.getByRole('region', { name: 'Default model' })
+    await defaults.getByRole('button', { name: /current: OpenAI/ }).click()
+    await page.getByRole('option', { name: local.label, exact: true }).click()
+    await page.getByRole('option', { name: names[1]!, exact: true }).click()
+    await expect(defaults.getByRole('button', { name: /current: llama.cpp/ })).toBeEnabled()
+
+    local.models = []
+    await page.getByRole('button', { name: 'llama.cpp', exact: true }).click()
+    await expect(section.getByText('No models found')).toBeVisible()
+    await expect(first).toHaveCount(0)
+    await expect(copy).toHaveText(directory)
+  })
+
   test(`protects the active provider and confirms API key reset in ${theme} mode`, async ({ page, ui }) => {
     await page.addInitScript((value) => localStorage.setItem('leon.web-app.theme', value), theme)
     if (theme === 'dark') {
