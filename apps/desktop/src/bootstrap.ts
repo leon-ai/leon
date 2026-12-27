@@ -40,7 +40,7 @@ export interface BootstrapController {
   readonly configuring: boolean
   store: ProgressStore
   desktopInstall?: string
-  start: () => Promise<void>
+  start: (options?: { restart?: boolean }) => Promise<void>
   cancel: () => void
   setStartup: (enabled: boolean) => Promise<void>
   stop: () => Promise<void>
@@ -418,7 +418,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
     })
   }
 
-  async function run(): Promise<void> {
+  async function run(restart: boolean): Promise<void> {
     const signal = operation!.signal
     let lock: (() => Promise<void>) | undefined
     let updateLock: (() => Promise<void>) | undefined
@@ -474,7 +474,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         managed = undefined
         mismatch = undefined
       }
-      if (ready && !stopped) {
+      if (ready && !stopped && !(restart && managed)) {
         service = managed ? await createService({ ...managed, home, profile: LEON_PROFILE_NAME }) : undefined
         await installPrepared(signal)
         store.update({ phase: SetupPhase.Complete, firstRun: undefined, external: !service, server })
@@ -592,6 +592,11 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         pnpm = selected.pnpm
         runtimeHome = installation
       }
+      // Restart only after validating the installation. Unlike an explicit stop,
+      // replacing the runner keeps the owner's login registration intact.
+      if (restart && managed && !stopped) {
+        await stopManaged(managed)
+      }
       service = await createService({ home, codebase, node, pnpm, runtimeHome, profile: LEON_PROFILE_NAME })
       started = !await controlCore(service.configuration)
       let runnerPid = await step('start', 'Starting my server', () => service!.start())
@@ -695,12 +700,16 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
     .catch(() => false))
 
   const controller: BootstrapController = { store, configuring,
-    start(): Promise<void> {
+    start({ restart = false } = {}): Promise<void> {
       if (operation) {
         throw new Error('Setup is already running')
       }
+      if (restart && (!service || store.state.external || store.state.phase !== SetupPhase.Complete)) {
+        throw new Error('I can restart only the server started by this desktop installation')
+      }
+
       operation = new AbortController()
-      pending = run()
+      pending = run(restart)
       return pending
     },
     cancel(): void {

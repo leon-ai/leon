@@ -152,10 +152,8 @@ async function buildDesktop() {
   }
   await cp(path.join(REPOSITORY, 'LICENSE.md'), path.join(staging, 'LICENSE.md'))
   const windowIcon = path.join(staging, 'icons/icon.png')
-  if (process.platform !== 'darwin') {
-    await mkdir(path.dirname(windowIcon))
-    await cp(config.icon, windowIcon)
-  }
+  await mkdir(path.dirname(windowIcon))
+  await cp(config.icon, windowIcon)
   await cp(diagnostics && webDist ? webDist : path.join(REPOSITORY, 'apps/web/dist'), path.join(staging, 'web'), { recursive: true })
   await writeFile(path.join(staging, 'package.json'), JSON.stringify({
     name: desktop.name,

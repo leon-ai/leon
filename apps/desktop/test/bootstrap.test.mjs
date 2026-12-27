@@ -329,6 +329,9 @@ test('a compatible running external server is connected without executing setup'
     assert.match(controller.store.state.server, /^http:\/\/127.0.0.1:/)
     await assert.rejects(controller.setStartup(true), /managed local instance/)
     await assert.rejects(controller.stop(), /only the server/)
+    assert.throws(() => {
+      controller.start({ restart: true })
+    }, /only the server/)
   } finally {
     await controller.close()
   }
@@ -403,7 +406,7 @@ test('a failed server pre-check ends the readiness wait and leaves logs availabl
   })
 })
 
-test('startup reuses a supported running server and restarts an incompatible managed checkout into its built server', async () => {
+test('a managed checkout reuses its server unless restart is requested or compatibility requires it', async () => {
   await withManagedProfile(async ({ home, profile, port, origin }) => {
     const codebase = path.join(temporary, 'rebuilt-checkout')
     const older = `${semver.major(contract.minimumVersion)}.0.0-0`
@@ -435,6 +438,9 @@ test('startup reuses a supported running server and restarts an incompatible man
       assert.equal(compatible.store.state.phase, SetupPhase.Complete, compatible.store.state.error)
       assert.equal(compatible.store.state.external, false)
       assert.equal((await controlCore(service.configuration)).pid, running.pid)
+      await compatible.start({ restart: true })
+      assert.equal(compatible.store.state.phase, SetupPhase.Complete, compatible.store.state.error)
+      assert.notEqual((await controlCore(service.configuration)).pid, running.pid)
       assert.equal(await compatible.deviceOwnerCredential(origin), undefined)
       const credentialFile = getProfilePaths(profile).dotEnv
       await writeFile(credentialFile, 'LEON_PROFILE_TOKEN=device-pairing-fixture\n')

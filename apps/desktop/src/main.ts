@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, MenuItem, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, Menu, MenuItem, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell, systemPreferences, Tray } from 'electron'
 import { once } from 'node:events'
 import path from 'node:path'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -21,7 +21,7 @@ import { createDesktopDevice } from './device.js'
 import { serveComputerUsePointer } from './computer-use-pointer.js'
 import { APPIMAGE_ICON_SIZE, appImageDesktopId, registerAppImageLauncher } from './linux-launcher.mjs'
 import { SetupPhase } from './progress.js'
-import type { Session } from 'electron'
+import type { NativeImage, Session } from 'electron'
 import type { Gateway } from './gateway.js'
 import type { DesktopUpdater } from './updates.js'
 import type { DesktopDeviceRuntime, DiagnosticConfiguration } from './types.js'
@@ -46,6 +46,14 @@ const frontend = fileURLToPath(new URL('../web/', import.meta.url))
 const windowIcon = fileURLToPath(new URL('../icons/icon.png', import.meta.url))
 // Match the shared themes while the renderer prepares its first painted frame.
 const WINDOW_BACKGROUNDS = { dark: '#000', light: '#FFF' }
+// The 512 px shell icon includes a 12 px shadow outside the rounded tile.
+const SHELL_SHADOW_INSET = 12
+// The 384 px brain fills about 87% of this centered crop.
+const TRAY_ARTWORK_SIZE = 440
+const LINUX_TRAY_ICON_SIZE = 22
+const MAC_TRAY_ICON_SIZE = 18
+const RETINA_SCALE = 2
+const WINDOWS_TRAY_ICON_SIZE = 16
 const TITLE_BAR_HEIGHT = 36
 const STARTUP_WINDOW_SIZE = 344
 const MAIN_WINDOW_NAME = 'leon-main'
@@ -57,6 +65,7 @@ mkdirSync(dataDirectory, { recursive: true })
 app.setPath('userData', dataDirectory)
 let gateway: Gateway | undefined
 let window: BrowserWindow | undefined
+let tray: Tray | undefined
 let startupWindow: BrowserWindow | undefined
 let state: DesktopState | undefined
 let device: ReturnType<typeof createDesktopDevice> | undefined
@@ -143,6 +152,8 @@ app.on('will-quit', (event) => {
   if (!quitting) {
     event.preventDefault()
     quitting = true
+    tray?.destroy()
+    tray = undefined
     desktopUpdater?.close()
     for (const notification of notifications) {
       notification.close()
@@ -225,15 +236,14 @@ function createWindow(clientSession: Session, startup = false): BrowserWindow {
   })
   target.webContents.on('page-title-updated', (event) => event.preventDefault())
   target.on('close', (event) => {
-    if (startup && process.platform !== 'darwin' && !quitRequested) {
+    if (startup && !tray && process.platform !== 'darwin' && !quitRequested) {
       // The hidden main window would otherwise keep the process alive.
       event.preventDefault()
       setImmediate(() => app.quit())
       return
     }
-    if (process.platform === 'darwin' && !quitRequested && !quitting) {
-      // Keep the draft and live completion stream while macOS hides the window.
-      // Native background throttling pauses unnecessary renderer work.
+    if ((tray || process.platform === 'darwin') && !quitRequested && !quitting) {
+      // Keep drafts and the live completion stream available when Leon is restored.
       event.preventDefault()
       target.hide()
     }
@@ -347,14 +357,7 @@ async function showClient(server: string): Promise<void> {
     ...(process.platform === 'darwin' && { openPrivacySettings: (url: string): Promise<void> => shell.openExternal(url) }),
     ...(device ? { computerUse: device } : {}),
     ...(bootstrapController ? {
-      bootstrap: bootstrapAPI(bootstrapController, { openLogs: async (file) => {
-        if (file) {
-          const error = await shell.openPath(file)
-          if (error) {
-            throw new Error(error)
-          }
-        }
-      } }),
+      bootstrap: bootstrapAPI(bootstrapController, { openLogs }),
       bootstrapPhase: (): string => bootstrapController!.store.state.phase
     } : {}),
     notifications: completionNotifications({ diagnostic: diagnostics,
@@ -507,34 +510,149 @@ async function showClient(server: string): Promise<void> {
   }
 }
 
+async function openLogs(file: string | undefined): Promise<void> {
+  if (file) {
+    const error = await shell.openPath(file)
+    if (error) {
+      throw new Error(error)
+    }
+  }
+}
+
+/**
+ * Enlarge the artwork within the panel's fixed slot while keeping the shell
+ * icon's rounded outline. Composite before downsampling to retain smooth edges.
+ */
+function trayArtwork(icon: NativeImage): NativeImage {
+  const { width } = icon.getSize()
+  const inset = (width - TRAY_ARTWORK_SIZE) / 2
+  const size = { width: TRAY_ARTWORK_SIZE, height: TRAY_ARTWORK_SIZE }
+  const artwork = icon.crop({ x: inset, y: inset, ...size }).toBitmap()
+  const tile = icon.crop({
+    x: SHELL_SHADOW_INSET,
+    y: SHELL_SHADOW_INSET,
+    width: width - 2 * SHELL_SHADOW_INSET,
+    height: width - 2 * SHELL_SHADOW_INSET
+  }).resize(size).toBitmap()
+
+  // Electron stores BGRA pixels. Keep the original antialiased corners.
+  for (let offset = 0; offset < tile.length; offset += 4) {
+    if (tile[offset + 3] !== 255) {
+      tile.copy(artwork, offset, offset, offset + 4)
+    }
+  }
+
+  return nativeImage.createFromBitmap(artwork, size)
+}
+
+/**
+ * Supply both macOS image representations. Windows uses a single bitmap
+ * for the notification area, sized for the primary display's scale.
+ */
+function trayImage(artwork: NativeImage): NativeImage {
+  if (process.platform === 'win32') {
+    const { scaleFactor } = screen.getPrimaryDisplay()
+
+    return artwork.resize({ width: Math.round(WINDOWS_TRAY_ICON_SIZE * scaleFactor) })
+  }
+
+  if (process.platform === 'darwin') {
+    const icon = artwork.resize({ width: MAC_TRAY_ICON_SIZE })
+    const retina = artwork.resize({ width: MAC_TRAY_ICON_SIZE * RETINA_SCALE })
+
+    icon.addRepresentation({
+      scaleFactor: RETINA_SCALE,
+      buffer: retina.toPNG()
+    })
+
+    return icon
+  }
+
+  return artwork.resize({ width: LINUX_TRAY_ICON_SIZE })
+}
+
+/**
+ * Keep the ordinary close behavior if the shell cannot create a tray icon.
+ */
+function createTray(): Tray | undefined {
+  if (diagnostics) {
+    return undefined
+  }
+
+  try {
+    const icon = nativeImage.createFromPath(windowIcon)
+    if (icon.isEmpty()) {
+      return undefined
+    }
+
+    const artwork = trayArtwork(icon)
+    const status = new Tray(trayImage(artwork))
+
+    if (process.platform === 'win32') {
+      const refresh = (): void => {
+        status.setImage(trayImage(artwork))
+      }
+
+      screen.on('display-metrics-changed', refresh)
+      app.once('will-quit', () => screen.off('display-metrics-changed', refresh))
+    }
+
+    status.setToolTip(manifest.productName)
+    if (process.platform !== 'darwin') {
+      status.on('click', restoreWindow)
+    }
+
+    return status
+  } catch (error) {
+    console.warn('I could not create my tray icon.', error)
+    return undefined
+  }
+}
+
 function installCoreMenu(): void {
   if (!bootstrapController) {
     return
   }
   const menu = Menu.getApplicationMenu() ?? new Menu()
   const run = (action: () => Promise<void>): void => {
-    void action().catch((error) => {
+    void Promise.resolve().then(action).catch((error) => {
       if (window && !diagnostics) {
         void dialog.showMessageBox(window, { type: 'error', message: error.message })
       }
     })
   }
-  const start = new MenuItem({ label: 'Start the server',
-    click: (): void => run(() => bootstrapController!.start()) })
-  const cancel = new MenuItem({ label: 'Cancel setup', click: (): void => bootstrapController!.cancel() })
-  const startup = new MenuItem({ label: 'Start the server when I sign in', type: 'checkbox',
-    click: (item): void => run(() => bootstrapController!.setStartup(item.checked)) })
-  const logs = new MenuItem({ label: 'Open logs', click: (): void => run(async () => {
-    const error = await shell.openPath(bootstrapController!.log!)
-    if (error) {
-      throw new Error(error)
+  const controller = bootstrapController
+  // Electron menu items belong to one menu. Build both sets from the same actions.
+  const appendServerItems = (target: Menu): (() => void) => {
+    const start = new MenuItem({ label: 'Start the server',
+      click: (): void => run(() => controller.start()) })
+    const cancel = new MenuItem({ label: 'Cancel setup', click: (): void => controller.cancel() })
+    const startup = new MenuItem({ label: 'Start the server when I sign in', type: 'checkbox',
+      click: (item): void => run(() => controller.setStartup(item.checked)) })
+    const logs = new MenuItem({ label: 'Open logs', click: (): void => run(() => openLogs(controller.log)) })
+    const restart = new MenuItem({ label: 'Restart the server',
+      click: (): void => run(() => controller.start({ restart: true })) })
+    const stop = new MenuItem({ label: 'Stop the server', click: (): void => run(() => controller.stop()) })
+
+    for (const item of [start, restart, stop, cancel, startup, logs]) {
+      target.append(item)
     }
-  }) })
-  const stop = new MenuItem({ label: 'Stop the server', click: (): void => run(() => bootstrapController!.stop()) })
-  const submenu = new Menu()
-  for (const item of [start, cancel, startup, logs, stop]) {
-    submenu.append(item)
+
+    return (): void => {
+      const data = controller.store.state
+      const managed = data.phase === SetupPhase.Complete && !data.external
+      start.enabled = data.phase !== SetupPhase.Running && data.phase !== SetupPhase.Complete
+      cancel.enabled = data.phase === SetupPhase.Running
+      startup.enabled = !diagnostics && managed
+      startup.checked = data.service
+      logs.enabled = Boolean(controller.log)
+      restart.enabled = managed
+      stop.enabled = managed
+    }
   }
+
+  const submenu = new Menu()
+  const updateServer = appendServerItems(submenu)
   menu.append(new MenuItem({ label: 'Server', submenu }))
   if (device && window) {
     const paired = device
@@ -562,15 +680,22 @@ function installCoreMenu(): void {
     devices.append(new MenuItem({ label: 'Revoke this computer', click: (): void => run(() => paired.disable()) }))
     menu.append(new MenuItem({ label: 'Devices', submenu: devices }))
   }
+  tray = createTray()
+  const trayMenu = new Menu()
+  let updateTray: (() => void) | undefined
+  if (tray) {
+    trayMenu.append(new MenuItem({ label: 'Show Leon', click: restoreWindow }))
+    trayMenu.append(new MenuItem({ type: 'separator' }))
+    updateTray = appendServerItems(trayMenu)
+    trayMenu.append(new MenuItem({ type: 'separator' }))
+    trayMenu.append(new MenuItem({ label: 'Quit Leon', click: (): void => app.quit() }))
+  }
+
   const update = (): void => {
-    const data = bootstrapController!.store.state
-    const managed = data.phase === 'complete' && !data.external
-    start.enabled = data.phase !== SetupPhase.Running && data.phase !== SetupPhase.Complete
-    cancel.enabled = data.phase === SetupPhase.Running
-    startup.enabled = !diagnostics && managed
-    startup.checked = data.service
-    logs.enabled = Boolean(bootstrapController!.log)
-    stop.enabled = managed
+    updateServer()
+    updateTray?.()
+    // Linux tray hosts need the context menu reassigned after item changes.
+    tray?.setContextMenu(trayMenu)
   }
   bootstrapController.store.events.on('change', update)
   update()
