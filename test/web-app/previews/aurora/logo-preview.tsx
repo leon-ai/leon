@@ -5,13 +5,20 @@ import { getPublicAssetPath } from '@/config'
 
 import menuBarIcon from '../../../../apps/desktop/packaging/icons/tray/LeonTemplate.png?url'
 import menuBarIconRetina from '../../../../apps/desktop/packaging/icons/tray/LeonTemplate@2x.png?url'
-import alternateIcon from './leon-blue-matte-pink.png?url'
-import desktopIcon from './leon-dark-matte-pink.png?url'
+import desktopIcon from '../../../../apps/desktop/packaging/icons/shell.png?url'
+import macIcon from '../../../../apps/desktop/packaging/icons/icon.png?url'
+import blueIcon from './leon-blue-matte-pink.png?url'
+import pinkIcon from './leon-dark-matte-pink.png?url'
 import './logo-preview.sass'
 
 const THEMES = [
   { theme: 'light', label: 'Light' },
   { theme: 'dark', label: 'Dark' }
+]
+
+const APP_ICONS = [
+  { label: 'Windows and Linux', src: desktopIcon },
+  { label: 'macOS', src: macIcon }
 ]
 
 interface LogoSizesProps {
@@ -53,6 +60,28 @@ export default function LogoPreview() {
       </header>
       <LeonArtwork />
     </article>
+    <article className="gallery-example">
+      <header>
+        <h2>Desktop app icon</h2>
+        <p>Use the white-to-lavender outline on a dark tile for desktop launchers, installers and README headers.</p>
+      </header>
+      <div className="logo-preview-themes logo-preview-app">
+        {THEMES.map(({ theme, label }) => <div key={theme} data-theme={theme}>
+          <span>{label} mode</span>
+          <div className="logo-preview-comparison">
+            {APP_ICONS.map(({ label: name, src }) => <div key={name}>
+              <strong>{name}</strong>
+              <LogoSizes alt={`${name} app icon`} src={src} sizes={[128, 64]} />
+            </div>)}
+          </div>
+        </div>)}
+      </div>
+      <figure className="logo-preview-alternative">
+        <img src={pinkIcon} alt="Dark Matte Pink" width="48" height="48" />
+        <img src={blueIcon} alt="Blue Matte Pink" width="48" height="48" />
+        <figcaption>Full-color studies</figcaption>
+      </figure>
+    </article>
     <div className="gallery-grid">
       <article className="gallery-example">
         <header>
@@ -75,24 +104,8 @@ export default function LogoPreview() {
       </article>
       <article className="gallery-example">
         <header>
-          <h2>Desktop app icon</h2>
-          <p>Use Dark Matte Pink in both light and dark mode so Leon stays recognizable when the OS theme changes.</p>
-        </header>
-        <div className="logo-preview-themes">
-          {THEMES.map(({ theme, label }) => <div key={theme} data-theme={theme}>
-            <span>{label} mode</span>
-            <LogoSizes src={desktopIcon} alt="Dark Matte Pink app icon" sizes={[128, 64]} />
-          </div>)}
-        </div>
-        <figure className="logo-preview-alternative">
-          <img src={alternateIcon} alt="" width="48" height="48" />
-          <figcaption>Blue Matte Pink (alternative)</figcaption>
-        </figure>
-      </article>
-      <article className="gallery-example">
-        <header>
           <h2>Desktop launcher</h2>
-          <p>Let the highlight sweep across the full-color logo during startup. Keep it still when reduced motion is on.</p>
+          <p>Show the outline without the tile during startup. Keep the sweep still when reduced motion is on.</p>
         </header>
         <div className="desktop-startup-frame">
           <DesktopStartupView />

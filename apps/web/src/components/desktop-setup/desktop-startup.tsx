@@ -17,7 +17,7 @@ export function DesktopStartupView({ steps }: { steps?: SetupStep[] }) {
   const pending = <div className="desktop-startup-status">Getting ready...</div>
 
   return <div className="desktop-startup" data-animate={animate} aria-live="polite">
-    <Icon name="leon-logo" className="desktop-startup-logo" />
+    <Icon name="leon-launcher" className="desktop-startup-logo" />
     {steps?.length ? <Suspense fallback={pending}>
       <StartupPlan steps={steps} />
     </Suspense> : pending}

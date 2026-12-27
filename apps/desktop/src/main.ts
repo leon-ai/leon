@@ -552,7 +552,7 @@ function trayArtwork(icon: NativeImage): NativeImage {
 }
 
 /**
- * Size the color bitmap for the desktop shell while preserving the native macOS template.
+ * Size the framed icon for the desktop shell while preserving the native macOS template.
  */
 function trayImage(artwork: NativeImage): NativeImage {
   if (process.platform === 'win32') {

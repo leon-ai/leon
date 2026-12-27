@@ -45,12 +45,15 @@ html[data-desktop] .desktop-startup-frame
     height: 92px
     background: var(--app-icon-image) center / contain no-repeat
 
+    [data-theme='light'] &
+      background: linear-gradient(var(--color-text), var(--color-feed-text))
+
   &[data-animate='true'] .desktop-startup-logo::after
     content: ''
     position: absolute
     inset: -30% -15%
-    background: linear-gradient(transparent, var(--color-accent-contrast), transparent) center / 100% 32% no-repeat
-    opacity: .65
+    background: linear-gradient(transparent, var(--color-background), transparent) center / 100% 32% no-repeat
+    opacity: .35
     animation: desktop-logo-wave 2.1s linear infinite
 
 .desktop-startup-status
