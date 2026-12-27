@@ -159,7 +159,7 @@ export interface OnboardingStatus {
   distribution?: LinuxDistribution
   shareMetrics?: boolean
   introduction?: Introduction
-  suggestions: { id: string, provider: string, label: string, description?: string, signIn?: boolean }[]
+  suggestions: { id: string, provider: string, label: string, description?: string, signIn?: boolean, subscription?: boolean }[]
   connected?: { provider: string, name: string }
   localModels: string[]
   localJob?: LocalModelJob

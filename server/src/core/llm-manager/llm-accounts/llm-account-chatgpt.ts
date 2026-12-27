@@ -150,7 +150,7 @@ async function getChatGPTModel(
 /**
  * Replace only this profile's pending consent before binding its callback port.
  */
-export async function startChatGPTSignIn(accountID?: string, preferredModel = ''): Promise<LLMAccountSignIn> {
+export async function startChatGPTSignIn(accountID?: string, preferredModel = '', select = useModelAccount): Promise<LLMAccountSignIn> {
   const runtime = PROFILE_RUNTIME_MANAGER.getService<ChatGPTSignInRuntime>(
     'chatgpt-sign-in',
     () => ({ attempt: null })
@@ -164,7 +164,7 @@ export async function startChatGPTSignIn(accountID?: string, preferredModel = ''
       await pending.closed
     }
 
-    return createChatGPTSignIn(accountID, preferredModel)
+    return createChatGPTSignIn(accountID, preferredModel, select)
   })()
   runtime.attempt = attempt
 
@@ -187,7 +187,8 @@ export async function startChatGPTSignIn(accountID?: string, preferredModel = ''
  */
 async function createChatGPTSignIn(
   accountID?: string,
-  preferredModel = ''
+  preferredModel = '',
+  select = useModelAccount
 ): Promise<ChatGPTSignInAttempt> {
   const profileName = getActiveProfileName()
   const previous = accountID ? await MODEL_ACCOUNT_STORE.getCredentials(accountID, undefined, false, false) : null
@@ -342,7 +343,7 @@ async function createChatGPTSignIn(
       })
       cancellation.signal.throwIfAborted()
       stage = ChatGPTSignInStage.AccountSelection
-      await useModelAccount(summary.provider, model)
+      await select(summary.provider, model)
       settled = true
       resolve(summary)
     }).catch((error: unknown) => {

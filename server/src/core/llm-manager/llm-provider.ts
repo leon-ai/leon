@@ -361,16 +361,33 @@ export default class LLMProvider {
         continue
       }
 
-      const active = this.activeCompletions.get(provider)
-      if (active?.size) {
-        // Runtime refresh retires the binding without interrupting its responses.
-        void Promise.allSettled([...active]).then(() => provider.dispose?.())
-      } else {
-        provider.dispose?.()
-      }
+      this.retireProvider(provider)
     }
 
     this.sessionLLMProviders.clear()
+  }
+
+  /**
+   * A session can still hold a client authenticated with the previous account.
+   * Leave unrelated providers (especially loaded local weights) running.
+   */
+  public retireSessionProviders(provider: string): void {
+    for (const [key, client] of this.sessionLLMProviders) {
+      if (key.startsWith(`${provider}/`)) {
+        this.sessionLLMProviders.delete(key)
+        this.retireProvider(client)
+      }
+    }
+  }
+
+  private retireProvider(provider: Provider): void {
+    const active = this.activeCompletions.get(provider)
+    if (active?.size) {
+      // Runtime refresh retires the binding without interrupting its responses.
+      void Promise.allSettled([...active]).then(() => provider.dispose?.())
+    } else {
+      provider.dispose?.()
+    }
   }
 
   private async bootLocalServerProviders(): Promise<void> {
@@ -418,7 +435,7 @@ export default class LLMProvider {
     dutyType: LLMDuties | null,
     target: ResolvedLLMTarget
   ): string {
-    return `${dutyType || 'workflow'}:${target.label}`
+    return `${target.label}:${dutyType || 'workflow'}`
   }
 
   private async resolveProviderForDuty(

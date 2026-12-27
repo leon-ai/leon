@@ -25,16 +25,17 @@ export interface LLMAccountSignIn {
 export async function startModelAccountSignIn(
   provider: LLMProviders,
   accountID?: string,
-  preferredModel = ''
+  preferredModel = '',
+  select = useModelAccount
 ): Promise<LLMAccountSignIn> {
   if (provider === LLMProviders.OpenAI) {
     const { startChatGPTSignIn } = await import('./llm-account-chatgpt')
-    return startChatGPTSignIn(accountID, preferredModel)
+    return startChatGPTSignIn(accountID, preferredModel, select)
   }
 
   if (provider === LLMProviders.OpenRouter) {
     const { startOpenRouterSignIn } = await import('./llm-account-openrouter')
-    return startOpenRouterSignIn(accountID, preferredModel)
+    return startOpenRouterSignIn(accountID, preferredModel, select)
   }
 
   throw new Error('This provider does not support account sign-in with me.')
@@ -56,6 +57,27 @@ export const MODEL_ACCOUNT_STORE = new ConnectionStore('llm-accounts', async (id
  * Select a saved account without copying secrets into global process variables.
  */
 export async function useModelAccount(id: string, model?: string): Promise<void> {
+  const { target } = await bindModelAccount(id, model)
+
+  await CONFIG_STATE.getModelState().setUnifiedTarget(target)
+}
+
+/**
+ * Settings can connect a provider without changing the agent or workflow model.
+ */
+export async function connectModelAccount(id: string, model?: string): Promise<void> {
+  const { provider } = await bindModelAccount(id, model)
+  const state = CONFIG_STATE.getModelState()
+  if (state.getAgentProvider() === provider || state.getWorkflowProvider() === provider) {
+    const { refreshActiveProfileLLMRuntime } = await import('@/core/profile-runtime/initialize-profile-runtime')
+    await refreshActiveProfileLLMRuntime()
+  } else {
+    const { LLM_PROVIDER } = await import('@/core')
+    LLM_PROVIDER.retireSessionProviders(provider)
+  }
+}
+
+async function bindModelAccount(id: string, model?: string): Promise<{ provider: LLMProviders, target: string }> {
   const summary = (await MODEL_ACCOUNT_STORE.list()).find((account) => account.provider === id)
   const selectedProvider = id.split('.')[0] as LLMProviders
 
@@ -78,14 +100,15 @@ export async function useModelAccount(id: string, model?: string): Promise<void>
   }
 
   await CONFIG_MANAGER.setValue(['llm', 'providers', selectedProvider, 'account'], id)
-  await CONFIG_STATE.getModelState().setUnifiedTarget(`${selectedProvider}/${selectedModel}`)
+
+  return { provider: selectedProvider, target: `${selectedProvider}/${selectedModel}` }
 }
 
 /**
  * Save only the selected fellow connection. Claude manages its own credentials;
  * ChatGPT requires Leon's own consent flow rather than copying a CLI token.
  */
-export async function connectFellow(connection: FellowConnection): Promise<ConnectionSummary> {
+export async function connectFellow(connection: FellowConnection, select = useModelAccount): Promise<ConnectionSummary> {
   if (connection.authType === FellowAuthType.ChatGPT) {
     throw new Error('Use Continue with ChatGPT to connect this account to me.')
   }
@@ -126,19 +149,20 @@ export async function connectFellow(connection: FellowConnection): Promise<Conne
   }
 
   return saveModelAccount(connection.provider, connection.model, credentials,
-    `${connection.sources.join(', ')} (${connection.authType === FellowAuthType.APIKey ? 'API key' : 'Claude subscription'})`)
+    `${connection.sources.join(', ')} (${connection.authType === FellowAuthType.APIKey ? 'API key' : 'Claude subscription'})`, select)
 }
 
 /** Persist a verified connection with the active profile's encryption key. */
 export async function saveModelAccount(
-  provider: LLMProviders, model: string, credentials: Record<string, unknown>, label: string
+  provider: LLMProviders, model: string, credentials: Record<string, unknown>, label: string,
+  select = useModelAccount
 ): Promise<ConnectionSummary> {
   const account = await MODEL_ACCOUNT_STORE.save({
     provider: `${provider}.${randomUUID()}`,
     auth_type: credentials['auth_kind'] === FellowAuthType.APIKey ? 'api_key' : 'oauth',
     credentials, account_label: label
   })
-  await useModelAccount(account.provider, model)
+  await select(account.provider, model)
 
   return account
 }

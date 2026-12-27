@@ -122,6 +122,10 @@ export const LLM_PROVIDER_ACCOUNT_CONFIGS: ReadonlyArray<LLMProviderAccountConfi
     }
   ])
 
+// OpenRouter returns an API key for browser sign-in. Its saved account label
+// distinguishes these bindings from pasted keys without decrypting credentials.
+export const OPENROUTER_SIGN_IN_LABEL = `${getRequiredLLMProviderAccountConfig(LLMProviders.OpenRouter).label} (account sign-in)`
+
 /**
  * Find provider account metadata by provider value.
  */

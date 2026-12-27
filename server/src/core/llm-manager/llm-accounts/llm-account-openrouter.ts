@@ -7,7 +7,7 @@ import {
   getActiveProfileName,
   runWithProfileContext
 } from '@/core/profile-runtime/profile-context'
-import { getRequiredLLMProviderAccountConfig } from '../llm-provider-account-configs'
+import { getRequiredLLMProviderAccountConfig, OPENROUTER_SIGN_IN_LABEL } from '../llm-provider-account-configs'
 import { getLLMModelCatalogEntries } from '../llm-model-catalog'
 import { LLMProviders } from '../types'
 import { MODEL_ACCOUNT_STORE, useModelAccount, type LLMAccountSignIn } from './index'
@@ -24,7 +24,8 @@ const REQUEST_TIMEOUT_MS = 30_000
  */
 export async function startOpenRouterSignIn(
   accountID?: string,
-  preferredModel = ''
+  preferredModel = '',
+  select = useModelAccount
 ): Promise<LLMAccountSignIn> {
   const profileName = getActiveProfileName()
   const previous = accountID
@@ -113,10 +114,10 @@ export async function startOpenRouterSignIn(
       const account = await MODEL_ACCOUNT_STORE.save({
         provider: accountID || `${PROVIDER_CONFIG.value}.${randomUUID()}`,
         auth_type: 'api_key',
-        account_label: `${PROVIDER_CONFIG.label} (account sign-in)`,
+        account_label: OPENROUTER_SIGN_IN_LABEL,
         credentials: { auth_kind: 'openrouter', api_key: token.key, model }
       })
-      await useModelAccount(account.provider, model)
+      await select(account.provider, model)
       resolve(account)
     }).catch((error: unknown) => {
       reject(new RequestFailure(
