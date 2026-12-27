@@ -920,6 +920,55 @@ describe('web conversation runtime', () => {
     })).statusCode).toBe(409)
   })
 
+  it('continues independently from a saved answer with its earlier messages and files', async () => {
+    const source = await create()
+    const base = `/api/v1/sessions/${source}`
+    const bytes = Buffer.from('Research notes')
+    const file = (await upload(source, 'notes.txt', 'text/plain', bytes)).json().attachment
+    await request('PATCH', base, { title: 'Research' })
+    await request('PATCH', `${base}/model`, { provider: 'openai', model: 'gpt-6' })
+
+    runWithProfileContext({ profileName: profile }, () => {
+      for (const id of ['first', 'second', 'later']) {
+        CONVERSATION_REPOSITORY.upsertMessage(source, {
+          who: 'owner', messageId: id, message: id, isAddedToHistory: true,
+          ...(id === 'first' ? { artifacts: [file] } : {})
+        }, { sentAt: 1_000 })
+        CONVERSATION_REPOSITORY.upsertMessage(source, {
+          who: 'leon', messageId: `${id}:leon`, message: `Answer ${id}`, isAddedToHistory: true
+        }, { sentAt: 1_000 })
+        if (id === 'second') {
+          CONVERSATION_REPOSITORY.upsertMessage(source, {
+            who: 'owner', messageId: 'steering', message: 'Include sources', isAddedToHistory: true
+          }, { sentAt: 1_000 })
+        }
+      }
+    })
+
+    expect((await request('POST', `${base}/messages/second/branch`)).statusCode).toBe(404)
+    const response = await request('POST', `${base}/messages/second%3Aleon/branch`)
+    expect(response.statusCode).toBe(200)
+    const { session } = response.json()
+    expect(session.id).not.toBe(source)
+    expect(session).toMatchObject({ title: 'Research', modelTarget: 'openai/gpt-6', messageCount: 5 })
+    const copy = `/api/v1/sessions/${session.id}`
+    const { messages } = (await request('GET', copy)).json()
+    expect(messages.map((item: ConversationRecord) => item.message)).toEqual([
+      'first', 'Answer first', 'second', 'Answer second', 'Include sources'
+    ])
+    expect(fixture.executions).toHaveLength(0)
+
+    await request('POST', `${copy}/messages`, { id: randomUUID(), query: 'Continue' })
+    await vi.waitFor(() => expect(fixture.executions[0]?.session).toBe(session.id))
+    fixture.executions[0]!.release()
+    await vi.waitFor(async () => {
+      expect((await request('GET', copy)).json().messages.at(-1).message).toBe('Done: Continue')
+    })
+    expect((await request('GET', base)).json().messages.at(-1).message).toBe('Answer later')
+    expect((await request('DELETE', base)).statusCode).toBe(200)
+    expect((await request('GET', messages[0].artifacts[0].url)).rawPayload).toEqual(bytes)
+  })
+
   it('pages metadata and history without starting a model, and preserves CRUD changes', async () => {
     const first = await create()
     const second = await create()

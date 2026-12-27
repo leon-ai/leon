@@ -6,6 +6,7 @@ export const ASSET_ICONS: Readonly<Record<string, { path: string, service?: bool
     'starter-' + theme, { path: `img/icons/starter-${theme}.svg`, multicolor: true }
   ])),
   'leon-logo': { path: 'img/logo-color.svg' },
+  'git-branch': { path: 'img/icons/git-branch-line.svg' },
   'cake-2': { path: 'img/icons/cake-2.svg' },
   discord: { path: 'img/icons/discord.svg', service: true },
   github: { path: 'img/icons/github.svg', service: true },

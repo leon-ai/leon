@@ -370,6 +370,43 @@ export class ConversationSessionManager {
     return cloneSession(session)
   }
 
+  /**
+   * Starts an independent conversation with the source model and workspace.
+   * Live execution and provider continuation state belong to the original only.
+   */
+  public async startSessionFromAnswer(sourceId: string, messageId: string): Promise<ConversationSession | null> {
+    const source = CONVERSATION_REPOSITORY.readSession(sourceId)
+    if (!source) {
+      return null
+    }
+
+    const index = this.ensureReady()
+    const session = {
+      ...source,
+      ...createSession(source.title),
+      isTitleGenerated: source.isTitleGenerated,
+      modelTarget: source.modelTarget
+    }
+    let copied = false
+
+    try {
+      copied = await CONVERSATION_REPOSITORY.copyThroughAnswer(sourceId, messageId, session)
+      if (!copied) {
+        return null
+      }
+    } finally {
+      if (!copied) {
+        await fs.promises.rm(this.getSessionPath(session.id), { recursive: true, force: true })
+      }
+    }
+
+    index.sessions.unshift(session)
+    index.activeSessionId = session.id
+    this.emitUpdated()
+
+    return cloneSession(session)
+  }
+
   public updateSession(
     sessionId: string,
     input: SessionUpdateInput

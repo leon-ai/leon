@@ -1656,6 +1656,47 @@ test('keeps absent accounting unknown and updates recorded turn info from live e
   await expect(info).toBeFocused()
 })
 
+test('opens an independent session from the selected earlier answer', async ({ page, ui }) => {
+  const history = ui.history.get(SESSION_ID)!.slice(-4)
+  const answer = history[1]!
+  ui.history.set(SESSION_ID, history)
+  ui.history.set(OTHER_SESSION_ID, history.slice(0, 2))
+  await page.route(`**/sessions/${SESSION_ID}/messages/${answer.messageId}/branch`, async (route) => {
+    expect(route.request().method()).toBe('POST')
+    await route.fulfill({ json: { session: { id: OTHER_SESSION_ID } } })
+  })
+  await page.goto(SESSION_URL)
+  // Fractional scale can round the measured menu height below its natural size.
+  await page.addStyleTag({ content: '@media (min-width: 600px) { [role="menu"] { zoom: 1.33 } }' })
+  const actions = page.getByRole('group', { name: 'Answer actions' }).first()
+  const options = actions.getByRole('button', { name: 'More', exact: true })
+  const item = page.getByRole('menuitem', { name: 'Start new session from here' })
+
+  for (const theme of ['dark', 'light']) {
+    await setFixtureTheme(page, theme)
+    await page.setViewportSize({ width: theme === 'light' ? 390 : 1_512, height: 844 })
+    await page.getByText(answer.message, { exact: true }).hover()
+    await options.hover()
+    await expect(page.locator('.tooltip-content-open')).toHaveText('More')
+    await options.click()
+    await expect(item).toBeVisible()
+    await expect(item.locator('[data-icon="git-branch"]')).toBeVisible()
+    const menu = page.getByRole('menu')
+    await expect.poll(() => menu.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0)
+    await expect(item).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await expect(options).toBeFocused()
+  }
+
+  await options.press('Enter')
+  await item.click()
+  await expect(page.getByText('You can continue from this turn without changing the original session.')).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(OTHER_SESSION_ID))
+  await expect(page.getByText(answer.message, { exact: true })).toBeVisible()
+  await expect(page.getByText(LATEST_ANSWER, { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Message Leon' })).toBeEditable()
+})
+
 test.describe('touch message actions', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
 

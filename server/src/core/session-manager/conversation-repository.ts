@@ -40,6 +40,7 @@ import { normalizeSearchText, prepareSearchQuery, rankSearchFields, SearchRank }
 import type { SearchQuery } from '@/helpers/search-helper'
 import { MAXIMUM_SESSION_SEARCH_EXCERPT_CHARACTERS } from './session-search-contract'
 import type { SessionSearchMatch } from './session-search-contract'
+import { readArtifact, registerArtifact } from '@/core/artifacts/artifact-store'
 import type { Artifact } from '@/core/artifacts/artifact-types'
 import { initializeWorkspaces } from '@@/scripts/setup/migrations/2026111512294097-add-workspaces.js'
 import { WorkspaceRepository } from './workspace-repository'
@@ -272,6 +273,90 @@ export class ConversationRepository {
       activity_at=excluded.activity_at, payload=excluded.payload`)
       .run(session.id, session.title, Number(session.isPinned),
         session.lastMessageAt ?? session.updatedAt, JSON.stringify(session))
+  }
+
+  /**
+   * Copies a saved exchange and its predecessors without replaying commands.
+   * A response can reserve its sequence before the owner sends steering input.
+   */
+  public async copyThroughAnswer(
+    sourceId: string, messageId: string, session: ConversationSession
+  ): Promise<boolean> {
+    const answer = this.db.prepare(`SELECT sequence, sent_at FROM conversation_messages
+      WHERE session_id = ? AND id = ? AND role = 'leon' AND visible = 1`)
+      .get(sourceId, messageId)
+    if (!answer) {
+      return false
+    }
+
+    // Stop at the next independently dispatched turn even if timestamps tie.
+    let end = Number(answer['sequence'])
+    const following = this.db.prepare(`SELECT m.sequence, m.role, m.sent_at, a.id AS response
+      FROM conversation_messages m LEFT JOIN conversation_messages a
+        ON a.session_id = m.session_id AND a.id = m.id || ':leon'
+      WHERE m.session_id = ? AND m.sequence > ? AND m.visible = 1
+      ORDER BY m.sequence`).iterate(sourceId, end)
+    for (const row of following) {
+      if (row['role'] !== 'owner' || row['response'] || Number(row['sent_at']) > Number(answer['sent_at'])) {
+        break
+      }
+      end = Number(row['sequence'])
+    }
+
+    // Deliverables belong to their session directory and must survive source deletion.
+    const files = this.db.prepare(`SELECT id, json_extract(summary, '$.artifacts') AS files
+      FROM conversation_messages WHERE session_id = ? AND sequence <= ?
+      AND json_array_length(summary, '$.artifacts') > 0`).all(sourceId, end)
+    const copies = new Map<string, Artifact>()
+    const attachments = new Map<string, Artifact[]>()
+
+    for (const row of files) {
+      const artifacts: Artifact[] = []
+      for (const { id } of JSON.parse(String(row['files'])) as Artifact[]) {
+        let copy = copies.get(id)
+        if (!copy) {
+          const original = await readArtifact(sourceId, id)
+          copy = await registerArtifact({
+            ...original.artifact, session_id: session.id, path: original.path
+          })
+          copies.set(id, copy)
+        }
+        artifacts.push(copy)
+      }
+      attachments.set(String(row['id']), artifacts)
+    }
+
+    return this.db.transaction(() => {
+      // The source may have been cleared while its files were being copied.
+      if (!this.db.prepare(`SELECT 1 FROM conversation_messages
+        WHERE session_id = ? AND sequence = ? AND id = ? AND visible = 1`)
+        .get(sourceId, answer['sequence'], messageId)) {
+        return false
+      }
+
+      this.saveSession(session)
+      this.db.prepare(`INSERT INTO conversation_messages
+        (session_id, id, trace_id, sent_at, visible, role, content, payload, summary)
+        SELECT ?, id, trace_id, sent_at, visible, role, content, payload, summary
+        FROM conversation_messages WHERE session_id = ? AND sequence <= ? ORDER BY sequence`)
+        .run(session.id, sourceId, end)
+
+      const update = this.db.prepare(`UPDATE conversation_messages SET
+        payload = json_set(payload, '$.artifacts', json(@files)),
+        summary = json_set(summary, '$.artifacts', json(@files))
+        WHERE session_id = @sessionId AND id = @id`)
+      for (const [id, artifacts] of attachments) {
+        update.run({ sessionId: session.id, id, files: JSON.stringify(artifacts) })
+      }
+
+      const stats = this.getMessageStats(session.id)
+      session.messageCount = stats.count
+      session.lastMessageAt = stats.lastMessageAt
+      this.saveSession(session)
+      this.saveActiveSession(session.id)
+
+      return true
+    })()
   }
 
   /**

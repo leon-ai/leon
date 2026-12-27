@@ -60,7 +60,7 @@ const streamQuery = Type.Object({
   session_id: Type.Optional(Type.String()),
   after: Type.Optional(Type.Integer({ minimum: 0 }))
 })
-const uiParams = Type.Object({ session_id: Type.String(), message_id: Type.String() })
+const messageParams = Type.Object({ session_id: Type.String(), message_id: Type.String() })
 const uiBody = Type.Object({
   id: Type.String({ format: 'uuid' }),
   surfaceId: Type.String({ minLength: 1, maxLength: 80 }),
@@ -156,8 +156,23 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
     }
   )
 
-  fastify.post<{ Params: Static<typeof uiParams>, Body: Static<typeof uiBody> }>(
-    `${base}/:session_id/messages/:message_id/ui`, { schema: { params: uiParams, body: uiBody } },
+  fastify.post<{ Params: Static<typeof messageParams> }>(
+    `${base}/:session_id/messages/:message_id/branch`,
+    { schema: { params: messageParams } },
+    async (request, reply) => {
+      const session = await CONVERSATION_SESSION_MANAGER.startSessionFromAnswer(
+        request.params.session_id, request.params.message_id
+      )
+      if (!session) {
+        return reply.code(404).send({ message: 'I couldn’t find that saved answer.' })
+      }
+
+      return reply.send({ session })
+    }
+  )
+
+  fastify.post<{ Params: Static<typeof messageParams>, Body: Static<typeof uiBody> }>(
+    `${base}/:session_id/messages/:message_id/ui`, { schema: { params: messageParams, body: uiBody } },
     async (request, reply) => {
       if (!CONVERSATION_REPOSITORY.readSession(request.params.session_id)) {
         return reply.code(404).send({ message: 'Session not found.' })

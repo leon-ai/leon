@@ -52,6 +52,7 @@ function getDropdownPosition(
   triggerRect: DOMRect,
   dropdownWidth: number,
   estimatedHeight: number,
+  fitContent: boolean,
   preferredPlacement?: DropdownPlacement
 ): {
   placement: DropdownPlacement
@@ -71,10 +72,10 @@ function getDropdownPosition(
       ? 'top' : 'bottom'
     : spaceBelow >= estimatedHeight + DROPDOWN_OFFSET || spaceBelow >= spaceAbove
       ? 'bottom' : 'top'
-  const dropdownHeight = Math.min(
-    estimatedHeight,
-    Math.max(0, (placement === 'top' ? spaceAbove : spaceBelow) - DROPDOWN_OFFSET * 2)
+  const availableHeight = Math.max(
+    0, (placement === 'top' ? spaceAbove : spaceBelow) - DROPDOWN_OFFSET * 2
   )
+  const dropdownHeight = Math.min(estimatedHeight, availableHeight)
   const preferredTop = placement === 'bottom'
     ? triggerRect.bottom + DROPDOWN_OFFSET
     : triggerRect.top - dropdownHeight - DROPDOWN_OFFSET
@@ -93,7 +94,9 @@ function getDropdownPosition(
       top,
       left,
       width,
-      maxHeight: dropdownHeight
+      // Rounded content measurements can clip a row at fractional zoom.
+      // Let the browser size menus naturally until they reach the viewport edge.
+      maxHeight: fitContent ? availableHeight : dropdownHeight
     }
   }
 }
@@ -161,6 +164,7 @@ export function Dropdown({
       rect,
       matchTriggerWidth ? rect.width : width,
       height ?? estimatedHeight,
+      isMenu && height === undefined,
       preferredPlacement
     )
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation, useParams } from '@tanstack/react-router'
+import { useLocation, useNavigate, useParams } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
 import { clsx } from 'clsx'
 
@@ -10,6 +10,11 @@ import { QueryInput } from '@/components/query-input'
 import { useConversation, useSendMessage } from '@/data/conversation-queries'
 import { useComposerModel } from '@/data/composer-model'
 import { requestAPI } from '@/data/api'
+import { StartSessionFromAnswer } from '@/data/conversation-details'
+import { sessionsQueryKey } from '@/data/sessions'
+import { workspacesQueryKey } from '@/data/workspaces'
+import { queryClient } from '@/query-client'
+import { useToast } from '@/components/toast'
 import { useProfile } from '@/data/profile'
 import { RequestFeedback } from '@/components/request-feedback/request-feedback'
 import type { OwnerAttachmentDraft, AttachmentUploadListener } from '@/data/owner-attachments'
@@ -26,7 +31,43 @@ export function SessionPage() {
     location.state.leonDialog?.backgroundKey ?? location.state['__TSR_key']
   }) ?? sessionId
 
-  return <SessionContent key={sessionId} sessionId={sessionId} navigationKey={navigationKey} />
+  return <SessionActions key={sessionId} sessionId={sessionId} navigationKey={navigationKey} />
+}
+
+// Keep one mutation per viewed session so leaving it cancels pending navigation.
+function SessionActions({ sessionId, navigationKey }: { sessionId: string, navigationKey: string }) {
+  const profile = useProfile()
+  const navigate = useNavigate()
+  const { showToast } = useToast()
+  const branch = useMutation({
+    meta: { profile, errorTitle: 'I couldn’t start a new session' },
+    mutationFn: (messageId: string) => requestAPI<{ session: { id: string } }>(
+      `sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/branch`,
+      { method: 'POST' }
+    ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: [...sessionsQueryKey, profile] })
+      void queryClient.invalidateQueries({ queryKey: [...workspacesQueryKey, profile] })
+    }
+  })
+  const startSession = useCallback((messageId: string) => {
+    branch.mutate(messageId, {
+      onSuccess: ({ session }) => {
+        showToast({
+          type: 'success',
+          title: 'New session created',
+          description: 'You can continue from this turn without changing the original session.'
+        })
+        void navigate({ to: '/session/$sessionId', params: { sessionId: session.id } })
+      }
+    })
+  }, [branch.mutate, navigate, showToast])
+
+  return (
+    <StartSessionFromAnswer value={branch.isPending ? null : startSession}>
+      <SessionContent sessionId={sessionId} navigationKey={navigationKey} />
+    </StartSessionFromAnswer>
+  )
 }
 
 function SessionContent({ sessionId, navigationKey }: { sessionId: string, navigationKey: string }) {

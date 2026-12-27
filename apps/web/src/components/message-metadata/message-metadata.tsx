@@ -8,7 +8,9 @@ import { Dropdown } from '@/components/dropdown'
 import { Icon } from '@/components/icon'
 import { ScrollContainer } from '@/components/scroll-container'
 import { Tooltip } from '@/components/tooltip'
-import { GuidedConversation, usePreviousTurnContext } from '@/data/conversation-details'
+import {
+  ConversationDetailsContext, GuidedConversation, StartSessionFromAnswer, usePreviousTurnContext
+} from '@/data/conversation-details'
 import { readTurnContextTokens, type TurnContextTokens } from '../../../../../server/src/core/llm-manager/llm-usage/context-usage'
 import type { ConversationMetrics } from '@/data/conversation'
 
@@ -26,6 +28,7 @@ const SIGNED_TOKEN_FORMATTER = new Intl.NumberFormat(undefined, { signDisplay: '
 const METRIC_ROW_HEIGHT_PX = 40
 const METRICS_CHROME_HEIGHT_PX = 10
 const METRICS_WIDTH_PX = 340
+const TURN_OPTIONS_WIDTH_PX = 280
 
 interface MetricRow {
   label: string
@@ -35,6 +38,7 @@ interface MetricRow {
 
 interface MessageMetadataProps {
   role: 'owner' | 'leon'
+  active?: boolean | undefined
   text: string
   timestamp?: number | undefined
   metrics?: ConversationMetrics | undefined
@@ -174,10 +178,14 @@ function MessageInfo({ rows, context, open }: { rows: MetricRow[], context: Turn
  */
 export const MessageMetadata = memo(function MessageMetadata({
   role,
+  active,
   text,
   timestamp,
   metrics
 }: MessageMetadataProps) {
+  const details = useContext(ConversationDetailsContext)
+  const startSession = useContext(StartSessionFromAnswer)
+  const [optionsOpen, setOptionsOpen] = useState(false)
   const [infoOpen, setInfoOpen] = useState(false)
   const context = readTurnContextTokens(metrics ?? {})
   const showInfo = !useContext(GuidedConversation) && role === 'leon'
@@ -187,7 +195,7 @@ export const MessageMetadata = memo(function MessageMetadata({
   return (
     <div
       className={clsx('message-metadata', `message-metadata-${role}`, {
-        'message-metadata-open': infoOpen
+        'message-metadata-open': infoOpen || optionsOpen
       })}
       role="group"
       aria-label={role === 'owner' ? 'Owner message actions' : 'Answer actions'}
@@ -216,6 +224,31 @@ export const MessageMetadata = memo(function MessageMetadata({
                 ariaHasPopup="dialog"
               />
             </Tooltip>
+          )}
+        </Dropdown>
+      )}
+      {showInfo && !active && details && startSession && (
+        <Dropdown
+          open={optionsOpen}
+          onOpenChange={setOptionsOpen}
+          preferredPlacement="top"
+          width={TURN_OPTIONS_WIDTH_PX}
+          items={[{
+            iconName: 'git-branch',
+            label: 'Start new session from here',
+            onSelect: () => startSession(details.messageId)
+          }]}
+        >
+          {(open, contentId) => (
+            <Button
+              iconName="more"
+              tone="muted"
+              tooltipMessage="More"
+              tooltipPosition="top"
+              ariaExpanded={open}
+              ariaControls={open ? contentId : undefined}
+              ariaHasPopup="menu"
+            />
           )}
         </Dropdown>
       )}

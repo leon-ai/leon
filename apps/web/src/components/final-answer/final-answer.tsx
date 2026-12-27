@@ -61,7 +61,7 @@ export function FinalAnswer({
         </Suspense>)}
       </section>
       {footer}
-      <MessageMetadata role="leon" text={children} timestamp={timestamp} metrics={metrics} />
+      <MessageMetadata role="leon" active={active} text={children} timestamp={timestamp} metrics={metrics} />
     </div>
   )
 }
