@@ -153,9 +153,15 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
     }
     active.add(profile)
     const method = 'step' in body || body.action === 'meet' ? undefined : body.action
+    const started = performance.now()
+    let processingMs: number | undefined
+
     function report(outcome: OnboardingMetric['outcome'], reason?: OnboardingMetric['reason']): void {
       if (method) {
-        recordOnboarding({ step: 'model', method, outcome, ...(reason ? { reason } : {}) }, profile)
+        recordOnboarding({
+          step: 'model', method, outcome, ...(reason ? { reason } : {}),
+          ...(outcome === 'started' ? {} : { processingMs: processingMs ?? Math.round(performance.now() - started) })
+        }, profile)
       }
     }
 
@@ -291,6 +297,8 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
               ? 'My sign-in port is busy. Finish any other sign-in or close the app using it, then try again.'
               : 'I couldn’t start the browser sign-in. Please try again or choose another connection.' })
           }
+          // Browser authorization can remain open while the owner is away.
+          processingMs = Math.round(performance.now() - started)
           signInResults.delete(profile)
           signIns.set(profile, signIn)
           void signIn.complete.then(async () => {
@@ -329,7 +337,10 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
     } catch (error) {
       const reason = classifySetupFailure(error)
       if (attempt) {
-        recordOnboarding({ ...attempt, outcome: 'failed', reason })
+        recordOnboarding({
+          ...attempt, outcome: 'failed', reason,
+          ...(attempt.step === 'question' ? { processingMs: Math.round(performance.now() - started) } : {})
+        })
       } else {
         report('failed', reason)
       }

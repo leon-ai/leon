@@ -41,6 +41,8 @@ export async function meet(state: SetupState): Promise<Introduction> {
     throw new Error('Connect a model first.')
   }
   if (!state.step) {
+    const started = performance.now()
+
     // The server may have started without a model or with a different account.
     if (!await refreshActiveProfileLLMRuntime({ reuseLocal: true })) {
       throw new Error('I couldn’t initialize the selected model.')
@@ -57,7 +59,9 @@ export async function meet(state: SetupState): Promise<Introduction> {
     }
     await message(state, 'leon', 'introduction-name-leon', introductionQuestion('name', {}, suggestion))
     await saveSetup(state)
-    recordOnboarding({ step: 'personalization', outcome: 'started' })
+    recordOnboarding({
+      step: 'personalization', outcome: 'started', processingMs: Math.round(performance.now() - started)
+    })
   }
   return introduction(state)
 }
@@ -99,7 +103,9 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
     environment?: FellowEnvironment
     onProgress?: (activity: AgentProgressMessage) => void
   } = {}): Promise<Introduction | null> {
+  const started = performance.now()
   const step = state.step
+
   if (input.action === 'undo') {
     const detail = state.memories[input.step]
     if (step !== 'home' || !detail) {
@@ -115,7 +121,9 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
   if (step === 'home' && input.action === 'finish') {
     await message(state, 'leon', 'introduction-farewell-leon', homeMessage(state.memories.name))
     finishSetup()
-    recordOnboarding({ step: 'question', question: step, outcome: 'answered' })
+    recordOnboarding({
+      step: 'question', question: step, outcome: 'answered', processingMs: Math.round(performance.now() - started)
+    })
     recordOnboarding({ step: 'personalization', outcome: 'completed' })
     return null
   }
@@ -260,7 +268,7 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
   // A request to consult another app can suspend the current question.
   if (skipped || !searched || next === step || step === 'fellows') {
     recordOnboarding({
-      step: 'question', question: step,
+      step: 'question', question: step, processingMs: Math.round(performance.now() - started),
       outcome: skipped ? 'skipped' : next === step ? 'clarification' : 'answered'
     })
   }

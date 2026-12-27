@@ -3,7 +3,7 @@ import { Value } from '@sinclair/typebox/value'
 
 import { INTRODUCTION_QUESTIONS, type IntroductionStep } from '../../../../bridges/runtime/contracts/onboarding'
 import { ONBOARDING_FAILURES } from './onboarding-reasons'
-import { identifier, reportedAt, serverOS, version } from './report-fields'
+import { identifier, reportedAt, serverOS, TELEMETRY_DAY_MS, version } from './report-fields'
 
 const INSTALL_STEPS = [
   'setup', 'download', 'verifying', 'extracting', 'provisioning', 'prepare', 'vibes', 'tools', 'start'
@@ -23,6 +23,7 @@ const onboardingReportSchema = Type.Object({
   at: reportedAt,
   step: Type.Union(ONBOARDING_STEPS.map((item) => Type.Literal(item))),
   outcome: Type.Union(ONBOARDING_OUTCOMES.map((item) => Type.Literal(item))),
+  processingMs: Type.Optional(Type.Integer({ minimum: 0, maximum: TELEMETRY_DAY_MS })),
   reason: Type.Optional(Type.Union(ONBOARDING_FAILURES.map((item) => Type.Literal(item)))),
   question: Type.Optional(Type.Union(QUESTIONS.map((item) => Type.Literal(item)))),
   method: Type.Optional(Type.Union(CONNECTION_METHODS.map((item) => Type.Literal(item))))
@@ -37,6 +38,13 @@ export function isOnboardingReport(value: unknown): value is OnboardingReport {
   if (!Value.Check(onboardingReportSchema, value)) {
     return false
   }
+  if (value.processingMs !== undefined &&
+    !((value.step === 'question' && value.outcome !== 'presented') ||
+      (value.step === 'model' && value.outcome !== 'started') ||
+      (value.step === 'personalization' && value.outcome === 'started'))) {
+    return false
+  }
+
   // Older installers reported only the failed step.
   if (value.reason !== undefined && value.outcome !== 'failed') {
     return false
@@ -66,4 +74,4 @@ export function isOnboardingReport(value: unknown): value is OnboardingReport {
   return value.outcome !== 'completed' || value.step === 'start' || value.step === 'model'
 }
 
-export type OnboardingMetric = Pick<OnboardingReport, 'step' | 'method' | 'outcome' | 'reason' | 'question'>
+export type OnboardingMetric = Pick<OnboardingReport, 'step' | 'method' | 'outcome' | 'reason' | 'question' | 'processingMs'>
