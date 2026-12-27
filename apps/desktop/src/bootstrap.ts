@@ -291,6 +291,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       onProgress: (value) => store.step('download', 'Downloading my server', {
         value: value.downloadedBytes, total: value.totalBytes ?? asset.bytes, sublabel: asset.name }),
       onBinary: (name, phase, file, progress) => {
+        reporting?.preparation.binary(name, phase)
         const id = `binary:${name}`
         // Cache hits only send a completion. They aren't installs in the launcher.
         if (!store.state.firstRun && phase === SetupPhase.Complete && !store.state.steps.some((item) => item.id === id)) {
@@ -318,6 +319,14 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       signal, onLine: (line) => {
         try {
           const event = JSON.parse(line)
+          if (event.kind === 'leon:setup' && event.phase === 'installing') {
+            reporting?.preparation.installing(event.tool, event.manager)
+            return
+          }
+          if (event.kind === 'leon:setup' && event.phase === 'measurement') {
+            reporting?.preparation.record(event.sample)
+            return
+          }
           if (event.kind === 'leon:setup' && event.phase === 'failed' && !event.id) {
             if (isOnboardingFailure(event.reason) && event.reason !== 'unknown') {
               preparationFailure = event.reason
@@ -331,6 +340,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
             return
           }
           if (event.kind === 'leon:setup' && event.phase === 'task' && event.id && event.label) {
+            reporting?.preparation.task(event.id, event.complete === true)
             logSetup(event.label)
             const id = `task:${event.id}`
             activeTask = event.complete ? undefined : id

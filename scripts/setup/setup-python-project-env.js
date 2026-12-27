@@ -194,13 +194,17 @@ export async function isPythonProjectSyncCurrent(projectPath, stampFileName) {
 export async function installPythonProjectDependencies(
   projectPath,
   dependencies,
-  { stdio = 'pipe' } = {}
+  { stdio = 'pipe', measurements } = {}
 ) {
   if (dependencies.length === 0) {
     return
   }
 
   const lock = releaseSourceLock(projectPath, PYTHON_LOCK_FILE_NAME)
+  if (measurements && lock) {
+    await measurements.install(dependencies, lock)
+    stdio = ['ignore', 'inherit', [measurements.observe, 'pipe', 'inherit']]
+  }
   await runPythonInstaller(projectPath, [
     'install', '--python', getProjectVenvPythonPath(projectPath),
     ...(lock ? ['--require-hashes', '-r', lock] : dependencies)

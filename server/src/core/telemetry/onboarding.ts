@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 
 import { isOnboardingFailure, type OnboardingFailure } from './onboarding-reasons'
 import { ensureInstallationIdentity } from '../installation-identity'
+import { createPreparationReporter, type PreparationReporter } from './preparation'
 import { EVENT_ENDPOINT, getReportingInstallation, sendReport, SERVER_OS } from './reporting'
 import type { InstallStep, OnboardingMetric, OnboardingReport } from './onboarding-contract'
 
@@ -27,12 +28,17 @@ export function buildOnboardingReport(
 /**
  * Desktop runs before the server queue exists. Never delay installation for reporting.
  */
-export function startSetupReporting(version: string): (
-  step: InstallStep, outcome: OnboardingMetric['outcome'], reason?: OnboardingFailure
-) => void {
+export function startSetupReporting(version: string): {
+  (step: InstallStep, outcome: OnboardingMetric['outcome'], reason?: OnboardingFailure): void
+  preparation: PreparationReporter
+} {
   const identity = ensureInstallationIdentity().then(getReportingInstallation).catch(() => undefined)
+  const preparation = createPreparationReporter(version)
 
-  return (step, outcome, reason) => {
+  function report(step: InstallStep, outcome: OnboardingMetric['outcome'], reason?: OnboardingFailure): void {
+    if (outcome !== 'started') {
+      preparation.finish(outcome)
+    }
     const at = Date.now()
     void identity.then(async (installation) => {
       if (installation) {
@@ -41,4 +47,6 @@ export function startSetupReporting(version: string): (
       }
     }).catch(() => undefined)
   }
+
+  return Object.assign(report, { preparation })
 }

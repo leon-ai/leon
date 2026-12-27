@@ -4,6 +4,7 @@ import path from 'node:path'
 import { PROFILE_TOOLS_PATH, TOOLS_PATH } from '@/constants'
 import { isCatalogInstalled } from '@/core/catalog/activation'
 
+import { dependencyMeasurements } from './dependency-measurements'
 import { createSetupStatus } from './setup-status'
 import { SetupUI } from './setup-ui'
 import {
@@ -49,7 +50,10 @@ const getTools = async (toolsPath) => {
         path.join(PROFILE_TOOLS_PATH, toolkitEntry.name, toolEntry.name))) {
         continue
       }
-      tools.push({ toolPath, name: manifest.name || toolEntry.name })
+      const publicId = toolsPath === TOOLS_PATH && manifest.maintenance === 'official'
+        ? [toolkitEntry.name, toolEntry.name].join('.')
+        : undefined
+      tools.push({ toolPath, name: manifest.name || toolEntry.name, publicId })
     }
   }
 
@@ -59,9 +63,9 @@ const getTools = async (toolsPath) => {
 /**
  * Sync tool dependencies next to each tool source folder.
  * @param {(label: string) => void} [onProgress]
- * @param {{staging?: boolean}} [options]
+ * @param {{staging?: boolean, measure?: boolean}} [options]
  */
-export default async function setupToolsDependencies(onProgress, { staging = false } = {}) {
+export default async function setupToolsDependencies(onProgress, { staging = false, measure = false } = {}) {
   const status = createSetupStatus('Setting up tool dependencies...').start()
 
   try {
@@ -70,10 +74,11 @@ export default async function setupToolsDependencies(onProgress, { staging = fal
       ...(staging ? [] : await getTools(PROFILE_TOOLS_PATH))
     ]
 
-    for (const [index, { toolPath, name }] of tools.entries()) {
+    for (const [index, { toolPath, name, publicId }] of tools.entries()) {
       const label = `${name} tool (${index + 1}/${tools.length})`
       const progress = `Tool dependencies: ${label}`
-      const getInstallOptions = (language) => ({
+      const getInstallOptions = (language, manager) => ({
+        measurements: measure && publicId ? dependencyMeasurements(publicId, manager) : undefined,
         // Preserve live installer output while keeping stderr available for diagnosis.
         stdio: ['ignore', 'inherit', ['pipe', 'inherit']],
         onInstall() {
@@ -92,14 +97,19 @@ export default async function setupToolsDependencies(onProgress, { staging = fal
         const sourcePath = path.join(toolPath, sourceFolder)
 
         // A Node.js wrapper may depend on a Python CLI; manifests determine what to install.
-        await syncNodejsSourceDependencies(
-          sourcePath,
-          getInstallOptions('Node.js')
-        )
-        await syncPythonSourceDependencies(
-          sourcePath,
-          getInstallOptions('Python')
-        )
+        for (const [sync, language, manager] of [
+          [syncNodejsSourceDependencies, 'Node.js', 'pnpm'],
+          [syncPythonSourceDependencies, 'Python', 'uv']
+        ]) {
+          const options = getInstallOptions(language, manager)
+
+          try {
+            await sync(sourcePath, options)
+          } catch (error) {
+            options.measurements?.finish('failed')
+            throw error
+          }
+        }
       }
     }
 

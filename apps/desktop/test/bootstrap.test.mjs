@@ -20,7 +20,7 @@ const { createBootstrap, coreReady } = await import('../.generated/src/bootstrap
 const { createProgressStore, SetupPhase } = await import('../.generated/src/progress.js')
 const { controlCore, createCoreService, serviceDefinition, stopCoreAndWait } = await import('../.generated/src/service.js')
 const { runCommand } = await import('../.generated/src/process.js')
-const { activateRuntime, currentRuntime, FileDownloader, getProfilePaths, runtimePlatform } = await import('../.generated/runtime/bootstrap-runtime.mjs')
+const { activateRuntime, currentRuntime, FileDownloader, getProfilePaths, runtimePlatform, startSetupReporting } = await import('../.generated/runtime/bootstrap-runtime.mjs')
 const { default: contract } = await import('../.generated/runtime/bootstrap-contract.mjs')
 const { DESKTOP_CORE_PROTOCOL_VERSION } = await import('../../../bridges/runtime/contracts/distribution.js')
 const { CORE_READY_EVENT } = await import('../../../bridges/runtime/contracts/update-status.js')
@@ -632,4 +632,40 @@ test('bootstrap runtime imports only Node built-ins after bundling', async () =>
     `const runtime = await import(${JSON.stringify(new URL(`file://${destination}`).href)}); if (!runtime.FileDownloader || !runtime.getProfilePaths) process.exit(1)`],
   { cwd: temporary, env: { ...process.env, LEON_HOME: path.join(temporary, 'isolated-home') } })
   assert.equal(typeof FileDownloader.downloadFile, 'function')
+})
+
+test('preparation batches prioritize failures and exclude private output and installation identity', async (context) => {
+  const batches = []
+  context.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const report = JSON.parse(body)
+    if (report.kind === 'preparation') {
+      batches.push(report)
+    }
+    return new Response(null, { status: 204 })
+  })
+
+  const report = startSetupReporting(contract.sourceVersion)
+  const sample = {
+    kind: 'package', tool: 'a'.repeat(64), dependency: 'b'.repeat(64),
+    operation: 'fetch', direct: true, manager: 'pnpm', outcome: 'completed'
+  }
+  for (let ms = 1; ms <= 200; ms++) {
+    report.preparation.record({ ...sample, ms })
+  }
+  report.preparation.record({ ...sample, ms: 1, outcome: 'failed' })
+  report.preparation.record({ ...sample, ms: 999, path: 'private' })
+  report.preparation.task('setupToolsDependencies', false)
+  report.preparation.installing(sample.tool, 'uv')
+  report('tools', 'cancelled')
+  await until(() => batches.length === 1, 'preparation batch')
+
+  const [batch] = batches
+  assert.equal(batch.installation, undefined)
+  assert.ok(Buffer.byteLength(JSON.stringify(batch)) < 65_536)
+  assert.ok(!JSON.stringify(batch).includes('private'))
+  assert.deepEqual(batch.samples.filter((row) => row.outcome === 'cancelled').map((row) => row.kind), ['task', 'tool'])
+  const packages = batch.samples.filter((row) => row.kind === 'package')
+  assert.equal(packages.length, 40)
+  assert.equal(packages[0].outcome, 'failed')
+  assert.equal(packages[1].ms, 200)
 })

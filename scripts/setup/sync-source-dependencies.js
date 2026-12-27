@@ -176,7 +176,7 @@ export async function lockReleaseDependencies(payload, files) {
  */
 export const syncNodejsSourceDependencies = async (
   sourcePath,
-  { onInstall, stdio = 'pipe', lockOnly = false } = {}
+  { onInstall, measurements, stdio = 'pipe', lockOnly = false } = {}
 ) => {
   sourcePath = path.resolve(sourcePath)
 
@@ -206,6 +206,7 @@ export const syncNodejsSourceDependencies = async (
     await isSyncCurrent(fingerprint, stampPath, nodeModulesPath) &&
     getMissingNodejsDependencies(manifest, nodeModulesPath).length === 0
   ) {
+    measurements?.finish('current')
     return
   }
 
@@ -228,7 +229,13 @@ export const syncNodejsSourceDependencies = async (
     return
   }
 
+  measurements?.begin()
   onInstall?.()
+  if (measurements && lock) {
+    await measurements.install(manifest.dependencies, lock)
+    installArgs.push('--reporter', 'ndjson')
+    stdio = ['ignore', 'inherit', [measurements.observe, 'pipe', 'inherit']]
+  }
 
   // A failed repair must not leave an earlier success stamp behind.
   await fs.promises.rm(stampPath, { force: true })
@@ -249,6 +256,7 @@ export const syncNodejsSourceDependencies = async (
   }
 
   await markSourceDependenciesAsSynced(sourcePath, fingerprint)
+  measurements?.finish('completed')
 }
 
 /**
@@ -257,7 +265,7 @@ export const syncNodejsSourceDependencies = async (
  */
 export const syncPythonSourceDependencies = async (
   sourcePath,
-  { onInstall, stdio = 'pipe' } = {}
+  { onInstall, measurements, stdio = 'pipe' } = {}
 ) => {
   const manifestPath = path.join(sourcePath, PYPROJECT_FILE_NAME)
   const venvPath = path.join(sourcePath, VENV_DIR_NAME)
@@ -268,14 +276,17 @@ export const syncPythonSourceDependencies = async (
   }
 
   if (await isPythonProjectSyncCurrent(sourcePath, PYTHON_SYNC_STAMP)) {
+    measurements?.finish('current')
     return
   }
 
   const dependencies = await getPyprojectDependencies(sourcePath)
   const fingerprint = await getPythonProjectSyncFingerprint(sourcePath)
 
+  measurements?.begin()
   onInstall?.()
 
+  const venvStart = performance.now()
   await fs.promises.rm(venvPath, { recursive: true, force: true })
   await execa(UV_RUNTIME_BIN_PATH, [
       'venv',
@@ -283,10 +294,13 @@ export const syncPythonSourceDependencies = async (
       PYTHON_RUNTIME_BIN_PATH,
       venvPath
     ], { cwd: sourcePath, stdio }).catch((error) => {
+      measurements?.venv(venvStart, 'failed')
       throw Object.assign(error, { setupReason: 'runtime_provisioning' })
     })
 
-  await installPythonProjectDependencies(sourcePath, dependencies, { stdio })
+  measurements?.venv(venvStart, 'completed')
+  await installPythonProjectDependencies(sourcePath, dependencies, { stdio, measurements })
 
   await fs.promises.writeFile(stampPath, fingerprint)
+  measurements?.finish('completed')
 }
