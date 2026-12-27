@@ -17,6 +17,7 @@ export async function collectRuntimeAssets(directory, verified, output, {
 } = {}) {
   const assets = []
   const files = []
+  const packages = new Set()
   for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
     if (!entry.isDirectory()) {
       continue
@@ -57,6 +58,9 @@ export async function collectRuntimeAssets(directory, verified, output, {
     assert.equal(hash.digest('hex'), asset.sha256)
     assets.push({ name: asset.name, platform: asset.platform, sha256: asset.sha256, bytes: asset.bytes })
     files.push(file)
+    for (const pin of metadata.toolPackages ?? []) {
+      packages.add(JSON.stringify(pin))
+    }
   }
   assert(REQUIRED_RUNTIME_PLATFORMS.every((platform) => assets.some((asset) => asset.platform === platform)),
     'Every supported release platform must have a verified runtime archive')
@@ -72,5 +76,12 @@ export async function collectRuntimeAssets(directory, verified, output, {
   verifyRuntimeManifest(signed, publicKey)
   const manifest = path.join(output, RUNTIME_RELEASE_ASSET)
   await fs.writeFile(manifest, JSON.stringify(signed, null, 2) + '\n')
+  // Keep the public package index out of the OTA manifest and update feed.
+  if (packages.size) {
+    const index = path.join(output, 'leon-tool-packages.json')
+    await fs.writeFile(index, '[' + [...packages].sort().join(',') + ']\n')
+    files.push(index)
+  }
+
   return [...files, manifest]
 }

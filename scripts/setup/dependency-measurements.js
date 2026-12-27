@@ -5,7 +5,7 @@ import { reportSetupProgress } from './setup-progress'
 
 const UV_DOWNLOAD = /^Downloading ([\w.-]+) \(/
 const UV_DOWNLOADED = /^\s*Downloaded ([\w.-]+)\s*$/
-const UV_PIN = /^([\w.-]+)==([^\s;]+)/
+export const UV_PIN = /^([\w.-]+)==([^\s;]+)/
 const MAX_TRACKED_PACKAGES = 2_048
 
 function label(value) {

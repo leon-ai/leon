@@ -125,7 +125,7 @@ export async function buildRuntime({ source = process.cwd(), output, development
     }, null, 2))
     // Tool dependency hooks load the TypeScript configs above during lock generation.
     const { lockReleaseDependencies } = await import(pathToFileURL(path.join(serverDist, 'scripts/setup/sync-source-dependencies.js')).href)
-    await lockReleaseDependencies(payload, files)
+    const toolPackages = await lockReleaseDependencies(payload, files)
     await fs.cp(serverDist, path.join(payload, 'server/dist'), { recursive: true })
     await fs.cp(webDist, path.join(payload, 'apps/web/dist'), { recursive: true })
     // Source workers keep their bridge-owned dependencies, apart from the server's.
@@ -156,7 +156,7 @@ export async function buildRuntime({ source = process.cwd(), output, development
     }
     const asset = { platform, name, sha256: hash.digest('hex'), bytes: (await fs.stat(archive)).size }
     await fs.writeFile(path.join(output, RUNTIME_RELEASE_ASSET), JSON.stringify({ schemaVersion: RUNTIME_SCHEMA_VERSION,
-      version: manifest.version, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, assets: [asset] }, null, 2))
+      version: manifest.version, desktopProtocolVersion: DESKTOP_CORE_PROTOCOL_VERSION, assets: [asset], toolPackages }, null, 2))
     return asset
   } finally {
     await fs.rm(staging, { recursive: true, force: true })
