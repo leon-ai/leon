@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "2.0.0-alpha.0.41",
+  "version": "2.0.0-alpha.0.42",
   "date": "2026-12-27",
   "desktop": {
     "minimumServerVersion": "2.0.0-alpha.0.34"
