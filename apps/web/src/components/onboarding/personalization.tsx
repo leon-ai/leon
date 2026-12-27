@@ -6,11 +6,12 @@ import { ChoiceWidget, type ChoiceOption } from '../../../../../aurora/src/v2/wi
 import {
   INTRODUCTION_FIELDS, INTRODUCTION_DETAIL_LIMIT, INTRODUCTION_REPLY_LIMIT,
   FELLOW_CONSENT, MUSIC_CHOICES,
-  introductionReply, introductionReplyId, introductionSourceLabel,
-  type IntroductionResponse, type IntroductionDetails, type IntroductionField, type IntroductionSource
+  introductionReply, introductionReplyId, introductionField, introductionLabel, introductionSourceLabel,
+  type IntroductionResponse, type IntroductionField, type IntroductionKey, type IntroductionSource
 } from '../../../../../bridges/runtime/contracts/onboarding'
 import { useIntroductionMusic } from './introduction-music'
 import { Button } from '@/components/button'
+import { Icon } from '@/components/icon'
 import { Input } from '@/components/input'
 import { QueryInput } from '@/components/query-input'
 import { starterOptions, starterQueryKey } from '@/data/starters'
@@ -96,11 +97,11 @@ export function useSessionIntroduction(sessionId: string) {
       await response.mutateAsync(input)
     },
     memories: introduction.remembered.map((field) => <Button key={field}
-      onClick={() => response.mutate({ action: 'undo', step: field })}>Undo · {INTRODUCTION_FIELDS[field]}</Button>)
+      onClick={() => response.mutate({ action: 'undo', step: field })}>Undo · {introductionLabel(field)}</Button>)
   } : undefined)
 }
 
-interface IntroductionControlsProps extends Pick<Introduction, 'step' | 'turn' | 'details' | 'sources'> {
+interface IntroductionControlsProps extends Pick<Introduction, 'step' | 'turn' | 'details' | 'sources' | 'origins' | 'coverage'> {
   shareMetrics?: boolean
   playOpening: boolean
   suggestedName?: string | undefined
@@ -141,7 +142,7 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
     {props.shareMetrics && <QuestionView step={step} />}
     {failed && <p role="alert">I couldn’t finish that step. Please try again or skip it.</p>}
     {music.unavailable && <p role="status">I couldn’t play the music. We can still chat.</p>}
-    {step === 'review' ? <ReviewDetails details={props.details ?? {}} onRespond={onRespond} />
+    {step === 'review' ? <ReviewDetails {...props} />
     : step === 'music' ?
       <IntroductionChoices title="Music" options={MUSIC_CHOICES} onChoose={async (choice) => {
         if (choice === 'play') {
@@ -187,8 +188,25 @@ function FellowChoices({ sources, onRespond }: Pick<IntroductionControlsProps, '
   </>
 }
 
-function ReviewDetails({ details, onRespond }: Pick<IntroductionControlsProps, 'onRespond'> & { details: IntroductionDetails }) {
+const REVIEW_GROUPS = [
+  { title: 'A little about you', icon: 'user-settings', fields: ['name', 'fullName', 'city', 'language', 'background', 'email'] },
+  { title: 'What you’re building', icon: 'lightbulb', fields: ['work', 'project'] },
+  { title: 'Life outside work', icon: 'palette', fields: ['family', 'interest', 'routine'] },
+  { title: 'How I can help', icon: 'chat-smile-2', fields: ['communication', 'preference'] }
+] satisfies { title: string, icon: string, fields: IntroductionField[] }[]
+
+function ReviewDetails({ details = {}, origins = {}, coverage, onRespond }: IntroductionControlsProps) {
   const [values, setValues] = useState(details)
+  const [editing, setEditing] = useState<IntroductionKey[]>([])
+  const keys = Object.keys(values) as IntroductionKey[]
+  const groups = Map.groupBy(keys, introductionField)
+  const counts = []
+  if (coverage?.memories) {
+    counts.push(coverage.memories.toLocaleString() + (coverage.memories === 1 ? ' note' : ' notes'))
+  }
+  if (coverage?.messages) {
+    counts.push(coverage.messages.toLocaleString() + (coverage.messages === 1 ? ' message' : ' messages'))
+  }
 
   return <form className="introduction-details" onSubmit={(event) => {
     event.preventDefault()
@@ -196,24 +214,46 @@ function ReviewDetails({ details, onRespond }: Pick<IntroductionControlsProps, '
       // The mutation reports failures inline and keeps edits available for retry.
     })
   }}>
-    <p>I’ll save only the details you keep. Our conversation stays in your history.</p>
-    <p>To suggest things we can do together, I may share app names and saved details about
-      your work, interests and city with your chosen model.</p>
-    {(Object.keys(values) as IntroductionField[]).map((field) => <div key={field}>
-      <label>{INTRODUCTION_FIELDS[field]}
-        <Input ariaLabel={INTRODUCTION_FIELDS[field]} type={field === 'email' ? 'email' : 'text'}
-          required maxLength={INTRODUCTION_DETAIL_LIMIT} value={values[field] ?? ''}
-          onChange={(event) => setValues({ ...values, [field]: event.target.value })} />
-      </label>
-      <Button iconName="close" ariaLabel={'Remove ' + INTRODUCTION_FIELDS[field]} onClick={() => {
-        const remaining = { ...values }
-        delete remaining[field]
-        setValues(remaining)
-      }} />
-    </div>)}
-    <div>
+    <p aria-live="polite">
+      {counts.length > 0 && <>I searched {counts.join(' and ')} on this device. </>}
+      {keys.length ? <>I’ll remember {keys.length === 1 ? 'this detail' : 'these ' + keys.length + ' details'} if you save them.</>
+        : 'I won’t save any details.'}
+    </p>
+    {REVIEW_GROUPS.map(({ title, icon, fields }) => {
+      const items = fields.flatMap((field) => groups.get(field) ?? [])
+      if (!items.length) {
+        return null
+      }
+      return <section key={title} aria-label={title}>
+        <h3><Icon name={icon + '-line'} />{title}</h3>
+        {items.map((key) => {
+          const label = introductionLabel(key)
+          const origin = values[key] === details[key] && origins[key]
+          return <div className="introduction-fact" key={key}>
+            <div>
+              {editing.includes(key)
+                ? <Input autoFocus ariaLabel={label} type={key === 'email' ? 'email' : 'text'}
+                    required maxLength={INTRODUCTION_DETAIL_LIMIT} value={values[key] ?? ''}
+                    onChange={(event) => setValues({ ...values, [key]: event.target.value })} />
+                : <span>{values[key]}</span>}
+              <small>{INTRODUCTION_FIELDS[introductionField(key)]}{origin && <> · From {origin}</>}</small>
+            </div>
+            {!editing.includes(key) && <Button compact tone="muted" iconName="edit" ariaLabel={'Edit ' + label}
+              onClick={() => setEditing([...editing, key])} />}
+            <Button compact tone="muted" iconName="close" ariaLabel={'Remove ' + label} onClick={() => {
+              const remaining = { ...values }
+              delete remaining[key]
+              setValues(remaining)
+            }} />
+          </div>
+        })}
+      </section>
+    })}
+    <p>Our conversation stays in your history. To suggest things to do together, I may share app names
+      and saved details about your work, interests and city with your chosen model.</p>
+    <div className="introduction-actions">
       <Button onClick={() => onRespond({ action: 'skip' })}>Skip</Button>
-      {Object.keys(values).length > 0 && <Button variant="primary" type="submit">Save these details</Button>}
+      {keys.length > 0 && <Button variant="primary" type="submit">Save these details</Button>}
     </div>
   </form>
 }

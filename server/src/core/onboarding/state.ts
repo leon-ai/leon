@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { getProfilePaths } from '../profile-runtime/profile-paths'
 import { FileHelper } from '@/helpers/file-helper'
 import {
-  INTRODUCTION_TOPICS, type Introduction, type IntroductionStep, type IntroductionDetails, type IntroductionSource
+  INTRODUCTION_TOPICS, type Introduction, type IntroductionStep, type IntroductionDetails,
+  type IntroductionSource, type IntroductionCoverage
 } from '@@/bridges/runtime/contracts/onboarding'
 
 export interface SetupState {
@@ -14,6 +15,8 @@ export interface SetupState {
   suggestedName?: string
   memories: IntroductionDetails
   draft?: IntroductionDetails
+  origins?: IntroductionDetails
+  coverage?: IntroductionCoverage
   sources?: IntroductionSource[]
   resumeStep?: IntroductionStep
   turn?: number
@@ -66,7 +69,10 @@ export function introduction(state: SetupState, local = false): Introduction {
     sessionId: state.sessionId,
     turn: state.turn ?? 0,
     ...(local && state.step === 'fellows' && { sources: state.sources ?? [] }),
-    ...(state.step === 'review' && { details: state.draft ?? {} }),
+    ...(state.step === 'review' && {
+      details: state.draft ?? {}, origins: state.origins ?? {},
+      ...(state.coverage && { coverage: state.coverage })
+    }),
     step: state.step,
     ...(state.suggestedName && { suggestedName: state.suggestedName }),
     remembered: Object.keys(state.memories) as Introduction['remembered']

@@ -11,10 +11,46 @@ export const INTRODUCTION_REPLY_LIMIT = 1_024
 export const INTRODUCTION_DETAIL_LIMIT = 160
 export const INTRODUCTION_FIELDS = {
   name: 'Preferred name', fullName: 'Full name', city: 'Home city', work: 'Work',
-  interest: 'Hobbies', family: 'Family and relationships', email: 'Email address'
+  interest: 'Hobbies', family: 'Family and relationships', email: 'Email address',
+  language: 'Language', background: 'Personal background', project: 'Long-term project',
+  communication: 'Communication preference', preference: 'Lasting preference', routine: 'Routine'
 }
 export type IntroductionField = keyof typeof INTRODUCTION_FIELDS
-export type IntroductionDetails = Partial<Record<IntroductionField, string>>
+const REPEATABLE_FIELDS = new Set<IntroductionField>([
+  'work', 'interest', 'family', 'language', 'background', 'project', 'communication', 'preference', 'routine'
+])
+export const INTRODUCTION_FACT_LIMIT = 16
+export type IntroductionKey = IntroductionField | `${IntroductionField}.${number}`
+export type IntroductionDetails = Partial<Record<IntroductionKey, string>>
+
+/**
+ * Stable keys keep edits and undo attached to the same fact when a sibling is removed.
+ */
+export function introductionKeys(field: IntroductionField): IntroductionKey[] {
+  const keys: IntroductionKey[] = [field]
+  if (REPEATABLE_FIELDS.has(field)) {
+    for (let index = 2; index <= INTRODUCTION_FACT_LIMIT; index++) {
+      keys.push(`${field}.${index}`)
+    }
+  }
+  return keys
+}
+
+/**
+ * Resolve the profile category shared by all facts of one kind.
+ */
+export function introductionField(key: IntroductionKey): IntroductionField {
+  return key.split('.')[0] as IntroductionField
+}
+
+/**
+ * Distinguish repeated details in review and undo controls.
+ */
+export function introductionLabel(key: IntroductionKey): string {
+  const number = key.split('.')[1]
+  return INTRODUCTION_FIELDS[introductionField(key)] + (number ? ' ' + number : '')
+}
+
 export const INTRODUCTION_WAVE = '👋'
 export const INTRODUCTION_OPENING = [
   INTRODUCTION_WAVE + ' Hi, I’m Leon. I just came to life.',
@@ -42,7 +78,7 @@ export const INTRODUCTION_QUESTIONS = {
   fellows: 'May I use their notes and messages to get to know you better?',
   city: 'Which city do you call home? I’ll use it for local weather and Vibes.',
   about: 'I’d love to know a little more about you. 😊 Share as much or as little as you like.',
-  review: 'Here’s what I picked up. What would you like me to remember?',
+  review: 'Here’s what I’ve learned about you. What should I remember?',
   home: 'I’m ready when you are. Shall we go home? 🏠'
 }
 export const INTRODUCTION_TOPICS = {
@@ -105,7 +141,7 @@ export type IntroductionResponse =
   | { action: 'skip' | 'finish' }
   | { action: 'import', sources: string[] }
   | { action: 'confirm', details: IntroductionDetails }
-  | { action: 'undo', step: IntroductionField }
+  | { action: 'undo', step: IntroductionKey }
 
 /**
  * Keep pending feed entries and saved messages on the same turn across retries.
@@ -161,7 +197,9 @@ export interface Introduction {
   sessionId: string
   step: IntroductionStep
   suggestedName?: string
-  remembered: IntroductionField[]
+  remembered: IntroductionKey[]
+  origins?: IntroductionDetails
+  coverage?: IntroductionCoverage
   turn?: number
   sources?: IntroductionSource[]
   details?: IntroductionDetails

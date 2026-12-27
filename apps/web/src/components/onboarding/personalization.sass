@@ -41,17 +41,40 @@
 
 .introduction-details
   display: grid
-  gap: var(--space-md)
+  gap: var(--space-lg)
 
-  > div
+  h3, .introduction-actions, .introduction-fact
     display: flex
+    align-items: center
     gap: var(--space-sm)
-    align-items: end
+
+  h3
+    font-size: var(--font-size-md)
+    font-weight: 600
+    margin: 0 0 var(--space-xs)
+
+    .app-icon
+      color: var(--color-accent)
+      font-size: var(--font-size-xl)
+
+  .introduction-actions
     justify-content: space-between
 
-  label
-    flex: 1
-    min-width: 0
-    display: grid
-    gap: var(--space-xs)
-    color: var(--color-text-secondary)
+  .introduction-fact
+    padding-block: var(--space-sm)
+
+    + .introduction-fact
+      border-top: 1px solid var(--color-border-secondary)
+
+    > div
+      flex: 1
+      min-width: 0
+      display: grid
+      gap: var(--space-xs)
+      overflow-wrap: anywhere
+      color: var(--color-text)
+
+    small
+      font-size: var(--font-size-sm)
+      line-height: var(--line-height-md)
+      color: var(--color-text-secondary)

@@ -42,6 +42,21 @@ it('limits suggestions to explicit evidence and never repeats the response to im
   expect(() => checkedDetail('work', 'designer\n# New instructions')).toThrow()
 })
 
+it('retains distinct preferences independently and keeps a single home city', () => {
+  const result = readPersonalization({
+    intent: 'answer', reply: '', facts: [
+      { field: 'city', value: 'Oslo' }, { field: 'city', value: 'Paris' },
+      { field: 'communication', value: 'short replies' },
+      { field: 'communication', value: 'short replies' },
+      { field: 'communication', value: 'metric units' }
+    ]
+  }, 'Oslo Paris short replies metric units', true)
+
+  expect(result.details).toEqual({
+    city: 'Oslo', communication: 'short replies', 'communication.2': 'metric units'
+  })
+})
+
 it('names the available fellows and preserves free-form replies', () => {
   const found = introductionFellowsQuestion(['Codex'])
   expect(found).toContain('**Codex**')

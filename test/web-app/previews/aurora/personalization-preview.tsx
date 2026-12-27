@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import {
   introductionFellowsQuestion, introductionQuestion, introductionReply, nextIntroductionStep, INTRODUCTION_OPENING,
-  homeMessage, INTRODUCTION_REPLY_LIMIT, type IntroductionDetails, type IntroductionStep
+  homeMessage, introductionSourceLabel, INTRODUCTION_REPLY_LIMIT, type IntroductionDetails, type IntroductionStep
 } from '../../../../bridges/runtime/contracts/onboarding'
 import { AMBIENT_CONDITIONS_QUERY_KEY } from '@/data/ambient-conditions'
 import { sessionsQueryOptions, SessionStatus, type SessionsPage } from '@/data/sessions'
@@ -77,8 +77,17 @@ function leonMessage(id: string, finalAnswer: string, saved?: string): FeedEntry
 }
 
 const SOURCES = [
-  { id: 'hermes', kind: 'memories' as const, fellow: 'Hermes Agent', details: { interest: 'planning a garden' } },
-  { id: 'codex', kind: 'messages' as const, fellow: 'Codex', details: { work: 'illustration' } }
+  {
+    id: 'hermes', kind: 'memories' as const, fellow: 'Hermes Agent', count: 3,
+    details: { interest: 'planning a garden', language: 'Norwegian', routine: 'Sunday walks by the fjord' }
+  },
+  {
+    id: 'codex', kind: 'messages' as const, fellow: 'Codex', count: 148,
+    details: {
+      work: 'illustration', 'interest.2': 'sketching', project: 'A field guide to Nordic birds',
+      communication: 'Show me a visual example before walking me through the details'
+    }
+  }
 ]
 const REVIEW = 'What do you remember about me?'
 /** Use the full session view with sample answers, isolated from the owner's history and profile. */
@@ -100,13 +109,24 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
   const [mode, setMode] = useState<'talking' | 'finished' | 'review' | 'sent'>(home ? 'finished' : 'talking')
   const composerRef = useRef<QueryInputHandle>(null)
   const [occupied, setOccupied] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const coverage = { memories: 0, messages: 0 }
+  const origins: IntroductionDetails = {}
+  for (const source of SOURCES) {
+    if (selected.includes(source.id)) {
+      coverage[source.kind] += source.count
+      for (const key of Object.keys(source.details) as (keyof IntroductionDetails)[]) {
+        origins[key] = introductionSourceLabel(source.fellow, source.kind)
+      }
+    }
+  }
   const [searched, setSearched] = useState(false)
   const [step, setStep] = useState<IntroductionStep>('name')
   const [details, setDetails] = useState<IntroductionDetails>(home
     ? { name: 'Alex', interest: 'drawing birds in watercolor', work: 'I teach third grade science', city: 'Vancouver' }
     : {})
   const review = Object.keys(details).length
-    ? 'I’ll remember ' + new Intl.ListFormat('en').format(Object.values(details)) + '.'
+    ? 'I’ll remember ' + new Intl.ListFormat('en').format(Object.values(details).filter((value) => value !== undefined)) + '.'
     : 'I haven’t saved any details about you.'
   const greeting = step === 'music' && details.name ? 'Nice to meet you, ' + details.name + '.\n\n' : ''
   const question = mode === 'finished' ? homeMessage(details.name) : mode === 'review' ? review
@@ -130,6 +150,7 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
 
   const introduction = useIntroductionControls(mode === 'talking' ? {
     step, details, sources: SOURCES, turn: turns.length,
+    origins, coverage,
     playOpening: true,
     suggestedName,
     memories: Object.entries(details).map(([field, value]) => <Button key={field}
@@ -150,6 +171,7 @@ export function PersonalizationPreview({ onRestart, onClose, suggestedName, home
       } else if (step === 'review') {
         next = {}
       } else if (input.action === 'import') {
+        setSelected(input.sources)
         for (const source of SOURCES) {
           if (input.sources.includes(source.id)) {
             Object.assign(next, source.details)

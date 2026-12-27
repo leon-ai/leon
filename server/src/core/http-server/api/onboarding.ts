@@ -3,7 +3,7 @@ import type { FastifyPluginAsync } from 'fastify'
 
 import { NetworkHelper } from '@/helpers/network-helper'
 import {
-  introductionReplyId, INTRODUCTION_QUESTIONS, INTRODUCTION_FIELDS, INTRODUCTION_DETAIL_LIMIT,
+  introductionReplyId, introductionKeys, INTRODUCTION_QUESTIONS, INTRODUCTION_FIELDS, INTRODUCTION_DETAIL_LIMIT,
   INTRODUCTION_REPLY_LIMIT, type OnboardingStatus
 } from '@@/bridges/runtime/contracts/onboarding'
 import { IS_CI, LLM_DIR_PATH } from '@/constants'
@@ -30,7 +30,8 @@ import { LLMProviders } from '@/core/llm-manager/types'
 import type { APIOptions } from '../http-server'
 
 const step = Type.Union((Object.keys(INTRODUCTION_QUESTIONS) as (keyof typeof INTRODUCTION_QUESTIONS)[]).map((name) => Type.Literal(name)))
-const field = Type.Union((Object.keys(INTRODUCTION_FIELDS) as (keyof typeof INTRODUCTION_FIELDS)[]).map((name) => Type.Literal(name)))
+const fields = Object.keys(INTRODUCTION_FIELDS) as (keyof typeof INTRODUCTION_FIELDS)[]
+const field = Type.Union(fields.flatMap(introductionKeys).map((name) => Type.Literal(name)))
 const command = Type.Union([
   Type.Object({ action: Type.Literal('key'), provider: Type.Enum(LLMProviders),
     model: Type.String(), key: Type.String({ maxLength: 4_096 }) }),

@@ -44,6 +44,8 @@ const scenario: RealAgentScenario = {
       await respond(readSetup(), selected, true, options)
       assert.equal(readSetup().draft?.city, 'Oslo')
       assert.match(readSetup().draft?.interest ?? '', /gardening/i)
+      assert.equal(readSetup().origins?.interest, 'Hermes Agent notes')
+      assert.equal(readSetup().origins?.city, 'Codex messages')
       const after = await CONVERSATION_LOGGER.loadAll({ sessionId })
       const activities = after.at(-1)?.agentResponseTrace?.progressMessages ?? []
       assert.ok(activities.some((entry) => entry.content.includes('Codex')))
@@ -80,12 +82,18 @@ const scenario: RealAgentScenario = {
       assert.equal(review.details.email, 'sam@example.com')
       assert.deepEqual(readOwnerProfileSync(), initial)
 
+      const pending = readSetup()
+      await saveSetup({ ...pending, draft: { ...pending.draft, 'interest.2': 'sketching' } })
       await respond(readSetup(), { step: 'review', action: 'confirm',
-        details: { city: 'Oslo', interest: 'watercolors' } }, false)
+        details: { city: 'Oslo', interest: 'watercolors', 'interest.2': 'sketching' } }, false)
       const saved = readOwnerProfileSync()
       assert.equal(saved.owner_current_city, 'Oslo')
       assert.deepEqual(saved.workAndCareer, initial.workAndCareer)
       assert.ok(saved.preferences.some((line) => line.includes('watercolors')))
+      assert.ok(saved.preferences.some((line) => line.includes('sketching')))
+      assert.equal(readSetup().origins, undefined)
+      await respond(readSetup(), { action: 'undo', step: 'interest.2' }, false)
+      assert.deepEqual(readOwnerProfileSync().preferences, [...initial.preferences, 'Enjoys watercolors'])
       await respond(readSetup(), { action: 'undo', step: 'city' }, false)
       assert.equal(readOwnerProfileSync().owner_current_city, initial.owner_current_city)
       return { review, saved }

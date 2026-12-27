@@ -2,7 +2,8 @@ import {
   homeMessage, INTRODUCTION_OPENING, INTRODUCTION_FIELDS, INTRODUCTION_REPLY_LIMIT,
   introductionFellowsQuestion, introductionReply, introductionReplyId,
   introductionAnswered, introductionQuestion, nextIntroductionStep, type Introduction, type IntroductionStep,
-  type IntroductionField, type IntroductionResponse, type IntroductionDetails
+  introductionField, introductionKeys, type IntroductionKey, type IntroductionField,
+  type IntroductionResponse, type IntroductionDetails
 } from '@@/bridges/runtime/contracts/onboarding'
 import { CONVERSATION_LOGGER, POST_TURN_MAINTENANCE_QUEUE } from '@/core'
 import { CONVERSATION_SESSION_MANAGER } from '../session-manager'
@@ -14,13 +15,15 @@ import { StringHelper } from '@/helpers/string-helper'
 import { listFellowNotes, createFellowSearch } from '../llm-manager/fellows/fellow-notes'
 import type { FellowEnvironment } from '../llm-manager/fellows/fellow-catalog'
 import type { AgentProgressMessage } from '../llm-manager/agent-progress-contract'
-import { checkedDetail, interpretIntroduction } from './personalization'
+import { checkedDetail, interpretIntroduction, nextDetailKey } from './personalization'
 import { suggestOwnerName } from './machine'
 import { finishSetup, introduction, saveSetup, type SetupState } from './state'
 
 const SECTIONS = {
   name: 'identity', fullName: 'identity', city: 'homeAndImportantPlaces', work: 'workAndCareer',
-  interest: 'preferences', family: 'familyAndRelationships', email: 'identity'
+  interest: 'preferences', family: 'familyAndRelationships', email: 'identity',
+  background: 'background', language: 'identity', communication: 'interactionPreferences',
+  project: 'workAndCareer', preference: 'preferences', routine: 'preferences'
 } as const
 
 function message(state: SetupState, who: 'owner' | 'leon', id: string, text: string,
@@ -67,17 +70,18 @@ async function changeMemory(state: SetupState, values: IntroductionDetails, undo
       throw new Error('Owner document changed.')
     }
 
-    for (const field of Object.keys(values) as IntroductionField[]) {
-      const detail = checkedDetail(field, values[field]!)
+    for (const id of Object.keys(values) as IntroductionKey[]) {
+      const field = introductionField(id)
+      const detail = checkedDetail(field, values[id]!)
       const section = SECTIONS[field]
       const line = field === 'interest' ? 'Enjoys ' + detail
         : (field === 'city' ? 'Current city' : INTRODUCTION_FIELDS[field]) + ': ' + detail
       if (undo) {
         profile[section] = profile[section].filter((entry) => entry !== line)
-        delete state.memories[field]
+        delete state.memories[id]
       } else if (!profile[section].includes(line)) {
         profile[section].push(line)
-        state.memories[field] = detail
+        state.memories[id] = detail
       }
       const key = field === 'city' ? 'owner_current_city' : field === 'fullName' ? 'owner_full_name' : null
       if (key && (!profile[key] || profile[key] === detail)) {
@@ -90,7 +94,7 @@ async function changeMemory(state: SetupState, values: IntroductionDetails, undo
 }
 
 /** Only the server decides which question comes next and which facts may be confirmed. */
-export async function respond(state: SetupState, input: IntroductionResponse & { step: IntroductionStep | IntroductionField },
+export async function respond(state: SetupState, input: IntroductionResponse & { step: IntroductionStep | IntroductionKey },
   local: boolean, options: {
     environment?: FellowEnvironment
     onProgress?: (activity: AgentProgressMessage) => void
@@ -156,9 +160,10 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
       })
       // Keep the model and the draft limited to the same unanswered questions.
       const fields = (Object.keys(INTRODUCTION_FIELDS) as IntroductionField[]).filter((field) =>
-        !draft[field] && field !== 'name' && (field !== 'fullName' || draft.name))
+        introductionKeys(field).some((key) => !draft[key]) && field !== 'name' && (field !== 'fullName' || draft.name))
+      const search = notes ? await createFellowSearch(input.sources, options.environment, progress) : undefined
       const result = await interpretIntroduction(step, value, {
-        ...(notes && { search: await createFellowSearch(input.sources, options.environment, progress), fields }),
+        ...(search && { search, fields }),
         question: history.at(-1)?.message || introductionQuestion(step, draft, state.suggestedName),
         recent: history.slice(0, -1).map((entry) => entry.who + ': ' + entry.message),
         ...(local && !notes && { findSources: async (): Promise<number> => {
@@ -167,12 +172,27 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
           return state.sources.length
         } })
       })
+      if (search) {
+        state.coverage = search.coverage
+      }
+
       let added = false
-      for (const field of Object.keys(result.details) as IntroductionField[]) {
-        if (notes && !fields.includes(field)) {
+      for (const id of Object.keys(result.details) as IntroductionKey[]) {
+        const field = introductionField(id)
+        const value = result.details[id]!
+        const key = nextDetailKey(draft, field, value, !notes)
+
+        if (!key || (notes && !fields.includes(field))) {
           continue
         }
-        draft[field] = result.details[field]!
+        draft[key] = value
+        const origin = result.origins?.[id]
+        if (origin) {
+          state.origins ??= {}
+          state.origins[key] = origin
+        } else {
+          delete state.origins?.[key]
+        }
         added = true
       }
       skipped = result.skip
@@ -226,6 +246,8 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
   }
   if (next === 'home') {
     delete state.draft
+    delete state.origins
+    delete state.coverage
   }
   if (next === 'music' && draft.name) {
     reply = 'Nice to meet you, ' + draft.name + '.'
