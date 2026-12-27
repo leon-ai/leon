@@ -10,6 +10,13 @@
   &.sidebar-update-button-downloading
     color: var(--color-accent)
 
+  .update-ring
+    position: absolute
+    inset: 0
+    width: 100%
+    height: 100%
+    transform: rotate(-90deg)
+
   &.sidebar-update-button-ready
     --button-background: var(--color-accent-soft)
     color: var(--color-palette-blue)
@@ -24,3 +31,16 @@
 @media (prefers-reduced-motion: reduce)
   .sidebar-update-button-checking .icon-part-download
     animation: none
+
+@media (prefers-reduced-motion: no-preference)
+  .update-ring circle
+    transition: stroke-dashoffset var(--transition-duration-main) linear
+
+  .update-ring-indeterminate
+    animation: update-ring-spin 1s linear infinite
+
+@keyframes update-ring-spin
+  from
+    transform: rotate(-90deg)
+  to
+    transform: rotate(270deg)

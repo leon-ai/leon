@@ -1,9 +1,8 @@
 import { Icon } from '@/components/icon'
-import { useRef, useState, type CSSProperties, type MouseEvent } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Suspense, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
+import { lazyRouteComponent, Link } from '@tanstack/react-router'
 
 import { Tooltip } from '@/components/tooltip'
-import { CurrentReleaseNotesDialog } from '@/components/update-dialog/installed-update-dialog'
 import { prefetchReleaseNotes } from '@/components/update-dialog/update-release-notes'
 import { getPublicAssetPath, LEON_DISPLAY_VERSION } from '@/config'
 import { useDialogIntent } from '@/layout/app-layout/dialog-intent'
@@ -14,6 +13,10 @@ import { AppShortcutKey, getAppShortcutAria } from '@/utils/keyboard-shortcuts'
 import { restoreOverlayFocus } from '@/utils/overlay-focus'
 
 import './sidebar-footer.sass'
+
+const CurrentReleaseNotesDialog = lazyRouteComponent(
+  () => import('@/components/update-dialog/installed-update-dialog'), 'CurrentReleaseNotesDialog'
+)
 
 const DISCORD_URL = 'https://discord.gg/MNQqqKg'
 const [displayVersion = LEON_DISPLAY_VERSION, buildMetadata] = LEON_DISPLAY_VERSION.split('+', 2)
@@ -119,11 +122,11 @@ export function SidebarFooter({
           </Tooltip>
         </div>
       </div>
-      {releaseNotes && <CurrentReleaseNotesDialog version={displayVersion} open={releaseNotes.open}
+      {releaseNotes && <Suspense fallback={null}><CurrentReleaseNotesDialog version={displayVersion} open={releaseNotes.open}
         onClose={() => setReleaseNotes({ open: false })} onAfterClose={() => {
           setReleaseNotes(null)
           restoreOverlayFocus(releaseNotesButton.current)
-        }} />}
+        }} /></Suspense>}
     </footer>
   )
 }

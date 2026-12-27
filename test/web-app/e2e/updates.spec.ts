@@ -322,13 +322,14 @@ test('keeps an automatic download quiet and ready across page reloads', async ({
     progress: { phase: UpdateStage.Downloading, downloadedBytes: 32, totalBytes: 128 },
     tag: release.tag, error: null }
   await page.goto('./')
-  const downloading = page.getByRole('button', { name: 'Downloading…', exact: true })
+  const downloading = page.getByRole('button', { name: 'Downloading 25%', exact: true })
   await expect(downloading).toBeDisabled()
-  await expect(downloading).toHaveText('')
   await expect(downloading.locator('.icon-part-download')).toHaveCSS('animation-name', 'icon-download')
   await downloading.hover()
   const tooltip = page.getByRole('tooltip')
-  await expect(tooltip).toHaveText('Downloading…')
+  await expect(tooltip).toHaveText('Downloading 25%')
+  ui.updates.state.progress!.downloadedBytes = 128
+  await expect(tooltip).toHaveText('Downloading 100%')
   ui.updates.state.progress!.phase = UpdateStage.Verifying
   await expect(tooltip).toHaveText('Preparing…')
   ui.updates.state.phase = UpdatePhase.Ready

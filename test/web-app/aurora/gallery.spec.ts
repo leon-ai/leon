@@ -1120,9 +1120,17 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Apply light theme', exact: true }).click()
     }
     await page.getByRole('button', { name: 'Updates', exact: true }).click()
-    const downloading = page.getByRole('button', { name: 'Downloading…', exact: true })
+    const downloading = page.getByRole('button', { name: /^Downloading \d+%$/ })
     await expect(downloading).toBeDisabled()
+    const progress = page.getByRole('slider', { name: 'Download progress' })
+    await progress.fill('37')
+    await expect(downloading).toHaveAccessibleName('Downloading 37%')
     await expect(downloading).toHaveText('')
+    await expect(downloading.locator('.app-icon')).toBeVisible()
+    await expect(downloading.locator('.icon-part-download')).toHaveCSS('animation-name', 'none')
+    const ring = downloading.locator('circle[stroke-dasharray]')
+    await expect(ring).toHaveCSS('transition-duration', '0s')
+    await expect(ring).toHaveAttribute('stroke-dashoffset', '63')
     const accent = await downloading.evaluate((element) => {
       const probe = document.createElement('span')
       probe.style.color = 'var(--color-accent)'
@@ -1131,7 +1139,9 @@ for (const theme of ['light', 'dark'] as const) {
       probe.remove()
       return color
     })
-    await expect(downloading.locator('.app-icon')).toHaveCSS('color', accent)
+    await expect(ring).toHaveCSS('stroke', accent)
+    await progress.fill('100')
+    await expect(ring).toHaveAttribute('stroke-dashoffset', '0')
     await expect(page.getByLabel('Update state', { exact: true }).locator('option[value="available"]')).toHaveCount(0)
     await page.getByRole('button', { name: 'Preview installed release notes' }).click()
     const installed = page.getByRole('dialog', { name: 'I’ve grown a little' })
@@ -1152,7 +1162,7 @@ for (const theme of ['light', 'dark'] as const) {
     await dialog.screenshot({ path: testInfo.outputPath(`core-update-${theme}.png`) })
     await dialog.getByRole('button', { name: 'Update Leon' }).click()
     await expect(dialog).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Downloading…', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: /^Downloading \d+%$/ })).toBeDisabled()
     const stage = page.getByLabel('Update state', { exact: true })
     await stage.selectOption('ready')
     await expect(dialog).toHaveCSS('opacity', '1')

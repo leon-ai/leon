@@ -18,6 +18,7 @@ export default function UpdatesPreview() {
   const [installed, setInstalled] = useState(false)
   const [view, setView] = useState('automatic')
   const [stage, setStage] = useState('downloading')
+  const [percent, setPercent] = useState(64)
   const [manual, setManual] = useState(false)
   const ready = stage === 'ready'
   const restart = (): void => {
@@ -49,7 +50,9 @@ export default function UpdatesPreview() {
         <option value="ready">Ready to restart</option>
         <option value="restarting">Restarting</option>
       </select></label>
-      <SidebarUpdateButton available={stage === 'available'} ready={ready}
+      {stage === 'downloading' && <label>Download progress <input type="range" min={0} max={100}
+        value={percent} onChange={(event) => setPercent(event.target.valueAsNumber)} /></label>}
+      <SidebarUpdateButton percent={percent} available={stage === 'available'} ready={ready}
         activity={stage === 'restarting' ? 'updating' : stage === 'downloading' || stage === 'preparing' ? stage : undefined}
         onClick={ready ? restart : () => setOpen(true)} />
       <Button variant="secondary" onClick={() => setInstalled(true)}>Preview installed release notes</Button>

@@ -1,14 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazyRouteComponent } from '@tanstack/react-router'
 
 import { saveWebPreference, WebPreferenceKey } from '@/utils/web-preferences'
 import { useProfile } from '@/data/profile'
 import { useDesktopUpdates } from '@/data/desktop-updates'
 import { useUpdates } from '@/data/updates'
 import { useToast } from '@/components/toast'
-import { InstalledUpdateDialog } from '@/components/update-dialog/installed-update-dialog'
 import { RestartDialog } from '@/components/update-dialog/restart-dialog'
 import { SidebarUpdateButton } from './sidebar-update-button'
-import { UpdatePhase, UpdateStage, type InstalledRelease, type UpdateCheck } from '../../../../../bridges/runtime/contracts/updates'
+import { UpdatePhase, UpdateStage, type InstalledRelease, type UpdateCheck, type UpdateStep } from '../../../../../bridges/runtime/contracts/updates'
+
+const InstalledUpdateDialog = lazyRouteComponent(
+  () => import('@/components/update-dialog/installed-update-dialog'), 'InstalledUpdateDialog'
+)
+
+/**
+ * Weight concurrent downloads by size and wait for all active totals before showing a percentage.
+ */
+function downloadPercent(downloads: (Pick<UpdateStep, 'downloadedBytes' | 'totalBytes'> | null)[]): number | undefined {
+  let received = 0
+  let total = 0
+
+  for (const progress of downloads) {
+    if (!progress || progress.downloadedBytes === null || !progress.totalBytes || progress.totalBytes < 0) {
+      return undefined
+    }
+    received += Math.min(progress.totalBytes, Math.max(0, progress.downloadedBytes))
+    total += progress.totalBytes
+  }
+
+  return total ? Math.floor(received / total * 100) : undefined
+}
 
 /**
  * Connects explicit owner actions to shared update state while keeping checking
@@ -35,8 +57,12 @@ export function SidebarUpdateControl() {
   const offer = query.data?.check
   const native = desktop.query.data
   const installing = apply.isPending || Boolean(state && [UpdatePhase.Scheduled, UpdatePhase.Installing, UpdatePhase.Restarting].some((phase) => phase === state.phase))
-  const downloading = native?.phase === 'downloading' ||
-    (state?.phase === UpdatePhase.Preparing && state.progress?.phase === UpdateStage.Downloading)
+  const downloads = [
+    ...(native?.phase === 'downloading' ? [native.progress] : []),
+    ...(state?.phase === UpdatePhase.Preparing && state.progress?.phase === UpdateStage.Downloading
+      ? [state.progress] : [])
+  ]
+  const downloading = downloads.length > 0
   const preparing = prepare.isPending || state?.phase === UpdatePhase.Preparing || downloading
   const updating = preparing || installing || desktop.install.isPending || native?.phase === 'installing'
   const checking = check.isPending || desktop.check.isPending || openingDialog || native?.phase === 'checking'
@@ -237,11 +263,11 @@ export function SidebarUpdateControl() {
 
   return <>
     <SidebarUpdateButton available={Boolean(offer?.release || native?.version)} ready={ready}
-      activity={activity} onClick={ready ? restart : checkForUpdates} />
+      activity={activity} percent={downloadPercent(downloads)} onClick={ready ? restart : checkForUpdates} />
     <RestartDialog open={ready && (prompt || Boolean(requiredReason))} requiredReason={requiredReason}
       busy={busy} onLater={() => setPrompt(false)} onRestart={restart} />
     {notes && !open && !prompt && !requiredReason &&
-      <InstalledUpdateDialog release={notes} onShown={rememberNotes} onClose={() => setNotes(null)} />}
+      <Suspense fallback={null}><InstalledUpdateDialog release={notes} onShown={rememberNotes} onClose={() => setNotes(null)} /></Suspense>}
     {UpdateDialog && <UpdateDialog check={releaseCheck} open={open} desktop={native}
       onClose={() => setOpen(false)} onAfterClose={() => {
         setReleaseCheck(null)
