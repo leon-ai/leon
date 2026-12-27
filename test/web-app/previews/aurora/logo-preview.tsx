@@ -3,6 +3,8 @@ import { LeonArtwork } from '@/components/leon-artwork/leon-artwork'
 import { Icon } from '@/components/icon'
 import { getPublicAssetPath } from '@/config'
 
+import menuBarIcon from '../../../../apps/desktop/packaging/icons/tray/LeonTemplate.png?url'
+import menuBarIconRetina from '../../../../apps/desktop/packaging/icons/tray/LeonTemplate@2x.png?url'
 import alternateIcon from './leon-blue-matte-pink.png?url'
 import desktopIcon from './leon-dark-matte-pink.png?url'
 import './logo-preview.sass'
@@ -94,6 +96,19 @@ export default function LogoPreview() {
         </header>
         <div className="desktop-startup-frame">
           <DesktopStartupView />
+        </div>
+      </article>
+      <article className="gallery-example">
+        <header>
+          <h2>macOS menu bar</h2>
+          <p>Use a transparent template so macOS can tint the brain to match the menu bar.</p>
+        </header>
+        <div className="logo-preview-themes logo-preview-menu-bar">
+          {THEMES.map(({ theme, label }) => <div key={theme} data-theme={theme}>
+            <span>{label} mode</span>
+            <img src={menuBarIcon} srcSet={`${menuBarIconRetina} 2x`}
+              width="18" height="18" alt={`Leon on a ${theme} menu bar`} />
+          </div>)}
         </div>
       </article>
     </div>

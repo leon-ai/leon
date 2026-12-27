@@ -44,6 +44,10 @@ const background = diagnostics && process.env['LEON_DESKTOP_BACKGROUND'] !== '0'
 const nativeThrottling = process.env['LEON_DESKTOP_NATIVE_THROTTLING'] === '1'
 const frontend = fileURLToPath(new URL('../web/', import.meta.url))
 const windowIcon = fileURLToPath(new URL('../icons/icon.png', import.meta.url))
+// Electron recognizes the Template suffix and loads its @2x sibling on Retina displays.
+const trayIcon = process.platform === 'darwin'
+  ? fileURLToPath(new URL('../icons/LeonTemplate.png', import.meta.url))
+  : windowIcon
 // Match the shared themes while the renderer prepares its first painted frame.
 const WINDOW_BACKGROUNDS = { dark: '#000', light: '#FFF' }
 // The 512 px shell icon includes a 12 px shadow outside the rounded tile.
@@ -51,8 +55,6 @@ const SHELL_SHADOW_INSET = 12
 // The 384 px brain fills about 87% of this centered crop.
 const TRAY_ARTWORK_SIZE = 440
 const LINUX_TRAY_ICON_SIZE = 22
-const MAC_TRAY_ICON_SIZE = 18
-const RETINA_SCALE = 2
 const WINDOWS_TRAY_ICON_SIZE = 16
 const TITLE_BAR_HEIGHT = 36
 const STARTUP_WINDOW_SIZE = 344
@@ -524,6 +526,10 @@ async function openLogs(file: string | undefined): Promise<void> {
  * icon's rounded outline. Composite before downsampling to retain smooth edges.
  */
 function trayArtwork(icon: NativeImage): NativeImage {
+  if (process.platform === 'darwin') {
+    return icon
+  }
+
   const { width } = icon.getSize()
   const inset = (width - TRAY_ARTWORK_SIZE) / 2
   const size = { width: TRAY_ARTWORK_SIZE, height: TRAY_ARTWORK_SIZE }
@@ -546,8 +552,7 @@ function trayArtwork(icon: NativeImage): NativeImage {
 }
 
 /**
- * Supply both macOS image representations. Windows uses a single bitmap
- * for the notification area, sized for the primary display's scale.
+ * Size the color bitmap for the desktop shell while preserving the native macOS template.
  */
 function trayImage(artwork: NativeImage): NativeImage {
   if (process.platform === 'win32') {
@@ -556,19 +561,7 @@ function trayImage(artwork: NativeImage): NativeImage {
     return artwork.resize({ width: Math.round(WINDOWS_TRAY_ICON_SIZE * scaleFactor) })
   }
 
-  if (process.platform === 'darwin') {
-    const icon = artwork.resize({ width: MAC_TRAY_ICON_SIZE })
-    const retina = artwork.resize({ width: MAC_TRAY_ICON_SIZE * RETINA_SCALE })
-
-    icon.addRepresentation({
-      scaleFactor: RETINA_SCALE,
-      buffer: retina.toPNG()
-    })
-
-    return icon
-  }
-
-  return artwork.resize({ width: LINUX_TRAY_ICON_SIZE })
+  return process.platform === 'darwin' ? artwork : artwork.resize({ width: LINUX_TRAY_ICON_SIZE })
 }
 
 /**
@@ -580,7 +573,7 @@ function createTray(): Tray | undefined {
   }
 
   try {
-    const icon = nativeImage.createFromPath(windowIcon)
+    const icon = nativeImage.createFromPath(trayIcon)
     if (icon.isEmpty()) {
       return undefined
     }
