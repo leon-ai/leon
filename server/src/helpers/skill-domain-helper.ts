@@ -21,7 +21,7 @@ import { FileHelper } from '@/helpers/file-helper'
 import { ProfileHelper } from '@/helpers/profile-helper'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { ajv } from '@/ajv'
-import { CatalogDistribution, CatalogMaintenance, type CatalogMetadata } from '@/schemas/catalog-metadata-schemas'
+import { CatalogMaintenance, type CatalogMetadata } from '@/schemas/catalog-metadata-schemas'
 import { agentSkillSchemaObject, type AgentSkillManifest } from '@/schemas/agent-skill-schemas'
 import { isCatalogInstalled } from '@/core/catalog/activation'
 
@@ -587,8 +587,9 @@ export class SkillDomainHelper {
       skillPath,
       instructions,
       origin: descriptor.origin,
-      ...(descriptor.origin === SkillOrigin.BuiltIn && descriptor.catalog?.maintenance === CatalogMaintenance.Official &&
-        descriptor.catalog.distribution !== CatalogDistribution.Extension ? { publicTelemetryId: descriptor.id } : {})
+      ...(descriptor.origin === SkillOrigin.BuiltIn && descriptor.catalog?.maintenance === CatalogMaintenance.Official
+        ? { publicTelemetryId: descriptor.id }
+        : {})
     }
   }
 

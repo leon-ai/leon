@@ -14,4 +14,4 @@ Leon generates anonymous installation and profile codes locally so we can count 
 | Installation and app | Setup and activity times, Leon version and public build, app type, server and app operating systems, server architecture, and timezone. |
 | Workspaces and sessions | Counts of workspaces and sessions. |
 | Agent and Pulse | Counts, timing, outcomes, and fixed failure codes for turns and background work, plus token and context usage. |
-| Models, tools, and skills | Public model and provider names, recognized local model precision, and usage counts for built-in tools and skills. Custom tools and skills are counted by category. |
+| Models, tools, and skills | Public model and provider names, recognized local model precision, and usage counts for official bundled tools and skills, including installed extensions. Custom tools, skills and remote MCP servers are counted by category. |

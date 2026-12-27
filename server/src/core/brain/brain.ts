@@ -24,7 +24,7 @@ import {
 } from '@/core'
 import { LogHelper } from '@/helpers/log-helper'
 import { StringHelper } from '@/helpers/string-helper'
-import { CatalogDistribution, CatalogMaintenance } from '@/schemas/catalog-metadata-schemas'
+import { CatalogMaintenance } from '@/schemas/catalog-metadata-schemas'
 import { recordCapabilityUsage } from '@/core/turn-lifecycle/observability/timing'
 import { ParaphraseLLMDuty } from '@/core/llm-manager/llm-duties/paraphrase-llm-duty'
 import { AnswerQueue } from '@/core/brain/answer-queue'
@@ -567,7 +567,6 @@ export default class Brain {
     const actionType = nluProcessResult.actionConfig?.type
     const { skillName, skillConfig, skillConfigPath } = nluProcessResult
     const isPublicSkill = skillConfig.maintenance === CatalogMaintenance.Official &&
-      skillConfig.distribution !== CatalogDistribution.Extension &&
       path.relative(path.join(NATIVE_SKILLS_PATH, skillName, 'skill.json'), skillConfigPath) === ''
     const recordSkill = (failed: number): void => {
       const counts = { calls: 1, failed, durationMs: Math.max(0, Date.now() - executionTimeStart) }

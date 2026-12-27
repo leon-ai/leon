@@ -126,6 +126,8 @@ const capabilityName = Type.String({ minLength: 1, maxLength: 96, pattern: '^[a-
 const capabilityCounts = { calls: Type.Integer({ minimum: 1, maximum: 10_000 }), failed: count, durationMs: Type.Optional(count) }
 const skillKinds = Type.Union([Type.Literal('agent_skill'), Type.Literal('native_skill')])
 const unnamedSource = Type.Union([Type.Literal('extension'), Type.Literal('mcp'), Type.Literal('other')])
+// The wire source identifies bundled official code, including opt-in extensions.
+// Owner packages and remote MCP functions only report their category.
 const capabilityUsage = Type.Union([
   Type.Object({
     kind: Type.Literal('tool'), source: Type.Literal('built_in'),

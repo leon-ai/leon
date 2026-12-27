@@ -1024,8 +1024,7 @@ export default class ToolkitRegistry {
         // separate from the owner's editable manifest.
         toolConfig.functions = readMCPCache(path.dirname(toolConfigPath), toolConfig.source)?.functions ?? {}
       }
-      if (bundled && toolConfig.distribution !== CatalogDistribution.Extension &&
-        toolConfig.maintenance === CatalogMaintenance.Official && !toolConfig.source) {
+      if (bundled && toolConfig.maintenance === CatalogMaintenance.Official && !toolConfig.source) {
         this.publicTelemetryTools.add(toolConfig)
       }
       toolkit.tools = {
