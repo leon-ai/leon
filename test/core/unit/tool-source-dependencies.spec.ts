@@ -127,3 +127,30 @@ it('uses both existing dependency installers for nested built-in and profile too
   expect(fixture.node).toHaveBeenCalledTimes(6)
   expect(fixture.python).toHaveBeenCalledTimes(6)
 })
+
+it('limits prebuilt installs and settles active tools before reporting a failure', async () => {
+  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-tool-install-'))
+  fixture.builtIn = directory
+  fixture.node.mockReset()
+  for (const name of ['first', 'second', 'third']) {
+    const tool = path.join(directory, 'kit', name)
+    await fs.mkdir(tool, { recursive: true })
+    await fs.writeFile(path.join(tool, 'tool.json'), '{}')
+  }
+
+  const pending = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const failure = new Error('Install failed')
+  fixture.node.mockImplementationOnce(() => pending.promise)
+  fixture.node.mockImplementationOnce(() => {
+    started.resolve()
+    throw failure
+  })
+  const setup = setupToolsDependencies(undefined, { staging: true, prebuilt: true })
+  await started.promise
+  expect(fixture.node).toHaveBeenCalledTimes(2)
+  pending.resolve()
+
+  await expect(setup).rejects.toBe(failure)
+  expect(fixture.node).toHaveBeenCalledTimes(3)
+})

@@ -12,6 +12,8 @@ import {
   syncPythonSourceDependencies
 } from './sync-source-dependencies'
 
+// Each package manager also parallelizes its own downloads and builds.
+const MAX_CONCURRENT_TOOLS = 2
 const NODEJS_SOURCE_PATH = path.join('src', 'nodejs')
 const PYTHON_SOURCE_PATH = path.join('src', 'python')
 
@@ -63,9 +65,11 @@ const getTools = async (toolsPath) => {
 /**
  * Sync tool dependencies next to each tool source folder.
  * @param {(label: string) => void} [onProgress]
- * @param {{staging?: boolean, measure?: boolean}} [options]
+ * @param {{staging?: boolean, measure?: boolean, prebuilt?: boolean}} [options]
  */
-export default async function setupToolsDependencies(onProgress, { staging = false, measure = false } = {}) {
+export default async function setupToolsDependencies(onProgress, {
+  staging = false, measure = false, prebuilt = false
+} = {}) {
   const status = createSetupStatus('Setting up tool dependencies...').start()
 
   try {
@@ -74,7 +78,7 @@ export default async function setupToolsDependencies(onProgress, { staging = fal
       ...(staging ? [] : await getTools(PROFILE_TOOLS_PATH))
     ]
 
-    for (const [index, { toolPath, name, publicId }] of tools.entries()) {
+    const prepare = async (index, { toolPath, name, publicId }) => {
       const label = `${name} tool (${index + 1}/${tools.length})`
       const progress = `Tool dependencies: ${label}`
       const getInstallOptions = (language, manager) => ({
@@ -111,6 +115,31 @@ export default async function setupToolsDependencies(onProgress, { staging = fal
           }
         }
       }
+    }
+
+    // Different tools own distinct directories. Keep each tool's installers
+    // ordered, and let in-flight work settle before reporting a failure.
+    const entries = tools.entries()
+    const concurrency = prebuilt ? MAX_CONCURRENT_TOOLS : 1
+    let failure
+    const worker = async () => {
+      while (!failure) {
+        const next = entries.next()
+        if (next.done) {
+          return
+        }
+
+        try {
+          await prepare(...next.value)
+        } catch (error) {
+          failure ??= error
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: concurrency }, worker))
+    if (failure) {
+      throw failure
     }
 
     status.succeed('Tool dependencies: ready')

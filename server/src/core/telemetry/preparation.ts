@@ -33,7 +33,7 @@ export function createPreparationReporter(version: string): PreparationReporter 
   const steps: PreparationSample[] = []
   const packages: PreparationSample[] = []
   const binaries = new Map<string, number>()
-  let active: { tool: string, manager: string, start: number } | undefined
+  const active = new Map<string, { tool: string, manager: string, start: number }>()
   let task: { id: string, start: number } | undefined
 
   function record(item: unknown): void {
@@ -41,7 +41,7 @@ export function createPreparationReporter(version: string): PreparationReporter 
       return
     }
     if (item.kind === 'tool') {
-      active = undefined
+      active.delete(item.tool)
     }
     if (item.kind === 'package') {
       packages.push(item)
@@ -78,7 +78,9 @@ export function createPreparationReporter(version: string): PreparationReporter 
   return {
     record, binary,
     installing(tool: string, manager: string): void {
-      active = { tool, manager, start: performance.now() }
+      if (active.size < MAX_PREPARATION_SAMPLES && typeof tool === 'string' && typeof manager === 'string') {
+        active.set(tool, { tool, manager, start: performance.now() })
+      }
     },
     task(id: string, complete: boolean): void {
       if (complete) {
@@ -89,11 +91,13 @@ export function createPreparationReporter(version: string): PreparationReporter 
     },
     finish(outcome: string): void {
       finishTask(outcome)
-      if (active && outcome !== 'completed') {
-        record({
-          kind: 'tool', tool: active.tool, manager: active.manager, outcome,
-          hits: 0, misses: 0, checkMs: 0, ms: Math.round(performance.now() - active.start)
-        })
+      if (outcome !== 'completed') {
+        for (const { tool, manager, start } of active.values()) {
+          record({
+            kind: 'tool', tool, manager, outcome,
+            hits: 0, misses: 0, checkMs: 0, ms: Math.round(performance.now() - start)
+          })
+        }
       }
       for (const name of binaries.keys()) {
         binary(name, outcome)
