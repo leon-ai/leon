@@ -18,8 +18,10 @@ import {
 } from '@/constants'
 import { RuntimeHelper } from '@/helpers/runtime-helper'
 
+import { UV_PIN } from './dependency-measurements'
 import { packageInstallFailed } from './installer-failure'
 import {
+  PYTHON_LOCK_FILE_NAME,
   getPyprojectDependencies,
   getPythonProjectSyncFingerprint,
   installPythonProjectDependencies,
@@ -157,6 +159,9 @@ const getMissingNodejsDependencies = (manifest, nodeModulesPath) => {
  * packages from the build worker should influence the set of shipped sources.
  */
 export async function lockReleaseDependencies(payload, files) {
+  const packages = []
+  const sources = new Set(files)
+
   for (const file of files) {
     if (!isReleaseSource(file)) {
       continue
@@ -166,8 +171,37 @@ export async function lockReleaseDependencies(payload, files) {
       await syncNodejsSourceDependencies(directory, { lockOnly: true })
     } else if (path.basename(file) === PYPROJECT_FILE_NAME) {
       await lockPythonProjectDependencies(directory)
+    } else {
+      continue
+    }
+
+    // Only public registry pins from shipped official tools may label timings.
+    const [root, toolkit, tool, src, language, manifest, extra] = file.split('/')
+    const metadata = [root, toolkit, tool, 'tool.json'].join('/')
+    if (root !== 'tools' || src !== 'src' || !language || !manifest || extra || !sources.has(metadata)) {
+      continue
+    }
+
+    const definition = JSON.parse(await fs.promises.readFile(path.join(payload, metadata), 'utf8'))
+    if (definition.maintenance !== 'official' || definition.source) {
+      continue
+    }
+
+    const node = manifest === PACKAGE_JSON_FILE_NAME
+    const lock = path.join(directory, node ? PNPM_LOCK_FILE_NAME : PYTHON_LOCK_FILE_NAME)
+    const contents = await fs.promises.readFile(lock, 'utf8')
+    const pins = node
+      ? Object.keys(YAML.parse(contents).packages ?? {})
+      : contents.split('\n').map((line) => UV_PIN.exec(line)?.[0]?.toLowerCase())
+
+    for (const pin of pins) {
+      if (pin && /^(@[\w.-]+\/)?[\w.-]+(@|==)\d[\w.-]*$/.test(pin)) {
+        packages.push([toolkit, tool, node ? 'pnpm' : 'uv', pin])
+      }
     }
   }
+
+  return packages
 }
 
 /**

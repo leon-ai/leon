@@ -24,7 +24,7 @@ import { releaseSourceLock } from './source-locks'
 
 const PYPROJECT_FILE_NAME = 'pyproject.toml'
 const UV_CONFIG_FILE_NAME = 'uv.toml'
-const PYTHON_LOCK_FILE_NAME = 'leon-requirements.txt'
+export const PYTHON_LOCK_FILE_NAME = 'leon-requirements.txt'
 const MIRROR_HTTP_TIMEOUT_SECONDS = 15
 const PYTHON_INDEX_CONFIGURATION_PATTERN = /^\s*(?:(?:default-index|index-url|extra-index-url|index-strategy|index)\s*=|\[\[?(?:tool\.uv\.)?index(?:\]|\.))/m
 

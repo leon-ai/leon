@@ -119,7 +119,15 @@ name = "release-fixture"
 version = "1.0.0"
 dependencies = ["idna==3.10"]
 `)
-  await lockReleaseDependencies(fixture.codebase, [`${relative}/${manifest}`, `${relative}/${python}`])
+  const tool = 'tools/example/project/tool.json'
+  await fs.writeFile(path.join(fixture.codebase, tool), JSON.stringify({ maintenance: 'official' }))
+  const packages = await lockReleaseDependencies(fixture.codebase, [
+    tool, `${relative}/${manifest}`, `${relative}/${python}`
+  ])
+  expect(packages).toEqual([
+    ['example', 'project', 'pnpm', 'is-number@7.0.0'],
+    ['example', 'project', 'uv', 'idna==3.10']
+  ])
   await expect(fs.stat(path.join(staged, 'node_modules'))).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(fs.stat(path.join(staged, '.venv'))).rejects.toMatchObject({ code: 'ENOENT' })
 
