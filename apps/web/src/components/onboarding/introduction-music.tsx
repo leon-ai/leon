@@ -4,7 +4,8 @@ import { getPublicAssetPath } from '@/config'
 import type { Introduction } from '@/data/onboarding'
 
 const VOLUME = .4
-const FADE_MS = 800
+const FADE_MS = 2_500
+const FADE_STEP_MS = 25
 const TRACK = 'sounds/with-these-hands.mp3'
 // Start just before the first passage clearly audible at the onboarding volume.
 const START_SECONDS = 9.5
@@ -67,14 +68,19 @@ export function useIntroductionMusic(step?: Introduction['step']) {
 
     audio.onended = null
     track.current = null
+
+    // Ease both ends of the transition and let playback finish fading after navigation.
+    const volume = audio.volume
     const start = performance.now()
     const fade = window.setInterval(() => {
-      audio.volume = VOLUME * Math.max(0, 1 - (performance.now() - start) / FADE_MS)
-      if (!audio.volume) {
+      const progress = Math.min(1, (performance.now() - start) / FADE_MS)
+      audio.volume = volume * (1 + Math.cos(Math.PI * progress)) / 2
+
+      if (progress === 1) {
         window.clearInterval(fade)
         releaseTrack(audio)
       }
-    }, 50)
+    }, FADE_STEP_MS)
   }, [active])
 
   function play(): void {
