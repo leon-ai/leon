@@ -14,7 +14,7 @@ import {
 const NODEJS_SOURCE_PATH = path.join('src', 'nodejs')
 const PYTHON_SOURCE_PATH = path.join('src', 'python')
 
-const getToolPaths = async (toolsPath) => {
+const getTools = async (toolsPath) => {
   if (!fs.existsSync(toolsPath)) {
     return []
   }
@@ -22,7 +22,7 @@ const getToolPaths = async (toolsPath) => {
   const toolkitEntries = await fs.promises.readdir(toolsPath, {
     withFileTypes: true
   })
-  const toolPaths = []
+  const tools = []
 
   for (const toolkitEntry of toolkitEntries) {
     if (!toolkitEntry.isDirectory()) {
@@ -49,11 +49,11 @@ const getToolPaths = async (toolsPath) => {
         path.join(PROFILE_TOOLS_PATH, toolkitEntry.name, toolEntry.name))) {
         continue
       }
-      toolPaths.push(toolPath)
+      tools.push({ toolPath, name: manifest.name || toolEntry.name })
     }
   }
 
-  return toolPaths
+  return tools
 }
 
 /**
@@ -65,29 +65,26 @@ export default async function setupToolsDependencies(onProgress, { staging = fal
   const status = createSetupStatus('Setting up tool dependencies...').start()
 
   try {
-    const toolPaths = [
-      ...(await getToolPaths(TOOLS_PATH)),
-      ...(staging ? [] : await getToolPaths(PROFILE_TOOLS_PATH))
+    const tools = [
+      ...(await getTools(TOOLS_PATH)),
+      ...(staging ? [] : await getTools(PROFILE_TOOLS_PATH))
     ]
 
-    for (const [index, toolPath] of toolPaths.entries()) {
-      const toolName = path.join(
-        path.basename(path.dirname(toolPath)),
-        path.basename(toolPath)
-      )
-      const progress = `Tool dependencies (${index + 1}/${toolPaths.length}): ${toolName}`
+    for (const [index, { toolPath, name }] of tools.entries()) {
+      const label = `${name} tool (${index + 1}/${tools.length})`
+      const progress = `Tool dependencies: ${label}`
       const getInstallOptions = (language) => ({
         // Preserve live installer output while keeping stderr available for diagnosis.
         stdio: ['ignore', 'inherit', ['pipe', 'inherit']],
         onInstall() {
           // Installer output owns the terminal while downloads and builds run.
-          onProgress?.(`Installing ${language} dependencies for ${path.basename(toolPath)} (${index + 1}/${toolPaths.length})`)
+          onProgress?.(`Installing ${language} dependencies for ${label}`)
           status.pause()
           SetupUI.aside(`${progress} (installing ${language} dependencies...)`)
         }
       })
 
-      onProgress?.(`Checking ${path.basename(toolPath)} (${index + 1}/${toolPaths.length})`)
+      onProgress?.(`Checking ${label}`)
       status.text = `${progress} (checking...)`
       status.start()
 

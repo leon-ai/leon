@@ -101,11 +101,17 @@ it('uses both existing dependency installers for nested built-in and profile too
   ]
   for (const tool of tools) {
     await fs.mkdir(tool, { recursive: true })
-    await fs.writeFile(path.join(tool, 'tool.json'), '{}')
+    await fs.writeFile(path.join(tool, 'tool.json'), JSON.stringify({ name: 'Browser Use' }))
   }
   // A toolkit-root manifest must not be treated as another tool.
   await fs.writeFile(path.join(fixture.builtIn, 'browser_use', 'tool.json'), '{}')
-  await setupToolsDependencies()
+  const progress = vi.fn()
+  fixture.node.mockImplementationOnce((_source, options) => {
+    options.onInstall()
+  })
+  await setupToolsDependencies(progress)
+  expect(progress).toHaveBeenCalledWith('Checking Browser Use tool (1/3)')
+  expect(progress).toHaveBeenCalledWith('Installing Node.js dependencies for Browser Use tool (1/3)')
   for (const tool of tools) {
     for (const language of ['nodejs', 'python']) {
       const source = path.join(tool, 'src', language)
