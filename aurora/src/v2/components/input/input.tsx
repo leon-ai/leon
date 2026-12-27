@@ -11,7 +11,7 @@ import { InputEffects, type TextField } from './input-effects'
 
 import './input.sass'
 
-type InputSize = 'medium' | 'large'
+type InputSize = 'small' | 'medium' | 'large'
 type InputVariant = 'default' | 'embedded' | 'header'
 
 interface InputSharedProps {
@@ -25,11 +25,13 @@ interface InputSharedProps {
 
 type NativeInputProps = InputSharedProps &
   Omit<InputHTMLAttributes<HTMLInputElement>, 'aria-label' | 'className' | 'size'> & {
+    action?: ReactNode
     multiline?: false
   }
 
 type NativeTextareaProps = InputSharedProps &
   Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'aria-label' | 'className'> & {
+    action?: never
     multiline: true
   }
 
@@ -39,6 +41,7 @@ export type InputProps = NativeInputProps | NativeTextareaProps
  * Shares native fields, selection and typing motion across application and widget forms.
  */
 export function Input({
+  action,
   ariaLabel,
   className,
   fieldRef,
@@ -81,7 +84,8 @@ export function Input({
     `input-${variant}`,
     className,
     {
-    'input-with-icon': icon !== undefined
+      'input-with-icon': icon !== undefined,
+      'input-with-action': Boolean(action)
     }
   )
   const wrap = 'wrap' in fieldProps ? fieldProps.wrap : undefined
@@ -119,6 +123,7 @@ export function Input({
           ref={setFieldRef}
         />
       )}
+      {action}
       <InputEffects key={multiline ? 'textarea' : 'input'} fieldRef={nativeFieldRef} refreshRef={refreshEffects} />
     </span>
   )

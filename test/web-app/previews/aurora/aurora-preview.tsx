@@ -374,7 +374,15 @@ function Example({ id }: { id: string }) {
         <Callout variant="danger">Removing this connection stops my access until you reconnect it.</Callout>
       </div>
     case 'input':
-      return <div className="demo-stack"><Input ariaLabel="A small idea" placeholder="What’s on your mind?" />
+      return <div className="demo-stack">
+        <form onSubmit={(event) => {
+          event.preventDefault()
+          event.currentTarget.reset()
+        }}>
+          <Input size="small" ariaLabel="A short title" placeholder="Give it a title"
+            action={<Button variant="primary" type="submit">Clear</Button>} />
+        </form>
+        <Input ariaLabel="A small idea" placeholder="What’s on your mind?" />
         <Input ariaLabel="A longer note" multiline placeholder="A little more room…" /><InputDropdownDemo /></div>
     case 'selection':
       return <SelectionDemo />
