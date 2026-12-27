@@ -21,7 +21,7 @@ import {
 } from '@/theme'
 
 import { Logo } from './logo'
-import { Menu } from './menu'
+import { Menu, ScrollableMenu } from './menu'
 import { SessionList } from './session-list'
 import { SidebarFooter } from './sidebar-footer'
 import { SidebarUpdateControl } from './sidebar-update-control'
@@ -314,6 +314,7 @@ export function Sidebar({ inert, mobile, drawerOpen, onDrawerClose, onInsights, 
         onScroll={handleSidebarScroll}
       >
         <div className="sidebar-scroll-area-mask" aria-hidden="true" />
+        <ScrollableMenu collapsed={collapsed} />
         <SessionList
           collapsed={collapsed}
           active={!mobile || drawerOpen}

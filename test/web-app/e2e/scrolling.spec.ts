@@ -54,6 +54,11 @@ test('keeps session title motion idle during scrolling and resumes on pointer in
     await expect.poll(() => sidebar.evaluate((element) => element.scrollTop)).toBeGreaterThan(previous)
     await expect(sidebar.locator('.session-list-item-title-scrolling')).toHaveCount(0)
   }
+  await expect(page.getByRole('button', { name: 'Inbox Soon' })).not.toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Files Soon' })).not.toBeInViewport()
+  await expect(page.getByRole('link', { name: 'New session', exact: true })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Search sessions', exact: true })).toBeInViewport()
+
   const link = sidebar.getByRole('link').nth(8)
   // Repeated hover allows native scroll settling without inspecting virtualizer state.
   await expect(async () => {

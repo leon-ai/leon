@@ -36,6 +36,16 @@ export function Menu({
         onIntent={onSearchIntent}
         {...(onSearchSessions === undefined ? {} : { onClick: onSearchSessions })}
       />
+    </nav>
+  )
+}
+
+/**
+ * These entries scroll with the session list to leave room for session actions.
+ */
+export function ScrollableMenu({ collapsed = false }: Pick<MenuProps, 'collapsed'>) {
+  return (
+    <nav className="menu menu-scrollable" aria-label="Inbox and files">
       <MenuItem
         iconName="inbox-2"
         label="Inbox"

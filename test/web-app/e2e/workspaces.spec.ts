@@ -191,8 +191,7 @@ for (const { theme, motion, width } of [
     await page.goto('./')
     await setFixtureTheme(page, theme)
 
-    const mainMenu = page.getByRole('navigation', { name: 'Main menu', exact: true })
-    const upcomingItems = mainMenu.getByRole('button', { name: /^(Inbox|Files) Soon$/ })
+    const upcomingItems = page.locator('.sidebar').getByRole('button', { name: /^(Inbox|Files) Soon$/ })
 
     await expect(upcomingItems).toHaveText([/^Inbox\s*Soon$/, /^Files\s*Soon$/])
     for (const item of await upcomingItems.all()) {
