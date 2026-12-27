@@ -6,8 +6,8 @@ import { ChoiceWidget, type ChoiceOption } from '../../../../../aurora/src/v2/wi
 import {
   INTRODUCTION_FIELDS, INTRODUCTION_DETAIL_LIMIT, INTRODUCTION_REPLY_LIMIT,
   FELLOW_CONSENT, MUSIC_CHOICES,
-  introductionReply, introductionReplyId,
-  type IntroductionResponse, type IntroductionDetails, type IntroductionField
+  introductionReply, introductionReplyId, introductionSourceLabel,
+  type IntroductionResponse, type IntroductionDetails, type IntroductionField, type IntroductionSource
 } from '../../../../../bridges/runtime/contracts/onboarding'
 import { useIntroductionMusic } from './introduction-music'
 import { Button } from '@/components/button'
@@ -156,14 +156,11 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
           throw error
         }
       }} />
+    : step === 'fellows' && sources.length ? <FellowChoices sources={sources} onRespond={onRespond} />
     : acceptsText ? <IntroductionChoices title="Reply" options={[
-        ...(step === 'fellows' && sources.length ? [{ value: 'import', label: FELLOW_CONSENT }] : []),
         ...(suggestion ? [{ value: 'confirm', label: 'Yes, call me ' + suggestion }] : []),
         { value: 'skip', label: 'Skip' }
       ]} onChoose={(choice) => {
-        if (choice === 'import') {
-          return onRespond({ action: 'import', sources: sources.map(({ id }) => id) })
-        }
         return onRespond(choice === 'confirm' && suggestion
           ? { action: 'reply', answer: suggestion } : { action: 'skip' })
       }} />
@@ -171,6 +168,23 @@ export function useIntroductionControls(props?: IntroductionControlsProps) {
   </section>
 
   return { composer, choices, musicControl, playOpening: props.playOpening && step === 'name' }
+}
+
+function FellowChoices({ sources, onRespond }: Pick<IntroductionControlsProps, 'onRespond'> & {
+  sources: IntroductionSource[]
+}) {
+  // A single selection covers only the files offered for this app and category.
+  const groups = Map.groupBy(sources, ({ fellow, kind }) => introductionSourceLabel(fellow, kind))
+  const labels = [...groups.keys()]
+
+  return <>
+    <ChoiceWidget unframed multiple title="Sources" submitLabel={FELLOW_CONSENT}
+      options={labels.map((label) => ({ label, value: label }))}
+      initialValue={labels} onSubmit={(selected) => onRespond({
+        action: 'import', sources: selected.flatMap((label) => groups.get(label)?.map(({ id }) => id) ?? [])
+      })} />
+    <Button onClick={() => onRespond({ action: 'skip' })}>Skip</Button>
+  </>
 }
 
 function ReviewDetails({ details, onRespond }: Pick<IntroductionControlsProps, 'onRespond'> & { details: IntroductionDetails }) {

@@ -85,9 +85,12 @@ it('imports only selected local notes, separates profiles and rejects replaced f
     }
 
     const offered = await listFellowNotes(env)
-    expect(offered).toHaveLength(5)
+    expect(offered).toHaveLength(6)
     expect(JSON.stringify(offered)).not.toContain(home)
     expect(JSON.stringify(offered)).not.toContain('Home context')
+    const claude = await createFellowSearch(offered.filter(({ fellow }) => fellow === 'Claude Code')
+      .map(({ id }) => id), env)
+    expect((await claude.search('memories', {}))[0]?.excerpts).toEqual(['Preferred name is Sam'])
     const selected = offered.filter(({ fellow }) => fellow === 'Hermes Agent' || fellow === 'Codex')
     const ids = selected.map(({ id }) => id)
     const context = await createFellowSearch(ids, env)
@@ -109,6 +112,58 @@ it('imports only selected local notes, separates profiles and rejects replaced f
     const limited = await listFellowNotes(env)
     expect(limited).toHaveLength(MAX_CONTEXT_SOURCES)
     expect(new Set(limited.map(({ fellow }) => fellow))).toEqual(new Set(['Claude Code', 'Codex', 'Pi', 'OpenClaw']))
+  } finally {
+    await fs.rm(home, { recursive: true, force: true })
+  }
+})
+
+it('separates approved notes from recent owner messages across local coding sessions', async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-coding-'))
+  const env = { home, env: {}, platform: process.platform }
+  const project = path.join(home, '.claude/projects/demo')
+  const custom = path.join(home, 'notes')
+  const sessions = path.join(home, '.codex/sessions/2026/01/01')
+  const memories = path.join(home, '.codex/memories')
+
+  try {
+    for (const directory of [project, custom, sessions, memories]) {
+      await fs.mkdir(directory, { recursive: true })
+    }
+    await fs.writeFile(path.join(home, '.claude/settings.json'), JSON.stringify({ autoMemoryDirectory: '~/notes' }))
+    await fs.writeFile(path.join(custom, 'MEMORY.md'), '[Languages](languages.md)')
+    await fs.writeFile(path.join(custom, 'languages.md'), '---\ntype: user\n---\nI speak French.')
+    await fs.writeFile(path.join(memories, 'memory_summary.md'),
+      '## User Profile\nOslo\n## User preferences\nMetric units\n## General Tips\nprivate')
+    await fs.writeFile(path.join(sessions, 'rollout-demo.jsonl'), [
+      { type: 'response_item', payload: { role: 'user', content: 'private' } },
+      { type: 'event_msg', payload: { type: 'user_message', message: 'I like chess.' } }
+    ].map((entry) => JSON.stringify(entry)).join('\n'))
+
+    const hidden = { type: 'user', message: { role: 'user', content: 'private' } }
+    for (let index = 0; index < MAX_CONTEXT_SOURCES; index++) {
+      const file = path.join(project, index + '.jsonl')
+      await fs.writeFile(file, JSON.stringify({ ...hidden, isMeta: true }))
+      await fs.utimes(file, 1, 1)
+    }
+    await fs.writeFile(path.join(project, 'z.jsonl'), [
+      { ...hidden, isMeta: true }, { ...hidden, isSidechain: true }, { ...hidden, isCompactSummary: true },
+      { type: 'assistant', message: { role: 'assistant', content: 'private' } },
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'private' }] } },
+      { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'I paint.' }] } }
+    ].map((entry) => JSON.stringify(entry)).join('\n'))
+
+    const sources = await listFellowNotes(env)
+    const notes = await createFellowSearch(sources.filter(({ kind }) => kind === 'memories').map(({ id }) => id), env)
+    expect(await notes.search('messages', {})).toEqual([])
+    const text = (await notes.search('memories', {})).flatMap((hit) => hit.excerpts).join('\n')
+    expect(text).toContain('Metric units')
+    expect(text).toContain('[Languages]')
+    expect(text).toContain('I speak French.')
+    expect(text).not.toContain('private')
+
+    const history = await createFellowSearch(sources.filter(({ kind }) => kind === 'messages').map(({ id }) => id), env)
+    const messages = await history.search('messages', {})
+    expect(messages.flatMap((hit) => hit.excerpts)).toEqual(['I like chess.', 'I paint.'])
   } finally {
     await fs.rm(home, { recursive: true, force: true })
   }

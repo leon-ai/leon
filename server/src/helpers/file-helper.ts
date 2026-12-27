@@ -216,15 +216,16 @@ export class FileHelper {
   /**
    * Expand a path that starts with the current user's home alias.
    * @param inputPath The path to expand
+   * @param home Home directory of the environment being inspected
    * @returns The expanded path
    */
-  public static expandHomeAlias(inputPath: string): string {
+  public static expandHomeAlias(inputPath: string, home = os.homedir()): string {
     if (inputPath === '~') {
-      return os.homedir()
+      return home
     }
 
     if (inputPath.startsWith('~/') || inputPath.startsWith('~\\')) {
-      return path.join(os.homedir(), inputPath.slice(2))
+      return path.join(home, inputPath.slice(2))
     }
 
     return inputPath

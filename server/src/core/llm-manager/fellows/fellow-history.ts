@@ -6,6 +6,7 @@ import Database from 'better-sqlite3'
 // Bound local work independently of the much smaller excerpts sent to the model.
 const MAX_HISTORY_BYTES = 4 * 1_024 * 1_024
 const MAX_DATABASE_ROWS = 4_096
+const CLAUDE_GENERATED = /^\s*<(?:command-|local-command-|system-reminder|task-notification|teammate-message|ide_|bash-|user-prompt-submit-hook)/u
 
 // Select owner text only. Exclude responses, tool results, attachments and shared chats.
 const QUERIES: Record<string, string> = {
@@ -48,6 +49,44 @@ function readDatabase(file: string, query: string): string[] {
   }
 }
 
+interface HistoryEntry {
+  type?: string
+  payload?: { type?: string, message?: string }
+  session_id?: string
+  text?: string
+  message?: { role?: string, content?: unknown }
+  isMeta?: boolean
+  isSidechain?: boolean
+  isCompactSummary?: boolean
+  toolUseResult?: unknown
+}
+
+// Codex records the same prompt as a model input and a user event. Only the
+// event contains the submitted message without injected workspace instructions.
+function ownerMessage(entry: HistoryEntry, fellow: string): unknown {
+  if (fellow === 'codex') {
+    if (entry.type === 'event_msg' && entry.payload?.type === 'user_message') {
+      return entry.payload.message
+    }
+    return typeof entry.session_id === 'string' ? entry.text : undefined
+  }
+  if (entry.message?.role !== 'user') {
+    return
+  }
+  if (fellow === 'pi' && entry.type === 'message') {
+    return entry.message.content
+  }
+  if (fellow === 'claude-code' && entry.type === 'user' && !entry.isMeta &&
+      !entry.isSidechain && !entry.isCompactSummary && !entry.toolUseResult) {
+    const content = entry.message.content
+    if (Array.isArray(content) && content.some((part) => part?.type === 'tool_result')) {
+      return
+    }
+    return content
+  }
+  return undefined
+}
+
 async function readHistoryTail(file: string, fellow: string, limit: number): Promise<string[]> {
   const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
   try {
@@ -63,14 +102,13 @@ async function readHistoryTail(file: string, fellow: string, limit: number): Pro
     for (const line of lines.slice(offset ? 1 : 0).reverse()) {
       try {
         const entry = JSON.parse(line)
-        const content = fellow === 'codex' && typeof entry.session_id === 'string' ? entry.text
-          : fellow === 'pi' && entry.type === 'message' && entry.message?.role === 'user'
-            ? entry.message.content : undefined
+        const content = ownerMessage(entry, fellow)
         const text = Array.isArray(content)
           ? content.filter((part) => part?.type === 'text' && typeof part.text === 'string')
             .map((part) => part.text).join('\n')
           : content
-        if (typeof text === 'string' && text.trim()) {
+        if (typeof text === 'string' && text.trim() &&
+            (fellow !== 'claude-code' || !CLAUDE_GENERATED.test(text))) {
           messages.add(text.trim())
         }
       } catch {
@@ -94,15 +132,14 @@ export async function readFellowHistory(files: string[], fellow: string): Promis
 
   const messages: string[] = []
   let remaining = MAX_HISTORY_BYTES
-  for (const file of files) {
+  // Share the budget across sessions so one large rollout cannot hide every other prompt.
+  for (const [index, file] of files.entries()) {
+    const limit = Math.floor(remaining / (files.length - index))
     const { size } = await fs.lstat(file)
-    for (const message of await readHistoryTail(file, fellow, remaining)) {
+    for (const message of await readHistoryTail(file, fellow, limit)) {
       messages.push(message)
     }
-    remaining -= size
-    if (remaining <= 0) {
-      break
-    }
+    remaining -= Math.min(size, limit)
   }
   return messages
 }

@@ -42,7 +42,8 @@
     "personalNotes": [
       "memories_v2/memory_summary.md",
       "memories/memory_summary.md"
-    ]
+    ],
+    "sessions": "sessions/*/*/*/rollout-*.jsonl"
   },
   {
     "id": "claude-code",
@@ -76,8 +77,9 @@
     ],
     "unverified": "The credential filename is not documented in the public repository. Claude Code auth status also covers OS keychains.",
     "personalNotes": [
-      "projects/*/memory/user*.md"
-    ]
+      "projects/*/memory/*.md"
+    ],
+    "sessions": "projects/*/*.jsonl"
   },
   {
     "id": "opencode",

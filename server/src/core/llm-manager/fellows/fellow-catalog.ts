@@ -13,6 +13,7 @@ export interface FellowDefinition {
   files: string[][]
   personalNotes?: string[]
   messageHistory?: string
+  sessions?: string
   configFiles?: string[][]
   accountStores?: { shared: string, agent: string, legacy: string }
   upstream: string

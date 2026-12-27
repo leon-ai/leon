@@ -39,8 +39,7 @@ export function homeMessage(name?: string): string {
 export const INTRODUCTION_QUESTIONS = {
   name: 'What would you like me to call you?',
   music: 'Let’s get cozy. May I put on a little music?',
-  fellows: 'May I check your notes and messages there for things like your city and hobbies? ' +
-    'It’ll save you some typing.',
+  fellows: 'May I use their notes and messages to get to know you better?',
   city: 'Which city do you call home? I’ll use it for local weather and Vibes.',
   about: 'I’d love to know a little more about you. 😊 Share as much or as little as you like.',
   review: 'Here’s what I picked up. What would you like me to remember?',
@@ -91,6 +90,14 @@ export type IntroductionStep = keyof typeof INTRODUCTION_QUESTIONS
 export interface IntroductionSource {
   id: string
   fellow: string
+  kind: 'memories' | 'messages'
+}
+
+/**
+ * Use the same description for consent and the evidence shown during review.
+ */
+export function introductionSourceLabel(fellow: string, kind: IntroductionSource['kind']): string {
+  return fellow + (kind === 'memories' ? ' notes' : ' messages')
 }
 
 export type IntroductionResponse =
@@ -143,6 +150,11 @@ export function nextIntroductionStep(step: IntroductionStep, details: Introducti
   }
 
   return 'home'
+}
+
+export interface IntroductionCoverage {
+  memories: number
+  messages: number
 }
 
 export interface Introduction {

@@ -3,7 +3,8 @@ import { constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { INTRODUCTION_DETAIL_LIMIT, type IntroductionSource } from '@@/bridges/runtime/contracts/onboarding'
+import { INTRODUCTION_DETAIL_LIMIT, type IntroductionCoverage, type IntroductionSource } from '@@/bridges/runtime/contracts/onboarding'
+import { FileHelper } from '@/helpers/file-helper'
 import { StringHelper } from '@/helpers/string-helper'
 import { readFellowHistory } from './fellow-history'
 import { FELLOWS, getFellowDirectory, getFellowEnvironment } from './fellow-catalog'
@@ -13,12 +14,14 @@ const PAGE_LENGTH = 4_000
 const EXCERPT_LENGTH = 800
 const MAX_SESSION_FILES = 16
 const MAX_NOTE_BYTES = 128 * 1_024
-const CODEX_PROFILE = /^## User Profile\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/imu
+const CODEX_PROFILE = /^## User (?:Profile|preferences)\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/gimu
+const CLAUDE_INDEX = 'MEMORY.md'
+const CLAUDE_PERSONAL = /^(?:user|feedback)/iu
+const CLAUDE_PERSONAL_TYPE = /^---\r?\n(?:(?!^---)[^\n]*\n)*?type:\s*(?:user|feedback)\s*$/imu
 
-export type FellowSourceKind = 'memories' | 'messages'
+export type FellowSourceKind = IntroductionSource['kind']
 
 interface Note extends IntroductionSource {
-  kind: FellowSourceKind
   file: string
   app: string
 }
@@ -36,31 +39,52 @@ interface SearchResult {
 }
 
 export interface FellowSearch {
+  coverage: IntroductionCoverage
   sources: Record<FellowSourceKind, string[]>
   search: (kind: FellowSourceKind, options: SearchOptions) => Promise<SearchResult[]>
 }
 
+interface Candidate {
+  file: string
+  modified: number
+}
+
 // Only match catalog paths, never a path supplied by the client or by a memory file.
-async function findNotes(root: string, parts: string[], maximum = MAX_NOTE_BYTES): Promise<string[]> {
+async function findNotes(root: string, parts: string[], maximum = MAX_NOTE_BYTES): Promise<Candidate[]> {
   const stat = await fs.lstat(root).catch(() => null)
   if (!stat || stat.isSymbolicLink()) {
     return []
   }
   const [part, ...rest] = parts
   if (!part) {
-    return stat.isFile() && stat.size > 0 && stat.size <= maximum ? [root] : []
+    return stat.isFile() && stat.size > 0 && stat.size <= maximum ? [{ file: root, modified: stat.mtimeMs }] : []
   }
   if (!stat.isDirectory()) {
     return []
   }
-  const names = part.includes('*')
-    ? (await fs.readdir(root)).filter((name) => path.matchesGlob(name, part)).slice(0, MAX_CONTEXT_SOURCES)
-    : [part]
+  if (!part.includes('*')) {
+    return findNotes(path.join(root, part), rest, maximum)
+  }
 
-  return (await Promise.all(names.map((name) => findNotes(path.join(root, name), rest, maximum)))).flat()
+  // Walk every matching directory before ranking sessions. Limit concurrent
+  // metadata reads even when a project contains years of history.
+  const files: Candidate[] = []
+  const names = (await fs.readdir(root)).filter((name) => path.matchesGlob(name, part))
+  for (let start = 0; start < names.length; start += MAX_CONTEXT_SOURCES) {
+    const batch = names.slice(start, start + MAX_CONTEXT_SOURCES)
+    if (rest.length) {
+      for (const name of batch) {
+        files.push(...await findNotes(path.join(root, name), rest, maximum).catch(() => []))
+      }
+    } else {
+      const matches = await Promise.all(batch.map((name) => findNotes(path.join(root, name), rest, maximum)))
+      files.push(...matches.flat())
+    }
+  }
+  return files
 }
 
-async function readNote(file: string, profileOnly: boolean): Promise<string> {
+async function readNote(file: string, app?: string): Promise<string> {
   const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
   try {
     const stat = await handle.stat()
@@ -68,10 +92,39 @@ async function readNote(file: string, profileOnly: boolean): Promise<string> {
       throw new Error('This note is unavailable.')
     }
     const text = await handle.readFile('utf8')
-    return (profileOnly ? CODEX_PROFILE.exec(text)?.[1] ?? '' : text).trim()
+    if (app === 'codex') {
+      return [...text.matchAll(CODEX_PROFILE)].map((match) => match[1]?.trim()).join('\n')
+    }
+    if (app === 'claude-code') {
+      const name = path.basename(file)
+      // Index links are evidence only. Never follow a path from a note.
+      if (name !== CLAUDE_INDEX && !CLAUDE_PERSONAL.test(name) && !CLAUDE_PERSONAL_TYPE.test(text)) {
+        return ''
+      }
+    }
+    return text.trim()
   } finally {
     await handle.close()
   }
+}
+
+// Only user-level settings may redirect discovery. A project cannot nominate
+// another directory, and an explicit custom store replaces the default one.
+async function claudeMemoryRoot(root: string, home: string, settings: string): Promise<string | undefined> {
+  const [candidate] = await findNotes(root, [settings])
+  if (!candidate) {
+    return
+  }
+  const configured = JSON.parse(await readNote(candidate.file))?.autoMemoryDirectory
+  if (typeof configured !== 'string' || !configured) {
+    return
+  }
+  const directory = FileHelper.expandHomeAlias(configured, home)
+  return path.isAbsolute(directory) ? path.normalize(directory) : undefined
+}
+
+function newestFiles(files: Candidate[], limit: number): string[] {
+  return files.sort((a, b) => b.modified - a.modified).slice(0, limit).map(({ file }) => file)
 }
 
 async function availableNotes(environment: ReturnType<typeof getFellowEnvironment>,
@@ -91,18 +144,22 @@ async function availableNotes(environment: ReturnType<typeof getFellowEnvironmen
         fellow: fellow.label, app: fellow.id, kind, file
       })
     }
+    const custom = fellow.id === 'claude-code'
+      ? await claudeMemoryRoot(root, environment.home, fellow.files[1]![0]!).catch(() => undefined)
+      : undefined
     for (const pattern of fellow.personalNotes ?? []) {
-      const files = await findNotes(root, pattern.split('/')).catch(() => [])
-      for (const file of files) {
+      const parts = custom ? [path.basename(pattern)] : pattern.split('/')
+      const files = await findNotes(custom ?? root, parts).catch(() => [])
+      for (const file of newestFiles(files, MAX_CONTEXT_SOURCES)) {
         add(file, 'memories')
       }
     }
-    if (fellow.messageHistory) {
-      const files = await findNotes(root, fellow.messageHistory.split('/'), Infinity).catch(() => [])
-      const sessions = await Promise.all(files.map(async (file) => ({
-        file, modified: (await fs.lstat(file).catch(() => null))?.mtimeMs ?? 0
-      })))
-      for (const { file } of sessions.sort((a, b) => b.modified - a.modified).slice(0, MAX_SESSION_FILES)) {
+    for (const pattern of [fellow.messageHistory, fellow.sessions]) {
+      if (!pattern) {
+        continue
+      }
+      const files = await findNotes(root, pattern.split('/'), Infinity).catch(() => [])
+      for (const file of newestFiles(files, MAX_SESSION_FILES)) {
         add(file, 'messages')
       }
     }
@@ -117,13 +174,13 @@ export async function listFellowNotes(environment = getFellowEnvironment(),
   checking?: (name: string) => void): Promise<IntroductionSource[]> {
   const notes = await availableNotes(environment, checking)
   // Give each fellow a first turn before taking more notes from a large collection.
-  const groups = Map.groupBy(notes, (note) => note.fellow)
+  const groups = Map.groupBy(notes, (note) => note.app + note.kind)
   const offered: IntroductionSource[] = []
   for (let index = 0; offered.length < notes.length && offered.length < MAX_CONTEXT_SOURCES; index++) {
     for (const group of groups.values()) {
       const note = group[index]
       if (note && offered.length < MAX_CONTEXT_SOURCES) {
-        offered.push({ id: note.id, fellow: note.fellow })
+        offered.push({ id: note.id, fellow: note.fellow, kind: note.kind })
       }
     }
   }
@@ -164,6 +221,7 @@ export async function createFellowSearch(ids: string[], environment = getFellowE
     }
   }
 
+  const coverage = { memories: 0, messages: 0 }
   const cache = new Map<string, Promise<string[]>>()
   async function load(kind: FellowSourceKind, fellow: string): Promise<string[]> {
     // The model may spend time deciding what to read. Recheck paths after that delay.
@@ -174,14 +232,14 @@ export async function createFellowSearch(ids: string[], environment = getFellowE
     let failed = files.length !== selected.length
     if (kind === 'messages' && files.length) {
       try {
-        entries = await readFellowHistory(files.map(({ file }) => file), files[0]!.app)
+        entries = [...new Set(await readFellowHistory(files.map(({ file }) => file), files[0]!.app))]
       } catch {
         failed = true
       }
     } else {
       for (const { file, app } of files) {
         try {
-          entries.push(await readNote(file, app === 'codex'))
+          entries.push(await readNote(file, app))
         } catch {
           failed = true
         }
@@ -190,11 +248,14 @@ export async function createFellowSearch(ids: string[], environment = getFellowE
     if (failed) {
       progress?.('I couldn’t read some ' + fellow + ' ' + kind + '.')
     }
-    return excerpts(entries)
+    // Count usable records once per cached source, independent of pagination and repeated searches.
+    const records = entries.filter(Boolean)
+    coverage[kind] += records.length
+    return excerpts(records)
   }
 
   return {
-    sources,
+    sources, coverage,
     async search(kind, { fellow, terms = [], page = 1 }): Promise<SearchResult[]> {
       const names = sources[kind].filter((name) => !fellow || name === fellow)
       if (!names.length) {

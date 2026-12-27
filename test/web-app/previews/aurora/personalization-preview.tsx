@@ -77,8 +77,8 @@ function leonMessage(id: string, finalAnswer: string, saved?: string): FeedEntry
 }
 
 const SOURCES = [
-  { id: 'hermes', fellow: 'Hermes Agent', details: { interest: 'planning a garden' } },
-  { id: 'codex', fellow: 'Codex', details: { work: 'illustration' } }
+  { id: 'hermes', kind: 'memories' as const, fellow: 'Hermes Agent', details: { interest: 'planning a garden' } },
+  { id: 'codex', kind: 'messages' as const, fellow: 'Codex', details: { work: 'illustration' } }
 ]
 const REVIEW = 'What do you remember about me?'
 /** Use the full session view with sample answers, isolated from the owner's history and profile. */

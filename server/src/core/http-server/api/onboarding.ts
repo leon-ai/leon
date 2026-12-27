@@ -20,7 +20,7 @@ import type { OnboardingMetric } from '@/core/telemetry/onboarding-contract'
 import { publishAgentEvent } from '../http-plugins/leon-services/agent-event-channel'
 import { serializeProgressMessage } from '../http-plugins/leon-services/agent-trace-serializer'
 import { meet, respond } from '@/core/onboarding/introduction'
-import { MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
+import { listFellowNotes, MAX_CONTEXT_SOURCES } from '@/core/llm-manager/fellows/fellow-notes'
 import { discoverFellows, FellowAuthType, readFellowAPIKey } from '@/core/llm-manager/fellows/fellow-discovery'
 import { connectFellow, saveModelAccount, startModelAccountSignIn, type LLMAccountSignIn } from '@/core/llm-manager/llm-accounts'
 import { getLLMModelCatalogEntry } from '@/core/llm-manager/llm-model-catalog'
@@ -107,6 +107,11 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
     const shareMetrics = !IS_CI && getTelemetrySetting().enabled
     if (state.step) {
       const loopback = NetworkHelper.isLoopbackAddress(request.raw.socket.remoteAddress ?? '')
+      // A resumed offer must label the original files without silently adding new ones.
+      if (loopback && state.step === 'fellows' && state.sources?.some((source) => !source.kind)) {
+        const offered = new Set(state.sources.map(({ id }) => id))
+        state.sources = (await listFellowNotes()).filter(({ id }) => offered.has(id))
+      }
       return { shareMetrics, machine: 'computer', suggestions: [], localModels: [], introduction: introduction(state, loopback) }
     }
     const distribution = getLinuxDistribution()
