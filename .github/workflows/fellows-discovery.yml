@@ -1,4 +1,4 @@
-# Compare Leon's fellow catalog against released upstream configuration sources.
+# Compare Leon's fellow catalog against released upstream configuration, memory and message sources.
 # These network/source checks are platform-independent, so run them only on Linux.
 # Native discovery behavior is covered separately by the build workflow.
 name: Fellows discovery
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .nvmrc
-      - name: Check released upstream config locations
+      - name: Check upstream configuration, notes and message storage
         run: node scripts/ci/check-fellows-discovery.js
         env:
           GITHUB_TOKEN: ${{ github.token }}

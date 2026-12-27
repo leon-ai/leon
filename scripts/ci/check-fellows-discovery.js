@@ -5,6 +5,7 @@ const CATALOG_URL = new URL('../../server/src/core/llm-manager/fellows/fellows.j
 const REPORT_PATH = 'fellows-discovery-report.json'
 const REQUEST_TIMEOUT_MS = 20_000
 const REQUEST_ATTEMPTS = 2
+const HISTORY_FIELDS = ['messageHistory', 'sessions']
 const responses = new Map()
 
 /**
@@ -32,7 +33,9 @@ async function readUpstream(url, { allowMissing = false } = {}) {
             return null
           }
           if (!response.ok) {
-            throw new Error(`HTTP ${response.status} ${response.statusText} for ${url}`)
+            const error = new Error(`HTTP ${response.status} ${response.statusText} for ${url}`)
+            error.status = response.status
+            throw error
           }
 
           return await response.text()
@@ -50,6 +53,25 @@ async function readUpstream(url, { allowMissing = false } = {}) {
 }
 
 /**
+ * Keep the same release commit when the raw file service is temporarily unavailable.
+ */
+async function readSource(url, repository, revision, file) {
+  try {
+    return await readUpstream(url)
+  } catch (error) {
+    if (!error.status || error.status < 500) {
+      throw error
+    }
+    const api = `https://api.github.com/repos/${repository}/contents/${file}?ref=${revision}`
+    const response = JSON.parse(await readUpstream(api))
+    if (response.encoding !== 'base64') {
+      throw error
+    }
+    return Buffer.from(response.content, 'base64').toString('utf8')
+  }
+}
+
+/**
  * Inspect published behavior rather than unreleased development changes.
  * Repositories without published releases use their default branch.
  */
@@ -64,6 +86,10 @@ async function getUpstreamRevision(upstream) {
   return { reference, revision: commit.sha }
 }
 
+function needsReview(check) {
+  return check.status === 'unavailable' || check.status === 'changed-or-unverified'
+}
+
 /**
  * Compare Leon's storage expectations with public upstream evidence.
  * Missing evidence prompts review; it cannot prove runtime incompatibility.
@@ -74,12 +100,27 @@ async function checkFellow(fellow) {
     throw new Error(`${fellow.label}: no upstream checks are configured.`)
   }
 
-  const definitions = fellow.checks.map((check) => {
-    let value = check.value ?? check.field.split('.').reduce((current, field) => current[field], fellow)
-    const sourcePath = check.source === undefined ? fellow.documentation : fellow.sources[check.source]
+  const storage = [
+    ...HISTORY_FIELDS.filter((key) => fellow[key]),
+    ...(fellow.personalNotes ?? []).map((_, index) => 'personalNotes.' + index)
+  ]
+  for (const field of storage) {
+    if (!fellow.checks.some((check) => check.field === field && !check.value)) {
+      throw new Error(`${fellow.label}: missing storage check for ${field}.`)
+    }
+  }
 
+  const definitions = fellow.checks.map((check) => {
+    const field = check.field || check.value
+    let value = check.value ?? field.split('.').reduce((current, key) => current?.[key], fellow)
+    const documentation = check.source === undefined
+    const sourcePath = documentation ? check.documentation ?? fellow.documentation : fellow.sources[check.source]
+
+    if (check.unverified && fellow.unverified && value) {
+      return { field, expected: [value], unverified: true }
+    }
     if (typeof value !== 'string' || !value || typeof sourcePath !== 'string' || !sourcePath) {
-      throw new Error(`${fellow.label}: invalid upstream check for ${check.field || check.value}.`)
+      throw new Error(`${fellow.label}: invalid upstream check for ${field}.`)
     }
 
     if (check.basename) {
@@ -88,12 +129,12 @@ async function checkFellow(fellow) {
       value = path.posix.dirname(value)
     }
 
-    return {
-      field: check.field || check.value,
-      expected: (check.template || '{value}').replace('{value}', value),
-      sourcePath,
-      documentation: check.source === undefined
-    }
+    // A catalog glob describes variable project names and dates. Check its
+    // fixed components alongside the upstream reader's format markers.
+    const parts = value.includes('*') ? value.split(/[*/]+/).filter(Boolean) : [value]
+    const expected = parts.map((part) => (check.template || '{value}').replace('{value}', part))
+    expected.push(...(check.markers ?? []))
+    return { field, expected, sourcePath, documentation }
   })
   const checks = []
   let reference = ''
@@ -105,22 +146,29 @@ async function checkFellow(fellow) {
     checks.push({ field: 'repository', status: 'unavailable', error: error.message })
   }
 
-  if (revision) {
-    for (const check of definitions) {
-      const source = check.documentation ? check.sourcePath
-        : `https://raw.githubusercontent.com/${fellow.upstream}/${revision}/${check.sourcePath}`
-      const details = { field: check.field, expected: check.expected, source }
+  for (const check of definitions) {
+    const { field, expected, sourcePath, documentation } = check
+    if (check.unverified) {
+      checks.push({ field, expected, status: 'undocumented' })
+      continue
+    }
+    if (!documentation && !revision) {
+      continue
+    }
+    const source = documentation ? sourcePath
+      : `https://raw.githubusercontent.com/${fellow.upstream}/${revision}/${sourcePath}`
+    const details = { field, expected, source }
 
-      try {
-        const content = await readUpstream(source)
-
-        checks.push({
-          ...details,
-          status: content.includes(check.expected) ? 'verified' : 'changed-or-unverified'
-        })
-      } catch (error) {
-        checks.push({ ...details, status: 'unavailable', error: error.message })
-      }
+    try {
+      const content = documentation ? await readUpstream(source)
+        : await readSource(source, fellow.upstream, revision, sourcePath)
+      const missing = expected.filter((marker) => !content.includes(marker))
+      checks.push({
+        ...details, missing,
+        status: missing.length ? 'changed-or-unverified' : 'verified'
+      })
+    } catch (error) {
+      checks.push({ ...details, status: 'unavailable', error: error.message })
     }
   }
 
@@ -129,7 +177,8 @@ async function checkFellow(fellow) {
     repository: fellow.upstream,
     reference,
     revision,
-    status: checks.length && checks.every((check) => check.status === 'verified') ? 'verified' : 'needs-review',
+    status: checks.some(needsReview)
+      ? 'needs-review' : checks.some((check) => check.status === 'undocumented') ? 'partial' : 'verified',
     checks,
     ...(fellow.unverified ? { limitation: fellow.unverified } : {})
   }
@@ -144,7 +193,7 @@ const summary = [
   '## Fellow discovery upstream checks',
   '',
   'These checks are advisory. Text matches confirm public evidence, not runtime compatibility.',
-  'Sources use the latest published release, or the default branch when no release exists.',
+  'Source checks use the latest release or default branch. Documentation checks use the current public pages.',
   '',
   '| Fellow | Result | Upstream reference | Upstream revision |',
   '| --- | --- | --- | --- |',
@@ -153,10 +202,10 @@ const summary = [
   ),
   '',
   ...report.flatMap((entry) => entry.checks
-    .filter((check) => check.status !== 'verified')
+    .filter(needsReview)
     .map((check) =>
       `- ${entry.fellow}: ${check.field} (${check.status}). ${check.error ||
-        `Expected \`${check.expected}\` in [upstream source](${check.source}).`}`
+        `Expected \`${check.missing.join(', ')}\` in [upstream source](${check.source}).`}`
     )
   ),
   '',
@@ -173,6 +222,6 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 
 // Upstream text and availability can change independently of Leon's runtime.
 // Keep those signals visible without blocking otherwise working discovery.
-for (const entry of report.filter((entry) => entry.status !== 'verified')) {
+for (const entry of report.filter((entry) => entry.status === 'needs-review')) {
   console.warn(`::warning::${entry.fellow}: upstream evidence needs review. See the discovery report.`)
 }

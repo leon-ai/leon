@@ -117,7 +117,10 @@ jobs:
         if: runner.os != 'Linux'
         env:
           LEON_NODE_ENV: testing
-        run: pnpm exec vitest run --config vitest.config.ts test/onboarding/unit/fellows-discovery.spec.ts
+        run: >-
+          pnpm exec vitest run --config vitest.config.ts
+          test/onboarding/unit/fellows-discovery.spec.ts
+          test/onboarding/unit/personalization.spec.ts
 
       - name: Run unit tests
         if: runner.os == 'Linux'

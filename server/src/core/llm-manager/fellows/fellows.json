@@ -15,11 +15,18 @@
       ]
     ],
     "messageHistory": "history.jsonl",
+    "sessions": "sessions/*/*/*/rollout-*.jsonl",
     "upstream": "openai/codex",
     "sources": [
       "codex-rs/utils/home-dir/src/lib.rs",
       "codex-rs/login/src/auth/storage.rs",
-      "docs/config.md"
+      "docs/config.md",
+      "codex-rs/message-history/src/lib.rs",
+      "codex-rs/rollout/src/recorder.rs",
+      "codex-rs/protocol/src/protocol.rs",
+      "codex-rs/protocol/src/memory_version.rs",
+      "codex-rs/memories/write/templates/memories/consolidation_v2.md",
+      "codex-rs/memories/write/templates/memories/consolidation.md"
     ],
     "checks": [
       {
@@ -37,13 +44,65 @@
       {
         "source": 2,
         "field": "files.1.0"
+      },
+      {
+        "source": 3,
+        "field": "messageHistory",
+        "markers": [
+          "pub session_id: String",
+          "pub text: String"
+        ]
+      },
+      {
+        "source": 4,
+        "field": "sessions",
+        "markers": [
+          "sessions/YYYY/MM/DD"
+        ]
+      },
+      {
+        "source": 5,
+        "field": "sessions",
+        "value": "UserMessage(UserMessageEvent)",
+        "markers": [
+          "pub message: String"
+        ]
+      },
+      {
+        "source": 6,
+        "field": "personalNotes.0",
+        "dirname": true,
+        "template": "\"{value}\""
+      },
+      {
+        "source": 7,
+        "field": "personalNotes.0",
+        "basename": true,
+        "markers": [
+          "## User Profile",
+          "## User preferences"
+        ]
+      },
+      {
+        "source": 6,
+        "field": "personalNotes.1",
+        "dirname": true,
+        "template": "\"{value}\""
+      },
+      {
+        "source": 8,
+        "field": "personalNotes.1",
+        "basename": true,
+        "markers": [
+          "## User Profile",
+          "## User preferences"
+        ]
       }
     ],
     "personalNotes": [
       "memories_v2/memory_summary.md",
       "memories/memory_summary.md"
-    ],
-    "sessions": "sessions/*/*/*/rollout-*.jsonl"
+    ]
   },
   {
     "id": "claude-code",
@@ -73,6 +132,22 @@
       },
       {
         "field": "files.1.0"
+      },
+      {
+        "documentation": "https://code.claude.com/docs/en/memory.md",
+        "field": "personalNotes.0",
+        "markers": [
+          "autoMemoryDirectory",
+          "MEMORY.md",
+          "projects/<project>/memory/"
+        ]
+      },
+      {
+        "documentation": "https://code.claude.com/docs/en/sessions.md",
+        "field": "sessions",
+        "markers": [
+          "projects/<project>/<session-id>.jsonl"
+        ]
       }
     ],
     "unverified": "The credential filename is not documented in the public repository. Claude Code auth status also covers OS keychains.",
@@ -110,9 +185,11 @@
     "messageHistory": "opencode.db",
     "upstream": "anomalyco/opencode",
     "sources": [
-      "packages/core/src/global.ts",
-      "packages/opencode/src/auth/index.ts",
-      "packages/opencode/src/config/config.ts"
+      "packages/util/src/global.ts",
+      "packages/core/src/database/database.ts",
+      "packages/core/src/config/discovery.ts",
+      "packages/cli/src/database-path.ts",
+      "packages/core/src/session/sql.ts"
     ],
     "checks": [
       {
@@ -134,6 +211,20 @@
       {
         "source": 2,
         "field": "configFiles.2.0"
+      },
+      {
+        "source": 3,
+        "field": "messageHistory"
+      },
+      {
+        "source": 4,
+        "field": "messageHistory",
+        "value": "\"message\"",
+        "markers": [
+          "\"part\"",
+          "message_id:",
+          "data:"
+        ]
       }
     ]
   },
@@ -159,7 +250,8 @@
     "messageHistory": "sessions/*/*.jsonl",
     "upstream": "earendil-works/pi",
     "sources": [
-      "packages/coding-agent/docs/configuration.md"
+      "packages/coding-agent/docs/configuration.md",
+      "packages/coding-agent/src/core/session-manager.ts"
     ],
     "checks": [
       {
@@ -181,11 +273,24 @@
       {
         "source": 0,
         "field": "files.2.0"
+      },
+      {
+        "source": 1,
+        "field": "messageHistory",
+        "markers": [
+          "type: \"message\"",
+          "message.role === \"user\""
+        ]
+      },
+      {
+        "field": "personalNotes.0",
+        "unverified": true
       }
     ],
     "personalNotes": [
       "memory/MEMORY.md"
-    ]
+    ],
+    "unverified": "The optional memory/MEMORY.md file is not part of Pi’s documented session storage."
   },
   {
     "id": "hermes",
@@ -209,7 +314,9 @@
     "messageHistory": "state.db",
     "upstream": "NousResearch/hermes-agent",
     "sources": [
-      "website/docs/user-guide/configuration.md"
+      "apps/docs/content/en/user-guide/configuration.mdx",
+      "apps/docs/content/en/user-guide/features/memory.md",
+      "persistence/sqlite/_schema_ddl.py"
     ],
     "checks": [
       {
@@ -231,6 +338,31 @@
       {
         "source": 0,
         "field": "files.2.0"
+      },
+      {
+        "source": 1,
+        "field": "personalNotes.0"
+      },
+      {
+        "source": 0,
+        "field": "messageHistory"
+      },
+      {
+        "source": 2,
+        "field": "messageHistory",
+        "value": "CREATE TABLE IF NOT EXISTS messages (",
+        "markers": [
+          "CREATE TABLE IF NOT EXISTS sessions (",
+          "session_id TEXT",
+          "role TEXT",
+          "content TEXT",
+          "parent_session_id TEXT",
+          "source TEXT",
+          "chat_type TEXT",
+          "active INTEGER",
+          "_compressed_summary INTEGER",
+          "observed INTEGER"
+        ]
       }
     ],
     "personalNotes": [
@@ -256,7 +388,8 @@
     "sources": [
       "docs/concepts/oauth.md",
       "docs/gateway/configuration.md",
-      "src/agents/auth-profiles/sqlite-json.ts"
+      "src/agents/auth-profiles/sqlite-json.ts",
+      "docs/concepts/agent-workspace.md"
     ],
     "accountStores": {
       "shared": "state/openclaw.sqlite",
@@ -296,6 +429,17 @@
       {
         "source": 2,
         "value": "authProfiles.store"
+      },
+      {
+        "source": 3,
+        "field": "personalNotes.0",
+        "basename": true
+      },
+      {
+        "source": 3,
+        "field": "personalNotes.0",
+        "dirname": true,
+        "template": "~/.openclaw/{value}"
       }
     ],
     "personalNotes": [
@@ -319,7 +463,8 @@
       "apps/server/src/os-jank.ts",
       "apps/server/src/cli/config.ts",
       "apps/server/src/config.ts",
-      "docs/user/providers-claude.md"
+      "docs/user/providers-claude.md",
+      "apps/server/src/orchestration-v2/ProjectionStore.ts"
     ],
     "checks": [
       {
@@ -339,6 +484,29 @@
         "source": 2,
         "field": "files.0.0",
         "dirname": true
+      },
+      {
+        "source": 2,
+        "field": "messageHistory",
+        "basename": true
+      },
+      {
+        "source": 2,
+        "field": "messageHistory",
+        "dirname": true
+      },
+      {
+        "source": 4,
+        "field": "messageHistory",
+        "value": "orchestration_v2_projection_messages",
+        "markers": [
+          "orchestration_v2_projection_threads",
+          "thread_id",
+          "role = 'user'",
+          "streaming = 0",
+          "deleted_at IS NULL",
+          "json_extract(payload_json, '$.text')"
+        ]
       }
     ]
   }
