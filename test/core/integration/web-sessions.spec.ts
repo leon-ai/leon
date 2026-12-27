@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConversationLogger } from '@/conversation-logger'
 import { POST_TURN_MAINTENANCE_QUEUE } from '@/core'
 import { postFileSystemList } from '@/core/http-server/api/file-system-list/post'
+import { onboardingPlugin } from '@/core/http-server/api/onboarding'
+import * as modelCheck from '@/core/onboarding/model-check'
 import { sessionsPlugin } from '@/core/http-server/api/sessions'
 import { CONVERSATION_SESSION_MANAGER, ConversationSessionManager } from '@/core/session-manager'
 import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-repository'
@@ -35,6 +37,7 @@ import type { Artifact } from '@/core/artifacts/artifact-types'
 import { readArtifact } from '@/core/artifacts/artifact-store'
 import { OWNER_ATTACHMENT_MAX_IMAGE_BYTES, OWNER_ATTACHMENT_MAX_SPREADSHEET_BYTES, OWNER_ATTACHMENT_MAX_FILE_BYTES } from '@/core/owner-attachments/owner-attachment-contract'
 import AISDKRemoteLLMProvider from '@/core/llm-manager/llm-providers/ai-sdk-remote-llm-provider'
+import { MODEL_ACCOUNT_STORE, connectModelAccount } from '@/core/llm-manager/llm-accounts'
 import { LLMDuties, LLMProviders } from '@/core/llm-manager/types'
 import { prepareStoredOwnerAttachments } from '@/core/owner-attachments/stored-owner-attachments'
 import { prepareOwnerAttachments } from '@/core/owner-attachments/owner-attachments'
@@ -81,6 +84,7 @@ vi.mock('@/core', () => ({
   LLM_PROVIDER: {
     prompt: fixture.prompt,
     prefillAgentPrompt: vi.fn(),
+    retireSessionProviders: vi.fn(),
     runForegroundTurn: <T>(execute: () => Promise<T>): Promise<T> => execute(),
     getAgentNativeModelCapabilities: fixture.getNativeCapabilities
   },
@@ -95,7 +99,8 @@ vi.mock('@/core/fyi', () => ({
   generateFyi: vi.fn(async () => ({ kind: FyiKind.Fact, text: 'FYI, a related fact can add a little context.' }))
 }))
 vi.mock('@/core/profile-runtime/initialize-profile-runtime', () => ({
-  ensureActiveProfileRuntime: vi.fn(async () => undefined)
+  ensureActiveProfileRuntime: vi.fn(async () => undefined),
+  refreshActiveProfileLLMRuntime: vi.fn(async () => true)
 }))
 vi.mock('@/constants', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/constants')>()
@@ -111,7 +116,6 @@ vi.mock('@/constants', async (importOriginal) => {
 vi.mock('@/core/profile-runtime/profile-paths', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/core/profile-runtime/profile-paths')>()
   const { getActiveProfileName: readProfile } = await import('@/core/profile-runtime/profile-context')
-  const paths = await import('node:path')
 
   return {
     ...actual,
@@ -119,13 +123,7 @@ vi.mock('@/core/profile-runtime/profile-paths', async (importOriginal) => {
       if (!fixture.root) {
         return actual.getProfilePaths()
       }
-      const profile = readProfile()
-      const root = paths.join(fixture.root, profile)
-
-      return {
-        ...actual.getProfilePaths(profile), root,
-        sessions: paths.join(root, 'sessions'), context: paths.join(root, 'context')
-      }
+      return actual.getProfilePaths(readProfile(), fixture.root)
     }
   }
 })
@@ -195,6 +193,7 @@ describe('web conversation runtime', () => {
     app.addHook('onRequest', async (incoming) => {
       enterProfileContext({ profileName: String(incoming.headers['x-test-profile']) })
     })
+    await app.register(onboardingPlugin, { apiVersion: 'v1' })
     await app.register(sessionsPlugin, { apiVersion: 'v1' })
     await app.register(artifactsPlugin, { apiVersion: 'v1' })
     await app.register(postFileSystemList, { apiVersion: 'v1' })
@@ -1183,6 +1182,61 @@ describe('web conversation runtime', () => {
     })
   })
 
+  it('recognizes OpenRouter browser sign-in without disclosing the dedicated key', async () => {
+    const key = 'fixture-router-secret'
+    const root = path.join(fixture.root, profile)
+    const file = path.join(root, '.env')
+
+    await fs.mkdir(root, { recursive: true })
+    await fs.writeFile(file, 'LEON_OPENROUTER_API_KEY=fallback-key\n')
+    await runWithProfileContext({ profileName: profile }, async () => {
+      const binding = await MODEL_ACCOUNT_STORE.save({
+        provider: 'openrouter.fixture', auth_type: 'api_key', account_label: 'OpenRouter (account sign-in)',
+        credentials: { auth_kind: 'openrouter', api_key: key, model: 'fixture' }
+      })
+      await connectModelAccount(binding.provider)
+    })
+
+    const catalog = await request('GET', '/api/v1/sessions/models')
+    expect(catalog.body).not.toContain(key)
+    expect(catalog.json().providers.find((item: { id: string }) => item.id === 'openrouter'))
+      .toMatchObject({ connected: true, subscription: true, environment: true })
+  })
+
+  it('keeps account connections and model defaults independent within a profile', async () => {
+    const models = '/api/v1/sessions/models'
+    const connections = '/api/v1/model-providers'
+    const key = 'fixture-secret'
+    const root = path.join(fixture.root, profile)
+
+    await fs.mkdir(root, { recursive: true })
+    await fs.writeFile(path.join(root, '.env'), 'LEON_ANTHROPIC_API_KEY=fixture-environment-key\n')
+    const before = (await request('GET', models)).json()
+    const model = before.providers.find((item: { id: string }) => item.id === 'openai').models[0].model
+    const choice = { provider: 'openai', model, reasoning: 'high', speed: 'fast' }
+
+    expect(before.providers[0]).toMatchObject({ id: 'anthropic', connected: true, environment: true })
+    expect((await request('PATCH', models, choice)).statusCode).toBe(409)
+    expect((await request('POST', connections, { action: 'meet' })).statusCode).toBe(400)
+    expect((await request('GET', '/api/v1/onboarding')).statusCode).toBe(404)
+    const check = vi.spyOn(modelCheck, 'checkModelKey').mockResolvedValue(null)
+    try {
+      const result = await request('POST', connections, { action: 'key', provider: 'openai', model, key })
+      expect(result.statusCode, result.body).toBe(200)
+    } finally {
+      check.mockRestore()
+    }
+    const connected = await request('GET', models)
+    expect(connected.body).not.toContain(key)
+    expect(connected.body).not.toContain('fixture-environment-key')
+    expect(connected.json().providers[0]).toMatchObject({ id: 'openai', connected: true, managed: true, subscription: false })
+    expect(connected.json().selection).toEqual(before.selection)
+    expect((await request('PATCH', models, choice)).statusCode).toBe(200)
+    expect((await request('GET', models)).json().selection).toMatchObject({
+      provider: 'openai', model, settings: { reasoning: 'high', speed: 'fast' }
+    })
+  })
+
   it('validates model capabilities and preserves settings per session', async () => {
     const id = await create()
     const catalog = (await request('GET', '/api/v1/sessions/models')).json()
@@ -1202,6 +1256,39 @@ describe('web conversation runtime', () => {
       provider: unsupported.id, model: unsupportedModel.model, speed: 'fast'
     })).statusCode).toBe(400)
     expect((await request('GET', `/api/v1/sessions/${id}`)).json().selection.settings.speed).toBe('fast')
+  })
+
+  it('lists installed llama.cpp files and scopes the selected default to one profile', async () => {
+    const directory = path.join(fixture.root, 'models')
+    const url = '/api/v1/sessions/models'
+    const provider = 'llamacpp'
+    const first = 'A.gguf'
+    const second = 'B.gguf'
+    const choose = (model: string): ReturnType<typeof request> => {
+      return request('PATCH', url, { provider, model })
+    }
+
+    await fs.mkdir(directory)
+    await fs.writeFile(path.join(directory, first), 'first')
+    await fs.writeFile(path.join(directory, second), 'second')
+    const initial = (await request('GET', url)).json()
+    expect(initial.providers[0]).toMatchObject({
+      id: provider, modelDirectory: directory,
+      models: [{ model: first, sizeBytes: Buffer.byteLength('first') }, { model: second, sizeBytes: Buffer.byteLength('second') }]
+    })
+    expect((await choose(first)).json().selection).toMatchObject({ provider, model: first })
+    expect((await choose(second)).json().selection).toMatchObject({ provider, model: second })
+
+    const original = profile
+    profile = randomUUID()
+    expect((await request('GET', url)).json().selection).toEqual(initial.selection)
+    profile = original
+
+
+    await fs.unlink(path.join(directory, first))
+    expect((await choose(first)).statusCode).toBe(409)
+    expect((await request('GET', url)).json().providers[0].models).toMatchObject([{ model: second }])
+    expect((await request('GET', url)).json().selection).toMatchObject({ provider, model: second })
   })
 
   it('saves supported local reasoning settings for the next turn', async () => {
@@ -1232,7 +1319,7 @@ describe('web conversation runtime', () => {
         model: glimmer, reasoning: ['auto', 'low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'high'
       }),
       expect.objectContaining({
-        model: qwen, reasoning: ['auto', 'low', 'high', 'xhigh', 'none'], defaultReasoningEffort: 'high', speed: ['auto']
+        model: qwen, sizeBytes: qwenShards.length * Buffer.byteLength('weights'), reasoning: ['auto', 'low', 'high', 'xhigh', 'none'], defaultReasoningEffort: 'high', speed: ['auto']
       })
     ]))
 

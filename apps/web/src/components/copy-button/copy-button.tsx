@@ -15,6 +15,7 @@ interface CopyButtonProps extends Pick<ComponentProps<typeof Button>, 'className
   disabled?: boolean
   busy?: boolean
   iconName?: 'file-copy' | 'multi-image'
+  inline?: boolean
 }
 
 /**
@@ -22,7 +23,7 @@ interface CopyButtonProps extends Pick<ComponentProps<typeof Button>, 'className
  */
 export function CopyButton({ text, onCopy, errorTitle = 'I couldn’t copy this text',
   errorDescription = 'Your browser did not allow clipboard access. Select the text and copy it manually instead.',
-  label = 'Copy', disabled = false, busy = false, iconName = 'file-copy', tooltipPosition = 'bottom', ...buttonProps }: CopyButtonProps) {
+  inline = false, label = 'Copy', disabled = false, busy = false, iconName = 'file-copy', tooltipPosition = 'bottom', ...buttonProps }: CopyButtonProps) {
   const { showToast } = useToast()
   const { confirmed: copied, confirm, reset } = useActionConfirmation()
   const [pending, setPending] = useState(false)
@@ -81,10 +82,13 @@ export function CopyButton({ text, onCopy, errorTitle = 'I couldn’t copy this 
 
   return (
     <Tooltip message={copied ? 'Copied' : label} position={tooltipPosition}
-      closeOnClick={false} blurOnClick={false}>
-      <Button {...buttonProps} icon={<Icon name={iconName} state={copied ? 'copied' : 'idle'} />}
+      {...(inline && { className: 'inline-link-tooltip' })} closeOnClick={false} blurOnClick={false}>
+      {inline ? <button type="button" className="inline-link" aria-label={copied ? 'Copied' : label}
+        aria-busy={pending} disabled={disabled || busy || !text} onClick={() => void copy()}>
+        {text}
+      </button> : <Button {...buttonProps} icon={<Icon name={iconName} state={copied ? 'copied' : 'idle'} />}
         ariaLabel={copied ? 'Copied' : label} ariaBusy={pending}
-        disabled={disabled || busy || (text === undefined && !onCopy)} onClick={() => void copy()} />
+        disabled={disabled || busy || (text === undefined && !onCopy)} onClick={() => void copy()} />}
     </Tooltip>
   )
 }

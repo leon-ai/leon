@@ -5,12 +5,13 @@ import { Dropdown } from '@/components/dropdown'
 import { LLMProviderIcon } from '@/components/llm-provider-icon'
 import {
   modelProviders,
+  preferredModel,
   type ModelChoice,
   type ModelOption,
   type ModelProvider,
   type ModelSettings
 } from '@/data/model-catalog'
-import type { useComposerModel } from '@/data/composer-model'
+import type { ComposerModelBinding } from '@/data/composer-model'
 
 import { ModelSelectorMenu } from './model-selector-menu'
 import { ModelSettingsSelector } from './model-settings-selector'
@@ -31,7 +32,8 @@ enum SelectorPanel {
 
 interface ModelSelectorProps {
   disabled?: boolean
-  binding?: ReturnType<typeof useComposerModel>
+  binding?: Pick<ComposerModelBinding, 'selection' | 'providers' | 'profile' | 'update' | 'connect' | 'refresh'>
+  defaultModel?: boolean
 }
 
 interface ModelHistoryEntry {
@@ -96,8 +98,7 @@ function matchesModel(entry: ModelHistoryEntry, choice: ModelChoice): boolean {
 
 function getInitialChoice(): ModelChoice {
   const provider = modelProviders[0]
-  const model = provider?.models.find((candidate) => candidate.recommended) ??
-    provider?.models[0]
+  const model = provider && preferredModel(provider)
 
   if (provider === undefined || model === undefined) {
     throw new Error('The model selector requires a cataloged model.')
@@ -109,7 +110,7 @@ function getInitialChoice(): ModelChoice {
 /**
  * Shares one control for session model and supported inference settings.
  */
-export function ModelSelector({ disabled = false, binding }: ModelSelectorProps) {
+export function ModelSelector({ disabled = false, binding, defaultModel = false }: ModelSelectorProps) {
   const storageKey = `${WebPreferenceKey.RecentModels}.${binding?.profile ?? 'preview'}` as const
   const providers = useMemo(() => {
     const catalog = binding?.providers ?? modelProviders
@@ -121,7 +122,7 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
     // Configured local/custom models remain visible even outside the curated catalog.
     const existing = catalog.find((provider) => provider.id === selection.provider)
     const provider: ModelProvider = {
-      id: selection.provider, label: existing?.label ?? selection.provider,
+      ...existing, id: selection.provider, label: existing?.label ?? selection.provider,
       models: [...(existing?.models ?? []), {
         model: selection.model, label: selection.model, recommended: false,
         reasoning: ['auto'], speed: ['auto'], defaultReasoningLabel: 'Managed'
@@ -131,19 +132,22 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
     return [...catalog.filter((item) => item.id !== provider.id), provider]
   }, [binding?.providers, binding?.selection])
   const [panel, setPanel] = useState(SelectorPanel.Closed)
-  const [modelHistory, setModelHistory] = useState(() => readModelHistory(storageKey))
+  const [modelHistory, setModelHistory] = useState(() => defaultModel ? [] : readModelHistory(storageKey))
   const [localChoice, setChoice] = useState(() => getInitialChoice())
   const provider = providers.find((item) => item.id === binding?.selection?.provider)
   const model = provider?.models.find((item) => item.model === binding?.selection?.model)
+  const unconfigured = binding?.selection?.provider === null
   const choice = provider && model ? { provider, model } : localChoice
+  // Keep the current chat label when a file is removed, but only offer installed files.
+  const choices = provider?.modelDirectory && binding?.providers ? binding.providers : providers
   const settings = binding?.selection?.settings ??
     getRememberedSettings(modelHistory.find((entry) => matchesModel(entry, choice)), choice.model) ??
     DEFAULT_SETTINGS
   const recentModels = modelHistory.flatMap((entry) => {
-    const provider = providers.find((candidate) => candidate.id === entry.provider)
+    const provider = choices.find((candidate) => candidate.id === entry.provider)
     const model = provider?.models.find((candidate) => candidate.model === entry.model)
 
-    if (provider === undefined || model === undefined || matchesModel(entry, choice)) {
+    if (provider === undefined || provider.connected === false || model === undefined || matchesModel(entry, choice)) {
       return []
     }
 
@@ -151,14 +155,20 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
   }).slice(0, MAXIMUM_RECENT_MODELS)
 
   useEffect(() => {
+    if (defaultModel) {
+      return
+    }
     try {
       saveWebPreference(storageKey, JSON.stringify(modelHistory))
     } catch {
       // Keep this tab's history usable when browser storage is unavailable.
     }
-  }, [modelHistory, storageKey])
+  }, [defaultModel, modelHistory, storageKey])
 
   function rememberModel(next: ModelChoice, nextSettings: ModelSettings, switched = false): void {
+    if (defaultModel) {
+      return
+    }
     setModelHistory((current) => [
       { provider: next.provider.id, model: next.model.model, settings: nextSettings },
       // The initial model and its settings become a recent when switching away.
@@ -168,7 +178,7 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
   }
 
   function chooseModel(next: ModelChoice, remembered?: ModelSettings): void {
-    if (next.provider.id === choice.provider.id && next.model.model === choice.model.model) {
+    if (!unconfigured && next.provider.id === choice.provider.id && next.model.model === choice.model.model) {
       return
     }
 
@@ -176,10 +186,14 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
       getRememberedSettings(modelHistory.find((entry) => matchesModel(entry, next)), next.model) ??
       DEFAULT_SETTINGS
     setChoice(next)
-    rememberModel(next, nextSettings, true)
+    rememberModel(next, nextSettings, !unconfigured)
   }
 
   function changePanel(target: SelectorPanel, open: boolean): void {
+    // Files can change independently of the profile's query cache.
+    if (open && target === SelectorPanel.Models && panel !== target && choices.some((item) => item.modelDirectory)) {
+      binding?.refresh()
+    }
     // A sibling's delayed close must not clear the panel that just opened.
     setPanel((current) => {
       if (open) {
@@ -189,6 +203,9 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
       return current === target ? SelectorPanel.Closed : current
     })
   }
+
+  const modelLabel = unconfigured ? 'Choose model' : choice.model.label
+  const triggerLabel = unconfigured ? modelLabel : `Choose model, current: ${choice.provider.label}, ${modelLabel}`
 
   return (
     <div className="model-selector-control" role="group" aria-label="Model and reasoning settings">
@@ -203,10 +220,14 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
         onOpenChange={(open) => changePanel(SelectorPanel.Models, open)}
         content={(_close, open) => (
           <ModelSelectorMenu
-            choice={choice}
-            providers={providers}
+            choice={unconfigured ? undefined : choice}
+            providers={choices}
             recentModels={recentModels}
             open={open}
+            onConnect={(provider) => {
+              setPanel(SelectorPanel.Closed)
+              binding?.connect(provider)
+            }}
             onChoose={chooseModel}
           />
         )}
@@ -218,24 +239,24 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
             disabled={disabled}
             onPointerEnter={(event) => {
               if (event.pointerType === 'mouse' && !disabled && panel !== SelectorPanel.Closed) {
-                setPanel(SelectorPanel.Models)
+                changePanel(SelectorPanel.Models, true)
               }
             }}
-            aria-label={`Choose model, current: ${choice.provider.label}, ${choice.model.label}`}
+            aria-label={triggerLabel}
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-controls={open ? contentId : undefined}
           >
-            <LLMProviderIcon provider={choice.provider.id} className="button-icon" />
-            <span className="button-label model-selector-trigger-label">{choice.model.label}</span>
+            <LLMProviderIcon provider={unconfigured ? '' : choice.provider.id} className="button-icon" />
+            <span className="button-label model-selector-trigger-label">{modelLabel}</span>
           </button>
         )}
       </Dropdown>
-      <ModelSettingsSelector
+      {!unconfigured && <ModelSettingsSelector
         provider={choice.provider}
         model={choice.model}
         settings={settings}
-        disabled={disabled}
+        disabled={disabled || choice.provider.connected === false}
         open={panel === SelectorPanel.Settings}
         onOpenChange={(open) => changePanel(SelectorPanel.Settings, open)}
         onPointerEnter={() => {
@@ -248,7 +269,7 @@ export function ModelSelector({ disabled = false, binding }: ModelSelectorProps)
           binding?.update(choice, nextSettings)
           rememberModel(choice, nextSettings)
         }}
-      />
+      />}
     </div>
   )
 }

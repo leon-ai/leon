@@ -63,16 +63,9 @@
 
 .setting-row
   display: grid
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr)
+  grid-template-columns: minmax(0, 1fr) auto
   align-items: center
   gap: var(--space-lg)
-
-  &:where(:has(.aurora-standalone-switch))
-    grid-template-columns: minmax(0, 1fr) auto
-
-  // Reserve enough room for the palette beside the setting label.
-  &:where(:has(.workspace-color-options))
-    grid-template-columns: minmax(0, 1fr) minmax(max-content, 1.35fr)
 
 .setting-row-controls
   display: flex
@@ -81,10 +74,6 @@
   justify-content: flex-end
   gap: var(--space-sm)
   font-size: var(--font-size-md)
-
-  .button:not(.button-icon-only)
-    font-size: var(--font-size-md)
-    line-height: var(--line-height-md)
 
   .workspace-color-options
     display: grid
@@ -101,10 +90,107 @@
     max-height: min(340px, calc(var(--visual-viewport-height, 100dvh) * .35))
     margin-block-start: var(--space-xs)
 
-@media (max-width: 500px)
+.dialog-section:has(.setting-row, .setting-list-row)
+  container-type: inline-size
+
+@container (max-width: 500px)
   .setting-row
     grid-template-columns: minmax(0, 1fr)
     gap: var(--space-sm)
 
   .setting-row-controls
     justify-content: flex-start
+
+  .provider-connection .aurora-segmented
+    flex: 1 0 100%
+
+.setting-row-heading, .setting-list-status
+  display: flex
+  align-items: center
+  flex-wrap: wrap
+  gap: var(--space-sm)
+
+.setting-list-row
+  display: grid
+  width: 100%
+  min-height: 52px
+  grid-template-columns: auto minmax(0, 1fr) auto auto
+  align-items: center
+  column-gap: var(--space-md)
+  row-gap: var(--space-xs)
+  text-align: start
+  font: inherit
+  overflow-wrap: anywhere
+
+  &:first-child
+    border-start-start-radius: inherit
+    border-start-end-radius: inherit
+
+  &:last-child
+    border-end-start-radius: inherit
+    border-end-end-radius: inherit
+
+  &:hover, &:focus-visible
+    background-color: var(--color-surface-hover)
+
+  &:focus-visible
+    outline: 2px solid var(--color-accent)
+    outline-offset: -2px
+
+.setting-list-chevron
+  grid-column: -2
+  color: var(--color-text-secondary)
+  font-size: var(--font-size-lg)
+
+.setting-list-status
+  gap: var(--space-xs)
+
+@container (max-width: 400px)
+  .setting-list-row
+    grid-template-columns: auto minmax(0, 1fr) auto
+
+    .setting-list-status
+      grid-column: 2
+
+    .setting-list-status + .setting-list-chevron
+      grid-row: 1 / span 2
+
+#provider-api-key
+  .setting-row-controls
+    min-width: 0
+
+  .setting-row-controls > form
+    flex: 1 1 auto
+
+#provider-local-models
+  grid-template-columns: minmax(0, 1fr)
+
+  .inline-link
+    padding: 0
+    max-width: 100%
+    overflow-wrap: anywhere
+    text-align: start
+
+  ~ .setting-row
+    box-sizing: border-box
+    min-height: 52px
+    grid-template-columns: minmax(0, 1fr) auto
+    overflow-wrap: anywhere
+
+    .setting-row-controls
+      color: var(--color-text-secondary)
+      font-size: var(--font-size-sm)
+      white-space: nowrap
+
+@container (min-width: 501px)
+  #provider-api-key
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr)
+
+.model-connection-panel.configuration-panel
+  max-width: none
+
+  h2
+    font-size: var(--font-size-lg)
+
+  h2, p
+    margin: 0

@@ -21,6 +21,7 @@ import { SettingSection } from './setting-section'
 import '@/layout/sidebar/menu-item/menu-item.sass'
 import './settings-page.sass'
 
+const ModelProviders = lazy(() => import('./model-providers'))
 const ToolsConnections = lazy(() => import('./tools-connections'))
 const PrivacySettings = lazy(() => import('./privacy-settings').then(({ PrivacySettings }) => ({ default: PrivacySettings })))
 const SkillsSettings = lazy(() => import('./skills-settings'))
@@ -58,7 +59,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
 
   useEffect(() => {
     const panel = content.current
-    if (!target) {
+    if (!target || section === 'models') {
       panel?.scrollTo({ top: 0 })
       return
     }
@@ -183,7 +184,12 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
       </div>
     </div>
     <ScrollContainer scrollRef={content} viewportClassName="routed-dialog-content" role="region" tabIndex={0} aria-label={category.label} data-target={target}>
-      {section === 'tools' ? <SettingSection title="Tool catalog" id="settings-tool-catalog"><Suspense fallback={<Loader size="md" label="Getting your tools ready…" />}><ToolsConnections key={profile} /></Suspense></SettingSection> :
+      {section === 'models' ? <Suspense fallback={<Loader size="md" label="Loading models…" />}>
+        <ModelProviders key={profile} target={target} navigate={(provider) => open({
+          kind: 'settings', section: 'models', ...(provider ? { target: provider } : {})
+        })} />
+      </Suspense> :
+        section === 'tools' ? <SettingSection title="Tool catalog" id="settings-tool-catalog"><Suspense fallback={<Loader size="md" label="Getting your tools ready…" />}><ToolsConnections key={profile} /></Suspense></SettingSection> :
         section === 'skills' ? <SettingSection title="Skill catalog" id="settings-skill-catalog"><Suspense fallback={<Loader size="md" label="Getting your skills ready…" />}><SkillsSettings key={profile} /></Suspense></SettingSection> :
         section === 'privacy' ? <div id="settings-usage-sharing"><Suspense fallback={<Loader size="md" label="Opening privacy settings…" />}><PrivacySettings key={profile} /></Suspense></div> :
         section === 'general' ? <GeneralSettings /> :

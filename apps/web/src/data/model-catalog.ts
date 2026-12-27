@@ -14,6 +14,7 @@ export type ModelSpeed = 'auto' | 'normal' | 'fast'
 export interface ModelOption {
   model: string
   label: string
+  sizeBytes?: number
   supportedInputs?: readonly string[]
   recommended: boolean
   reasoning: readonly ModelReasoning[]
@@ -26,6 +27,13 @@ export interface ModelProvider {
   id: string
   label: string
   accountLabel?: string
+  apiKeyURL?: string | null
+  subscription?: boolean
+  connected?: boolean
+  managed?: boolean
+  environment?: boolean
+  inUse?: boolean
+  modelDirectory?: string
   models: readonly ModelOption[]
 }
 
@@ -45,6 +53,13 @@ declare const LEON_MODEL_PROVIDERS: readonly ModelProvider[]
 declare const LEON_MODEL_PROVIDER_LABELS: Readonly<Record<string, string>>
 
 export const modelProviders = LEON_MODEL_PROVIDERS
+
+/**
+ * Use the same first choice for connection checks and the initial model selection.
+ */
+export function preferredModel(provider: ModelProvider): ModelOption | undefined {
+  return provider.models.find((model) => model.recommended) ?? provider.models[0]
+}
 
 /**
  * Displays catalog names and keeps historical or custom provider IDs readable.

@@ -6,7 +6,7 @@ import {
 } from '../../../../../aurora/src/contracts/connection-setup'
 import { LLMProviders } from '../../../../../server/src/core/llm-manager/inference-contract'
 import { SetupPhase } from '../../../../../bridges/runtime/contracts/desktop-setup'
-import type { LocalModelProgress } from '../../../../../bridges/runtime/contracts/onboarding'
+import type { LocalModelProgress, OnboardingStatus } from '../../../../../bridges/runtime/contracts/onboarding'
 import { formatBytes } from '../../../../../aurora/src/v2/utils/format-bytes'
 import { Progress } from '../../../../../aurora/src/v2/components/progress'
 import { ScrollContainer } from '../../../../../aurora/src/v2/components/scroll-container'
@@ -20,6 +20,7 @@ import { LLMProviderIcon } from '@/components/llm-provider-icon'
 import { modelProviders, type ModelProvider } from '@/data/model-catalog'
 import { SetupPlan } from './setup-plan'
 
+export const GROQ_PLAN_NOTICE = 'I need a paid Groq plan. The free plan’s token limit is too low for my requests.'
 export const LOCAL_LOADING_MESSAGE = 'I’m loading the local model...'
 export const CONNECTION_CHECK_MESSAGE = 'I’m checking the connection...'
 
@@ -39,13 +40,7 @@ const METHODS = [
 ] as const
 const OTHER_METHOD = { value: 'other', label: 'Connect another way' }
 
-export interface FellowSuggestion {
-  id: string
-  provider: string
-  label: string
-  description?: string
-  signIn?: boolean
-}
+export type FellowSuggestion = OnboardingStatus['suggestions'][number]
 
 export type ModelConnection =
   | { method: 'fellow', fellow: FellowSuggestion }
@@ -90,7 +85,8 @@ function keyConnection(choice: Extract<ModelConnection, { method: 'key' }>) {
     state: { method: 'api_key', step: ConnectionSetupStep.Credentials },
     title: choice.provider.label, description: model.label,
     fields: [{ name: 'api_key', label: 'API key', type: 'password', required: true, value: '', maxLength: 4_096 }],
-    links: [], messages: CONNECTION_SETUP_MESSAGES,
+    links: [],
+    messages: CONNECTION_SETUP_MESSAGES,
     actions: [{ id: ConnectionSetupActionId.Connect, label: 'Connect', submit: true }]
   }
   return { provider: choice.provider.id, name: model.label, screen: { stage: 'credentials' as const, view } }
@@ -102,20 +98,23 @@ interface ConnectionPanelProps {
   screen: ConnectionScreen
   onBack: () => void
   onContinue: (fields?: Record<string, string>) => Promise<void>
+  embedded?: boolean
+  checkingKey?: boolean
   authorizationControls?: ReactNode
 }
 
 /** Shows only the actions offered by the host for the current connection attempt. */
 export function ConnectionPanel({
-  provider, name, screen, onBack, onContinue, authorizationControls
+  provider, name, screen, onBack, onContinue, authorizationControls, embedded, checkingKey = false
 }: ConnectionPanelProps) {
   const icon = <LLMProviderIcon provider={provider} />
   if (screen.stage === 'credentials') {
-    return <ConnectionSetupWidget title={name} view={screen.view} busy={false} loading={false}
+    return <ConnectionSetupWidget title={name} view={screen.view} busy={checkingKey} loading={false}
+      inlineSubmit={Boolean(embedded)}
       renderCredentials={(fields, submit) => <>
         <h2 className="configuration-provider">{icon}{screen.view.title}</h2>
         <p>{name}</p>
-        {provider === LLMProviders.Groq && <p>I need a paid Groq plan. The free plan’s token limit is too low for my requests.</p>}
+        {provider === LLMProviders.Groq && <p>{GROQ_PLAN_NOTICE}</p>}
         {fields}
         <div className="configuration-actions"><Button onClick={onBack}>Back</Button>{submit}</div>
       </>}
@@ -128,7 +127,7 @@ export function ConnectionPanel({
   const title = screen.stage === 'recommended' ? `${screen.name} · ${screen.precision}`
     : screen.stage === 'fitting' ? 'I’m finding a model that fits...' : name
   return <>
-    <h2 className="configuration-provider">{icon}{title}</h2>
+    {(!embedded || provider === LLMProviders.LlamaCPP) && <h2 className="configuration-provider">{icon}{title}</h2>}
     {screen.stage === 'fitting' && <SetupPlan tasks={screen.steps.map((label, index) => ({
       id: label, label, phase: index === screen.steps.length - 1 ? SetupPhase.Running : SetupPhase.Complete
     }))} />}

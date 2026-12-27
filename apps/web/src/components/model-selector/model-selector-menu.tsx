@@ -58,10 +58,11 @@ interface PickerSeparator {
 type PickerRow = PickerOption | PickerSection | PickerSeparator
 
 interface ModelSelectorMenuProps {
-  choice: ModelChoice
+  choice: ModelChoice | undefined
   providers?: readonly ModelProvider[]
   recentModels: readonly (ModelChoice & { settings?: ModelSettings | undefined })[]
   open: boolean
+  onConnect: (provider: ModelProvider) => void
   onChoose: (choice: ModelChoice, settings?: ModelSettings) => void
 }
 
@@ -80,9 +81,11 @@ export function ModelSelectorMenu({
   providers = modelProviders,
   recentModels,
   open,
+  onConnect,
   onChoose
 }: ModelSelectorMenuProps) {
-  const [provider, setProvider] = useState<ModelProvider | null>(null)
+  const [providerId, setProviderId] = useState<string | null>(null)
+  const provider = providers.find((entry) => entry.id === providerId) ?? null
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(-1)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -120,15 +123,20 @@ export function ModelSelectorMenu({
         }
       ]
 
-      return [
-        ...recent,
-        {
-          kind: PickerRowKind.Section,
-          key: 'providers',
-          label: 'Providers'
-        },
-        ...providerRows
-      ]
+      const available = providerRows.filter((row) => row.provider.connected !== false)
+      const other = providerRows.filter((row) => row.provider.connected === false)
+      const overview: PickerRow[] = [...recent]
+      if (available.length) {
+        overview.push({
+          kind: PickerRowKind.Section, key: 'providers',
+          label: other.length ? 'Connected' : 'Providers'
+        }, ...available)
+      }
+      if (other.length) {
+        overview.push({ kind: PickerRowKind.Section, key: 'other', label: 'Other providers' }, ...other)
+      }
+
+      return overview
     }
 
     // Search spans providers even while browsing one provider's model layer.
@@ -169,7 +177,7 @@ export function ModelSelectorMenu({
   useLayoutEffect(() => {
     if (open) {
       // Reopening starts at the overview even if the closing portal stays mounted.
-      setProvider(null)
+      setProviderId(null)
       setQuery('')
       setActiveIndex(-1)
       scrollRef.current?.scrollTo({ top: 0 })
@@ -179,17 +187,21 @@ export function ModelSelectorMenu({
   useLayoutEffect(() => {
     setActiveIndex(-1)
     scrollRef.current?.scrollTo({ top: 0 })
-  }, [provider, search])
+  }, [providerId, search])
 
   useEffect(() => {
     if (open) {
       searchRef.current?.focus({ preventScroll: true })
     }
-  }, [open, provider])
+  }, [open, providerId])
 
   function chooseRow(row: PickerOption): void {
+    if (row.provider.connected === false) {
+      onConnect(row.provider)
+      return
+    }
     if (row.model === undefined) {
-      setProvider(row.provider)
+      setProviderId(row.provider.id)
       return
     }
 
@@ -219,7 +231,7 @@ export function ModelSelectorMenu({
       query === '' && provider !== null
     ) {
       event.preventDefault()
-      setProvider(null)
+      setProviderId(null)
       return
     }
 
@@ -278,7 +290,7 @@ export function ModelSelectorMenu({
             className="model-selector-back"
             aria-label="Back to providers"
             onClick={() => {
-              setProvider(null)
+              setProviderId(null)
               setQuery('')
               searchRef.current?.focus()
             }}
@@ -321,7 +333,7 @@ export function ModelSelectorMenu({
                 )
               }
 
-              const selected = row.provider.id === choice.provider.id &&
+              const selected = choice !== undefined && row.provider.id === choice.provider.id &&
                 (row.kind === PickerRowKind.Provider || row.model?.model === choice.model.model)
 
               return (
@@ -337,7 +349,7 @@ export function ModelSelectorMenu({
                     selected={selected}
                     showSelection={row.kind === PickerRowKind.Model}
                     icon={<LLMProviderIcon provider={row.provider.id} />}
-                    trailing={row.kind === PickerRowKind.Provider ? <Icon name="arrow-right-s-line" /> : undefined}
+                    trailing={row.provider.connected === false ? <Icon name="plug-line" /> : row.kind === PickerRowKind.Provider ? <Icon name="arrow-right-s-line" /> : undefined}
                     tabIndex={-1}
                     className="model-selector-row"
                     data-highlighted={activeRowIndex === virtualRow.index || undefined}

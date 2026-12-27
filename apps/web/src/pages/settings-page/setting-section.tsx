@@ -1,25 +1,51 @@
 import { useId, type ReactNode } from 'react'
 
 import { DialogSectionRow } from '@/components/dialog/dialog-section'
+import { Icon } from '@/components/icon'
 
 export { DialogSection as SettingSection } from '@/components/dialog/dialog-section'
 
 /**
- * Keeps the setting's explanation and its immediate control together.
+ * Open a settings detail page from the whole row, including its status and chevron.
  */
-export function SettingRow({ id, label, description, children }: {
-  id?: string
+export function SettingListRow({ label, icon, status, onSelect }: {
   label: string
-  description: ReactNode
-  children: ReactNode
+  icon: ReactNode
+  status?: ReactNode
+  onSelect: () => void
 }) {
   const name = useId()
 
-  return <DialogSectionRow className="setting-row" id={id} aria-labelledby={name} aria-describedby={`${name}-description`} role="group">
+  return <button type="button" className="dialog-section-row setting-list-row" onClick={onSelect}
+    aria-labelledby={name} aria-describedby={status ? `${name}-status` : undefined}>
+    {icon}
+    <span id={name} className="dialog-section-row-title">{label}</span>
+    {status && <span id={`${name}-status`} className="setting-list-status">{status}</span>}
+    <Icon name="arrow-right-s-line" className="setting-list-chevron" />
+  </button>
+}
+
+/**
+ * Keeps the setting's explanation and its immediate control together.
+ */
+export function SettingRow({ id, label, status, description, children }: {
+  id?: string
+  label: string
+  status?: ReactNode
+  description?: ReactNode
+  children?: ReactNode
+}) {
+  const name = useId()
+
+  return <DialogSectionRow className="setting-row" id={id} aria-labelledby={name}
+    aria-describedby={description ? `${name}-description` : undefined} role="group">
     <div className="dialog-section-row-copy">
-      <span className="dialog-section-row-title" id={name}>{label}</span>
-      <p id={`${name}-description`}>{description}</p>
+      <div className="setting-row-heading">
+        <span className="dialog-section-row-title" id={name}>{label}</span>
+        {status}
+      </div>
+      {description && <p id={`${name}-description`}>{description}</p>}
     </div>
-    <div className="setting-row-controls">{children}</div>
+    {children && <div className="setting-row-controls">{children}</div>}
   </DialogSectionRow>
 }

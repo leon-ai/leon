@@ -1,17 +1,20 @@
 import { useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, type UseQueryResult } from '@tanstack/react-query'
 
+import { useDialogNavigation } from '@/layout/app-layout/dialog-navigation'
 import { queryClient } from '@/query-client'
 import { requestAPI } from './api'
 import type { ModelCatalog, ModelSelection } from './conversation'
 import { conversationQueryOptions, type CachedConversation } from './conversation-queries'
-import type { ModelChoice, ModelSettings, ModelProvider  } from './model-catalog'
+import type { ModelChoice, ModelSettings, ModelProvider } from './model-catalog'
 import { useProfile } from './profile'
 import type { ConversationSession } from './sessions'
 
 export interface ComposerModelBinding {
   selection: ModelSelection | undefined
   providers: readonly ModelProvider[] | undefined
+  connect: (provider: ModelProvider) => void
+  refresh: () => void
   loading: boolean
   pending: boolean
   update: (choice: ModelChoice, settings?: ModelSettings) => ModelSettings
@@ -20,17 +23,25 @@ export interface ComposerModelBinding {
 }
 
 /**
- * Uses profile defaults for new sessions and persisted session overrides elsewhere.
- * Changes are serialized so a rapid selection cannot be saved out of order.
+ * Keep the composer and provider settings on one profile-scoped catalog.
  */
-export function useComposerModel(sessionId?: string, currentSelection?: ModelSelection): ComposerModelBinding {
-  const profile = useProfile()
-  const catalog = useQuery({
+export function useModelCatalog(profile: string): UseQueryResult<ModelCatalog> {
+  return useQuery({
     queryKey: ['models', profile],
     enabled: Boolean(profile),
     meta: { errorTitle: 'Could not load model options', profile },
     queryFn: ({ signal }) => requestAPI<ModelCatalog>('sessions/models', { signal })
   })
+}
+
+/**
+ * Uses profile defaults for new sessions and persisted session overrides elsewhere.
+ * Changes are serialized so a rapid selection cannot be saved out of order.
+ */
+export function useComposerModel(sessionId?: string, currentSelection?: ModelSelection): ComposerModelBinding {
+  const profile = useProfile()
+  const catalog = useModelCatalog(profile)
+  const { open } = useDialogNavigation()
   const [draft, setDraft] = useState<ModelSelection>()
   const selection = draft ?? currentSelection ?? catalog.data?.selection
   const mutation = useMutation({
@@ -79,6 +90,8 @@ export function useComposerModel(sessionId?: string, currentSelection?: ModelSel
   return {
     selection,
     providers: catalog.data?.providers,
+    refresh: catalog.refetch,
+    connect: (provider) => open({ kind: 'settings', section: 'models', target: provider.id }),
     loading: catalog.isPending,
     pending: catalog.isPending || mutation.isPending,
     update,
