@@ -1,30 +1,31 @@
 {
   "schemaVersion": 1,
-  "version": "2.0.0-alpha.0.40",
-  "date": "2026-12-25",
+  "version": "2.0.0-alpha.0.41",
+  "date": "2026-12-27",
   "desktop": {
     "minimumServerVersion": "2.0.0-alpha.0.34"
   },
-  "title": "A more personal start to every conversation",
+  "title": "Take a conversation in a new direction",
   "summary": [
-    "After we get to know each other during setup, I’ll take you straight to Home with a few ideas for what we can do together. As we chat, I’ll draw on your interests and recent conversations to suggest where we could pick up next."
+    "Want to try a different approach to something we discussed earlier? Preview your questions, jump to my answer and start a new session from there. I’ll bring along our conversation and attachments up to that point and leave the original session intact.",
+    "You can also connect another model provider without changing your default. During setup, you can choose which notes and messages I read and review what I’ve learned about you by topic."
   ],
   "changes": {
     "new": [
-      "**Added personalized conversation starters.** Pick a suggestion to edit before sending, or write your own message. You can turn off **New session suggestions** in **Settings → General**.",
-      "**Added a direct connection to Mistral.** You can use your Mistral API key to try the preview versions of Mistral 5 Flash and Mistral 5 Nano.",
-      "**Added log exports for selected turns.** Choose **Export logs** in the sidebar to download just the exchanges you want to inspect, along with their traces and available timing and usage details.",
-      "**Added release notes to the sidebar.** You can see what’s new in your current version anytime, even on a fresh install."
+      "**Added a way to branch conversations.** Choose **Start new session from here** from the menu on one of my answers. You can continue either session independently.",
+      "**Added shortcuts for navigating long conversations.** Preview your earlier questions using the markers beside the conversation, then select one to jump to my answer.",
+      "**Added model provider settings.** In **Settings → Model providers**, you can connect providers, choose a default model and reasoning level for new sessions, or reset a provider’s credentials for the current profile.",
+      "**Added controls for local models.** You can check the size of installed GGUF files and adjust llama.cpp settings such as the context window.",
+      "**Expanded attachment support.** You can send me exported session archives, Parquet datasets, SQLite databases and MKV videos for local inspection."
     ],
     "improvements": [
-      "**Expanded the model list.** You can now choose Claude Opus 5.6, Claude Sonnet 5.6 and MiniMax-M4 Highspeed.",
-      "**Simplified model setup.** I check your connection or load your local model before finishing setup. If something goes wrong, you can retry or choose another model right away.",
-      "**Made installation easier to retry.** I explain how to recover from a failed step and reuse downloads I’ve already verified.",
-      "**Improved date and time editing on macOS.** I can change the date without disturbing the time, or vice versa, and check the result."
+      "**Gave you more control over personalization.** Choose notes and messages separately for each app. I’ll group what I find by topic and show you the sources so you can edit or remove individual details and undo changes.",
+      "**Reduced the work needed during setup.** I can prepare two tools at once in Desktop. On new profiles, you can add Slidev as an extension when you need to create presentations."
     ],
     "fixes": [
-      "**Fixed loops during computer use.** I stop when repeated clicks have no clear effect or I keep reading the same two parts of a page without making progress.",
-      "**Fixed a shutdown issue on Linux.** I now have time to close Desktop cleanly so a normal shutdown doesn’t look like a crash."
+      "**Fixed missing conversation history during personalization.** I now follow Pi’s configured session directory and read messages from both current and older OpenCode databases.",
+      "**Fixed the return to Desktop after browser sign-in on Linux.** I bring the active window back into focus so you can continue setup.",
+      "**Fixed missing tool names during setup.** I now show which tool I’m installing."
     ],
     "removed": []
   }
