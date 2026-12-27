@@ -25,16 +25,17 @@ export interface LLMAccountSignIn {
 export async function startModelAccountSignIn(
   provider: LLMProviders,
   accountID?: string,
-  preferredModel = ''
+  preferredModel = '',
+  desktopScheme?: string
 ): Promise<LLMAccountSignIn> {
   if (provider === LLMProviders.OpenAI) {
     const { startChatGPTSignIn } = await import('./llm-account-chatgpt')
-    return startChatGPTSignIn(accountID, preferredModel)
+    return startChatGPTSignIn(accountID, preferredModel, desktopScheme)
   }
 
   if (provider === LLMProviders.OpenRouter) {
     const { startOpenRouterSignIn } = await import('./llm-account-openrouter')
-    return startOpenRouterSignIn(accountID, preferredModel)
+    return startOpenRouterSignIn(accountID, preferredModel, desktopScheme)
   }
 
   throw new Error('This provider does not support account sign-in with me.')

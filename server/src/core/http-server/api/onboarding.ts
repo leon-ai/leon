@@ -10,6 +10,7 @@ import { IS_CI, LLM_DIR_PATH } from '@/constants'
 import { CONTEXT_MANAGER } from '@/core'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getLinuxDistribution, getMachineKind } from '@@/bridges/runtime/nodejs/machine'
+import { DESKTOP_SIGN_IN_HEADER } from '@@/bridges/runtime/contracts/desktop-sign-in.js'
 import { classifySetupFailure } from '@/core/onboarding/failure'
 import { assessLocalModel, connectLocalModel } from '@/core/onboarding/local-model'
 import { checkModelKey } from '@/core/onboarding/model-check'
@@ -289,7 +290,11 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
           // Only expose controlled messages. A provider error may contain authorization details.
           let signIn: LLMAccountSignIn
           try {
-            signIn = await startModelAccountSignIn(provider)
+            const scheme = request.headers[DESKTOP_SIGN_IN_HEADER]
+
+            signIn = await startModelAccountSignIn(
+              provider, undefined, '', typeof scheme === 'string' ? scheme : undefined
+            )
           } catch (error) {
             report('failed', classifySetupFailure(error))
             const occupied = (error as NodeJS.ErrnoException)?.code === 'EADDRINUSE'

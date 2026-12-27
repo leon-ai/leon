@@ -1,6 +1,10 @@
+import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
+
+import { DESKTOP_SCHEME, SETUP_SCHEME } from '../../../bridges/runtime/contracts/desktop-sign-in.js'
 
 /**
  * Match the AppImage window without shadowing the installed Debian launcher.
@@ -43,7 +47,7 @@ async function writeLauncherFile(filename, contents) {
  * Register the window's identity. A hidden AppImage entry leaves application
  * menu integration to desktop tools that install a visible launcher.
  */
-export async function registerLinuxLauncher({ desktopName, name, icon, args, binary, hidden = false }) {
+export async function registerLinuxLauncher({ desktopName, name, icon, args, binary, hidden = false, scheme = DESKTOP_SCHEME }) {
   const launcher = path.join(desktopDataHome(), 'applications', desktopName)
   // Exec applies desktop string escaping before unquoting arguments and expanding field codes.
   const command = args
@@ -53,12 +57,14 @@ export async function registerLinuxLauncher({ desktopName, name, icon, args, bin
     '[Desktop Entry]',
     'Type=Application',
     `Name=${desktopValue(name)}`,
-    `Exec=${command}`,
+    `Exec=${command} %u`,
+    `MimeType=x-scheme-handler/${scheme};`,
     `TryExec=${desktopValue(binary)}`,
     `Icon=${desktopValue(icon)}`,
     `StartupWMClass=${path.basename(desktopName, '.desktop')}`,
     'Categories=Utility;',
-    ...(hidden ? ['NoDisplay=true', APPIMAGE_LAUNCHER_MARKER] : []),
+    ...(hidden ? ['NoDisplay=true'] : []),
+    ...(hidden && scheme === DESKTOP_SCHEME ? [APPIMAGE_LAUNCHER_MARKER] : []),
     ''
   ].join('\n')
   const existing = await readFile(launcher, 'utf8').catch((error) => {
@@ -75,6 +81,50 @@ export async function registerLinuxLauncher({ desktopName, name, icon, args, bin
   }
 
   await writeLauncherFile(launcher, entry)
+  await refreshHandlers(launcher)
+
+  return launcher
+}
+
+async function refreshHandlers(launcher) {
+  // Refresh scheme discovery without overriding the owner's preferred installation.
+  await promisify(execFile)('update-desktop-database', [path.dirname(launcher)], {
+    timeout: 2_000
+  }).catch(() => undefined)
+}
+
+/**
+ * Route a browser return to the active setup preview's isolated Electron instance.
+ * The launcher only provides the lock directory and cannot start another setup.
+ */
+export async function registerSetupLauncher(binary, directory) {
+  const desktopName = `${SETUP_SCHEME}-${process.pid}.desktop`
+  const launcher = await registerLinuxLauncher({
+    desktopName,
+    name: 'Leon Setup',
+    icon: 'application-x-executable',
+    binary,
+    args: [
+      'env',
+      `LEON_DESKTOP_DIAGNOSTIC_DATA=${directory}`,
+      `LEON_DESKTOP_SETUP_LAUNCHER=${desktopName}`,
+      binary
+    ],
+    hidden: true,
+    scheme: SETUP_SCHEME
+  })
+
+  if (!launcher) {
+    return undefined
+  }
+
+  return {
+    desktopName,
+    async close() {
+      await rm(launcher, { force: true })
+      await refreshHandlers(launcher)
+    }
+  }
 }
 
 /**

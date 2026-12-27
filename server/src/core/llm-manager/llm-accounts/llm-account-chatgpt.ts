@@ -11,7 +11,7 @@ import { LogHelper } from '@/helpers/log-helper'
 import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { PROFILE_RUNTIME_MANAGER } from '@/core/profile-runtime/profile-runtime-manager'
 import { MODEL_ACCOUNT_STORE, useModelAccount, type LLMAccountSignIn } from './index'
-import { serveChatGPTSignInPage } from './chatgpt-sign-in-page'
+import { serveAccountSignInPage } from './account-sign-in-page'
 import { getLLMModelCatalogEntries } from '../llm-model-catalog'
 import { LLMProviders } from '../types'
 import type { ConnectionSummary } from '@/core/connections/connection-store'
@@ -150,7 +150,11 @@ async function getChatGPTModel(
 /**
  * Replace only this profile's pending consent before binding its callback port.
  */
-export async function startChatGPTSignIn(accountID?: string, preferredModel = ''): Promise<LLMAccountSignIn> {
+export async function startChatGPTSignIn(
+  accountID?: string,
+  preferredModel = '',
+  desktopScheme?: string
+): Promise<LLMAccountSignIn> {
   const runtime = PROFILE_RUNTIME_MANAGER.getService<ChatGPTSignInRuntime>(
     'chatgpt-sign-in',
     () => ({ attempt: null })
@@ -164,7 +168,7 @@ export async function startChatGPTSignIn(accountID?: string, preferredModel = ''
       await pending.closed
     }
 
-    return createChatGPTSignIn(accountID, preferredModel)
+    return createChatGPTSignIn(accountID, preferredModel, desktopScheme)
   })()
   runtime.attempt = attempt
 
@@ -187,7 +191,8 @@ export async function startChatGPTSignIn(accountID?: string, preferredModel = ''
  */
 async function createChatGPTSignIn(
   accountID?: string,
-  preferredModel = ''
+  preferredModel = '',
+  desktopScheme?: string
 ): Promise<ChatGPTSignInAttempt> {
   const profileName = getActiveProfileName()
   const previous = accountID ? await MODEL_ACCOUNT_STORE.getCredentials(accountID, undefined, false, false) : null
@@ -250,7 +255,7 @@ async function createChatGPTSignIn(
 
     if (request.method !== 'GET' || callback.pathname !== CALLBACK_PATH ||
       callback.searchParams.get('state') !== state || consumed) {
-      serveChatGPTSignInPage(response, logo)
+      serveAccountSignInPage(response, 'ChatGPT', logo)
       return
     }
 
@@ -258,13 +263,13 @@ async function createChatGPTSignIn(
     const code = callback.searchParams.get('code')
 
     if (callback.searchParams.has('error') || !code) {
-      serveChatGPTSignInPage(response, logo)
+      serveAccountSignInPage(response, 'ChatGPT', logo)
       // Provider-supplied error descriptions can contain private data.
       cancel('OpenAI rejected browser authorization or returned no code.', 'authorization')
       return
     }
 
-    serveChatGPTSignInPage(response, logo, complete)
+    serveAccountSignInPage(response, 'ChatGPT', logo, complete, desktopScheme)
     if (timer) {
       clearTimeout(timer)
     }

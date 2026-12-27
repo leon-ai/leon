@@ -1,6 +1,7 @@
 import path from 'node:path'
 
 import { releaseDownloadURL, UPDATE_FEED_TAG } from '../../../bridges/runtime/contracts/distribution.js'
+import { DESKTOP_SCHEME } from '../../../bridges/runtime/contracts/desktop-sign-in.js'
 import { appImageDesktopId } from '../src/linux-launcher.mjs'
 import { APPIMAGE_ARTIFACT_TEMPLATE } from './appimage-artifact.mjs'
 
@@ -63,6 +64,7 @@ export function distributionConfig({ root, staging, output, manifest, contract, 
       desktop: { entry: { StartupWMClass: appImageDesktopId(appId) } }
     },
     linux: {
+      protocols: diagnostics ? [] : [{ name: manifest.productName, schemes: [DESKTOP_SCHEME] }],
       target: release ? ['AppImage', 'deb'] : ['dir'],
       category: 'Utility',
       // Keep the icon at a size listed in hicolor so package launchers can find it.

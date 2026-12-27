@@ -27,8 +27,12 @@ afterEach(() => {
 })
 
 describe('OpenRouter account sign-in', () => {
-  it.each([true, false])('checks state and PKCE before saving a dedicated key (accepted: %s)', async (accepted) => {
-    const signIn = await startOpenRouterSignIn(undefined, 'anthropic/test-model')
+  it.each([
+    { accepted: true, scheme: undefined },
+    { accepted: true, scheme: 'leon-setup' },
+    { accepted: false, scheme: 'leon-setup' }
+  ])('checks state and PKCE before returning to $scheme (accepted: $accepted)', async ({ accepted, scheme }) => {
+    const signIn = await startOpenRouterSignIn(undefined, 'anthropic/test-model', scheme)
     pending.push(signIn.cancel)
     const authorize = new URL(signIn.url)
     const callback = new URL(authorize.searchParams.get('callback_url')!)
@@ -45,9 +49,17 @@ describe('OpenRouter account sign-in', () => {
     expect(account.save).not.toHaveBeenCalled()
 
     callback.searchParams.set('state', authorize.searchParams.get('state')!)
-    expect((await browserFetch(callback)).status).toBe(200)
+    const page = await browserFetch(callback)
+    expect(page.status).toBe(200)
     if (accepted) {
       await signIn.complete
+      const html = await page.text()
+      expect(html).toContain('OpenRouter connected')
+      if (scheme) {
+        expect(html).toContain('leon-setup://sign-in-return')
+      } else {
+        expect(html).not.toContain('://sign-in-return')
+      }
       const body = JSON.parse(exchange.mock.calls[0]![1]!.body as string)
       expect(exchange.mock.calls[0]![0]).toBe('https://openrouter.ai/api/v1/auth/keys')
       expect(body.code).toBe('test-code')
@@ -63,6 +75,7 @@ describe('OpenRouter account sign-in', () => {
       expect(signIn.url).not.toContain('private-router-key')
     } else {
       await expect(signIn.complete).rejects.toMatchObject({ reason: 'authorization', message: expect.stringContaining('finish OpenRouter sign-in') })
+      expect(await page.text()).not.toContain('leon-setup://')
       expect(account.save).not.toHaveBeenCalled()
       expect(account.use).not.toHaveBeenCalled()
     }

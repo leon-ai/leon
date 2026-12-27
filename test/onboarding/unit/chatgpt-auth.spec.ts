@@ -261,7 +261,7 @@ describe('ChatGPT sign-in', () => {
   ])('validates state, signed identity and PKCE before saving (failure: $failure)', async ({ failure, detail }) => {
     const { publicKey, privateKey } = await generateKeyPair('RS256')
     account.publicKey = publicKey
-    const signIn = await startChatGPTSignIn()
+    const signIn = await startChatGPTSignIn(undefined, '', 'leon')
     pending.push(signIn.cancel)
     const authorize = new URL(signIn.url)
     const callback = new URL(authorize.searchParams.get('redirect_uri')!)
@@ -302,11 +302,16 @@ describe('ChatGPT sign-in', () => {
       const html = await page.text()
       expect(html).toContain('Unable to connect ChatGPT')
       expect(html).not.toContain('ChatGPT connected')
+      expect(html).not.toContain('leon://')
       expect(account.save).not.toHaveBeenCalled()
       expect(account.use).not.toHaveBeenCalled()
     } else {
       await signIn.complete
-      expect(await page.text()).toContain('ChatGPT connected')
+      const html = await page.text()
+      expect(html).toContain('ChatGPT connected')
+      expect(html).toContain('leon://sign-in-return')
+      expect(html).toContain('Return to Leon')
+      expect(html).not.toContain('test-code')
       const form = new URLSearchParams(exchange.mock.calls[0]![1]!.body as string)
       expect(exchange.mock.calls[0]![0]).toBe('https://auth.openai.com/oauth/token')
       expect(form.get('client_id')).toBe(CHATGPT_CODEX_CLIENT_ID)

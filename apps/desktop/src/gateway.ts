@@ -12,6 +12,7 @@ import { createFileStore } from './files.js'
 import { assertCoreUpdateCompatibility, type PreparedUpdate } from './compatibility.js'
 import contract from '../runtime/desktop-contract.mjs'
 import { DESKTOP_BOOTSTRAP_META_NAME, DESKTOP_BOOTSTRAP_PATH, DESKTOP_BROWSER_USE_PATH, DESKTOP_COMPUTER_USE_PATH, DESKTOP_NOTIFICATION_PATH, DESKTOP_PERSONALIZATION_PATH, DESKTOP_PRIVACY_SETTINGS_PATH, DESKTOP_SIGN_IN_RETURN_PATH, DesktopComputerUseApproval, type DesktopComputerUseSetup } from '../../../bridges/runtime/contracts/desktop-client'
+import { DESKTOP_SIGN_IN_HEADER } from '../../../bridges/runtime/contracts/desktop-sign-in.js'
 import { MacComputerPermission } from '../../../bridges/runtime/contracts/device-execution'
 import { TURN_CLIENT_OS_HEADER, TURN_CLIENT_TYPE_HEADER, TurnClientOS, TurnClientType } from '../../../bridges/runtime/contracts/turn-client'
 import { isWebAppPath, webAppRedirect } from '../../../bridges/runtime/contracts/web-app-paths'
@@ -37,6 +38,7 @@ interface GatewayOptions {
   bootstrapPhase?: () => string
   onPersonalization?: () => void
   onSignInReturn?: () => void
+  signInScheme?: () => string | undefined
   notifications?: HostAPI
   openOAuthURL?: (url: string) => Promise<void>
   openPrivacySettings?: (url: string) => Promise<void>
@@ -145,7 +147,7 @@ async function readBody(request: IncomingMessage, maximumBytes = MAXIMUM_REQUEST
  * Owns one loopback origin, private backend cookies and streamed API responses.
  */
 export async function createGateway({ frontend, startupFrontend, backendOrigin, backendSession, reportPath, onDiagnosticPaste, onDiagnosticWindow, state, bootstrap, desktopUpdates, preparedUpdate,
-  bootstrapPhase, onPersonalization, onSignInReturn, notifications, openOAuthURL, openPrivacySettings, computerUse }: GatewayOptions): Promise<Gateway> {
+  bootstrapPhase, onPersonalization, onSignInReturn, signInScheme, notifications, openOAuthURL, openPrivacySettings, computerUse }: GatewayOptions): Promise<Gateway> {
   if (typeof frontend !== 'function') {
     frontend = path.resolve(frontend)
   }
@@ -197,6 +199,12 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
       headers[TURN_CLIENT_TYPE_HEADER] = TurnClientType.Desktop
       headers[TURN_CLIENT_OS_HEADER] = CLIENT_OS_BY_PLATFORM[process.platform] ?? TurnClientOS.Other
       Object.assign(headers, await computerUse?.turnHeaders())
+    }
+    if (request.method === 'POST' && url.pathname === '/api/v1/onboarding') {
+      const scheme = signInScheme?.()
+      if (scheme) {
+        headers[DESKTOP_SIGN_IN_HEADER] = scheme
+      }
     }
     if (request.headers.origin) {
       headers['origin'] = backend.origin

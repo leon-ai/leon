@@ -9,6 +9,7 @@ import { bootstrapAPI } from './bootstrap-api.js'
 import { completionNotifications } from './notifications.js'
 import { requestBackend, readBackendJSON } from './backend.js'
 import { CONFIGURATION_WINDOW, DEFAULT_WEB_THEME, DESKTOP_NOTIFICATION_EVENT, type WebTheme } from '../../../bridges/runtime/contracts/desktop-client'
+import { DESKTOP_SCHEME, SETUP_SCHEME } from '../../../bridges/runtime/contracts/desktop-sign-in.js'
 import { BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL } from '../../../bridges/runtime/contracts/device-execution'
 import { createDesktopUpdater, desktopUpdatesAPI } from './updates.js'
 import { createGateway } from './gateway.js'
@@ -84,8 +85,19 @@ if (diagnostics) {
   process.on('unhandledRejection', (error) => void failStartup(error))
 }
 
-const ownsInstance = diagnostics || app.requestSingleInstanceLock()
-if (!ownsInstance) {
+const setupLauncher = diagnostics && process.platform === 'linux'
+  ? process.env['LEON_DESKTOP_SETUP_LAUNCHER']
+  : undefined
+if (setupLauncher) {
+  app.setDesktopName(setupLauncher)
+}
+
+// A preview link may activate its running instance, never start a new setup.
+const ownsInstance = (diagnostics && !setupLauncher) || app.requestSingleInstanceLock()
+const activationOnly = setupLauncher && !process.env['LEON_DESKTOP_DIAGNOSTIC_CONFIG']
+const startClient = ownsInstance && !activationOnly
+
+if (!startClient) {
   app.quit()
 }
 function restoreWindow(): boolean {
@@ -311,6 +323,14 @@ async function showClient(server: string): Promise<void> {
     frontend: bootstrapController ? async (): Promise<string> => await bootstrapController?.frontend() ?? frontend : frontend, backendSession, state,
     backendOrigin: server,
     onSignInReturn: restoreWindow,
+    signInScheme: () => {
+      if (process.platform !== 'linux' || (diagnostics && !setupLauncher)) {
+        return undefined
+      }
+
+      const scheme = setupLauncher ? SETUP_SCHEME : DESKTOP_SCHEME
+      return app.isDefaultProtocolClient(scheme) ? scheme : undefined
+    },
     onPersonalization: () => {
       if (background || !window || window.isDestroyed() || window.isFullScreen() || window.isMaximized()) {
         return
@@ -656,6 +676,6 @@ async function start(): Promise<void> {
   await showClient(origin ?? await profileOrigin(bootstrap?.initialPort))
 }
 
-if (ownsInstance) {
+if (startClient) {
   void app.whenReady().then(start).catch(failStartup)
 }

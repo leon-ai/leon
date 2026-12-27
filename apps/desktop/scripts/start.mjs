@@ -1,5 +1,6 @@
 import { desktopBinary } from './desktop-binary.mjs'
 import { launchDesktop } from './launch.mjs'
+import { DESKTOP_SCHEME, desktopSignInURL } from '../../../bridges/runtime/contracts/desktop-sign-in.js'
 import { registerLinuxLauncher } from '../src/linux-launcher.mjs'
 import { parseArgs } from 'node:util'
 import { access } from 'node:fs/promises'
@@ -7,7 +8,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
-const { values } = parseArgs({ options: { server: { type: 'string' } } })
+const { values, positionals } = parseArgs({
+  options: { server: { type: 'string' } },
+  allowPositionals: true
+})
+
+// Only the fixed activation URL may pass from the desktop launcher to Electron.
+if (positionals.length && (positionals.length !== 1 || positionals[0] !== desktopSignInURL(DESKTOP_SCHEME))) {
+  throw new Error('Unexpected Desktop launch argument.')
+}
 
 try {
   const { binary, build } = await desktopBinary(ROOT)
@@ -33,7 +42,7 @@ try {
     })
   }
 
-  process.exitCode = await launchDesktop(binary, [], options)
+  process.exitCode = await launchDesktop(binary, positionals, options)
 } catch (error) {
   console.error(error.code === 'ENOENT'
     ? 'Desktop build not found. Run pnpm build:desktop first.'

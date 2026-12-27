@@ -8,6 +8,7 @@ import { execa } from 'execa'
 import psList from 'ps-list'
 
 import { desktopBinary, installedElectron } from '../../apps/desktop/scripts/desktop-binary.mjs'
+import { registerSetupLauncher } from '../../apps/desktop/src/linux-launcher.mjs'
 import { launchDesktop } from '../../apps/desktop/scripts/launch.mjs'
 import { RUNTIME_BINARIES, resolveLeonHomePath, runtimeExecutable } from '../runtime/binaries.js'
 import { buildRuntime } from './build-runtime.js'
@@ -89,6 +90,11 @@ async function openDesktop(bootstrap, origin) {
   await writeFile(config, JSON.stringify({ bootstrap, paint_when_hidden: true }))
   console.info('Opening Desktop. Quit the app to stop this test server.')
   const binary = personalization ? await installedElectron() : (await desktopBinary(desktop, true)).binary
+  const directory = path.join(home, 'electron')
+  const background = process.env.LEON_DESKTOP_BACKGROUND ?? '0'
+  const launcher = process.platform === 'linux' && !personalization && background === '0'
+    ? await registerSetupLauncher(binary, directory)
+    : undefined
   const status = await launchDesktop(binary, personalization ? [previewDir] : [], {
     cwd: desktop,
     signal: controller.signal,
@@ -97,10 +103,11 @@ async function openDesktop(bootstrap, origin) {
       ...process.env,
       ...(origin && { LEON_DESKTOP_SERVER: origin }),
       LEON_DESKTOP_DIAGNOSTIC_CONFIG: config,
-      LEON_DESKTOP_DIAGNOSTIC_DATA: path.join(home, 'electron'),
-      LEON_DESKTOP_BACKGROUND: process.env.LEON_DESKTOP_BACKGROUND ?? '0'
+      LEON_DESKTOP_DIAGNOSTIC_DATA: directory,
+      LEON_DESKTOP_SETUP_LAUNCHER: launcher?.desktopName,
+      LEON_DESKTOP_BACKGROUND: background
     }
-  })
+  }).finally(() => launcher?.close())
 
   controller.signal.throwIfAborted()
   if (status !== 0) {

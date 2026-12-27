@@ -10,6 +10,7 @@ import {
 import { getRequiredLLMProviderAccountConfig } from '../llm-provider-account-configs'
 import { getLLMModelCatalogEntries } from '../llm-model-catalog'
 import { LLMProviders } from '../types'
+import { serveAccountSignInPage } from './account-sign-in-page'
 import { MODEL_ACCOUNT_STORE, useModelAccount, type LLMAccountSignIn } from './index'
 
 const PROVIDER_CONFIG = getRequiredLLMProviderAccountConfig(LLMProviders.OpenRouter)
@@ -24,7 +25,8 @@ const REQUEST_TIMEOUT_MS = 30_000
  */
 export async function startOpenRouterSignIn(
   accountID?: string,
-  preferredModel = ''
+  preferredModel = '',
+  desktopScheme?: string
 ): Promise<LLMAccountSignIn> {
   const profileName = getActiveProfileName()
   const previous = accountID
@@ -75,8 +77,7 @@ export async function startOpenRouterSignIn(
 
     clearTimeout(timer)
     server.close()
-    response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
-      .end('I received your sign-in. You can return to Leon AI now.')
+    serveAccountSignInPage(response, 'OpenRouter', '', complete, desktopScheme)
 
     void runWithProfileContext({ profileName }, async () => {
       const exchange = await fetch(`${PROVIDER_CONFIG.baseURL}/auth/keys`, {
