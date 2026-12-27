@@ -87,7 +87,7 @@ export async function sendReport(
       return sendReport(endpoint, legacy, signal)
     }
     // Older collectors reject unknown report kinds. Retrying those would crowd out usage reports.
-    if ('kind' in report && report.kind === 'onboarding') {
+    if ('kind' in report && (report.kind === 'onboarding' || report.kind === 'preparation')) {
       return true
     }
   }
