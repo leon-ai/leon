@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { prepareNativeSource } from '@/core/catalog/prepare-native'
 import { ToolWorkerManager } from '@/core/tool-manager/tool-worker-manager'
 import { ToolRuntimeLifetime, type ToolRuntimeResult } from '@@/bridges/runtime/contracts/tool-runtime-types'
 import { extractArchive } from '@sdk/utils'
@@ -49,8 +50,18 @@ it.each(['recordLimit', 'timeout', 'canceled'])(
 let home = ''
 let manager: ToolWorkerManager
 
-it('keeps scaffold content visible without click steps and respects reduced motion', async () => {
+/**
+ * Presentation workers use the same dependency installer as the catalog.
+ */
+async function presentationFixture(): Promise<void> {
+  const directory = path.resolve('tools/document/slidev')
+
+  await prepareNativeSource(directory)
   await fixture()
+}
+
+it('keeps scaffold content visible without click steps and respects reduced motion', async () => {
+  await presentationFixture()
 
   const project = path.join(home, 'presentation')
   const context = {
@@ -71,7 +82,7 @@ it('keeps scaffold content visible without click steps and respects reduced moti
   await run('create', [project, 'Evidence handoffs'])
   const live = await run('present', [project, { openBrowser: false }])
   const require = createRequire(path.resolve('tools/document/slidev/src/nodejs/package.json'))
-  const { chromium } = require('playwright-chromium') as typeof import('../../../tools/document/slidev/src/nodejs/node_modules/playwright-chromium')
+  const { chromium } = require('playwright-chromium') as Pick<typeof import('@playwright/test'), 'chromium'>
   const browser = await chromium.launch()
 
   try {
@@ -118,10 +129,10 @@ it('keeps scaffold content visible without click steps and respects reduced moti
   } finally {
     await browser.close()
   }
-}, 60_000)
+}, 300_000)
 
 it('delivers animated browser presentations, static exports and editable sources through profile workers', async () => {
-  await fixture()
+  await presentationFixture()
 
   const project = path.join(home, 'presentation')
   const context = {
@@ -243,7 +254,7 @@ Every profile owns its settings, sessions and artifacts.
   expect(await fs.stat(path.join(editable, '.env')).catch(() => null)).toBeNull()
 
   const require = createRequire(path.resolve('tools/document/slidev/src/nodejs/package.json'))
-  const { chromium } = require('playwright-chromium') as typeof import('../../../tools/document/slidev/src/nodejs/node_modules/playwright-chromium')
+  const { chromium } = require('playwright-chromium') as Pick<typeof import('@playwright/test'), 'chromium'>
   const browser = await chromium.launch()
   const server = spawn(process.execPath, [path.join(viewer, 'serve.mjs'), '0'], { stdio: ['ignore', 'pipe', 'pipe'] })
 
