@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import setupLocalLLM, { downloadLocalLLM } from '@@/scripts/setup/setup-local-llm'
 import { localModelSizeBytes } from '@@/scripts/setup/local-llm-selection'
 import {
-  getInstalledLocalLLMDraft, getInstalledLocalLLMProjector, getLocalLLMModelIdentifier, listInstalledLLMModels
+  getInstalledLocalLLMDraft, getInstalledLocalLLMProjector, getLocalLLMModelIdentifier,
+  listInstalledLLMFiles, listInstalledLLMModels
 } from '@/core/llm-manager/llm-routing'
 
 const fixture = await vi.hoisted(async () => {
@@ -178,7 +179,9 @@ describe('managed model downloads', () => {
     expect(path.basename(installed)).toBe(primary)
     expect(await fs.readFile(engramPath)).toEqual(weights)
     expect(getInstalledLocalLLMProjector(installed)).toBeDefined()
-    expect(await listInstalledLLMModels(fixture.root)).toContain(relative)
+    expect(await listInstalledLLMFiles(fixture.root)).toContainEqual({
+      model: relative, sizeBytes: 2 * weights.length
+    })
     expect((await listInstalledLLMModels(fixture.root)).some((name) => name.endsWith(engram))).toBe(false)
 
     await fs.unlink(engramPath)
