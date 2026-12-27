@@ -30,7 +30,7 @@ export interface CoreService {
   configuration: ServiceConfiguration
   definition: StartupDefinition
   log: string
-  start: () => Promise<void>
+  start: () => Promise<number>
   setStartup: (enabled: boolean, options?: { keepRunning?: boolean }) => Promise<void>
 }
 
@@ -68,6 +68,21 @@ export function controlCore(configuration: ServiceConfiguration, action = 'statu
 }
 
 /**
+ * Check liveness before the runner has opened its control socket.
+ */
+export function isRunnerAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if ((error as HostError).code === 'ESRCH') {
+      return false
+    }
+    throw error
+  }
+}
+
+/**
  * Waits for the authenticated runner to release its process and socket before
  * starting another instance under the same service configuration.
  */
@@ -79,13 +94,8 @@ export async function stopCoreAndWait(configuration: ServiceConfiguration): Prom
 
   const deadline = Date.now() + STOP_TIMEOUT_MS
   while (Date.now() < deadline) {
-    try {
-      process.kill(runner.pid, 0)
-    } catch (error) {
-      if ((error as HostError).code === 'ESRCH') {
-        return
-      }
-      throw error
+    if (!isRunnerAlive(runner.pid)) {
+      return
     }
     await delay(STOP_POLL_INTERVAL_MS)
   }
@@ -184,8 +194,9 @@ export async function createCoreService({ home, codebase, node, pnpm, runtimeHom
       ? `${environment['USERDOMAIN']}\\${os.userInfo().username}` : os.userInfo().username, uid: os.userInfo().uid, windowsRoot: environment['SYSTEMROOT'] ?? environment['SystemRoot'] })
   const service: CoreService = { configuration: existing && await controlCore(existing) ? existing : configuration, definition, log,
     async start() {
-      if (await controlCore(configuration)) {
-        return
+      const running = await controlCore(configuration)
+      if (running) {
+        return running.pid
       }
       const info = await stat(log).catch(() => null)
       if ((info?.size ?? 0) > MAXIMUM_LOG_BYTES) {
@@ -202,6 +213,8 @@ export async function createCoreService({ home, codebase, node, pnpm, runtimeHom
           child.once('error', reject)
         })
         child.unref()
+
+        return child.pid!
       } finally {
         closeSync(output)
       }

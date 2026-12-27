@@ -15,7 +15,7 @@ import { createProgressStore, SetupPhase, type ProgressStore } from './progress.
 import { installOnLaunch } from './launch-updates.js'
 import type { DesktopUpdater } from './updates.js'
 import { runCommand } from './process.js'
-import { controlCore, createCoreService, stopCoreAndWait, type CoreService } from './service.js'
+import { controlCore, createCoreService, isRunnerAlive, stopCoreAndWait, type CoreService } from './service.js'
 import { assertCoreCompatibility, CoreCompatibilityError, resolveCoreAsset, supportsCore } from './compatibility.js'
 import { SHARE_METRICS_FLAG } from '../../../bridges/runtime/contracts/desktop-setup'
 import { DESKTOP_CORE_PROTOCOL_VERSION } from '../../../bridges/runtime/contracts/desktop-client'
@@ -52,6 +52,7 @@ export interface BootstrapController {
   close: () => Promise<void>
 }
 
+const SERVER_EXIT_MESSAGE = 'My server exited during startup. Open server logs for details, then retry.'
 const STARTUP_TIMEOUT_MS = 120_000
 const READY_INTERVAL_MS = 500
 const MAXIMUM_READINESS_BYTES = 16_384
@@ -593,7 +594,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
       }
       service = await createService({ home, codebase, node, pnpm, runtimeHome, profile: LEON_PROFILE_NAME })
       started = !await controlCore(service.configuration)
-      await step('start', 'Starting my server', () => service!.start())
+      let runnerPid = await step('start', 'Starting my server', () => service!.start())
       setupLog = undefined
       store.update({ logAvailable: true })
       server = await profileOrigin()
@@ -607,6 +608,14 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
           if (await probe(server, signal) &&
             (!recovery || update?.id === recovery.job.id && update.phase === UpdatePhase.Completed)) {
             return
+          }
+          // A concurrent launch can hand ownership to another runner.
+          if (!isRunnerAlive(runnerPid)) {
+            const replacement = await controlCore(service!.configuration)
+            if (!replacement?.running) {
+              throw new Error(SERVER_EXIT_MESSAGE)
+            }
+            runnerPid = replacement.pid
           }
           if (Date.now() > deadline) {
             throw Object.assign(new Error('My server did not become ready. Open server logs, then retry.'), { code: 'ETIMEDOUT' })
@@ -661,7 +670,7 @@ export async function createBootstrap({ dependencies = {}, origin, updater, diag
         }
       }
       logSetup(message)
-      if (store.state.firstRun && !signal.aborted && !recovery && !stopped) {
+      if (store.state.firstRun && !signal.aborted && !recovery && !stopped && message !== SERVER_EXIT_MESSAGE) {
         message = INSTALLATION_HELP[reason] ?? message
       }
       store.update({ phase: signal.aborted ? SetupPhase.Cancelled : SetupPhase.Failed, error: store.redact(message) })

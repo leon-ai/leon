@@ -377,6 +377,32 @@ test('a saved source path cannot redirect a release launch to a checkout', async
   })
 })
 
+test('a failed server pre-check ends the readiness wait and leaves logs available', { timeout: 10_000 }, async () => {
+  await withManagedProfile(async () => {
+    const codebase = path.join(temporary, 'failed-precheck')
+    await writeFiles(codebase, {
+      'package.json': JSON.stringify({ type: 'module', version: contract.sourceVersion }),
+      'server/dist/index.js': '',
+      'server/dist/pre-check.js': 'process.exit(1)',
+      'apps/web/dist/index.html': '',
+      'scripts/run-with-managed-node.js': 'await import(new URL(\'../\' + process.argv[2], import.meta.url))'
+    })
+    process.env.LEON_CODEBASE_PATH = codebase
+    const controller = await createBootstrap({ dependencies: {
+      service: (options) => createCoreService({ ...options, node: process.execPath })
+    } })
+
+    try {
+      await controller.start()
+      assert.equal(controller.store.state.phase, SetupPhase.Failed)
+      assert.match(controller.store.state.error, /exited during startup/)
+      assert.equal(controller.store.state.logAvailable, true)
+    } finally {
+      await controller.close()
+    }
+  })
+})
+
 test('startup reuses a supported running server and restarts an incompatible managed checkout into its built server', async () => {
   await withManagedProfile(async ({ home, profile, port, origin }) => {
     const codebase = path.join(temporary, 'rebuilt-checkout')
