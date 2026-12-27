@@ -88,7 +88,7 @@ export default function ToolsConnections() {
           {...(authorization ? { initialAuthorization: authorization } : {})} />
       </Suspense>}
     </Dialog>
-    <Dialog title={removing?.kind === 'mcp' ? 'Remove server?' : 'Remove tool?'} open={Boolean(removing)} centered onClose={() => setRemoving(undefined)}
+    <Dialog title={removing?.kind === 'mcp' ? 'Remove server?' : 'Remove tool?'} open={Boolean(removing)} onClose={() => setRemoving(undefined)}
       actions={removing ? [{ label: busy ? 'Removing…' : removing.kind === 'mcp' ? 'Remove server' : 'Remove tool', variant: 'danger',
         onClick: () => {
           if (!busy) {
