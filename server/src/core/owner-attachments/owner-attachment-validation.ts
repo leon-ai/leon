@@ -1,14 +1,30 @@
 import fs from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
-import { OWNER_ATTACHMENT_TEXT_MEDIA_TYPES } from './owner-attachment-contract'
+import { MATROSKA_MEDIA_TYPE, OWNER_ATTACHMENT_TEXT_MEDIA_TYPES } from './owner-attachment-contract'
 
 const HEADER_BYTES = 4_096
 const ZIP_SIGNATURE = '504b0304'
 const OFFICE_SIGNATURE = 'd0cf11e0a1b11e1'
+const ZIP_END_SIGNATURE = Buffer.from('504b0506', 'hex')
+const EBML_DOC_TYPE = Buffer.from('4282', 'hex')
+const EBML_SIZE_MARKER = 0x80
+const EBML_SIGNATURE = '1a45dfa3'
+const TAR_BLOCK_BYTES = 512
+const PARQUET_SIGNATURE = Buffer.from('PAR1')
+const PARQUET_FOOTER_BYTES = 8
 const SIGNATURES: Record<string, string[]> = {
   'image/png': ['89504e470d0a1a0a'],
   'image/jpeg': ['ffd8ff'],
   'image/gif': ['474946383761', '474946383961'],
+  'application/zip': [ZIP_SIGNATURE, ZIP_END_SIGNATURE.toString('hex')],
+  'application/x-7z-compressed': ['377abcaf271c'],
+  'application/vnd.rar': ['526172211a0700', '526172211a070100'],
+  'application/x-xz': ['fd377a585a00'],
+  'application/x-bzip2': ['425a68'],
+  'application/zstd': ['28b52ffd'],
+  'application/vnd.apache.parquet': [PARQUET_SIGNATURE.toString('hex')],
+  'application/vnd.sqlite3': [Buffer.from('SQLite format 3\0').toString('hex')],
+  'application/gzip': ['1f8b08'],
   'application/pdf': ['255044462d'],
   'application/msword': [OFFICE_SIGNATURE],
   'application/vnd.ms-excel': [OFFICE_SIGNATURE],
@@ -23,10 +39,10 @@ const SIGNATURES: Record<string, string[]> = {
   'application/rtf': ['7b5c727466'],
   'audio/flac': ['664c6143'],
   'audio/ogg': ['4f676753'],
-  'video/webm': ['1a45dfa3']
+  'video/webm': [EBML_SIGNATURE],
+  [MATROSKA_MEDIA_TYPE]: [EBML_SIGNATURE]
 }
 const MP4_MEDIA_TYPES = new Set(['audio/mp4', 'video/mp4', 'video/quicktime'])
-const ZIP_END_SIGNATURE = Buffer.from('504b0506', 'hex')
 const ZIP_DIRECTORY_SIGNATURE = 0x02014b50
 const ZIP_END_BYTES = 22
 const ZIP_DIRECTORY_ENTRY_BYTES = 46
@@ -98,6 +114,58 @@ async function validateDocumentPackage(filename: string, mediaType: string, head
 }
 
 /**
+ * WebM and Matroska share an EBML signature but require different model capabilities.
+ */
+function hasDocumentType(header: Buffer, expected: string): boolean {
+  const index = header.indexOf(EBML_DOC_TYPE)
+  let offset = index + EBML_DOC_TYPE.length
+  const first = header[offset++] ?? 0
+
+  if (index < 0 || !first) {
+    return false
+  }
+
+  // Each leading zero adds one byte to the EBML size field.
+  let marker = EBML_SIZE_MARKER
+  while (!(first & marker)) {
+    marker >>= 1
+  }
+
+  let length = first ^ marker
+  while (marker < EBML_SIZE_MARKER) {
+    length = length * 256 + (header[offset++] ?? 0)
+    marker <<= 1
+  }
+
+  return length === expected.length &&
+    header.toString('utf8', offset, offset + expected.length) === expected
+}
+
+/**
+ * Check the trailing marker and metadata length without reading the dataset.
+ */
+async function validateParquetFooter(filename: string): Promise<boolean> {
+  const file = await fs.open(filename, 'r')
+
+  try {
+    const { size } = await file.stat()
+    const offset = size - PARQUET_FOOTER_BYTES
+    if (offset <= PARQUET_SIGNATURE.length) {
+      return false
+    }
+
+    const footer = Buffer.alloc(PARQUET_FOOTER_BYTES)
+    await file.read(footer, 0, footer.length, offset)
+    const metadataBytes = footer.readUInt32LE(0)
+
+    return metadataBytes > 0 && metadataBytes <= offset - PARQUET_SIGNATURE.length &&
+      footer.subarray(4).equals(PARQUET_SIGNATURE)
+  } finally {
+    await file.close()
+  }
+}
+
+/**
  * Checks container signatures and validates text incrementally, without loading
  * a potentially large upload into memory or trusting its declared MIME type.
  */
@@ -114,7 +182,15 @@ export async function validateOwnerAttachmentContent(filename: string, mediaType
   const hex = bytes.toString('hex')
   let valid = SIGNATURES[mediaType]?.some((signature) => hex.startsWith(signature)) ?? false
 
-  if (valid && PACKAGE_ENTRIES[mediaType]) {
+  if (mediaType === 'application/x-tar' && bytes.length >= TAR_BLOCK_BYTES) {
+    const { Header } = await import('tar')
+
+    valid = new Header(bytes).cksumValid
+  } else if (valid && mediaType === 'application/vnd.apache.parquet') {
+    valid = await validateParquetFooter(filename)
+  } else if (valid && (mediaType === MATROSKA_MEDIA_TYPE || mediaType === 'video/webm')) {
+    valid = hasDocumentType(bytes, mediaType === MATROSKA_MEDIA_TYPE ? 'matroska' : 'webm')
+  } else if (valid && PACKAGE_ENTRIES[mediaType]) {
     valid = bytes.length >= 30 && await validateDocumentPackage(filename, mediaType, bytes)
   }
 
@@ -140,7 +216,9 @@ export async function validateOwnerAttachmentContent(filename: string, mediaType
       decoder.decode()
       valid = true
     } catch {
-      valid = false
+      throw new Error(
+        'I couldn’t read this file as text. If it’s a binary file, please use a supported attachment format.'
+      )
     }
   }
 

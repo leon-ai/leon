@@ -7,7 +7,8 @@ import type { AgentModelFile } from '@/core/llm-manager/types'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { validateOwnerAttachmentContent } from './owner-attachment-validation'
 import {
-  OWNER_ATTACHMENT_FORMATS, OWNER_ATTACHMENT_MAX_COUNT, getOwnerAttachmentFormat, getOwnerAttachmentSizeLimit
+  MATROSKA_MEDIA_TYPE, OWNER_ATTACHMENT_FORMATS, OWNER_ATTACHMENT_MAX_COUNT,
+  getOwnerAttachmentFormat, getOwnerAttachmentSizeLimit
 } from './owner-attachment-contract'
 
 const MAX_ATTACHMENT_BYTES = OWNER_ATTACHMENT_MAX_BYTES
@@ -88,7 +89,11 @@ export async function prepareOwnerAttachments(
     for (const { file, filename, destination } of prepared) {
       await fs.rename(filename, destination)
       persisted.push(destination)
-      const nativeInput = ['image/', 'audio/', 'video/'].some((prefix) => file.mediaType.startsWith(prefix)) || file.mediaType === 'application/pdf'
+      // Matroska requires local video tools even when a model accepts other video containers.
+      const nativeInput = file.mediaType !== MATROSKA_MEDIA_TYPE && (
+        ['image/', 'audio/', 'video/'].some((prefix) => file.mediaType.startsWith(prefix)) ||
+        file.mediaType === 'application/pdf'
+      )
       references.push({ name: file.filename || path.basename(destination), path: destination, mediaType: file.mediaType, nativeInput })
       if (nativeInput) {
         files.push(file)

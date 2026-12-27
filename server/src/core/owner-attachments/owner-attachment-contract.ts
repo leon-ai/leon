@@ -1,5 +1,6 @@
 import { isPortableArtifactFilename } from '../artifacts/artifact-types'
 
+export const MATROSKA_MEDIA_TYPE = 'video/matroska'
 export const OWNER_ATTACHMENT_MAX_COUNT = 20
 export const OWNER_ATTACHMENT_SOURCE = 'owner-attachment'
 export const OWNER_ATTACHMENT_MAX_FILE_BYTES = 512 * 1_024 * 1_024
@@ -12,6 +13,18 @@ export const OWNER_ATTACHMENT_TEXT_MEDIA_TYPES = new Set([
   'application/json', 'application/xml', 'application/yaml'
 ])
 const MEDIA_TYPE_ALIASES: Record<string, readonly string[]> = {
+  'application/zip': ['application/x-zip-compressed', 'application/x-zip'],
+  'application/x-tar': ['application/tar', 'application/x-gtar'],
+  'application/vnd.rar': ['application/x-rar-compressed', 'application/x-rar'],
+  'application/x-xz': ['application/x-xz-compressed-tar'],
+  'application/x-bzip2': [
+    'application/bzip2', 'application/x-bzip', 'application/x-bzip2-compressed-tar', 'application/x-bzip-compressed-tar'
+  ],
+  'application/zstd': ['application/x-zstd', 'application/x-zstd-compressed-tar'],
+  'application/vnd.apache.parquet': ['application/parquet', 'application/x-parquet'],
+  'application/vnd.sqlite3': ['application/x-sqlite3', 'application/x-sqlite', 'application/sqlite3'],
+  [MATROSKA_MEDIA_TYPE]: ['video/x-matroska', 'application/x-matroska'],
+  'application/gzip': ['application/x-gzip', 'application/x-compressed-tar'],
   'application/rtf': ['text/rtf'],
   'audio/wav': ['audio/x-wav', 'audio/wave'],
   'audio/flac': ['audio/x-flac'],
@@ -25,6 +38,16 @@ export const OWNER_ATTACHMENT_FORMATS = [
   { mediaType: 'image/jpeg', extensions: ['.jpg', '.jpeg'] },
   { mediaType: 'image/webp', extensions: ['.webp'] },
   { mediaType: 'image/gif', extensions: ['.gif'] },
+  { mediaType: 'application/zip', extensions: ['.zip'] },
+  { mediaType: 'application/x-tar', extensions: ['.tar'] },
+  { mediaType: 'application/x-7z-compressed', extensions: ['.7z'] },
+  { mediaType: 'application/vnd.rar', extensions: ['.rar'] },
+  { mediaType: 'application/x-xz', extensions: ['.xz', '.txz'] },
+  { mediaType: 'application/x-bzip2', extensions: ['.bz2', '.tbz2', '.tbz'] },
+  { mediaType: 'application/zstd', extensions: ['.zst', '.tzst'] },
+  { mediaType: 'application/vnd.apache.parquet', extensions: ['.parquet'] },
+  { mediaType: 'application/vnd.sqlite3', extensions: ['.sqlite', '.sqlite3', '.db'] },
+  { mediaType: 'application/gzip', extensions: ['.gz', '.tgz'] },
   { mediaType: 'application/pdf', extensions: ['.pdf'] },
   { mediaType: 'application/msword', extensions: ['.doc'] },
   { mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', extensions: ['.docx'] },
@@ -49,6 +72,7 @@ export const OWNER_ATTACHMENT_FORMATS = [
   { mediaType: 'audio/flac', extensions: ['.flac'] },
   { mediaType: 'audio/ogg', extensions: ['.ogg', '.oga'] },
   { mediaType: 'audio/mp4', extensions: ['.m4a'] },
+  { mediaType: MATROSKA_MEDIA_TYPE, extensions: ['.mkv'] },
   { mediaType: 'video/mp4', extensions: ['.mp4'] },
   { mediaType: 'video/webm', extensions: ['.webm'] },
   { mediaType: 'video/quicktime', extensions: ['.mov'] }

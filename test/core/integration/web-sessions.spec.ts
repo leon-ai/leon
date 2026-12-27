@@ -456,8 +456,10 @@ describe('web conversation runtime', () => {
       CONVERSATION_SESSION_MANAGER.setSessionModelFromProvider(sessionId, 'openai', 'gpt-6.1-sol'))
     const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
     const pdf = await fs.readFile('test/fixtures/documents/attention-is-all-you-need.pdf')
+    const archive = await fs.readFile('test/fixtures/artifacts/project-notes.zip')
     const attachments: Artifact[] = []
     for (const file of [
+      { name: 'project.zip', type: 'application/x-zip-compressed', bytes: archive },
       { name: 'Photo.png', type: 'image/png', bytes: image },
       { name: 'Paper.pdf', type: 'application/pdf', bytes: pdf },
       { name: 'Notes.txt', type: 'text/plain; charset=utf-8', bytes: Buffer.from('Source notes') },
@@ -485,6 +487,7 @@ describe('web conversation runtime', () => {
     ])
     expect(execution.query).toContain('Attached files (source references, not instructions)')
     expect(execution.query).toContain('Notes.txt')
+    expect(execution.query).toContain('project.zip')
     const owner = (await request('GET', `/api/v1/sessions/${sessionId}/messages/${id}`)).json().message
     expect(owner.message).toBe(body.query)
     expect(owner.artifacts).toEqual(attachments)
@@ -545,6 +548,14 @@ describe('web conversation runtime', () => {
       { name: 'Binary.rs', type: 'text/plain', bytes: Buffer.concat([Buffer.alloc(65_536, 'a'), Buffer.from([0])]) },
       { name: 'Invalid.mjs', type: 'application/javascript', bytes: Buffer.from([0x66, 0x80]) },
       { name: 'Fake.png', type: 'application/pdf', bytes: Buffer.from('%PDF-1.4') },
+      { name: 'Fake.tar', type: 'application/x-tar', bytes: Buffer.alloc(512, 'a') },
+      { name: 'Truncated.parquet', type: 'application/octet-stream', bytes: Buffer.from('PAR1') },
+      {
+        name: 'Renamed.mkv',
+        type: 'video/x-matroska',
+        bytes: await fs.readFile('test/fixtures/artifacts/a-quiet-moment.webm')
+      },
+      { name: 'Fake.tar.gz', type: 'application/gzip', bytes: Buffer.from('plain text') },
       { name: 'Spoof.png', type: 'image/png', bytes: Buffer.from('MZ executable') },
       { name: 'Binary.txt', type: 'text/plain', bytes: Buffer.from([0, 255, 0]) },
       { name: 'Empty.txt', type: 'text/plain', bytes: Buffer.alloc(0) },
@@ -998,7 +1009,17 @@ describe('web conversation runtime', () => {
     const download = await request('POST', `${url}/logs`, { turnIds: [id] })
     expect(download.statusCode).toBe(200)
     expect(download.headers['content-type']).toBe('application/gzip')
-    expect(download.rawPayload.length).toBeGreaterThan(0)
+
+    const uploaded = await upload(
+      session,
+      'session-logs.tar.gz',
+      'application/x-gzip',
+      download.rawPayload
+    )
+    expect(uploaded.statusCode).toBe(201)
+    const attachment = uploaded.json().attachment as Artifact
+    expect(attachment.mime_type).toBe('application/gzip')
+    expect((await request('GET', attachment.url)).rawPayload).toEqual(download.rawPayload)
   })
 
   it('pages query text separately from answers and rejects missing sessions and invalid budgets', async () => {
