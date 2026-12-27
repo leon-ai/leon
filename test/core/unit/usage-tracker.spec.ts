@@ -25,6 +25,8 @@ vi.mock('@/core/profile-runtime/profile-paths', () => ({
     sessions: path.join(runtime.directory, profileName, 'sessions')
   })
 }))
+// Usage reads real session history without loading the artifact store's server configuration.
+vi.mock('@/core/artifacts/artifact-store', () => ({}))
 vi.mock('@/core/session-manager', () => ({
   CONVERSATION_SESSION_MANAGER: { getCurrentSessionId: (): string => 'current-session' }
 }))

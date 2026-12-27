@@ -12,6 +12,7 @@ import semver from 'semver'
 import { create } from 'tar'
 import { runtimePaths } from '../../../scripts/distribution/runtime.js'
 
+const CLEANUP_MAX_RETRIES = 3
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'leon-desktop-bootstrap-'))
 process.env.LEON_HOME = path.join(temporary, 'home')
 process.env.LEON_PROFILE = 'desktop-test'
@@ -26,7 +27,8 @@ const { DESKTOP_CORE_PROTOCOL_VERSION } = await import('../../../bridges/runtime
 const { CORE_READY_EVENT } = await import('../../../bridges/runtime/contracts/update-status.js')
 const root = fileURLToPath(new URL('../', import.meta.url))
 after(async () => {
-  await rm(temporary, { recursive: true, force: true })
+  // Windows can briefly report a non-empty profile directory as handles close.
+  await rm(temporary, { recursive: true, force: true, maxRetries: CLEANUP_MAX_RETRIES })
 })
 
 async function until(probe, label) {
