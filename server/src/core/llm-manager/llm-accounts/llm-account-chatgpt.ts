@@ -11,7 +11,7 @@ import { LogHelper } from '@/helpers/log-helper'
 import { getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import { PROFILE_RUNTIME_MANAGER } from '@/core/profile-runtime/profile-runtime-manager'
 import { MODEL_ACCOUNT_STORE, useModelAccount, type LLMAccountSignIn } from './index'
-import { serveAccountSignInPage } from './account-sign-in-page'
+import { readAccountSignInAssets, serveAccountSignInPage } from './account-sign-in-page'
 import { getLLMModelCatalogEntries } from '../llm-model-catalog'
 import { LLMProviders } from '../types'
 import type { ConnectionSummary } from '@/core/connections/connection-store'
@@ -33,7 +33,6 @@ const CALLBACK_PORT = 1_455
 const CALLBACK_PATH = '/auth/callback'
 const AUTH_TIMEOUT_MS = 600_000
 const REQUEST_TIMEOUT_MS = 30_000
-const SIGN_IN_LOGO = 'logo-for-dark-bg.svg'
 const JWKS = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`))
 
 enum ChatGPTSignInStage {
@@ -60,18 +59,6 @@ interface ChatGPTSignInAttempt extends LLMAccountSignIn {
 
 interface ChatGPTSignInRuntime {
   attempt: Promise<ChatGPTSignInAttempt> | null
-}
-
-// The callback page is optional branding. Missing artwork must never block authorization.
-async function readSignInLogo(): Promise<string> {
-  for (const directory of ['dist', 'public']) {
-    const file = path.join(CODEBASE_PATH, 'apps', 'web', directory, 'img', SIGN_IN_LOGO)
-    const logo = await fs.readFile(file, 'base64').catch(() => undefined)
-    if (logo) {
-      return logo
-    }
-  }
-  return ''
 }
 
 async function exchange(
@@ -200,7 +187,7 @@ async function createChatGPTSignIn(
     throw new Error('I could not find that ChatGPT connection. Use /connection ai.')
   }
 
-  const logo = await readSignInLogo()
+  const assets = await readAccountSignInAssets()
   const state = randomBytes(32).toString('base64url')
   const nonce = randomBytes(32).toString('base64url')
   const verifier = randomBytes(32).toString('base64url')
@@ -255,7 +242,7 @@ async function createChatGPTSignIn(
 
     if (request.method !== 'GET' || callback.pathname !== CALLBACK_PATH ||
       callback.searchParams.get('state') !== state || consumed) {
-      serveAccountSignInPage(response, 'ChatGPT', logo)
+      serveAccountSignInPage(response, 'ChatGPT', assets)
       return
     }
 
@@ -263,13 +250,13 @@ async function createChatGPTSignIn(
     const code = callback.searchParams.get('code')
 
     if (callback.searchParams.has('error') || !code) {
-      serveAccountSignInPage(response, 'ChatGPT', logo)
+      serveAccountSignInPage(response, 'ChatGPT', assets)
       // Provider-supplied error descriptions can contain private data.
       cancel('OpenAI rejected browser authorization or returned no code.', 'authorization')
       return
     }
 
-    serveAccountSignInPage(response, 'ChatGPT', logo, complete, desktopScheme)
+    serveAccountSignInPage(response, 'ChatGPT', assets, complete, desktopScheme)
     if (timer) {
       clearTimeout(timer)
     }

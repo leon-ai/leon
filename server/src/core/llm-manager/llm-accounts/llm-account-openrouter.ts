@@ -10,7 +10,7 @@ import {
 import { getRequiredLLMProviderAccountConfig } from '../llm-provider-account-configs'
 import { getLLMModelCatalogEntries } from '../llm-model-catalog'
 import { LLMProviders } from '../types'
-import { serveAccountSignInPage } from './account-sign-in-page'
+import { readAccountSignInAssets, serveAccountSignInPage } from './account-sign-in-page'
 import { MODEL_ACCOUNT_STORE, useModelAccount, type LLMAccountSignIn } from './index'
 
 const PROVIDER_CONFIG = getRequiredLLMProviderAccountConfig(LLMProviders.OpenRouter)
@@ -37,6 +37,7 @@ export async function startOpenRouterSignIn(
     throw new Error('I could not find that OpenRouter account. Use /connection ai.')
   }
 
+  const assets = await readAccountSignInAssets()
   const state = randomBytes(32).toString('base64url')
   const verifier = randomBytes(32).toString('base64url')
   const cancellation = new AbortController()
@@ -63,21 +64,21 @@ export async function startOpenRouterSignIn(
       request.method !== 'GET' || callback.pathname !== CALLBACK_PATH ||
       callback.searchParams.get('state') !== state || consumed
     ) {
-      response.writeHead(400).end('This sign-in request is not valid.')
+      serveAccountSignInPage(response, 'OpenRouter', assets)
       return
     }
 
     consumed = true
     const code = callback.searchParams.get('code')
     if (!code || callback.searchParams.has('error')) {
-      response.writeHead(400).end('Sign-in was not completed. Return to Leon AI to try again.')
+      serveAccountSignInPage(response, 'OpenRouter', assets)
       cancel('authorization')
       return
     }
 
     clearTimeout(timer)
     server.close()
-    serveAccountSignInPage(response, 'OpenRouter', '', complete, desktopScheme)
+    serveAccountSignInPage(response, 'OpenRouter', assets, complete, desktopScheme)
 
     void runWithProfileContext({ profileName }, async () => {
       const exchange = await fetch(`${PROVIDER_CONFIG.baseURL}/auth/keys`, {

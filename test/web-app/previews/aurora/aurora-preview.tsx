@@ -40,6 +40,7 @@ const COLLECTIONS = [
   { value: 'connection', label: 'Connections' }, { value: 'generated', label: 'Generated UI' },
   { value: 'answer', label: 'Answer preview' }, { value: 'feed', label: 'Feed' },
   { value: 'startup', label: 'Desktop startup' }, { value: 'onboarding', label: 'Onboarding' },
+  { value: 'oauth', label: 'OAuth sign-in' },
   { value: 'updates', label: 'Updates' }, { value: 'computer-use', label: 'Computer use' },
   { value: 'icons', label: 'Icons' },
   { value: 'logo', label: 'Logo usage' }, { value: 'sounds', label: 'Sounds' },
@@ -66,6 +67,7 @@ const GeneratedFrame = lazy(() => import('@/components/aurora-answer/generated/g
 const ChartWidget = lazy(() => import('@/components/aurora-answer/chart-widget'))
 const StartupPreview = lazy(() => import('./startup-preview'))
 const OnboardingPreview = lazy(() => import('./onboarding-preview'))
+const OAuthPreview = lazy(() => import('./oauth-preview'))
 const UpdatesPreview = lazy(() => import('./updates-preview'))
 const ComputerUsePreview = lazy(() => import('./computer-use-preview'))
 const FeedPreview = lazy(() => import('./feed-preview'))
@@ -447,6 +449,7 @@ function App() {
   const results = searchIndex(SEARCH_INDEX, query).filter(({ item }) => item.kind === kind)
   const searchable = kind === 'component' || kind === 'widget' || kind === 'generated'
   const content = kind === 'startup' ? <StartupPreview /> : kind === 'onboarding' ? <OnboardingPreview />
+    : kind === 'oauth' ? <OAuthPreview theme={theme} />
     : kind === 'updates' ? <UpdatesPreview /> : kind === 'feed' ? <FeedPreview /> : kind === 'files' ? <FilesPreview />
     : kind === 'computer-use' ? <ComputerUsePreview />
     : kind === 'markdown' ? <MarkdownPreview /> : kind === 'icons' ? <IconsPreview />

@@ -1,0 +1,43 @@
+.account-sign-in
+  padding: var(--space-xl)
+  text-align: center
+  color: var(--color-text)
+  font: var(--font-size-md)/var(--line-height-md) var(--font-family)
+
+  header, .account-sign-in-heading
+    display: flex
+    justify-content: center
+    align-items: center
+    gap: var(--space-sm)
+
+  header
+    font-size: var(--font-size-lg)
+    font-weight: var(--font-weight-semi-bold)
+
+    &::before
+      content: ''
+      width: 32px
+      aspect-ratio: 44 / 46
+      background: var(--sign-in-logo) center / contain no-repeat
+
+  .account-sign-in-heading
+    margin-top: var(--space-xl)
+    flex-wrap: wrap
+    gap: var(--space-md)
+
+  h1
+    margin: 0
+    font-size: var(--font-size-3xl)
+    line-height: var(--line-height-xl)
+    font-weight: var(--font-weight-semi-bold)
+
+  p
+    margin: var(--space-sm) 0 0
+    text-wrap: balance
+
+  .button
+    margin-top: var(--space-xl)
+
+    &:focus-visible
+      outline: 2px solid var(--color-accent)
+      outline-offset: 2px

@@ -131,7 +131,8 @@ async function reshapeServerDist(output) {
   })
 }
 
-async function copyRuntimeAssets(output) {
+async function copyRuntimeAssets(output, signIn) {
+  await fs.promises.copyFile(signIn, path.join(output, path.basename(signIn)))
   const memorySQL = path.join(output, 'core', 'memory-manager', 'sql')
   await fs.promises.mkdir(path.join(output, 'tmp'), {
     recursive: true
@@ -154,7 +155,7 @@ async function runBuildStep(stepName, step, quiet) {
     LogHelper.info(stepName)
   }
 
-  await step()
+  return step()
 }
 
 /**
@@ -182,8 +183,8 @@ export default async function buildServer(options = {}) {
       quiet
     )
   }
-  await runBuildStep(
-    'Building Aurora declarations...',
+  const signIn = await runBuildStep(
+    'Building Aurora...',
     () => buildAurora({ quiet }),
     quiet
   )
@@ -201,7 +202,7 @@ export default async function buildServer(options = {}) {
     quiet
   )
   await runBuildStep('Reshaping server/dist...', () => reshapeServerDist(output), quiet)
-  await runBuildStep('Copying runtime assets...', () => copyRuntimeAssets(output), quiet)
+  await runBuildStep('Copying runtime assets...', () => copyRuntimeAssets(output, signIn), quiet)
 }
 
 const isMainModule =

@@ -222,3 +222,15 @@ body
 
 body:has(.personalization-preview[open])
   overflow: hidden
+
+.oauth-preview
+  --sign-in-logo: url('/img/logo-for-dark-bg.svg')
+  display: grid
+  place-items: center
+  min-height: 360px
+  background: var(--color-background)
+  border: 1px solid var(--color-border)
+  border-radius: var(--border-radius-lg)
+
+  &[data-theme='light']
+    --sign-in-logo: url('/img/logo-for-light-bg.svg')

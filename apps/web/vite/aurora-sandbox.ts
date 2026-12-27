@@ -94,6 +94,11 @@ export default {
       return await pending
     },
     handleHotUpdate(context): void {
+      // The sandbox bundles omit Sass. Let Vite refresh styles without resetting the gallery.
+      if (context.file.endsWith('.sass')) {
+        return
+      }
+
       if (context.file.includes('/aurora/') || context.file.includes('/generated/')) {
         bundles.clear()
         moduleFiles.clear()

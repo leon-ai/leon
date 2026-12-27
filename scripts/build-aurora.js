@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 
 import { execa } from 'execa'
 
+import { buildAccountSignIn } from './build-account-sign-in.js'
 import { buildPointer } from '../apps/desktop/scripts/build-pointer.mjs'
 
 import { LogHelper } from '@/helpers/log-helper'
@@ -16,7 +17,7 @@ const TSRS_BIN_PATH = path.join(process.cwd(), 'node_modules', '.bin', TSRS_BIN_
 const TSRS_FALLBACK_BIN_PATH = path.join(process.cwd(), 'node_modules', '.bin', 'tsrs')
 
 /**
- * Build Aurora declaration files from local source.
+ * Build Aurora declarations and standalone UI assets from local source.
  */
 export default async function buildAurora(options = {}) {
   const { quiet = false } = options
@@ -41,10 +42,13 @@ export default async function buildAurora(options = {}) {
   }
 
   await buildPointer()
+  const signIn = await buildAccountSignIn(AURORA_DIST_PATH)
 
   if (!quiet) {
     LogHelper.success('Aurora: ready')
   }
+
+  return signIn
 }
 
 const isMainModule =
