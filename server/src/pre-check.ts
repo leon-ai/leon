@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { AggregateAjvError } from '@segment/ajv-human-errors'
 
-import { ajv } from '@/ajv'
+import { ajv, profileStartupErrors } from '@/ajv'
 import { PROFILE_CONFIG_PATH } from '@/leon-roots'
 import { configSchemaObject } from '@/schemas/config-schema'
 import { SystemHelper } from '@/helpers/system-helper'
@@ -13,7 +13,7 @@ interface ObjectUnknown {
 }
 
 interface SchemaValidationOptions {
-  requireSchemaKey?: boolean
+  profileConfig?: boolean
 }
 
 let LogHelper: typeof import('@/helpers/log-helper').LogHelper | null = null
@@ -35,17 +35,21 @@ const validateSchema = (
   options: SchemaValidationOptions = {}
 ): void => {
   const schemaFile = `${schemaName}.json`
-  const shouldRequireSchemaKey = options.requireSchemaKey ?? true
+  const profileConfig = options.profileConfig === true
   const validate = ajv.compile(schema)
   const isValidSchemaKey =
-    !shouldRequireSchemaKey ||
+    profileConfig ||
     (
       typeof contentToValidate['$schema'] === 'string' &&
       contentToValidate['$schema'].endsWith(schemaFile)
     )
-  const isValid = validate(contentToValidate) && isValidSchemaKey
+  validate(contentToValidate)
+  const validationErrors = validate.errors ?? []
+  const errors = profileConfig
+    ? profileStartupErrors(validationErrors, console.warn)
+    : validationErrors
 
-  if (isValid) {
+  if (errors.length === 0 && isValidSchemaKey) {
     return
   }
 
@@ -56,8 +60,7 @@ const validateSchema = (
     )
   }
 
-  const errors = new AggregateAjvError(validate.errors ?? [])
-  for (const error of errors) {
+  for (const error of new AggregateAjvError(errors)) {
     logError(error.message)
   }
   process.exit(1)
@@ -73,7 +76,7 @@ async function validateProfileConfigSchema(): Promise<void> {
       CONFIG_MANAGER.getConfig() as unknown as ObjectUnknown,
       `The profile configuration schema "${PROFILE_CONFIG_PATH}" is not valid:`,
       {
-        requireSchemaKey: false
+        profileConfig: true
       }
     )
   } catch (error) {

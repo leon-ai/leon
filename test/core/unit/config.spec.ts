@@ -5,7 +5,7 @@ import path from 'node:path'
 import YAML from 'yaml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ajv } from '@/ajv'
+import { ajv, profileStartupErrors } from '@/ajv'
 import { configSchemaObject } from '@/schemas/config-schema'
 
 const syncedEnvKeys = [
@@ -96,6 +96,27 @@ describe('ConfigManager', () => {
     fs.writeFileSync(profilePaths.configPath, fs.readFileSync('config.sample.yml', 'utf8'))
     expect(validate(manager.reload()), JSON.stringify(validate.errors)).toBe(true)
     expect(manager.getConfig().server.local_only).toBe(true)
+  })
+
+  it('warns about unknown profile fields at startup while rejecting invalid known values', async () => {
+    const manager = await loadConfigManager()
+    const validate = ajv.compile(configSchemaObject)
+    const config = manager.getConfig()
+    const key = config.llm.providers.deepseek.api_key
+    const warn = vi.fn()
+
+    Object.assign(key, { future_option: 'private-value' })
+    expect(validate(config)).toBe(false)
+    expect(profileStartupErrors(validate.errors ?? [], warn)).toEqual([])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('/llm/providers/deepseek/api_key/future_option'))
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private-value')
+    expect(key).toHaveProperty('future_option', 'private-value')
+
+    Object.assign(key, { env: 42 })
+    expect(validate(config)).toBe(false)
+    expect(profileStartupErrors(validate.errors ?? [], warn)).toMatchObject([
+      { keyword: 'type', instancePath: '/llm/providers/deepseek/api_key/env' }
+    ])
   })
 
   it('enables usage sharing by default and reads the sharing preference from YAML', async () => {
