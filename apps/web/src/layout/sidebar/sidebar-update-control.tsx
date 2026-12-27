@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { lazyRouteComponent } from '@tanstack/react-router'
 
 import { saveWebPreference, WebPreferenceKey } from '@/utils/web-preferences'
@@ -10,6 +11,10 @@ import { RestartDialog } from '@/components/update-dialog/restart-dialog'
 import { SidebarUpdateButton } from './sidebar-update-button'
 import { UpdatePhase, UpdateStage, type InstalledRelease, type UpdateCheck, type UpdateStep } from '../../../../../bridges/runtime/contracts/updates'
 
+const RESTART_REMINDER_DELAY_MS = 7 * 24 * 60 * 60 * 1_000
+const SidebarUpdateCallout = lazyRouteComponent(
+  () => import('./sidebar-update-callout'), 'SidebarUpdateCallout'
+)
 const InstalledUpdateDialog = lazyRouteComponent(
   () => import('@/components/update-dialog/installed-update-dialog'), 'InstalledUpdateDialog'
 )
@@ -36,7 +41,7 @@ function downloadPercent(downloads: (Pick<UpdateStep, 'downloadedBytes' | 'total
  * Connects explicit owner actions to shared update state while keeping checking
  * motion independent of the cloud icon's artwork and the button's label.
  */
-export function SidebarUpdateControl() {
+export function SidebarUpdateControl({ updateSlot }: { updateSlot: HTMLDivElement | null }) {
   const profile = useProfile()
   const desktop = useDesktopUpdates()
   const { query, check, prepare, apply } = useUpdates(profile, desktop.query.data?.phase === 'ready')
@@ -78,6 +83,13 @@ export function SidebarUpdateControl() {
       desktopReady && (check.isError || (!query.isPending && (!offer?.release || !offer.canInstall))))
 
   const requiredReason = (serverReady && state?.requiredReason) || (desktopReady && native.requiredReason) || undefined
+  // A combined restart has only been available since the last package became ready.
+  // Use the existing status refresh to age the reminder without another timer.
+  const readyAt = Math.max(
+    serverReady ? state?.readyAt ?? Infinity : 0,
+    desktopReady ? native.readyAt ?? Infinity : 0
+  )
+  const remind = ready && !requiredReason && query.dataUpdatedAt >= readyAt + RESTART_REMINDER_DELAY_MS
   const busy = query.data?.busy
   const serverRelease = query.data?.installed
   const desktopRelease = native?.installed
@@ -264,6 +276,12 @@ export function SidebarUpdateControl() {
   return <>
     <SidebarUpdateButton available={Boolean(offer?.release || native?.version)} ready={ready}
       activity={activity} percent={downloadPercent(downloads)} onClick={ready ? restart : checkForUpdates} />
+    {remind && updateSlot && createPortal(
+      <Suspense fallback={null}>
+        <SidebarUpdateCallout onRestart={restart} />
+      </Suspense>,
+      updateSlot
+    )}
     <RestartDialog open={ready && (prompt || Boolean(requiredReason))} requiredReason={requiredReason}
       busy={busy} onLater={() => setPrompt(false)} onRestart={restart} />
     {notes && !open && !prompt && !requiredReason &&

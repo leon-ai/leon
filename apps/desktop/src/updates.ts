@@ -25,6 +25,7 @@ export interface DesktopUpdater {
 }
 
 interface DesktopReceipt {
+  readyAt?: number
   from: string
   stage: 'ready' | 'installing'
   release: InstalledRelease
@@ -79,7 +80,10 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, on
   let saved = Promise.resolve()
   const save = (stage: DesktopReceipt['stage']): Promise<void> => {
     if (receiptFile && release) {
-      const receipt: DesktopReceipt = { stage, from: currentVersion, release }
+      const receipt: DesktopReceipt = {
+        stage, from: currentVersion, release,
+        ...(state.readyAt && { readyAt: state.readyAt })
+      }
       saved = saved.catch(() => undefined).then(() => writeRuntimeJSON(receiptFile, receipt))
     }
     return saved
@@ -147,7 +151,12 @@ export function createDesktopUpdater({ engine, currentVersion, beforeInstall, on
         fail(new Error('My prepared desktop version changed. Check for updates again.'))
         return
       }
-      publish({ phase: 'ready', progress: null, error: null })
+      // Revalidating a cached package should preserve the owner's reminder date.
+      const cached = !transferred && previous?.stage === 'ready' &&
+        previous.from === currentVersion && previous.release.version === info.version
+      const readyAt = cached && previous.readyAt ? previous.readyAt : Date.now()
+
+      publish({ phase: 'ready', readyAt, progress: null, error: null })
       void save('ready').catch(fail)
     })
     listen('error', fail)

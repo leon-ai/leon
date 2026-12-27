@@ -2,7 +2,7 @@ import { Callout as AuroraCallout, type CalloutProps as AuroraCalloutProps } fro
 import { Icon } from '@/components/icon'
 
 export type { CalloutVariant } from '../../../../../aurora/src/v2/components/callout/callout'
-export type CalloutProps = Omit<AuroraCalloutProps, 'icon'>
+export type CalloutProps = Omit<AuroraCalloutProps, 'icon'> & { hideIcon?: boolean }
 
 const CALLOUT_ICONS = {
   info: 'lightbulb-line',
@@ -13,6 +13,6 @@ const CALLOUT_ICONS = {
 /**
  * Pairs each guidance variant with its local interface icon.
  */
-export function Callout({ variant = 'info', ...props }: CalloutProps) {
-  return <AuroraCallout {...props} variant={variant} icon={<Icon name={CALLOUT_ICONS[variant]} />} />
+export function Callout({ variant = 'info', hideIcon = false, ...props }: CalloutProps) {
+  return <AuroraCallout {...props} variant={variant} icon={hideIcon ? null : <Icon name={CALLOUT_ICONS[variant]} />} />
 }

@@ -63,6 +63,7 @@ describe('Git-clone updates', () => {
     await service.check()
     const prepared = await service.prepare(TAG)
     expect(prepared.state?.phase).toBe(UpdatePhase.Ready)
+    expect(prepared.state?.readyAt).toBeGreaterThan(0)
     const pending = await service.schedule(TAG, prepared.state!.id)
     expect(pending.state?.phase).toBe(UpdatePhase.Scheduled)
     expect(pending.installed).toBeUndefined()

@@ -4,11 +4,13 @@ import { UpdatePhase, UpdateStage, type UpdateSnapshot } from '../../../bridges/
 import { UPDATE_FIXTURE } from '../../fixtures/updates'
 import { test, expect, setFixtureTheme } from './fixtures'
 
-async function offerManualUpdate(page: Page, ui: { updates: UpdateSnapshot }): Promise<void> {
+const WEEK_MS = 7 * 24 * 60 * 60 * 1_000
+
+async function offerManualUpdate(page: Page, ui: { updates: UpdateSnapshot }, readyAt = Date.now()): Promise<void> {
   await page.route('**/api/v1/updates/prepare', async (route) => {
     const release = ui.updates.check!.release!
     expect(route.request().postDataJSON()).toEqual({ tag: release.tag })
-    ui.updates.state = { id: 'verified-update', tag: release.tag, phase: UpdatePhase.Ready,
+    ui.updates.state = { id: 'verified-update', tag: release.tag, phase: UpdatePhase.Ready, readyAt,
       version: release.version, error: null }
     await route.fulfill({ status: 202, json: ui.updates })
   })
@@ -27,9 +29,22 @@ test('a manual check on a packaged server goes straight to download and restart'
   await page.goto('./')
   await page.getByRole('button', { name: 'Check for updates', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Downloading…', exact: true })).toBeDisabled()
+  const restart = page.getByRole('button', { name: 'Restart to update' })
+  await expect(restart).toHaveCount(0)
+  ui.updates.state!.readyAt = Date.now() - WEEK_MS
   ui.updates.state!.phase = UpdatePhase.Ready
   await expect(page.getByRole('button', { name: 'Restart now', exact: true })).toBeEnabled()
   await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(restart).toBeInViewport()
+
+  await page.setViewportSize({ width: 1_024, height: 540 })
+  const last = page.getByRole('link', { name: ui.sessions.at(-1)!.title, exact: true })
+  await expect(last).not.toBeInViewport()
+  const position = await restart.boundingBox()
+
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport({ ratio: 1 })
+  expect(await restart.boundingBox()).toEqual(position)
 })
 
 for (const [theme, reducedMotion] of [['dark', 'no-preference'], ['light', 'reduce']] as const) {
@@ -191,7 +206,7 @@ test('updates the desktop independently when the server is already current', asy
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()).replace('<head>', '<head><meta name="leon-desktop" content="true"><meta name="leon-desktop-updates" content="true">') })
   })
-  const desktop = { supported: true, currentVersion: '0.1.0', version: '0.1.1', phase: 'ready',
+  const desktop = { supported: true, currentVersion: '0.1.0', version: '0.1.1', phase: 'ready', readyAt: Date.now() - WEEK_MS,
     releaseNotes: 'Native improvements.', progress: null, error: null, reason: null }
   await page.route('**/__desktop/updates/state', (route) => route.fulfill({ json: desktop }))
   await page.route('**/__desktop/updates/events', (route) => route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(desktop)}\n\n` }))
@@ -205,6 +220,7 @@ test('updates the desktop independently when the server is already current', asy
   await page.goto('./')
   const cloud = page.getByRole('button', { name: 'Restart now', exact: true })
   await expect(cloud).toHaveText('New')
+  await expect(page.getByRole('button', { name: 'Restart to update' })).toBeEnabled()
   await cloud.click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect.poll(() => installs).toBe(1)
@@ -234,7 +250,7 @@ for (const outcome of ['completed', 'failed'] as const) {
       const response = await route.fetch()
       await route.fulfill({ response, body: (await response.text()).replace('<head>', '<head><meta name="leon-desktop-updates" content="true">') })
     })
-    const native = { supported: true, currentVersion: '0.1.0', version: '0.1.1', phase: 'ready',
+    const native = { supported: true, currentVersion: '0.1.0', version: '0.1.1', phase: 'ready', readyAt: Date.now() - WEEK_MS,
       releaseNotes: 'Native improvements.', progress: null, error: null, reason: null }
     await page.route('**/__desktop/updates/state', (route) => route.fulfill({ json: native }))
     await page.route('**/__desktop/updates/events', (route) => route.fulfill({
@@ -242,7 +258,7 @@ for (const outcome of ['completed', 'failed'] as const) {
     }))
     await page.route('**/__desktop/updates/check', (route) => route.fulfill({ json: native }))
     let installs = 0
-    await offerManualUpdate(page, ui)
+    await offerManualUpdate(page, ui, native.readyAt)
     let applications = 0
     await page.route('**/__desktop/updates/install', async (route) => {
       installs++
@@ -265,7 +281,10 @@ for (const outcome of ['completed', 'failed'] as const) {
     await expect(dialog).toHaveCount(0)
     expect(applications).toBe(0)
     expect(installs).toBe(0)
-    await page.getByRole('button', { name: 'Restart now', exact: true }).click()
+    const restart = page.getByRole('button', { name: 'Restart to update' })
+
+    await restart.click()
+    await expect(restart).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Updating…', exact: true })).toBeDisabled()
     await expect.poll(() => ui.requests.filter(({ pathname }) => pathname.endsWith('/updates')).length).toBeGreaterThan(before)
     expect(installs).toBe(0)
@@ -314,6 +333,24 @@ test('confirms leaving during server installation without cancelling or repeatin
   await closed
   expect(applications).toBe(1)
   expect(ui.updates.state?.phase).toBe(UpdatePhase.Installing)
+})
+
+test('reminds me after a restart has been available for a week without reloading', async ({ page, ui }) => {
+  const release = ui.updates.check!.release!
+  const now = Date.now()
+  const reminder = page.getByRole('button', { name: 'Restart to update' })
+
+  await page.clock.install({ time: now })
+  ui.updates.state = {
+    id: 'waiting', tag: release.tag, version: release.version, phase: UpdatePhase.Ready,
+    readyAt: now - WEEK_MS + 30_000, error: null
+  }
+  await page.goto('./')
+  await expect(page.getByRole('button', { name: 'Restart now', exact: true })).toBeEnabled()
+  await expect(reminder).toHaveCount(0)
+
+  await page.clock.fastForward(60_000)
+  await expect(reminder).toBeEnabled()
 })
 
 test('keeps an automatic download quiet and ready across page reloads', async ({ page, ui }) => {

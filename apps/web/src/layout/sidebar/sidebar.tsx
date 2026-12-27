@@ -100,6 +100,7 @@ export function Sidebar({ inert, mobile, drawerOpen, onDrawerClose, onInsights, 
   const navigate = useNavigate()
   const drawerClose = useRef<HTMLDivElement>(null)
   const sidebarScrollAreaRef = useRef<HTMLDivElement>(null)
+  const [updateSlot, setUpdateSlot] = useState<HTMLDivElement | null>(null)
   const searchReturnFocusRef = useRef<HTMLElement | null>(null)
   const theme = useTheme()
   const [sidebarExpanded, setSidebarExpanded] = useState(getStoredSidebarExpanded)
@@ -290,7 +291,7 @@ export function Sidebar({ inert, mobile, drawerOpen, onDrawerClose, onInsights, 
           </div>
         </div>
         <div className="sidebar-controls">
-          <SidebarUpdateControl />
+          <SidebarUpdateControl updateSlot={updateSlot} />
           {mobile
             ? <div ref={drawerClose}>
               <Button iconName="sidebar-fold" tone="muted" ariaLabel="Close navigation" className="mobile-app-menu"
@@ -322,6 +323,7 @@ export function Sidebar({ inert, mobile, drawerOpen, onDrawerClose, onInsights, 
           scrollElementRef={sidebarScrollAreaRef}
         />
       </div>
+      {expanded && <div ref={setUpdateSlot} />}
       <button
         type="button"
         className="sidebar-collapsed-unfold-hit"

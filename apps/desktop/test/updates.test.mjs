@@ -188,7 +188,9 @@ test('restores only a cached, reverified package and reports notes only after in
   assert.equal(first.preparedVersion, null)
   await first.check()
   assert.equal(launch('0.1.1').state.installed, undefined)
-  assert.equal(await launch('0.1.0').restore(), false)
+  const downloaded = launch('0.1.0')
+  assert.equal(await downloaded.restore(), false)
+  assert.ok(downloaded.state.readyAt > 0)
 
   const cached = new Engine()
   cached.downloadUpdate = async () => {
@@ -196,6 +198,7 @@ test('restores only a cached, reverified package and reports notes only after in
   }
   const next = launch('0.1.0', cached)
   assert.equal(await next.restore(), true)
+  assert.equal(next.state.readyAt, downloaded.state.readyAt)
   await next.install(next.preparedVersion)
   assert.equal(cached.installs, 1)
   assert.equal(launch('0.1.0').state.installed, undefined)

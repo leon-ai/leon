@@ -17,7 +17,7 @@ export interface CalloutProps {
  */
 export function Callout({ children, icon, variant = 'info', className }: CalloutProps) {
   return <aside className={clsx('callout', `callout-${variant}`, className)}>
-    <span className="callout-icon" aria-hidden="true">{icon}</span>
+    {icon != null && <span className="callout-icon" aria-hidden="true">{icon}</span>}
     <div className="callout-content">{children}</div>
   </aside>
 }

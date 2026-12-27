@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/button'
+import { SidebarUpdateCallout } from '@/layout/sidebar/sidebar-update-callout'
 import { SidebarUpdateButton } from '@/layout/sidebar/sidebar-update-button'
 import { RestartDialog } from '@/components/update-dialog/restart-dialog'
 import { InstalledUpdateDialog } from '@/components/update-dialog/installed-update-dialog'
@@ -57,6 +58,7 @@ export default function UpdatesPreview() {
         onClick={ready ? restart : () => setOpen(true)} />
       <Button variant="secondary" onClick={() => setInstalled(true)}>Preview installed release notes</Button>
     </div>
+    {ready && <SidebarUpdateCallout onRestart={restart} />}
     {installed && <InstalledUpdateDialog release={PREVIEW_UPDATE.release} onShown={noop} onClose={() => setInstalled(false)} />}
     <UpdateDialog check={PREVIEW_UPDATE} open={open} onClose={() => setOpen(false)} onAfterClose={noop}
       onUpdate={() => {

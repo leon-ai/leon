@@ -403,7 +403,8 @@ export class UpdateService {
         throw new Error('The release version does not match its source. I have not changed your checkout.')
       }
       const job: UpdateJob = {
-        ...receipt, id: randomUUID(), tag, phase: UpdatePhase.Ready, version: release.version, error: null,
+        ...receipt, id: randomUUID(), tag, phase: UpdatePhase.Ready, readyAt: Date.now(),
+        version: release.version, error: null,
         root: this.root, expectedHead, revision, pnpm: RuntimeHelper.getPNPMBinPath(), profile: getActiveProfileName()
       }
       await FileHelper.writeAtomicJSON(this.statePath, job)

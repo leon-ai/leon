@@ -88,6 +88,7 @@ export interface UpdateSnapshot {
 }
 
 export interface DesktopUpdateSnapshot {
+  readyAt?: number
   installed?: InstalledRelease
   requiredReason?: string | undefined
   supported: boolean
