@@ -58,11 +58,11 @@ export function CatalogList<T extends CatalogRow>({ entries, category, loading, 
         }} />{toolbar}
     </div>
     <div className="catalog-list-filters" role="group" aria-label="Catalog filter">
-      <Button size="sm" ariaPressed={!installedOnly} onClick={() => {
+      <Button ariaPressed={!installedOnly} onClick={() => {
         setInstalledOnly(false)
         viewport.current?.scrollTo({ top: 0 })
       }}>All {category}</Button>
-      <Button size="sm" ariaPressed={installedOnly} onClick={() => {
+      <Button ariaPressed={installedOnly} onClick={() => {
         setInstalledOnly(true)
         viewport.current?.scrollTo({ top: 0 })
       }}>Installed</Button>
@@ -81,7 +81,7 @@ export function CatalogList<T extends CatalogRow>({ entries, category, loading, 
               style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${item.start}px)` }}>
               <PackageIcon logoUrl={entry.logoUrl} iconName={entry.iconName} className="catalog-logo" />
               <div className="catalog-list-summary">
-                <h3><Button className="catalog-list-title" size="sm" onClick={() => onDetails(entry)}>{entry.name}</Button>
+                <h3><Button className="catalog-list-title" onClick={() => onDetails(entry)}>{entry.name}</Button>
                   <span>{entry.kind === 'mcp' ? 'MCP' : entry.kind === 'agent' ? 'Agent skill' : 'Native'}{entry.distribution ? ` · ${entry.distribution === 'built-in' ? 'Built-in' : 'Extension'}` : ''}</span>
                   <MaintenanceBadge entry={entry} onClick={() => onDetails(entry)} />
                 </h3><p>{entry.description}</p><small>{state(entry)}</small>

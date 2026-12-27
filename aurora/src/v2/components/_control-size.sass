@@ -1,0 +1,10 @@
+// Keep text buttons and segmented options on the same type and spacing scale.
+@mixin apply($size)
+  @if $size == sm
+    min-height: 28px
+  @else
+    min-height: var(--control-md-height, 34px)
+
+  padding: 0 var(--space-#{$size})
+  font-size: var(--font-size-#{$size})
+  line-height: var(--line-height-#{$size})

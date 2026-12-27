@@ -54,17 +54,17 @@ export default function ToolsConnections() {
   return <>
     <CatalogList entries={catalog.data?.tools ?? []} category="tools" loading={catalog.isPending} error={catalog.isError}
       onRetry={() => void catalog.refetch()} onDetails={setDetails}
-      toolbar={<Button variant="secondary" size="sm" iconName="add-large" onClick={() => setAdding(true)}>Add MCP server</Button>}
+      toolbar={<Button variant="secondary" iconName="add-large" onClick={() => setAdding(true)}>Add MCP server</Button>}
       state={(entry) => {
         const state = !entry.installed ? 'Not installed' : !entry.enabled ? 'Disabled' :
           entry.connected ? 'Connected' : entry.canConnect ? 'Not connected' : 'Installed'
 
         return state + (entry.connected && entry.toolCount !== undefined ? ` · ${entry.toolCount} tools` : '')
       }}
-      actions={(entry) => !entry.installed ? <Button size="sm" variant="secondary" disabled={busy}
+      actions={(entry) => !entry.installed ? <Button variant="secondary" disabled={busy}
         loading={management.install.isPending && management.install.variables?.catalogId === entry.catalogId}
         onClick={() => void management.install.mutateAsync({ catalogId: entry.catalogId! }).catch(() => undefined)}>Add</Button> : <>
-        {entry.canConnect && <Button size="sm" disabled={busy || !entry.enabled}
+        {entry.canConnect && <Button disabled={busy || !entry.enabled}
           onClick={() => connect(entry)}>{entry.connected ? 'Manage' : 'Connect'}</Button>}
         <Dropdown disabled={busy} contentLabel={`${entry.name} options`} items={[
           { label: entry.enabled ? 'Disable' : 'Enable', iconName: entry.enabled ? 'close-circle-line' : 'check-line',
@@ -73,7 +73,7 @@ export default function ToolsConnections() {
           ...(entry.kind === 'mcp' || !entry.owned && entry.distribution === 'extension' ? [{
             label: entry.kind === 'mcp' ? 'Remove server' : 'Remove tool', iconName: 'delete-bin-line', variant: 'danger' as const,
             onSelect: () => setRemoving(entry) }] : [])
-        ]}>{(open, id) => <Button size="sm" iconName="more" tooltipMessage="Tool options"
+        ]}>{(open, id) => <Button iconName="more" tooltipMessage="Tool options"
           ariaExpanded={open} ariaControls={id} ariaHasPopup="menu" />}</Dropdown>
       </>} />
     <AddServerDialog open={adding} close={() => setAdding(false)} />

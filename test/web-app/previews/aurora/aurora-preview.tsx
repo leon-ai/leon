@@ -387,6 +387,9 @@ function Example({ id }: { id: string }) {
         <Segmented label="A pace for today" defaultValue="gentle" options={[
           { value: 'gentle', label: 'Gentle' }, { value: 'focused', label: 'Focused' }
         ]} />
+        <Segmented size="sm" label="Break length" defaultValue="short" options={[
+          { value: 'short', label: 'Short' }, { value: 'long', label: 'Long' }
+        ]} />
       </div>
     case 'tabs':
       return <Tabs label="Project views" items={[

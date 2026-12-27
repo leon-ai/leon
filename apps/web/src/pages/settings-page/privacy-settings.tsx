@@ -13,16 +13,16 @@ export function PrivacySettings() {
     return <Loader size="md" label="Loading privacy settings…" />
   }
   if (!setting.data) {
-    return <Button size="sm" onClick={() => void setting.refetch()}>Retry loading privacy settings</Button>
+    return <Button onClick={() => void setting.refetch()}>Retry loading privacy settings</Button>
   }
   const { enabled } = setting.data
 
   return <SettingSection title="Usage sharing">
     <SettingRow label="Share anonymous metrics" description={<>
-      Anonymous setup and usage metrics help me improve. I never include your messages, files or API keys in these reports.{' '}
+      Share setup and usage data without sending your messages, files or API keys.{' '}
       <a className="inline-link" href={TELEMETRY_GUIDE} target="_blank" rel="noreferrer">See what I share</a>
     </>}>
-      <Button size="sm" disabled={change.isPending}
+      <Button disabled={change.isPending}
         onClick={() => change.mutate(!enabled)}>
         {enabled ? 'Stop sharing usage' : 'Share usage'}
       </Button>

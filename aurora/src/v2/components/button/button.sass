@@ -1,3 +1,5 @@
+@use '../control-size'
+
 // A typed fill color lets gradient-backed buttons interpolate their state changes.
 @property --button-background
   syntax: '<color>'
@@ -7,7 +9,7 @@
 // Each icon gets the same breathing room. Resolve the size again on the button
 // so an inherited glyph override also sizes the control.
 \:root, .button
-  --button-icon-only-size: calc(var(--button-icon-font-size, var(--font-size-md)) + var(--space-md))
+  --button-icon-only-size: var(--control-md-height, calc(var(--button-icon-font-size, var(--font-size-md)) + var(--space-md)))
 
 .button-icon-only.button-tone-default
   color: var(--color-text)
@@ -96,16 +98,10 @@
     color: inherit
 
   &.button-sm
-    min-height: 28px
-    padding: 0 8px
-    font-size: var(--font-size-sm)
-    line-height: var(--line-height-sm)
+    @include control-size.apply(sm)
 
   &.button-md
-    min-height: 34px
-    padding: 0 12px
-    font-size: var(--font-size-md)
-    line-height: var(--line-height-md)
+    @include control-size.apply(md)
 
   &.button-icon-only
     flex: 0 0 auto
