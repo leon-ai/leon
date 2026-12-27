@@ -5,7 +5,7 @@ import { useOnboarding, useOnboardingView } from '@/data/onboarding'
 import { Vibes } from '@/components/vibes'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/button'
-import { Loader } from '@/components/loader'
+import { DelayedLoader, Loader } from '@/components/loader'
 import { PageContainer } from '@/layout/page-container'
 import { Sidebar } from '@/layout/sidebar'
 import { useAmbientConditions } from '@/data/ambient-conditions'
@@ -13,6 +13,7 @@ import { ProfileAccessGate, ProfileBoundary } from '@/data/profile'
 import { ConversationConnection } from '@/data/conversation-connection'
 import { restoreOverlayFocus } from '@/utils/overlay-focus'
 import { DEFAULT_SETTINGS_CATEGORY, useDialogNavigation, type DialogView } from './dialog-navigation'
+import { SettingsPage, Insights } from './dialog-pages'
 import { useMobileLayout } from './mobile-layout'
 import {
   getVibesPreviewConfiguration,
@@ -23,8 +24,6 @@ import {
 import './app-layout.sass'
 
 const Setup = lazy(() => import('@/components/onboarding/setup').then(({ Setup }) => ({ default: Setup })))
-const SettingsPage = lazy(() => import('@/pages/settings-page/settings-page').then(({ SettingsPage }) => ({ default: SettingsPage })))
-const Insights = lazy(() => import('@/pages/insights-page/insights-page').then(({ Insights }) => ({ default: Insights })))
 
 export function AppLayout() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
@@ -219,7 +218,7 @@ function AuthenticatedAppLayout({ previewOnly = false }: { previewOnly?: boolean
           </PageContainer>
           {dialog && <Dialog title={dialog.kind === 'settings' ? 'Settings' : 'Insights'} onClose={close}
             open centered size="wide" hideFooter className={`routed-dialog routed-dialog-${dialog.kind}`}>
-            <Suspense fallback={<Loader size="md" label={dialog.kind === 'settings' ? 'Opening settings…' : 'Opening insights…'} />}>
+            <Suspense fallback={<DelayedLoader size="md" label={dialog.kind === 'settings' ? 'Opening settings…' : 'Opening insights…'} />}>
               {dialog.kind === 'settings'
                 ? <SettingsPage view={dialog} open={open} />
                 : <Insights view={dialog} open={open} />}

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQuery, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
 import { requestAPI } from './api'
 import { useProfile, PROFILE_AUTH_QUERY_KEY } from './profile'
 import { queryClient } from '@/query-client'
@@ -27,7 +27,14 @@ interface ToolManagement {
 export function useToolCatalog(): UseQueryResult<{ tools: ToolCatalogEntry[] }> {
   const profile = useProfile()
 
-  return useQuery({ queryKey: ['tool-catalog', profile], enabled: Boolean(profile),
+  return useQuery(toolCatalogOptions(profile))
+}
+
+/**
+ * Share the tool catalog request with settings navigation.
+ */
+export function toolCatalogOptions(profile: string): ReturnType<typeof queryOptions<{ tools: ToolCatalogEntry[] }>> {
+  return queryOptions<{ tools: ToolCatalogEntry[] }>({ queryKey: ['tool-catalog', profile], enabled: Boolean(profile),
     meta: { profile, errorTitle: 'I couldn’t load your tools' },
     queryFn: ({ signal }) => requestAPI<{ tools: ToolCatalogEntry[] }>('tools/catalog', { signal }) })
 }

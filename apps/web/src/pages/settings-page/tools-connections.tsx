@@ -3,7 +3,7 @@ import { Button } from '@/components/button'
 import { Dialog } from '@/components/dialog'
 import { Dropdown } from '@/components/dropdown'
 import { Input } from '@/components/input'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { CatalogList } from '@/components/catalog-details/catalog-list'
 import { useToolCatalog, useToolManagement, type ToolAction, type ToolCatalogEntry } from '@/data/tool-catalog'
 import { openConnectionAuthorization, type ConnectionAuthorizationPopup } from '@/data/connection-authorization'
@@ -82,7 +82,7 @@ export default function ToolsConnections() {
       setAuthorization(undefined)
       void management.refresh()
     }} hideFooter>
-      {connection && <Suspense fallback={<Loader size="sm" label="Getting connection setup ready…" />}>
+      {connection && <Suspense fallback={<DelayedLoader size="sm" label="Getting connection setup ready…" />}>
         <ConnectionCard connection={{ provider: connection.id, name: connection.name, iconName: connection.iconName,
           ...(connection.logoUrl ? { logoUrl: connection.logoUrl } : {}) }}
           {...(authorization ? { initialAuthorization: authorization } : {})} />
@@ -98,7 +98,7 @@ export default function ToolsConnections() {
       <p>This removes access from this profile. Native settings are preserved; removing an MCP server also removes its saved sign-in.
         Your conversations and data on the provider’s website stay unchanged.</p>
     </Dialog>
-    {details && <Suspense fallback={<Loader size="sm" label="Opening tool…" />}>
+    {details && <Suspense fallback={<DelayedLoader size="sm" label="Opening tool…" />}>
       <CatalogDetails key={details.id} entry={details} category="tools" onClose={() => setDetails(undefined)} />
     </Suspense>}
   </>

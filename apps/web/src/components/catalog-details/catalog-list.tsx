@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 
 import { Button } from '@/components/button'
 import { Input } from '@/components/input'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { ScrollList } from '@/components/scroll-list'
 import { createSearchIndex, searchIndex } from '@/utils/search'
 import { MaintenanceBadge } from './catalog-identity'
@@ -67,7 +67,7 @@ export function CatalogList<T extends CatalogRow>({ entries, category, loading, 
         viewport.current?.scrollTo({ top: 0 })
       }}>Installed</Button>
     </div>
-    {loading ? <Loader size="md" label={`Getting your ${category} ready…`} /> : error ? <div role="alert">
+    {loading ? <DelayedLoader size="md" label={`Getting your ${category} ready…`} /> : error ? <div role="alert">
       <p>I couldn’t load your {category}. Check the connection and try again.</p><Button onClick={onRetry}>Retry</Button>
     </div> : <>
       <p className="catalog-list-note">Extensions become available only after you add them. Availability and accounts stay private to this profile.</p>

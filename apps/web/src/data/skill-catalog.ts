@@ -1,4 +1,4 @@
-import { useMutation, useQuery, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQuery, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
 
 import { requestAPI } from './api'
 import { useProfile, PROFILE_AUTH_QUERY_KEY } from './profile'
@@ -16,7 +16,14 @@ export type SkillAction = 'install' | 'enable' | 'disable' | 'remove'
 export function useSkillCatalog(): UseQueryResult<{ skills: SkillCatalogEntry[] }> {
   const profile = useProfile()
 
-  return useQuery({ queryKey: ['skill-catalog', profile], enabled: Boolean(profile),
+  return useQuery(skillCatalogOptions(profile))
+}
+
+/**
+ * Share the skill catalog request with settings navigation.
+ */
+export function skillCatalogOptions(profile: string): ReturnType<typeof queryOptions<{ skills: SkillCatalogEntry[] }>> {
+  return queryOptions<{ skills: SkillCatalogEntry[] }>({ queryKey: ['skill-catalog', profile], enabled: Boolean(profile),
     meta: { profile, errorTitle: 'I couldn’t load your skills' },
     queryFn: ({ signal }) => requestAPI<{ skills: SkillCatalogEntry[] }>('skills/catalog', { signal }) })
 }

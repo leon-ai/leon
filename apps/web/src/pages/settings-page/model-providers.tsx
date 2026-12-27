@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazyRouteComponent } from '@tanstack/react-router'
+import { Suspense, useEffect } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { formatBytes } from '../../../../../aurora/src/v2/utils/format-bytes'
@@ -7,17 +8,19 @@ import { Status } from '@/components/status'
 import { Button } from '@/components/button'
 import { CopyButton } from '@/components/copy-button'
 import { LLMProviderIcon } from '@/components/llm-provider-icon'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { ModelSelector } from '@/components/model-selector'
 import { useToast } from '@/components/toast'
 import { requestAPI } from '@/data/api'
 import { useModelCatalog } from '@/data/composer-model'
 import type { ModelChoice, ModelSettings } from '@/data/model-catalog'
 import { useProfile } from '@/data/profile'
+import { prefetchDialogQuery } from '@/query-client'
+import { llamaCPPOptions } from './llamacpp-options'
 import { SettingListRow, SettingRow, SettingSection } from './setting-section'
 
-const LlamaCPPConfiguration = lazy(() => import('./llamacpp-configuration'))
-const ProviderConnection = lazy(() => import('./provider-connection'))
+const LlamaCPPConfiguration = lazyRouteComponent(() => import('./llamacpp-configuration'))
+const ProviderConnection = lazyRouteComponent(() => import('./provider-connection'))
 
 /**
  * Manage the profile default separately from the composer's session overrides.
@@ -49,7 +52,7 @@ export default function ModelProviders({ target, navigate }: {
     }
   }, [target, profile, refetch])
 
-  const loading = <Loader size="md" label="Loading models…" />
+  const loading = <DelayedLoader size="md" label="Loading models…" />
   if (!catalog.data) {
     return catalog.isError ? <Button onClick={() => void catalog.refetch()}>Retry loading models</Button> : loading
   }
@@ -103,6 +106,15 @@ export default function ModelProviders({ target, navigate }: {
         const current = selection.provider === provider.id
 
         return <SettingListRow key={provider.id} label={provider.label} onSelect={() => navigate(provider.id)}
+          onIntent={() => {
+            if (provider.modelDirectory) {
+              void LlamaCPPConfiguration.preload?.()
+              prefetchDialogQuery(llamaCPPOptions(profile))
+            } else {
+              // Credential discovery is reserved for opening the provider.
+              void ProviderConnection.preload?.()
+            }
+          }}
           icon={<LLMProviderIcon provider={provider.id} size={22} />}
           status={(current || provider.connected) && <>
             {current && <Status label="Default" variant="primary" />}

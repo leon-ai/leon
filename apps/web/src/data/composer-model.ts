@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useMutation, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQuery, type UseQueryResult } from '@tanstack/react-query'
 
 import { useDialogNavigation } from '@/layout/app-layout/dialog-navigation'
 import { queryClient } from '@/query-client'
@@ -26,7 +26,14 @@ export interface ComposerModelBinding {
  * Keep the composer and provider settings on one profile-scoped catalog.
  */
 export function useModelCatalog(profile: string): UseQueryResult<ModelCatalog> {
-  return useQuery({
+  return useQuery(modelCatalogOptions(profile))
+}
+
+/**
+ * Share the model catalog request with settings navigation.
+ */
+export function modelCatalogOptions(profile: string): ReturnType<typeof queryOptions<ModelCatalog>> {
+  return queryOptions<ModelCatalog>({
     queryKey: ['models', profile],
     enabled: Boolean(profile),
     meta: { errorTitle: 'Could not load model options', profile },

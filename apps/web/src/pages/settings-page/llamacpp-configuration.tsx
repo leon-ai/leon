@@ -8,7 +8,7 @@ import { LLAMACPP_ENDPOINT, llamaCPPOptions, type LlamaCPPSettings } from './lla
 import { Button } from '@/components/button'
 import { Input } from '@/components/input'
 import { LLMProviderIcon } from '@/components/llm-provider-icon'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { useToast } from '@/components/toast'
 import { requestAPI } from '@/data/api'
 import { useProfile } from '@/data/profile'
@@ -45,7 +45,7 @@ export default function LlamaCPPConfiguration() {
   if (!saved) {
     return settings.isError
       ? <Button onClick={() => void settings.refetch()}>Retry loading settings</Button>
-      : <Loader size="md" label="Loading llama.cpp settings…" />
+      : <DelayedLoader size="md" label="Loading llama.cpp settings…" />
   }
 
   const values = { ...saved, ...draft }

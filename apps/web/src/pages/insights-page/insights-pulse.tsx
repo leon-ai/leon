@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { DialogSection } from '@/components/dialog/dialog-section'
 import { Button } from '@/components/button'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { useInsightsPulse } from '@/data/insights'
 import { formatToolDuration } from '@/utils/format-tool-duration'
 import {
@@ -80,7 +80,7 @@ export function InsightsPulse() {
   )
 
   return <div className="insights-panel" aria-busy={isFetching}>
-    {isPending && <Loader size="md" label="Loading Pulse activity…" />}
+    {isPending && <DelayedLoader size="md" label="Loading Pulse activity…" />}
     {isError && <div className="insights-actions">
       <p className="insights-note" role="status">I couldn’t load my Pulse activity.</p>
       <Button size="sm" onClick={() => void refetch()}>Retry</Button>

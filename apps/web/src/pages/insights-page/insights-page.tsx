@@ -1,18 +1,22 @@
-import { Link } from '@tanstack/react-router'
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { lazyRouteComponent, Link } from '@tanstack/react-router'
+import { Suspense, useLayoutEffect, useRef, useState } from 'react'
 
 import { getModelProviderLabel } from '@/data/model-catalog'
 import { Button } from '@/components/button'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
 import { Icon, PULSE_ICON_NAME, resolveIconName } from '@/components/icon'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { ScrollContainer } from '@/components/scroll-container/scroll-container'
 import { ScrollList } from '@/components/scroll-list'
-import { useInsightsUsage } from '@/data/insights'
+import { DEFAULT_USAGE_FILTERS, breakdownOptions, prefetchOverview, pulseOptions, usageOptions } from '@/data/insights'
+import { useProfile } from '@/data/profile'
+import { prefetchDialogQuery } from '@/query-client'
+import { useDialogIntent } from '@/layout/app-layout/dialog-intent'
 import {
   INSIGHTS_TABS, usageDrilldownTarget, type DialogView, type InsightsTab, type UsageDrilldownView
 } from '@/layout/app-layout/dialog-navigation'
-import { DEFAULT_INSIGHTS_DAYS, INSIGHTS_INTERVALS, type InsightsInterval } from '../../../../../server/src/core/insights/insights-contract'
+import { INSIGHTS_INTERVALS, type InsightsInterval } from '../../../../../server/src/core/insights/insights-contract'
 
 import { filterOptions, InsightsFilters, InsightsPeriod } from './insights-controls'
 import { InsightsOverview } from './insights-overview'
@@ -23,7 +27,7 @@ import { InsightsContextWindow, InsightsRepeatedFirstTurns } from './insights-tu
 
 import './insights-page.sass'
 
-const InsightsEvaluations = lazy(() => import('./insights-evaluations'))
+const InsightsEvaluations = lazyRouteComponent(() => import('./insights-evaluations'))
 
 const INTERVAL_LABELS = {
   day: 'Daily', week: 'Weekly', month: 'Monthly'
@@ -46,19 +50,20 @@ export function Insights({ view, open }: {
   open: (next: DialogView, push?: boolean) => void
 }) {
   const { tab } = view
-  const [days, setDays] = useState(DEFAULT_INSIGHTS_DAYS)
-  const [interval, setInterval] = useState<InsightsInterval>('day')
-  const [provider, setProvider] = useState('')
-  const [model, setModel] = useState('')
-  const [contextPage, setContextPage] = useState(0)
+  const profile = useProfile()
+  const intent = useDialogIntent()
+  const [days, setDays] = useState(DEFAULT_USAGE_FILTERS.days)
+  const [interval, setInterval] = useState<InsightsInterval>(DEFAULT_USAGE_FILTERS.interval)
+  const [provider, setProvider] = useState(DEFAULT_USAGE_FILTERS.provider)
+  const [model, setModel] = useState(DEFAULT_USAGE_FILTERS.model)
+  const [contextPage, setContextPage] = useState(DEFAULT_USAGE_FILTERS.contextPage)
   const content = useRef<HTMLDivElement>(null)
   const session = view.tab === 'sessions' ? view.session : undefined
   const turn = view.tab === 'sessions' ? view.turn : undefined
-  const showUsage = tab === 'overview' || tab === 'context-window' || tab === 'repeated-queries'
-  const query = useInsightsUsage({
-    days, provider, model, repeated: tab === 'repeated-queries', interval,
-    contextPage: tab === 'context-window' ? contextPage : undefined, calendar: tab === 'overview', enabled: showUsage
-  })
+  const filters = { days, interval, provider, model, contextPage }
+  const options = usageOptions(profile, tab, filters)
+  const showUsage = options.enabled === true
+  const query = useQuery(options)
   const usage = query.data
   const models = (tab === 'context-window' ? usage?.contextModels : usage?.calendarModels ?? usage?.models) ?? []
   const providerNames = [...new Set([...models.map((row) => row.provider), provider])].filter(Boolean)
@@ -71,6 +76,29 @@ export function Insights({ view, open }: {
   useLayoutEffect(() => {
     content.current?.scrollTo({ top: 0 })
   }, [tab, session, turn])
+
+  function prepare(section: InsightsTab): void {
+    if (!profile || section === tab) {
+      return
+    }
+    switch (section) {
+      case 'overview':
+        prefetchOverview(profile, filters)
+        break
+      case 'sessions':
+        prefetchDialogQuery(breakdownOptions(profile, sessions.scope))
+        break
+      case 'pulse':
+        prefetchDialogQuery(pulseOptions(profile, 0))
+        break
+      case 'evaluations':
+        // Reading evaluations can refresh the public index. Wait for selection.
+        void InsightsEvaluations.preload?.()
+        break
+      default:
+        prefetchDialogQuery(usageOptions(profile, section, filters))
+    }
+  }
 
   function selectSection(section: InsightsTab): void {
     if (section === tab) {
@@ -93,7 +121,7 @@ export function Insights({ view, open }: {
             to: '/insights/$tab' as const, params: { tab: section }
           }
 
-          return <Link key={section} {...target} className={`menu-item${section === tab ? ' menu-item-active' : ''}`}
+          return <Link key={section} {...target} {...intent(() => prepare(section))} className={`menu-item${section === tab ? ' menu-item-active' : ''}`}
             aria-current={section === tab ? 'page' : undefined} onClick={(event) => {
               if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
                 event.preventDefault()
@@ -135,7 +163,7 @@ export function Insights({ view, open }: {
                   setContextPage(0)
                 } }
             ]} />
-          {query.isPending && <Loader size="md" label="Loading activity…" />}
+          {query.isPending && <DelayedLoader size="md" label="Loading activity…" />}
           {query.isPlaceholderData && <p role="status" className="insights-note">Updating…</p>}
           {query.isError && <Button size="sm" onClick={() => void query.refetch()}>Retry loading activity</Button>}
         </>}
@@ -147,7 +175,7 @@ export function Insights({ view, open }: {
         {tab === 'repeated-queries' && usage && !query.isPlaceholderData && <InsightsRepeatedFirstTurns usage={usage} />}
         {tab === 'pulse' && <InsightsPulse />}
         {tab === 'evaluations' &&
-          <Suspense fallback={<Loader size="md" label="Loading evaluations…" />}><InsightsEvaluations /></Suspense>}
+          <Suspense fallback={<DelayedLoader size="md" label="Loading evaluations…" />}><InsightsEvaluations /></Suspense>}
       </div>
     </ScrollContainer>
   </div>

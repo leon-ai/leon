@@ -1,5 +1,5 @@
 import { Button } from '@/components/button'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { TELEMETRY_GUIDE } from '@/config'
 import { useTelemetrySetting } from '@/data/insights'
 import { SettingRow, SettingSection } from './setting-section'
@@ -10,7 +10,7 @@ import { SettingRow, SettingSection } from './setting-section'
 export function PrivacySettings() {
   const { setting, change } = useTelemetrySetting()
   if (setting.isPending) {
-    return <Loader size="md" label="Loading privacy settings…" />
+    return <DelayedLoader size="md" label="Loading privacy settings…" />
   }
   if (!setting.data) {
     return <Button onClick={() => void setting.refetch()}>Retry loading privacy settings</Button>

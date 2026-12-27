@@ -6,6 +6,9 @@ import { Tooltip } from '@/components/tooltip'
 import { CurrentReleaseNotesDialog } from '@/components/update-dialog/installed-update-dialog'
 import { prefetchReleaseNotes } from '@/components/update-dialog/update-release-notes'
 import { getPublicAssetPath, LEON_DISPLAY_VERSION } from '@/config'
+import { useDialogIntent } from '@/layout/app-layout/dialog-intent'
+import { prepareInsights, SettingsPage } from '@/layout/app-layout/dialog-pages'
+import { useProfile } from '@/data/profile'
 import { useAmbientConditions } from '@/data/ambient-conditions'
 import { AppShortcutKey, getAppShortcutAria } from '@/utils/keyboard-shortcuts'
 import { restoreOverlayFocus } from '@/utils/overlay-focus'
@@ -45,6 +48,8 @@ function openDialog(event: MouseEvent<HTMLAnchorElement>, open: () => void): voi
 export function SidebarFooter({
   mood: previewMood, onInsights, onSettings
 }: SidebarFooterProps) {
+  const intent = useDialogIntent()
+  const profile = useProfile()
   const releaseNotesButton = useRef<HTMLButtonElement>(null)
   const [releaseNotes, setReleaseNotes] = useState<{ open: boolean } | null>(null)
   const ambient = useAmbientConditions()
@@ -71,13 +76,13 @@ export function SidebarFooter({
       </a>
       <div className="sidebar-footer-status">
         <Tooltip message="Settings" position="right">
-          <Link to="/settings" className="sidebar-footer-settings" aria-label="Settings" aria-keyshortcuts={getAppShortcutAria(AppShortcutKey.Settings)}
+          <Link to="/settings" {...intent(() => SettingsPage.preload?.())} className="sidebar-footer-settings" aria-label="Settings" aria-keyshortcuts={getAppShortcutAria(AppShortcutKey.Settings)}
             onClick={(event) => openDialog(event, onSettings)}>
             <Icon name="settings-line" />
           </Link>
         </Tooltip>
         <Tooltip message="Insights" position="right">
-          <Link to="/insights" className="sidebar-footer-settings" aria-label="Insights"
+          <Link to="/insights" {...intent(() => prepareInsights(profile))} className="sidebar-footer-settings" aria-label="Insights"
             onClick={(event) => openDialog(event, onInsights)}>
             <Icon name="trend-chart-line" />
           </Link>

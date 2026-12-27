@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Suspense, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { lazyRouteComponent, Link } from '@tanstack/react-router'
 
 import { SETTINGS_SECTIONS } from '@/data/settings-sections'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
@@ -7,8 +7,14 @@ import { Icon, resolveIconName } from '@/components/icon'
 import { Input } from '@/components/input'
 import { ScrollContainer } from '@/components/scroll-container/scroll-container'
 import { ScrollList } from '@/components/scroll-list'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { Shortcut } from '@/components/shortcut'
+import { modelCatalogOptions } from '@/data/composer-model'
+import { skillCatalogOptions } from '@/data/skill-catalog'
+import { toolCatalogOptions } from '@/data/tool-catalog'
+import { telemetryOptions } from '@/data/insights'
+import { prefetchDialogQuery } from '@/query-client'
+import { useDialogIntent } from '@/layout/app-layout/dialog-intent'
 import { useProfile } from '@/data/profile'
 import type { DialogView } from '@/layout/app-layout/dialog-navigation'
 import { COARSE_POINTER_QUERY } from '@/layout/app-layout/mobile-layout'
@@ -21,10 +27,10 @@ import { SettingSection } from './setting-section'
 import '@/layout/sidebar/menu-item/menu-item.sass'
 import './settings-page.sass'
 
-const ModelProviders = lazy(() => import('./model-providers'))
-const ToolsConnections = lazy(() => import('./tools-connections'))
-const PrivacySettings = lazy(() => import('./privacy-settings').then(({ PrivacySettings }) => ({ default: PrivacySettings })))
-const SkillsSettings = lazy(() => import('./skills-settings'))
+const ModelProviders = lazyRouteComponent(() => import('./model-providers'))
+const ToolsConnections = lazyRouteComponent(() => import('./tools-connections'))
+const PrivacySettings = lazyRouteComponent(() => import('./privacy-settings'), 'PrivacySettings')
+const SkillsSettings = lazyRouteComponent(() => import('./skills-settings'))
 const MAX_SEARCH_RESULTS = 8
 
 const searchTargets = SETTINGS_SECTIONS.flatMap((category) => [
@@ -47,6 +53,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
   const { section, target } = view
   const category = SETTINGS_SECTIONS.find((entry) => entry.id === section)
   const profile = useProfile()
+  const intent = useDialogIntent()
   const input = useRef<HTMLInputElement | HTMLTextAreaElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const resultsId = useId()
@@ -96,6 +103,30 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
 
   if (!category) {
     return null
+  }
+
+  function prepare(sectionId: string): void {
+    if (!profile || sectionId === section) {
+      return
+    }
+    switch (sectionId) {
+      case 'models':
+        void ModelProviders.preload?.()
+        prefetchDialogQuery(modelCatalogOptions(profile))
+        break
+      case 'tools':
+        void ToolsConnections.preload?.()
+        prefetchDialogQuery(toolCatalogOptions(profile))
+        break
+      case 'skills':
+        void SkillsSettings.preload?.()
+        prefetchDialogQuery(skillCatalogOptions(profile))
+        break
+      case 'privacy':
+        void PrivacySettings.preload?.()
+        prefetchDialogQuery(telemetryOptions(profile))
+        break
+    }
   }
 
   function select(sectionId: string, targetId?: string): void {
@@ -155,7 +186,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
         </div>
         {visible && <ul className="settings-search-results" role="listbox" id={resultsId} aria-label="Matching settings">
           {results.map(({ item }, index) => <li key={`${item.category.id}/${item.target?.id ?? ''}`}
-            id={`${resultsId}-${index}`} role="option" aria-selected={active === index}
+            {...intent(() => prepare(item.category.id))} id={`${resultsId}-${index}`} role="option" aria-selected={active === index}
             onMouseDown={(event) => event.preventDefault()} onClick={() => select(item.category.id, item.target?.id)}>
             <Icon name={item.category.icon} />
             <span>{item.target?.label ?? item.category.label}
@@ -167,7 +198,7 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
       </div>
       <ScrollList className="routed-dialog-navigation" aria-label="Settings navigation">
         <nav className="routed-dialog-nav" aria-label="Settings">{SETTINGS_SECTIONS.map((entry) => <Link key={entry.id}
-          to="/settings/$section" params={{ section: entry.id }}
+          {...intent(() => prepare(entry.id))} to="/settings/$section" params={{ section: entry.id }}
           className={`menu-item${section === entry.id ? ' menu-item-active' : ''}`}
           aria-current={section === entry.id ? 'page' : undefined}
           onClick={(event) => {
@@ -184,14 +215,14 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
       </div>
     </div>
     <ScrollContainer scrollRef={content} viewportClassName="routed-dialog-content" role="region" tabIndex={0} aria-label={category.label} data-target={target}>
-      {section === 'models' ? <Suspense fallback={<Loader size="md" label="Loading models…" />}>
+      {section === 'models' ? <Suspense fallback={<DelayedLoader size="md" label="Loading models…" />}>
         <ModelProviders key={profile} target={target} navigate={(provider) => open({
           kind: 'settings', section: 'models', ...(provider ? { target: provider } : {})
         })} />
       </Suspense> :
-        section === 'tools' ? <SettingSection title="Tool catalog" id="settings-tool-catalog"><Suspense fallback={<Loader size="md" label="Getting your tools ready…" />}><ToolsConnections key={profile} /></Suspense></SettingSection> :
-        section === 'skills' ? <SettingSection title="Skill catalog" id="settings-skill-catalog"><Suspense fallback={<Loader size="md" label="Getting your skills ready…" />}><SkillsSettings key={profile} /></Suspense></SettingSection> :
-        section === 'privacy' ? <div id="settings-usage-sharing"><Suspense fallback={<Loader size="md" label="Opening privacy settings…" />}><PrivacySettings key={profile} /></Suspense></div> :
+        section === 'tools' ? <SettingSection title="Tool catalog" id="settings-tool-catalog"><Suspense fallback={<DelayedLoader size="md" label="Getting your tools ready…" />}><ToolsConnections key={profile} /></Suspense></SettingSection> :
+        section === 'skills' ? <SettingSection title="Skill catalog" id="settings-skill-catalog"><Suspense fallback={<DelayedLoader size="md" label="Getting your skills ready…" />}><SkillsSettings key={profile} /></Suspense></SettingSection> :
+        section === 'privacy' ? <div id="settings-usage-sharing"><Suspense fallback={<DelayedLoader size="md" label="Opening privacy settings…" />}><PrivacySettings key={profile} /></Suspense></div> :
         section === 'general' ? <GeneralSettings /> :
         section === 'appearance' ? <AppearanceSettings /> : <p className="settings-placeholder">I’m preparing this section. Your preferences haven’t changed.</p>}
     </ScrollContainer>

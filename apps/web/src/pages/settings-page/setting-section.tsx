@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react'
 
 import { DialogSectionRow } from '@/components/dialog/dialog-section'
+import { useDialogIntent } from '@/layout/app-layout/dialog-intent'
 import { Icon } from '@/components/icon'
 
 export { DialogSection as SettingSection } from '@/components/dialog/dialog-section'
@@ -8,15 +9,17 @@ export { DialogSection as SettingSection } from '@/components/dialog/dialog-sect
 /**
  * Open a settings detail page from the whole row, including its status and chevron.
  */
-export function SettingListRow({ label, icon, status, onSelect }: {
+export function SettingListRow({ label, icon, status, onSelect, onIntent }: {
   label: string
   icon: ReactNode
   status?: ReactNode
   onSelect: () => void
+  onIntent?: () => void
 }) {
   const name = useId()
+  const intent = useDialogIntent()
 
-  return <button type="button" className="dialog-section-row setting-list-row" onClick={onSelect}
+  return <button type="button" {...(onIntent && intent(onIntent))} className="dialog-section-row setting-list-row" onClick={onSelect}
     aria-labelledby={name} aria-describedby={status ? `${name}-status` : undefined}>
     {icon}
     <span id={name} className="dialog-section-row-title">{label}</span>

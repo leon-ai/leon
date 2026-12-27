@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 
 import { Button } from '@/components/button'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { Dropdown } from '@/components/dropdown'
 import { CatalogList } from '@/components/catalog-details/catalog-list'
 import { useSkillCatalog, useSkillManagement, type SkillCatalogEntry, type SkillAction } from '@/data/skill-catalog'
@@ -31,7 +31,7 @@ export default function SkillsSettings() {
             onSelect: () => act(entry, 'remove') }] : [])
         ]}>{(open, id) => <Button iconName="more" tooltipMessage="Skill options"
           ariaExpanded={open} ariaControls={id} ariaHasPopup="menu" />}</Dropdown>} />
-    {details && <Suspense fallback={<Loader size="sm" label="Opening skill…" />}>
+    {details && <Suspense fallback={<DelayedLoader size="sm" label="Opening skill…" />}>
       <CatalogDetails key={details.id} entry={details} category="skills" onClose={() => setDetails(undefined)} />
     </Suspense>}
   </>
