@@ -2,6 +2,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type Key
 import { useVirtualizer } from '@tanstack/react-virtual'
 
 import { ScrollContainer, SCROLL_CONTAINER_MASK_HEIGHT_PX } from '@/components/scroll-container'
+import { useAnimateOnce } from '@/components/streaming-text'
 import { Tooltip } from '@/components/tooltip'
 import type { OwnerFeedEntry } from '@/data/feed'
 import { COARSE_POINTER_QUERY } from '@/layout/app-layout/mobile-layout'
@@ -16,14 +17,22 @@ const PREVIEW_LENGTH = 320
 interface TurnNavigatorProps {
   turns: { owner: OwnerFeedEntry, index: number }[]
   activeTurn: number
+  arrivingTurnId: string | undefined
   onNavigate: (index: number) => void
+}
+
+// Start at mount so the dot is already growing while the feed scrolls to it.
+function ArrivingDot({ id }: { id: string }) {
+  const animate = useAnimateOnce(`${id}:turn-dot`)
+
+  return <span className="turn-dot" data-arriving={animate || undefined} />
 }
 
 /**
  * Keeps navigation independent of the feed's mounted rows and scroll position.
  */
 export const TurnNavigator = memo(function TurnNavigator({
-  turns, activeTurn, onNavigate
+  turns, activeTurn, arrivingTurnId, onNavigate
 }: TurnNavigatorProps) {
   const [turnHeight] = useState(() => {
     return window.matchMedia(COARSE_POINTER_QUERY).matches ? TOUCH_TURN_HEIGHT : TURN_HEIGHT
@@ -101,7 +110,12 @@ export const TurnNavigator = memo(function TurnNavigator({
                 aria-current={item.index === current ? 'location' : undefined}
                 style={{ height: item.size, transform: `translateY(${item.start}px)` }}
                 onKeyDown={(event) => handleKeyDown(event, item.index)}
-                onClick={() => onNavigate(index)} />
+                onClick={() => onNavigate(index)}
+              >
+                {owner.id === arrivingTurnId
+                  ? <ArrivingDot id={owner.id} />
+                  : <span className="turn-dot" />}
+              </button>
             )
           })}
         </span>

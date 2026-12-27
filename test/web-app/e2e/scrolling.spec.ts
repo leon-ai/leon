@@ -1,4 +1,4 @@
-import { test, expect, LATEST_ANSWER, SESSION_ID, SESSION_URL } from './fixtures'
+import { test, expect, finishFiniteAnimations, LATEST_ANSWER, SESSION_ID, SESSION_URL } from './fixtures'
 
 test('reveals the owner message when the new turn’s smooth scroll is interrupted', async ({ page, ui }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -112,3 +112,44 @@ test('omits turn navigation for a single exchange', async ({ page, ui }) => {
   await expect(page.getByText(LATEST_ANSWER, { exact: true })).toBeInViewport()
   await expect(page.getByRole('navigation', { name: 'Conversation turns' })).toHaveCount(0)
 })
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`only the new turn marker makes an entrance when motion is enabled (${reducedMotion})`, async ({ page, ui }) => {
+    await page.emulateMedia({ reducedMotion })
+    ui.history.set(SESSION_ID, ui.history.get(SESSION_ID)!.slice(-2))
+    await page.goto(SESSION_URL)
+    await expect(page.getByText(LATEST_ANSWER, { exact: true })).toBeInViewport()
+
+    const text = 'What should we explore next?'
+    const turns = page.getByRole('navigation', { name: 'Conversation turns' })
+    const marker = turns.getByRole('button', { name: text })
+    const composer = page.getByRole('textbox', { name: 'Message Leon' })
+    const previous = turns.getByRole('button', { name: ui.history.get(SESSION_ID)![0]!.message })
+    const animatedMarkers = await page.evaluateHandle(() => {
+      const arrivals: string[] = []
+      document.addEventListener('animationstart', (event) => {
+        const button = event.target instanceof Element ? event.target.closest('button') : null
+        if (button?.closest('[role="navigation"]')) {
+          arrivals.push(button.getAttribute('aria-label') ?? '')
+        }
+      })
+
+      return arrivals
+    })
+
+    await composer.fill(text)
+    await composer.press('Enter')
+    await expect(marker).toHaveAttribute('aria-current', 'location')
+    await finishFiniteAnimations(turns)
+
+    const arrivals = await animatedMarkers.jsonValue()
+    expect([...new Set(arrivals)]).toEqual(reducedMotion === 'reduce' ? [] : [text])
+
+    await previous.click()
+    await expect(previous).toHaveAttribute('aria-current', 'location')
+    await marker.click()
+    await expect(marker).toHaveAttribute('aria-current', 'location')
+    await finishFiniteAnimations(turns)
+    expect(await animatedMarkers.jsonValue()).toEqual(arrivals)
+  })
+}

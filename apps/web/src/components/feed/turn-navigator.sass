@@ -31,8 +31,8 @@
     color: var(--color-text-secondary)
     cursor: pointer
 
-    &::before
-      content: ''
+    .turn-dot
+      pointer-events: none
       width: 4px
       height: 4px
       margin-left: 25%
@@ -45,7 +45,7 @@
     &[aria-current]
       color: var(--color-text)
 
-      &::before
+      .turn-dot
         transform: scale(1.125)
 
     &:hover,
@@ -53,10 +53,20 @@
       color: var(--color-accent)
       outline-offset: -2px
 
-      &::before
+      .turn-dot
         width: 14px
         height: 2px
         transform: scale(1)
+
+@media (prefers-reduced-motion: no-preference)
+  .turn-dot[data-arriving]
+    animation: turn-dot-grow .7s ease-in-out
+
+@keyframes turn-dot-grow
+  from
+    scale: .35
+  to
+    scale: 1
 
 @media (max-width: 1280px)
   .turn-navigator.scroll-container
@@ -68,5 +78,5 @@
 
 @media (prefers-reduced-motion: reduce)
   .turn-navigator.scroll-container,
-  .turn-navigator.scroll-container button::before
+  .turn-navigator.scroll-container .turn-dot
     transition: none

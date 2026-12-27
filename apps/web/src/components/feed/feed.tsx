@@ -130,6 +130,7 @@ export function Feed({
   const feedRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const [activeTurn, setActiveTurn] = useState(0)
+  const [arrivingTurnId, setArrivingTurnId] = useState<string>()
   const bottomMaskRef = useRef<HTMLDivElement>(null)
   const previousTurnCountRef = useRef<number | null>(null)
   const previousFirstTurnRef = useRef<string | undefined>(undefined)
@@ -385,6 +386,10 @@ export function Feed({
       return
     }
 
+    if (turnCount > previousTurnCount) {
+      setArrivingTurnId(turns[latestTurnIndex]?.id)
+    }
+
     // Each turn owns its reveal scroll; an older virtualizer target must not
     // keep correcting the viewport after a new turn takes over.
     fastScroll.cancel()
@@ -528,7 +533,12 @@ export function Feed({
       <VisualPreviewProvider key={sessionId}>
         <ActivityDetailsProvider entries={entries} sessionId={sessionId}>
           {destinations.length > 1 && (
-            <TurnNavigator turns={destinations} activeTurn={activeTurn} onNavigate={navigate} />
+            <TurnNavigator
+              turns={destinations}
+              activeTurn={activeTurn}
+              arrivingTurnId={arrivingTurnId}
+              onNavigate={navigate}
+            />
           )}
           <section ref={feedRef} className={clsx('feed', {
             'feed-with-history': history?.canLoad || requestedHistoryRef.current
