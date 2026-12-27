@@ -17,6 +17,7 @@ import {
   useSessions,
   type ConversationSession
 } from '@/data/sessions'
+import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import { useProfile } from '@/data/profile'
 import { createSearchIndex, getSearchSegments, getSearchTextSegments, searchIndex } from '@/utils/search'
 import { formatRelativeDate } from '@/utils/format-date'
@@ -32,25 +33,6 @@ const SEARCH_DEBOUNCE_MS = 300
 const SEARCH_RESULT_ITEM_HEIGHT = 46
 const SEARCH_RESULT_EXCERPT_HEIGHT = 86
 const SEARCH_RESULT_OVERSCAN = 6
-
-function useDebouncedValue<TValue>(
-  value: TValue,
-  delayMs: number
-): TValue {
-  const [debouncedValue, setDebouncedValue] = useState(value)
-
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      setDebouncedValue(value)
-    }, delayMs)
-
-    return () => {
-      window.clearTimeout(timeoutId)
-    }
-  }, [delayMs, value])
-
-  return debouncedValue
-}
 
 function getSessionTimestamp(session: ConversationSession): number {
   return session.lastMessageAt ?? session.updatedAt

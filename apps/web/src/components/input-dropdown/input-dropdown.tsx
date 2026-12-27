@@ -6,7 +6,7 @@ import { getListNavigationIndex } from '@/utils/list-navigation'
 
 import './input-dropdown.sass'
 
-const POPUP_HEIGHT = 320
+export const INPUT_DROPDOWN_HEIGHT = 320
 
 interface InputDropdownProps {
   label: string
@@ -25,18 +25,9 @@ interface InputDropdownProps {
 export function InputDropdown({ label, fieldRef, value, placeholder, disabled = false, onChange, content }: InputDropdownProps) {
   const [open, setOpen] = useState(false)
 
-  return <Dropdown openOnFocus matchTriggerWidth height={POPUP_HEIGHT} contentLabel={label}
+  return <Dropdown openOnFocus matchTriggerWidth height={INPUT_DROPDOWN_HEIGHT} contentLabel={label}
     className="input-dropdown" disabled={disabled} open={open} onOpenChange={setOpen}
-    content={(close, visible) => <div className="input-dropdown-body" onKeyDown={(event) => {
-      const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
-      const next = getListNavigationIndex(event, { count: buttons.length,
-        currentIndex: buttons.indexOf(document.activeElement as HTMLButtonElement), loop: true })
-      if (next !== undefined) {
-        event.preventDefault()
-        buttons[next]?.focus()
-        buttons[next]?.scrollIntoView({ block: 'nearest' })
-      }
-    }}>{content(close, visible)}</div>}>
+    content={(close, visible) => <InputDropdownBody>{content(close, visible)}</InputDropdownBody>}>
     {(visible, contentId) => <Input fieldRef={fieldRef ?? null} ariaLabel={label} value={value} placeholder={placeholder}
       autoComplete="off" disabled={disabled} aria-expanded={visible} aria-controls={visible ? contentId : undefined}
       aria-haspopup="dialog" onChange={(event) => {
@@ -57,4 +48,20 @@ export function InputDropdown({ label, fieldRef, value, placeholder, disabled = 
         }
       }} />}
   </Dropdown>
+}
+
+/**
+ * Keeps keyboard navigation identical for field and composer results.
+ */
+export function InputDropdownBody({ children, ref }: { children: ReactNode, ref?: Ref<HTMLDivElement> }) {
+  return <div ref={ref} className="input-dropdown-body" onKeyDown={(event) => {
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+    const next = getListNavigationIndex(event, { count: buttons.length,
+      currentIndex: buttons.indexOf(document.activeElement as HTMLButtonElement), loop: true })
+    if (next !== undefined) {
+      event.preventDefault()
+      buttons[next]?.focus()
+      buttons[next]?.scrollIntoView({ block: 'nearest' })
+    }
+  }}>{children}</div>
 }

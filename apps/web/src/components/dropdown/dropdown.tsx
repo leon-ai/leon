@@ -1,5 +1,5 @@
 import { Icon } from '@/components/icon'
-import type { CSSProperties, ReactNode, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { CSSProperties, ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { clsx } from 'clsx'
@@ -22,7 +22,10 @@ interface DropdownItemDefinition {
 }
 
 interface DropdownProps {
-  children: ReactNode | ((open: boolean, contentId: string) => ReactNode)
+  // An existing field can trigger suggestions while its container sets their width.
+  externalTrigger?: RefObject<HTMLElement | null>
+  anchorRef?: RefObject<HTMLElement | null>
+  children?: ReactNode | ((open: boolean, contentId: string) => ReactNode)
   items?: DropdownItemDefinition[]
   content?: (close: () => void, open: boolean) => ReactNode
   contentLabel?: string
@@ -107,6 +110,8 @@ function getDropdownPosition(
  */
 export function Dropdown({
   children,
+  anchorRef,
+  externalTrigger,
   items = [],
   content,
   contentLabel,
@@ -122,7 +127,9 @@ export function Dropdown({
   onOpenChange
 }: DropdownProps) {
   const contentId = useId()
-  const triggerRef = useRef<HTMLSpanElement>(null)
+  const internalTrigger = useRef<HTMLSpanElement>(null)
+  const triggerRef = externalTrigger ?? internalTrigger
+  const positionRef = anchorRef ?? triggerRef
   const dropdownRef = useRef<HTMLDivElement>(null)
   const openedWithPointerRef = useRef(false)
   const pendingMenuFocusRef = useRef<'first' | 'last' | 'selected' | null>(null)
@@ -146,11 +153,11 @@ export function Dropdown({
   useExitCleanup(dropdownRef, mounted && !open, () => setMounted(false))
 
   const updateDropdownPosition = useCallback((): void => {
-    if (triggerRef.current === null) {
+    if (positionRef.current === null) {
       return
     }
 
-    const rect = triggerRef.current.getBoundingClientRect()
+    const rect = positionRef.current.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) {
       setOpen(false)
       return
@@ -174,7 +181,7 @@ export function Dropdown({
 
     setPlacement(nextPosition.placement)
     setDropdownStyle(nextPosition.style)
-  }, [isMenu, height, items.length, preferredPlacement, width, matchTriggerWidth, setOpen])
+  }, [isMenu, height, items.length, preferredPlacement, width, matchTriggerWidth, setOpen, positionRef])
 
   const closeDropdown = useCallback((restoreFocus = false): void => {
     if (!open) {
@@ -186,11 +193,11 @@ export function Dropdown({
       // original input method. Keep keyboard restoration visible without a
       // lingering ring on a pointer-opened control.
       setIsPointerFocusRestored(openedWithPointerRef.current)
-      restoreOverlayFocus(triggerRef.current?.querySelector<HTMLElement>('button, a, input, textarea'))
+      restoreOverlayFocus(externalTrigger?.current ?? internalTrigger.current?.querySelector<HTMLElement>('button, a, input, textarea'))
     }
 
     setOpen(false)
-  }, [open, setOpen])
+  }, [open, setOpen, externalTrigger])
 
   // Controlled and local opening both position and mount before the next paint.
   useLayoutEffect(() => {
@@ -303,8 +310,8 @@ export function Dropdown({
       })
     }
 
-    if (triggerRef.current !== null) {
-      observer.observe(triggerRef.current)
+    if (positionRef.current !== null) {
+      observer.observe(positionRef.current)
     }
 
     // A layout transition may move the trigger without a resize or scroll.
@@ -331,12 +338,12 @@ export function Dropdown({
         cancelAnimationFrame(frame)
       }
     }
-  }, [closeDropdown, open, updateDropdownPosition])
+  }, [closeDropdown, open, updateDropdownPosition, triggerRef, positionRef])
 
   return (
     <>
-      <span
-        ref={triggerRef}
+      {!externalTrigger && <span
+        ref={internalTrigger}
         onFocusCapture={() => {
           if (openOnFocus && !disabled) {
             setOpen(true)
@@ -381,7 +388,7 @@ export function Dropdown({
         }}
       >
         {typeof children === 'function' ? children(open, contentId) : children}
-      </span>
+      </span>}
       {mounted && createPortal(
         <div
           ref={dropdownRef}

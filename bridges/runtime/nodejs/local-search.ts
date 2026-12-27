@@ -120,7 +120,7 @@ export function localSearchScope(
     return true
   })
 
-  return { paths, excluded: [...excluded], globs: [...globs], ...(globs.size ? { cwd } : {}) }
+  return { paths, excluded: [...excluded], globs: [...globs], ...(globs.size && cwd ? { cwd } : {}) }
 }
 
 /**
@@ -139,5 +139,5 @@ export function localSearchCommand(
 } {
   return process.platform === 'darwin'
     ? { binary: python(), args: ['-I', '-c', MACOS_LOCAL_SEARCH, JSON.stringify(options), binary, ...args] }
-    : { binary, args, cwd: options.cwd }
+    : { binary, args, ...(options.cwd === undefined ? {} : { cwd: options.cwd }) }
 }

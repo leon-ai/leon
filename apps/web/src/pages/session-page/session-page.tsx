@@ -162,6 +162,7 @@ function SessionContent({ sessionId, navigationKey }: { sessionId: string, navig
           ? introduction.composer
           : <QueryInput
               sessionId={sessionId}
+              workspaceId={conversation.latest?.session.workspaceId ?? null}
               autoFocus
               autoFocusKey={`${navigationKey}:${composerFocusRequest}`}
               model={model}

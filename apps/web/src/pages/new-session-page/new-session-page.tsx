@@ -127,7 +127,7 @@ export function NewSessionPage() {
       <div className="new-session-page-composer">
         <WorkspaceSelector value={workspaceId} onChange={(id) => void navigate({ to: '/', search: id ? { workspace: id } : {}, replace: true })}
           disabled={create.isPending} />
-        <QueryInput ref={composer} onOccupancyChange={setOccupied} autoFocus introWave model={model} loading={create.isPending} canSubmit={!model.pending && intent.workspaceId === workspaceId}
+        <QueryInput workspaceId={workspaceId} ref={composer} onOccupancyChange={setOccupied} autoFocus introWave model={model} loading={create.isPending} canSubmit={!model.pending && intent.workspaceId === workspaceId}
           onDraftInput={preconnectDraft}
           onSubmit={(query, attachments, onUploadProgress, signal) => create.mutateAsync(createSendMessageInput(query, attachments, create.isError ? create.variables : undefined, onUploadProgress, signal))} />
         {profile && suggestionsEnabled && !occupied && (

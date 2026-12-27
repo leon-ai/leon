@@ -8,6 +8,7 @@ import dotenv from 'dotenv'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as toolBinary from '@@/bridges/runtime/nodejs/tool-binary'
 import { ConversationLogger } from '@/conversation-logger'
 import { POST_TURN_MAINTENANCE_QUEUE } from '@/core'
 import { postFileSystemList } from '@/core/http-server/api/file-system-list/post'
@@ -357,6 +358,101 @@ describe('web conversation runtime', () => {
     expect((await request('GET', '/api/v1/workspaces')).json().workspaces[0]).toMatchObject({ isPinned: true, isExplicitlyPinned: false })
   })
 
+  // Use a local executable without provisioning tools in the test profile.
+  function findRipgrep(): string | undefined {
+    return process.env['PATH']?.split(path.delimiter).map((folder) =>
+      path.join(folder, process.platform === 'win32' ? 'rg.exe' : 'rg')).find((candidate) => syncFs.existsSync(candidate))
+  }
+
+  it('finds home references across projects without a workspace and refines a folder into a path', async ({ skip }) => {
+    const binary = findRipgrep()
+    if (!binary) {
+      return skip()
+    }
+
+    const root = await fs.realpath(fixture.root)
+    const project = path.join(root, 'Projects', 'example')
+    const web = path.join(project, 'apps', 'web')
+    await fs.mkdir(web, { recursive: true })
+    await fs.mkdir(path.join(root, 'agent'))
+    const dependencies = path.join(project, 'node_modules')
+    const cache = process.platform === 'darwin' ? path.join(root, 'Library', 'Caches')
+      : process.platform === 'win32' ? path.join(root, 'AppData', 'Local', 'Temp') : path.join(root, '.cache')
+    for (const folder of [project, web, path.join(root, '.private'), dependencies, cache]) {
+      await fs.mkdir(folder, { recursive: true })
+      const target = path.join(folder, 'AGENTS.md')
+      await fs.writeFile(target, '')
+      // Equal dates leave the shorter path first.
+      await fs.utimes(target, 1_000, 1_000)
+    }
+    const home = vi.spyOn(os, 'homedir').mockReturnValue(root)
+    const resolver = vi.spyOn(toolBinary, 'resolveToolBinaryPath').mockReturnValue(binary)
+    const search = async (value: string): Promise<string[]> => {
+      const response = await request('POST', '/api/v1/file-system/list', { directory: '~/', value })
+      return response.json().entries.map((entry: { absolutePath: string }) => entry.absolutePath)
+    }
+    try {
+      await expect.poll(() => search('AGENT')).toEqual([
+        path.join(project, 'AGENTS.md'), path.join(web, 'AGENTS.md'), path.join(root, 'agent') + path.sep
+      ])
+      for (const directory of [cache, dependencies]) {
+        const browse = await request('POST', '/api/v1/file-system/list', { directory, value: '' })
+        expect(browse.json().entries).toMatchObject([{ absolutePath: path.join(directory, 'AGENTS.md') }])
+      }
+      await expect.poll(() => search('web')).toContain(web + path.sep)
+      await expect.poll(() => search('web/AGENTS')).toEqual([path.join(web, 'AGENTS.md')])
+    } finally {
+      resolver.mockRestore()
+      home.mockRestore()
+    }
+  })
+
+  it('ranks nested references across workspace folders and keeps browsing local when search is unavailable', async ({ skip }) => {
+    const root = await fs.realpath(fixture.root)
+    const project = path.join(root, 'project')
+    const docs = path.join(root, 'docs')
+    const web = path.join(project, 'apps', 'web')
+    const file = 'AGENTS.md'
+    await fs.mkdir(web, { recursive: true })
+    await fs.mkdir(docs)
+    await fs.writeFile(path.join(project, file), '')
+    await fs.writeFile(path.join(web, file), '')
+    await fs.writeFile(path.join(docs, 'agents-guide.md'), '')
+    // A more recent exact match outranks a shorter path. A newer prefix still loses.
+    await fs.utimes(path.join(project, file), 1_000, 1_000)
+    await fs.utimes(path.join(web, file), 2_000, 2_000)
+    await fs.writeFile(path.join(docs, '.ignore'), 'private/')
+    await fs.mkdir(path.join(docs, 'private'))
+    await fs.writeFile(path.join(docs, 'private', file), '')
+    const workspace = (await request('POST', '/api/v1/workspaces', { name: 'Project', brief: '',
+      resources: [project, docs].map((location) => ({ kind: 'folder', location, label: path.basename(location) }))
+    })).json().workspace
+    const search = async (value: string): Promise<{ absolutePath: string }[]> => (await request('POST', '/api/v1/file-system/list', {
+      directory: project, workspace_id: workspace.id, value
+    })).json().entries
+
+    const binary = findRipgrep()
+    if (!binary) {
+      return skip()
+    }
+    const originalProfile = profile
+    const resolver = vi.spyOn(toolBinary, 'resolveToolBinaryPath').mockReturnValue(binary)
+    try {
+      expect(await search('AGENTS')).toMatchObject([
+        { absolutePath: path.join(web, file) }, { absolutePath: path.join(project, file) },
+        { absolutePath: path.join(docs, 'agents-guide.md') }
+      ])
+      expect(await search('web/AGENTS')).toMatchObject([{ absolutePath: path.join(web, file) }])
+      expect(await search('web')).toContainEqual(expect.objectContaining({ name: 'web', type: 'folder' }))
+      resolver.mockReturnValue(path.join(root, 'absent'))
+      profile = randomUUID()
+      expect(await search('AGENTS')).toMatchObject([{ absolutePath: path.join(project, file) }])
+    } finally {
+      profile = originalProfile
+      resolver.mockRestore()
+    }
+  })
+
   it('browses folders from home with parent paths, filtering and recoverable errors without changing legacy file results', async () => {
     const folder = path.join(fixture.root, 'Projects')
     await fs.mkdir(path.join(folder, 'Leon'), { recursive: true })
@@ -374,6 +470,11 @@ describe('web conversation runtime', () => {
       expect(await browse(path.parse(folder).root)).toMatchObject({ success: true, directory: path.parse(folder).root,
         parent: path.parse(folder).root })
       expect(await browse('~/missing/')).toMatchObject({ success: false, entries: [] })
+      const references = (await request('POST', '/api/v1/file-system/list', {
+        directory: '~\\Projects\\..\\Projects', value: 'read'
+      })).json()
+      expect(references).toMatchObject({ success: true, directory: folder + path.sep, parent: fixture.root + path.sep,
+        entries: [{ name: 'readme.txt', type: 'file', absolutePath: path.join(folder, 'readme.txt') }] })
       const legacy = (await request('POST', '/api/v1/file-system/list', { value: '@Projects/' })).json()
       expect(legacy.entries.map((entry: { name: string }) => entry.name)).toContain('readme.txt')
     } finally {

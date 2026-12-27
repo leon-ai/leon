@@ -20,6 +20,7 @@ import type { useComposerModel } from '@/data/composer-model'
 import { useComposerDraft } from '@/data/composer-draft'
 import { useQueryHistory } from '@/data/query-history'
 
+import { useReferenceExplorer } from './use-reference-explorer'
 import { QueryInputFocusWave } from './query-input-focus-wave'
 import { AttachmentPreviews } from './attachment-previews'
 import { useComposerAttachments } from './use-composer-attachments'
@@ -58,6 +59,7 @@ export interface QueryInputHandle {
 interface QueryInputProps {
   ref?: Ref<QueryInputHandle>
   onOccupancyChange?: (occupied: boolean) => void
+  workspaceId?: string | null
   sessionId?: string
   autoFocus?: boolean
   autoFocusKey?: string
@@ -79,6 +81,7 @@ export function QueryInput({
   ref,
   onOccupancyChange,
   sessionId,
+  workspaceId = null,
   autoFocus = false,
   autoFocusKey,
   introWave = false,
@@ -131,6 +134,7 @@ export function QueryInput({
   const historySelectionRef = useRef(false)
   const normalizedQuery = query.trim()
   const busy = loading || submitting
+  const explorer = useReferenceExplorer(textareaRef, formRef, query, setQuery, workspaceId, guided || disabled || busy)
   const submitDisabled = disabled || busy || attachments.reading || !canSubmit || normalizedQuery.length === 0 && attachments.items.length === 0
   const resolvedMaximumLineCount = Math.max(1, maximumLineCount)
 
@@ -471,6 +475,11 @@ export function QueryInput({
       return
     }
 
+    explorer.keyDown(event)
+    if (event.defaultPrevented) {
+      return
+    }
+
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
       !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && sessionId) {
       const start = historyIndexRef.current === -1
@@ -582,13 +591,20 @@ export function QueryInput({
             }}
             onChange={(event) => {
               resetHistoryNavigation()
+              if (!guided) {
+                explorer.change(event.currentTarget)
+              }
               setQuery(guided ? event.target.value.replace(/[\r\n]+/g, ' ') : event.target.value)
               if (onDraftInput && event.target.value.trim()) {
                 onDraftInput()
               }
             }}
+            aria-haspopup="dialog"
+            aria-expanded={explorer.open}
+            onSelect={(event) => explorer.selection(event.currentTarget)}
             onKeyDown={handleKeyDown}
           />
+          {explorer.popup}
           <textarea
             ref={measurementTextareaRef}
             className="query-input-measurement"
