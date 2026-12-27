@@ -5,7 +5,7 @@ const CATALOG_URL = new URL('../../server/src/core/llm-manager/fellows/fellows.j
 const REPORT_PATH = 'fellows-discovery-report.json'
 const REQUEST_TIMEOUT_MS = 20_000
 const REQUEST_ATTEMPTS = 2
-const HISTORY_FIELDS = ['messageHistory', 'sessions']
+const HISTORY_FIELDS = ['messageHistory', 'sessions', 'sessionDirectoryEnv', 'sessionDirectorySetting']
 const responses = new Map()
 
 /**

@@ -238,12 +238,61 @@ it('reads local owner messages and excludes tools, other speakers and deleted co
       return (await context.search('messages', {})).flatMap((hit) => hit.excerpts)
     }
     expect((await read()).sort()).toEqual(['Cycling', 'Gardening', 'Music', 'Painting', 'Writing'])
+    await database('.local/share/opencode/opencode.db', `
+      CREATE TABLE session_message(type, time_created, data);
+      INSERT INTO session_message VALUES
+        ('user', 1, '{"text":"Drawing","files":["private"]}'),
+        ('assistant', 2, '{"text":"private"}'),
+        ('compaction', 3, '{"text":"private"}'),
+        ('user', 4, '{"text":["private"]}'),
+        ('user', 5, 'invalid');`)
+    expect((await read()).sort()).toEqual(['Cycling', 'Drawing', 'Gardening', 'Music', 'Painting'])
+
     await database('.hermes/state.db', 'DELETE FROM messages')
     expect(await read()).toContain('Painting')
     expect(progress.join(' ')).not.toContain('couldn’t read')
     await fs.writeFile(path.join(home, '.hermes/state.db'), 'unreadable')
     expect(await read()).toContain('Painting')
     expect(progress.join(' ')).toContain('couldn’t read some Hermes Agent')
+  } finally {
+    await fs.rm(home, { recursive: true, force: true })
+  }
+})
+
+it('uses only the active Pi session directory and keeps notes in the agent directory', async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-pi-'))
+  const agent = path.join(home, 'agent')
+  const env: NodeJS.ProcessEnv = { PI_CODING_AGENT_DIR: agent }
+  const environment = { home, env, platform: process.platform }
+
+  try {
+    await fs.mkdir(path.join(agent, 'memory'), { recursive: true })
+    await fs.writeFile(path.join(agent, 'memory/MEMORY.md'), 'Chess')
+    await fs.writeFile(path.join(agent, 'settings.json'), JSON.stringify({ sessionDir: '~/custom' }))
+
+    for (const name of ['agent/sessions/project', 'custom', 'override']) {
+      const dir = path.join(home, name)
+      await fs.mkdir(dir, { recursive: true })
+      await fs.writeFile(path.join(dir, 'session.jsonl'), JSON.stringify({
+        type: 'message',
+        message: { role: 'user', content: name }
+      }))
+    }
+
+    for (const expected of ['custom', 'override']) {
+      if (expected === 'override') {
+        env['PI_CODING_AGENT_SESSION_DIR'] = path.join(home, expected)
+      }
+
+      const sources = await listFellowNotes(environment)
+      const context = await createFellowSearch(sources.map(({ id }) => id), environment)
+      try {
+        expect((await context.search('messages', {})).flatMap((hit) => hit.excerpts)).toEqual([expected])
+        expect((await context.search('memories', {})).flatMap((hit) => hit.excerpts)).toEqual(['Chess'])
+      } finally {
+        context.close()
+      }
+    }
   } finally {
     await fs.rm(home, { recursive: true, force: true })
   }

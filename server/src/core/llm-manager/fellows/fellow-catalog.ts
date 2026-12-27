@@ -14,6 +14,8 @@ export interface FellowDefinition {
   personalNotes?: string[]
   messageHistory?: string
   sessions?: string
+  sessionDirectoryEnv?: string
+  sessionDirectorySetting?: string
   configFiles?: string[][]
   accountStores?: { shared: string, agent: string, legacy: string }
   upstream: string

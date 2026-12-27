@@ -110,14 +110,26 @@ async function readNote(file: string, app?: string): Promise<string> {
   }
 }
 
-// Only user-level settings may redirect discovery. A project cannot nominate
-// another directory, and an explicit custom store replaces the default one.
-async function claudeMemoryRoot(root: string, home: string, settings: string): Promise<string | undefined> {
-  const [candidate] = await findNotes(root, [settings])
-  if (!candidate) {
-    return
+/**
+ * Only user-level settings can redirect discovery. Relative paths depend on
+ * the fellow's launch directory and cannot be resolved from Leon's workspace.
+ */
+async function configuredDirectory(
+  root: string,
+  home: string,
+  settings: string,
+  key: string,
+  override?: string
+): Promise<string | undefined> {
+  let configured: unknown = override
+  if (!configured) {
+    const [candidate] = await findNotes(root, [settings])
+    if (!candidate) {
+      return
+    }
+    configured = JSON.parse(await readNote(candidate.file))?.[key]
   }
-  const configured = JSON.parse(await readNote(candidate.file))?.autoMemoryDirectory
+
   if (typeof configured !== 'string' || !configured) {
     return
   }
@@ -146,21 +158,35 @@ async function availableNotes(environment: ReturnType<typeof getFellowEnvironmen
         fellow: fellow.label, app: fellow.id, kind, file
       })
     }
-    const custom = fellow.id === 'claude-code'
-      ? await claudeMemoryRoot(root, environment.home, fellow.files[1]![0]!).catch(() => undefined)
+    const memoryRoot = fellow.id === 'claude-code'
+      ? await configuredDirectory(
+        root, environment.home, fellow.files[1]![0]!, 'autoMemoryDirectory'
+      ).catch(() => undefined)
       : undefined
     for (const pattern of fellow.personalNotes ?? []) {
-      const parts = custom ? [path.basename(pattern)] : pattern.split('/')
-      const files = await findNotes(custom ?? root, parts).catch(() => [])
+      const parts = memoryRoot ? [path.basename(pattern)] : pattern.split('/')
+      const files = await findNotes(memoryRoot ?? root, parts).catch(() => [])
       for (const file of newestFiles(files, MAX_CONTEXT_SOURCES)) {
         add(file, 'memories')
       }
     }
+
+    // Pi writes directly into an explicit session directory, without project folders.
+    const sessionRoot = fellow.sessionDirectorySetting
+      ? await configuredDirectory(
+        root,
+        environment.home,
+        fellow.files[1]![0]!,
+        fellow.sessionDirectorySetting,
+        fellow.sessionDirectoryEnv && environment.env[fellow.sessionDirectoryEnv]
+      ).catch(() => undefined)
+      : undefined
     for (const pattern of [fellow.messageHistory, fellow.sessions]) {
       if (!pattern) {
         continue
       }
-      const files = await findNotes(root, pattern.split('/'), Infinity).catch(() => [])
+      const parts = sessionRoot ? [path.basename(pattern)] : pattern.split('/')
+      const files = await findNotes(sessionRoot ?? root, parts, Infinity).catch(() => [])
       for (const file of newestFiles(files, MAX_SESSION_FILES)) {
         add(file, 'messages')
       }

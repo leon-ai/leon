@@ -18,16 +18,25 @@ const QUERIES: Record<string, string> = {
     WHERE m.role = 'user' AND s.parent_session_id IS NULL
       AND (s.source = 'cli' OR (s.source = 'local' AND s.chat_type = 'dm'))
       AND m.active = 1 AND m._compressed_summary = 0 AND m.observed = 0 ORDER BY m.id DESC`,
-  opencode: `SELECT json_extract(p.data, '$.text') AS content FROM part p JOIN message m ON m.id = p.message_id
+  opencode: `SELECT json_extract(m.data, '$.text') AS content FROM session_message m
+    WHERE m.type = 'user' AND json_valid(m.data) AND json_type(m.data, '$.text') = 'text'
+    ORDER BY m.time_created DESC, m.rowid DESC`
+}
+
+const LEGACY_OPENCODE_QUERY = `SELECT json_extract(p.data, '$.text') AS content FROM part p JOIN message m ON m.id = p.message_id
     WHERE json_extract(m.data, '$.role') = 'user' AND json_extract(p.data, '$.type') = 'text'
       AND NOT coalesce(json_extract(p.data, '$.synthetic'), 0)
       AND NOT coalesce(json_extract(p.data, '$.ignored'), 0) ORDER BY p.rowid DESC`
-}
 
-function readDatabase(file: string, query: string): string[] {
+function readDatabase(file: string, fellow: string): string[] {
   const db = new Database(file, { readonly: true, fileMustExist: true, timeout: 500 })
   try {
     db.exec('PRAGMA trusted_schema = OFF')
+    // Migrated databases can retain legacy tables. Only read the active format.
+    const legacy = fellow === 'opencode' && !db.prepare(
+      'SELECT 1 FROM sqlite_schema WHERE type = \'table\' AND name = \'session_message\''
+    ).get()
+    const query = legacy ? LEGACY_OPENCODE_QUERY : QUERIES[fellow]
     const rows = db.prepare('SELECT content FROM (' + query + ' LIMIT ?) WHERE length(content) <= ?')
       .iterate(MAX_DATABASE_ROWS, MAX_HISTORY_BYTES)
     const messages = new Set<string>()
@@ -125,9 +134,8 @@ async function readHistoryTail(file: string, fellow: string, limit: number): Pro
  * Load owner messages newest first across the approved sessions of one fellow.
  */
 export async function readFellowHistory(files: string[], fellow: string): Promise<string[]> {
-  const query = QUERIES[fellow]
-  if (query && files.length) {
-    return readDatabase(files[0]!, query)
+  if (QUERIES[fellow] && files.length) {
+    return readDatabase(files[0]!, fellow)
   }
 
   const messages: string[] = []

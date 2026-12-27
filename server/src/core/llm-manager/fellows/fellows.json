@@ -189,7 +189,8 @@
       "packages/core/src/database/database.ts",
       "packages/core/src/config/discovery.ts",
       "packages/cli/src/database-path.ts",
-      "packages/core/src/session/sql.ts"
+      "packages/core/src/session/sql.ts",
+      "packages/core/src/session/search-index.ts"
     ],
     "checks": [
       {
@@ -209,8 +210,8 @@
         "field": "configFiles.1.0"
       },
       {
-        "source": 2,
-        "field": "configFiles.2.0"
+        "field": "configFiles.2.0",
+        "unverified": true
       },
       {
         "source": 3,
@@ -219,14 +220,24 @@
       {
         "source": 4,
         "field": "messageHistory",
-        "value": "\"message\"",
+        "value": "\"session_message\"",
         "markers": [
-          "\"part\"",
-          "message_id:",
-          "data:"
+          "type: text(",
+          "data: text(",
+          "session_message_time_created_idx"
+        ]
+      },
+      {
+        "source": 5,
+        "field": "messageHistory",
+        "value": "FROM session_message AS m",
+        "markers": [
+          "m.type = 'user'",
+          "json_extract(m.data, '$.text')"
         ]
       }
-    ]
+    ],
+    "unverified": "Leon also supports legacy config.json and message/part tables absent from current OpenCode discovery and session schemas."
   },
   {
     "id": "pi",
@@ -251,7 +262,8 @@
     "upstream": "earendil-works/pi",
     "sources": [
       "packages/coding-agent/docs/configuration.md",
-      "packages/coding-agent/src/core/session-manager.ts"
+      "packages/coding-agent/src/core/session-manager.ts",
+      "packages/coding-agent/docs/sessions.md"
     ],
     "checks": [
       {
@@ -283,6 +295,14 @@
         ]
       },
       {
+        "source": 2,
+        "field": "sessionDirectoryEnv"
+      },
+      {
+        "source": 2,
+        "field": "sessionDirectorySetting"
+      },
+      {
         "field": "personalNotes.0",
         "unverified": true
       }
@@ -290,7 +310,9 @@
     "personalNotes": [
       "memory/MEMORY.md"
     ],
-    "unverified": "The optional memory/MEMORY.md file is not part of Pi’s documented session storage."
+    "unverified": "The optional memory/MEMORY.md file is not part of Pi’s documented session storage.",
+    "sessionDirectoryEnv": "PI_CODING_AGENT_SESSION_DIR",
+    "sessionDirectorySetting": "sessionDir"
   },
   {
     "id": "hermes",
