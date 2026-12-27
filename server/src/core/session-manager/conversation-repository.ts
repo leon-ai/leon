@@ -34,6 +34,7 @@ import type { SessionLogTurn } from './session-log-contract'
 import type { ToolCallContents, ToolContentPart } from './tool-content-contract'
 
 import type { ConversationSession } from './index'
+import { fullTextQuery } from '@/helpers/full-text-search'
 import { getSessionSearchTerms } from './session-search'
 import { normalizeSearchText, prepareSearchQuery, rankSearchFields, SearchRank } from '@/helpers/search-helper'
 import type { SearchQuery } from '@/helpers/search-helper'
@@ -488,11 +489,7 @@ export class ConversationRepository {
     workspaceId?: string
   ): SessionPage {
     const encodedQuery = JSON.stringify(prepared)
-    // FTS operators remain literal input; prefixes preserve partial-word searching.
-    const words = getSessionSearchTerms(query, { unique: false })
-      .map((term) => `"${term.replaceAll('"', '""')}"*`)
-    const match = [...new Set(words)].join(' AND ')
-    const phrase = words.join(' + ')
+    const { match, phrase } = fullTextQuery(getSessionSearchTerms(query, { unique: false }))
     const search = createHash('sha256').update(encodedQuery).update(match).update(phrase)
       .update(workspaceId ?? '').digest('hex')
     if (cursor && (

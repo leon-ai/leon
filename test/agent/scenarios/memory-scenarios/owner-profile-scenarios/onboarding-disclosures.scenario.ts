@@ -25,8 +25,11 @@ const scenario: RealAgentScenario = {
       await fs.mkdir(memory, { recursive: true })
       const memoryFile = path.join(memory, 'USER.md')
       await fs.writeFile(memoryFile, 'My hobby is gardening.')
-      const privateText = 'I live in Oslo. My home city is Oslo.'
-      const history = [privateText, ...Array<string>(12).fill('Thanks'), 'X'.repeat(10_000)]
+      const privateText = 'I live with my family in Oslo.'
+      const history = [
+        privateText, ...Array.from({ length: 120 }, (_, index) => 'Please review the changes in file ' + index),
+        'I am visiting Paris this weekend.'
+      ]
       await fs.writeFile(path.join(directory, 'history.jsonl'), history.map((text) =>
         JSON.stringify({ session_id: 'sample', text })).join('\n'))
       const offer = await respond(readSetup(), { step: 'music', action: 'skip' }, true, options)

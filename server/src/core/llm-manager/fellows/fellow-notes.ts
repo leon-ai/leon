@@ -6,6 +6,7 @@ import path from 'node:path'
 import { INTRODUCTION_DETAIL_LIMIT, type IntroductionCoverage, type IntroductionSource } from '@@/bridges/runtime/contracts/onboarding'
 import { FileHelper } from '@/helpers/file-helper'
 import { StringHelper } from '@/helpers/string-helper'
+import { FellowIndex } from './fellow-index'
 import { readFellowHistory } from './fellow-history'
 import { FELLOWS, getFellowDirectory, getFellowEnvironment } from './fellow-catalog'
 
@@ -39,6 +40,7 @@ interface SearchResult {
 }
 
 export interface FellowSearch {
+  close: () => void
   coverage: IntroductionCoverage
   sources: Record<FellowSourceKind, string[]>
   search: (kind: FellowSourceKind, options: SearchOptions) => Promise<SearchResult[]>
@@ -222,6 +224,7 @@ export async function createFellowSearch(ids: string[], environment = getFellowE
   }
 
   const coverage = { memories: 0, messages: 0 }
+  const indexes = new Map<string, FellowIndex>()
   const cache = new Map<string, Promise<string[]>>()
   async function load(kind: FellowSourceKind, fellow: string): Promise<string[]> {
     // The model may spend time deciding what to read. Recheck paths after that delay.
@@ -256,12 +259,18 @@ export async function createFellowSearch(ids: string[], environment = getFellowE
 
   return {
     sources, coverage,
+    close(): void {
+      for (const index of indexes.values()) {
+        index.close()
+      }
+      indexes.clear()
+      cache.clear()
+    },
     async search(kind, { fellow, terms = [], page = 1 }): Promise<SearchResult[]> {
       const names = sources[kind].filter((name) => !fellow || name === fellow)
       if (!names.length) {
         return []
       }
-      const needles = terms.map((term) => term.trim().toLowerCase()).filter(Boolean)
       const limit = Math.floor(PAGE_LENGTH / names.length)
       return Promise.all(names.map(async (name) => {
         const key = kind + ':' + name
@@ -269,14 +278,15 @@ export async function createFellowSearch(ids: string[], environment = getFellowE
           progress?.((kind === 'messages' ? 'Searching ' : 'Reading ') + name + ' ' + kind)
           cache.set(key, load(kind, name))
         }
+        const entries = await cache.get(key)!
+        if (terms.length && !indexes.has(key)) {
+          indexes.set(key, new FellowIndex(entries))
+        }
+        const ranked = terms.length ? indexes.get(key)!.rank(terms) : entries
         const found: string[] = []
         let currentPage = 1
         let length = 0
-        for (const text of await cache.get(key)!) {
-          const lower = text.toLowerCase()
-          if (needles.length && !needles.some((term) => lower.includes(term))) {
-            continue
-          }
+        for (const text of ranked) {
           if (length && length + text.length > limit) {
             length = 0
             currentPage++

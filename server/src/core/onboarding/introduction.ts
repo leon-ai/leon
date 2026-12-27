@@ -171,6 +171,8 @@ export async function respond(state: SetupState, input: IntroductionResponse & {
           state.sources = await listFellowNotes(options.environment, (name) => progress('Checking ' + name))
           return state.sources.length
         } })
+      }).finally(() => {
+        search?.close()
       })
       if (search) {
         state.coverage = search.coverage

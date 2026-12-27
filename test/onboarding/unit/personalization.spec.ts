@@ -259,7 +259,11 @@ it('finds older disclosures beyond the overview and follows a lead in another fe
     await fs.mkdir(hermes, { recursive: true })
     await fs.writeFile(path.join(hermes, 'USER.md'), 'The owner runs a ceramics studio.')
     const older = 'I work at the ceramics studio in Oslo.'
-    const history = ['x'.repeat(10_000) + older, ...Array.from({ length: 400 }, (_, i) => i + 'y'.repeat(700))]
+    const homeCity = 'I live with my family in Oslo.'
+    const history = [
+      'x'.repeat(10_000) + older, homeCity, '我住在上海，喜欢陶瓷。',
+      ...Array.from({ length: 400 }, (_, i) => i + 'y'.repeat(700))
+    ]
     await fs.writeFile(path.join(codex, 'history.jsonl'), history.map((text) =>
       JSON.stringify({ session_id: 'demo', text })).join('\n'))
 
@@ -274,6 +278,12 @@ it('finds older disclosures beyond the overview and follows a lead in another fe
     expect(next?.excerpts).not.toEqual(first?.excerpts)
     const [match] = await context.search('messages', { terms: ['CERAMICS'], fellow: 'Codex' })
     expect(match?.excerpts.join('')).toContain(older)
+    const [residence] = await context.search('messages', { terms: ['I live in'] })
+    expect(residence?.excerpts).toEqual([homeCity])
+    const [chinese] = await context.search('messages', { terms: ['上海'] })
+    expect(chinese?.excerpts).toEqual(['我住在上海，喜欢陶瓷。'])
+    expect(context.coverage).toEqual({ memories: 1, messages: history.length })
+    context.close()
   } finally {
     await fs.rm(home, { recursive: true, force: true })
   }

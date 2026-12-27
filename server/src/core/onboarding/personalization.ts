@@ -32,16 +32,21 @@ const RESULT = Type.Object({
 }, { additionalProperties: false })
 
 const MAX_SEARCH_CALLS = 6
+const TOPIC_EXCERPT_LIMIT = 1_600
+const SEARCH_TOPICS = 'search_fellow_topics'
+const TOPIC_TERMS = Type.Array(Type.String({ minLength: 1, maxLength: 80 }), {
+  minItems: 1, maxItems: 3
+})
 const SEARCH_OPTIONS = Type.Object({
   fellow: Type.Optional(Type.String({ maxLength: 80, description: 'Exact fellow name. Omit to check all.' })),
   terms: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), {
-    maxItems: 12, description: 'Match any literal phrase, ignoring case. Omit for an overview.'
+    maxItems: 12, description: 'Rank phrases and related word matches. Omit for an overview.'
   })),
   page: Type.Optional(Type.Integer({ minimum: 1, maximum: 32, description: 'Starts at 1. Advance when more is true.' }))
 }, { additionalProperties: false })
 const SEARCH_TOOLS = {
   read_fellow_memories: { kind: 'memories', description: 'Read or search saved notes about the owner.' },
-  search_fellow_messages: { kind: 'messages', description: 'Search messages written by the owner, newest first.' }
+  search_fellow_messages: { kind: 'messages', description: 'Search messages written by the owner, ranked by relevance.' }
 } as const
 const SEARCH_PROMPT = [
   'The owner approved the listed sources. Start from the overview and look for gaps across fieldsToLearn.',
@@ -141,6 +146,9 @@ export async function interpretIntroduction(step: IntroductionStep, input: strin
     await import('../llm-manager/llm-duties/react-llm-duty/agent-loop')
   const { parseToolCallArguments } = await import('../llm-manager/llm-duties/react-llm-duty/agent-utils')
   const { search } = options
+  const topics = Type.Object(Object.fromEntries(
+    (options.fields ?? []).map((field) => [field, TOPIC_TERMS])
+  ), { additionalProperties: false })
   const evidence = search ? [] : [StringHelper.redactSecrets(input)]
   let searches = 0
   const excerpts = new Map<string, string[]>()
@@ -149,7 +157,7 @@ export async function interpretIntroduction(step: IntroductionStep, input: strin
     restricted: true, tools: [], functionsByToolName: new Map(), availableToolkitsById: new Map(),
     loadedToolkitIds: new Set(), loadedToolNames: new Set(), loadedProgressiveGuidance: new Map()
   }
-  const register = (name: string, description: string, parameters: typeof DISCOVERY.parameters | typeof SEARCH_OPTIONS): void => {
+  const register = (name: string, description: string, parameters: typeof DISCOVERY.parameters | typeof SEARCH_OPTIONS | typeof topics): void => {
     catalog.tools.push({ type: 'function', function: { name, description, parameters } })
     catalog.functionsByToolName.set(name, {
       qualifiedName: 'onboarding.fellows.' + name, toolkitId: 'onboarding', toolId: 'fellows',
@@ -183,6 +191,10 @@ export async function interpretIntroduction(step: IntroductionStep, input: strin
     overview.push({ kind, hits: await collect(kind, {}) })
   }
   const refine = overview.some(({ hits }) => hits.some((hit) => hit.more))
+  if (refine) {
+    register(SEARCH_TOPICS, 'Give one to three alternative search phrases for each missing field. I’ll search all approved sources.', topics)
+  }
+
   const result = await runAgentLoop({
     catalog, maxIterations: search ? MAX_SEARCH_CALLS + 1 : 4, allowDirectAnswerHandoff: true,
     transcript: [{ role: 'user', content: JSON.stringify(search
@@ -190,6 +202,36 @@ export async function interpretIntroduction(step: IntroductionStep, input: strin
       : { recent: options.recent, step, question: options.question, answer: evidence[0] }) }],
     loadAgentSkill: async () => null,
     executeFunction: async (callable, input) => {
+      if (search && callable.functionName === SEARCH_TOPICS && !searches) {
+        const queries = parseToolCallArguments(input)
+        if (!Value.Check(topics, queries)) {
+          throw new Error('Provide search phrases for each missing field.')
+        }
+        searches++
+        // Reserve room for each topic so frequent project mentions cannot crowd out a single personal disclosure.
+        const results = []
+        const seen = new Set(evidence)
+        for (const [field, terms] of Object.entries(queries)) {
+          let remaining = TOPIC_EXCERPT_LIMIT
+          for (const kind of kinds.values()) {
+            const hits = await search.search(kind, { terms })
+            for (const { fellow, excerpts: texts } of hits) {
+              const text = texts.find((entry) => entry.length <= remaining && !seen.has(entry))
+              if (text) {
+                remaining -= text.length
+                seen.add(text)
+                const source = introductionSourceLabel(fellow, kind)
+                results.push({ field, source, text })
+                evidence.push(text)
+                excerpts.set(source, [...(excerpts.get(source) ?? []), text])
+              }
+            }
+          }
+        }
+        return {
+          execution: { function: callable.qualifiedName, status: 'success', observation: JSON.stringify({ results }) }
+        }
+      }
       const kind = kinds.get(callable.functionName)
       if (search && kind) {
         const args = parseToolCallArguments(input)
@@ -219,12 +261,16 @@ export async function interpretIntroduction(step: IntroductionStep, input: strin
         ? 'Review the proposed structured onboarding answer using the supplied review instructions. Return only the verdict.'
         : (search ? SEARCH_PROMPT : CONVERSATION_PROMPT) + '\n' + EXTRACTION_PROMPT
       const canSearch = search && refine && searches < MAX_SEARCH_CALLS && call.remainingIterations !== 1
-      const useTools = tools.length && (!search || canSearch) && !call.isCompletionReview
+      const firstSearch = search && searches === 0
+      const available = search ? tools.filter((tool) => firstSearch
+        ? tool.function.name === SEARCH_TOPICS
+        : tool.function.name !== SEARCH_TOPICS) : tools
+      const useTools = available.length && (!search || canSearch) && !call.isCompletionReview
       const completion = await LLM_PROVIDER.prompt(messages, {
         dutyType: LLMDuties.ReAct, usagePurpose: InferencePurpose.OwnerProfile,
         systemPrompt: prompt + '\n' + JSON.stringify(schema),
         // Providers that cannot combine tools and structured outputs still get the schema above.
-        ...(useTools ? { tools, toolChoice: search && !searches ? 'required' as const : 'auto' as const } : { data: schema }),
+        ...(useTools ? { tools: available, toolChoice: firstSearch ? 'required' as const : 'auto' as const } : { data: schema }),
         ...(call.signal ? { signal: call.signal } : {}),
         timeout: TIMEOUT_MS, maxRetries: 0, maxTokens: MAX_TOKENS,
         disableThinking: true, trackProviderErrors: false
