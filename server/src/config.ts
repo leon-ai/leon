@@ -327,11 +327,14 @@ class ConfigManager {
   }
 
   public getProviderAPIKey(provider: string): string {
-    const providerConfig = this.getProviderConfig(provider)
+    const reference = this.getProviderConfig(provider)?.api_key
+    if (!reference) {
+      return ''
+    }
 
-    return providerConfig
-      ? this.resolveSecretReference(providerConfig.api_key)
-      : ''
+    return reference.profile_only
+      ? this.getProfileEnvValues(getActiveProfileName())[reference.env] || ''
+      : this.resolveSecretReference(reference)
   }
 
   public getProviderBaseURL(provider: string): string {

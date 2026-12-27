@@ -1,31 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import dotenv from 'dotenv'
+
 import { CONFIG_MANAGER } from '@/config'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 
 const ENV_LINE_SEPARATOR_PATTERN = /\r?\n/
-const ENV_VARIABLE_NAME_PATTERN = /^[A-Z0-9_]+$/
-
-function splitEnvLines(content: string): string[] {
-  return content.split(ENV_LINE_SEPARATOR_PATTERN)
-}
-
-function getEnvVariableName(line: string): string | null {
-  const trimmedLine = line.trim()
-
-  if (
-    trimmedLine === '' ||
-    trimmedLine.startsWith('#') ||
-    !trimmedLine.includes('=')
-  ) {
-    return null
-  }
-
-  const variableName = trimmedLine.slice(0, trimmedLine.indexOf('=')).trim()
-
-  return ENV_VARIABLE_NAME_PATTERN.test(variableName) ? variableName : null
-}
 
 function normalizeAccessIds(ids: unknown): Set<string> {
   if (!Array.isArray(ids)) {
@@ -293,6 +274,26 @@ export class ProfileHelper {
   }
 
   /**
+   * Clear the profile key without changing the environment of other profiles.
+   */
+  public static async resetProviderAPIKey(provider: string): Promise<void> {
+    const name = CONFIG_MANAGER.getProviderAPIKeyEnv(provider)
+    if (!name || !CONFIG_MANAGER.getProviderAPIKey(provider).trim()) {
+      return
+    }
+
+    await this.updateDotEnvVariable(name, '')
+
+    // dotenv may have copied the old key into the startup process. Keep
+    // accepting new profile keys without falling back to that copy.
+    if (CONFIG_MANAGER.getProviderAPIKey(provider).trim()) {
+      await CONFIG_MANAGER.setValue(
+        ['llm', 'providers', provider, 'api_key', 'profile_only'], true
+      )
+    }
+  }
+
+  /**
    * Upsert a single variable inside the profile `.env`.
    * @param variableName The environment variable name
    * @param value The environment variable value
@@ -305,12 +306,13 @@ export class ProfileHelper {
     const dotEnvContent = fs.existsSync(dotEnvPath)
       ? await fs.promises.readFile(dotEnvPath, 'utf8')
       : ''
-    const dotEnvLines = dotEnvContent === '' ? [] : splitEnvLines(dotEnvContent)
+    const dotEnvLines = dotEnvContent === '' ? [] : dotEnvContent.split(ENV_LINE_SEPARATOR_PATTERN)
     const nextLine = `${variableName}=${value}`
     let hasUpdatedLine = false
 
     const updatedLines = dotEnvLines.map((line) => {
-      if (getEnvVariableName(line) !== variableName) {
+      // Match the same assignments as the profile loader, including export KEY=...
+      if (!Object.hasOwn(dotenv.parse(line), variableName)) {
         return line
       }
 

@@ -4,11 +4,12 @@ import type { Static } from '@sinclair/typebox'
 
 import type { APIOptions } from '@/core/http-server/http-server'
 import { NetworkHelper } from '@/helpers/network-helper'
+import { ProfileHelper } from '@/helpers/profile-helper'
 import { refreshActiveProfileLLMRuntime } from '@/core/profile-runtime/initialize-profile-runtime'
-import { CONTEXT_MANAGER } from '@/core'
+import { CONTEXT_MANAGER, LLM_PROVIDER } from '@/core'
 import { CONFIG_MANAGER } from '@/config'
-import { ConnectionStatus } from '@/core/connections/connection-store'
-import { MODEL_ACCOUNT_STORE } from '@/core/llm-manager/llm-accounts'
+import { CONNECTION_KEY_ENV_NAME, ConnectionStatus } from '@/core/connections/connection-store'
+import { MODEL_ACCOUNT_STORE, unlinkModelAccount } from '@/core/llm-manager/llm-accounts'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { OPENROUTER_SIGN_IN_LABEL } from '@/core/llm-manager/llm-provider-account-configs'
 import { LLMProviders } from '@/core/llm-manager/types'
@@ -293,6 +294,37 @@ export const webSessionRoutes: FastifyPluginAsync<APIOptions> = async (fastify, 
       }
 
       return { selection: getSessionSelection() }
+    }
+  )
+
+  fastify.delete<{ Params: { provider: string } }>(
+    `/api/${options.apiVersion}/model-providers/:provider`, async (request, reply) => {
+      const { provider } = request.params
+      const state = CONFIG_STATE.getModelState()
+      if (!state.isSupportedProvider(provider) || state.isLocalProvider(provider)) {
+        return reply.code(404).send({ message: 'I couldn’t find that remote provider.' })
+      }
+      if (isDefaultProvider(provider)) {
+        return reply.code(409).send({ message: 'Choose a different default provider first.' })
+      }
+
+      const account = CONFIG_MANAGER.getProviderConfig(provider)?.account
+      const key = CONFIG_MANAGER.getProviderAPIKeyEnv(provider)
+      const config = CONFIG_MANAGER.getConfig()
+      if (key && CONFIG_MANAGER.getProviderAPIKey(provider).trim() && (
+        key === CONNECTION_KEY_ENV_NAME || config.client_interface.auth.token.env === key ||
+        Object.entries(config.llm.providers).some(([id, entry]) => id !== provider && entry.api_key.env === key)
+      )) {
+        return reply.code(409).send({ message: 'This API key is shared. Assign it a separate environment variable before resetting it.' })
+      }
+
+      // Clear the fallback first so unlinking cannot activate another credential.
+      await ProfileHelper.resetProviderAPIKey(provider)
+      if (account) {
+        await unlinkModelAccount(account)
+      }
+      LLM_PROVIDER.retireSessionProviders(provider)
+      return {}
     }
   )
 

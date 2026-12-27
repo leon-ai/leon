@@ -70,6 +70,87 @@ test('refreshes llama.cpp choices without offering a deleted chat model', async 
   await expect(selector).toHaveText('New')
 })
 
+for (const theme of ['light', 'dark']) {
+  test(`protects the active provider and confirms API key reset in ${theme} mode`, async ({ page, ui }) => {
+    await page.addInitScript((value) => localStorage.setItem('leon.web-app.theme', value), theme)
+    if (theme === 'dark') {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+    }
+    const current = { ...ui.models.providers[0]!, connected: true, managed: true, inUse: true }
+    const other = { id: 'anthropic', label: 'Anthropic', connected: true, managed: true, inUse: false,
+      models: [{ ...current.models[0]!, label: 'Claude', model: 'claude' }] }
+    if (theme === 'dark') {
+      current.models = [{ ...current.models[0]!, label: 'A model with a long name and a precision suffix' }]
+    }
+    ui.models.providers = [current, other, ...[
+      ['groq', 'Groq'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'],
+      ['moonshotai', 'MoonShot AI'], ['huggingface', 'Hugging Face'], ['mistral', 'Mistral']
+    ].map(([id, label]) => ({ id: id!, label: label!, connected: false, models: [] }))]
+    await page.route('**/api/v1/sessions/models', (route) => {
+      if (route.request().method() === 'PATCH') {
+        expect(route.request().postDataJSON()).toEqual({ provider: other.id, model: 'claude' })
+        current.inUse = false
+        other.inUse = true
+        ui.models.selection = { ...ui.models.selection, provider: other.id, model: 'claude', target: 'anthropic/claude' }
+      }
+      return route.fulfill({ json: ui.models })
+    })
+    let resets = 0
+    await page.route('**/api/v1/model-providers', (route) => route.fulfill({ json: { suggestions: [], localModels: [] } }))
+    await page.route('**/api/v1/model-providers/openai', (route) => {
+      expect(route.request().method()).toBe('DELETE')
+      resets++
+      current.connected = false
+      current.managed = false
+      return route.fulfill({ json: {} })
+    })
+    await page.goto('settings/models')
+    await expect(page.getByRole('button', { name: 'Anthropic', exact: true })).toBeVisible()
+    const statuses = page.getByRole('button', { name: 'OpenAI', exact: true })
+    await expect(statuses.getByText('Default', { exact: true })).toBeVisible()
+    await expect(statuses.getByText('Connected', { exact: true })).toBeVisible()
+    const region = page.getByRole('region', { name: 'Default model', exact: true })
+    expect(await region.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.screenshot({ path: `/tmp/leon-providers-${theme}.png` })
+    const reset = page.getByRole('group', { name: 'Reset credentials' }).getByRole('button', { name: 'Reset' })
+    await statuses.click()
+    await expect(reset).toBeDisabled()
+    await expect(page.getByText(/Choose a different default provider/)).toBeVisible()
+    await page.getByRole('button', { name: 'Back to model providers' }).click()
+    const anthropic = page.getByRole('button', { name: 'Anthropic', exact: true })
+    await anthropic.press('Enter')
+    const key = page.getByRole('group', { name: 'API key', exact: true })
+    await expect(key.getByText('Connected')).toBeVisible()
+    await expect(key.getByLabel('API key', { exact: true })).toHaveValue('')
+    await page.getByRole('button', { name: 'Back to model providers' }).click()
+    await region.getByRole('button', { name: /Choose model, current: OpenAI/ }).click()
+    await page.getByRole('option', { name: 'Anthropic' }).click()
+    await page.getByRole('option', { name: 'Claude' }).click()
+    await expect(region.getByRole('button', { name: /Choose model, current: Anthropic/ })).toBeVisible()
+    await page.getByRole('button', { name: 'OpenAI', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Reset OpenAI credentials?' })
+    await reset.click()
+    await expect(dialog).toBeVisible()
+    if (theme === 'light') {
+      expect((await dialog.boundingBox())!.y).toBeCloseTo(112, 0)
+    }
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toBeHidden()
+    expect(resets).toBe(0)
+    await expect(key.getByText('Connected')).toBeVisible()
+    await reset.click()
+    await dialog.getByRole('button', { name: 'Reset' }).click()
+    await expect(statuses).toBeVisible()
+    expect(resets).toBe(1)
+    await expect(statuses.getByText('Connected')).toHaveCount(0)
+    await statuses.click()
+    await expect(key.getByLabel('API key', { exact: true })).toBeVisible()
+    await expect(key.getByText('Connected')).toHaveCount(0)
+    await expect(reset).toHaveCount(0)
+  })
+}
+
 test('chooses the first default and saves reasoning through the settings selector', async ({ page, ui }) => {
   const provider = { ...ui.models.providers[0]!, connected: true }
   const model = provider.models[0]!
@@ -115,12 +196,14 @@ test('shows the saved connection method and clears the key when switching to acc
   await expect(settings.getByRole('radio').first()).toHaveAccessibleName('Account')
   await expect(settings.getByRole('group', { name: 'ChatGPT account' }).getByText('Connected')).toBeVisible()
   await expect(settings.getByRole('button', { name: 'Sign in again' })).toHaveClass(/button-secondary/)
+  await expect(settings.getByRole('button', { name: 'Reset' })).toBeEnabled()
   await expect(input).toHaveCount(0)
   await page.screenshot({ path: '/tmp/leon-provider-subscription.png', animations: 'disabled' })
   await api.check()
   const link = keyRow.getByRole('link', { name: 'create one on OpenAI' })
   await expect(keyRow.getByText('Connected')).toHaveCount(0)
   await expect(link).toHaveAttribute('href', provider.apiKeyURL)
+  await expect(settings.getByRole('button', { name: 'Reset' })).toHaveCount(0)
   await expect(link).toHaveCSS('font-weight', '400')
   await expect(link).toHaveCSS('text-decoration-line', 'none')
   await link.hover()
@@ -185,3 +268,30 @@ test('opens an unconfigured provider on account sign-in from its settings row', 
     .toHaveCSS('color', primary.color)
   await settings.getByRole('region', { name: 'Theme' }).screenshot({ path: '/tmp/leon-color-mode-light.png', animations: 'disabled' })
 })
+
+for (const managed of [false, true]) {
+  test(`clears an environment key ${managed ? 'with' : 'without'} a linked account`, async ({ page, ui }) => {
+    const provider = { ...ui.models.providers[0]!, connected: true, managed, subscription: managed,
+      accountLabel: 'ChatGPT', environment: true, inUse: false }
+    ui.models.providers = [provider]
+    ui.models.selection = { provider: null, model: '', target: 'disabled', settings: { reasoning: 'auto', speed: 'auto' } }
+    await page.route('**/api/v1/model-providers', (route) => route.fulfill({ json: { suggestions: [], localModels: [] } }))
+    await page.route('**/api/v1/model-providers/openai', (route) => {
+      expect(route.request().method()).toBe('DELETE')
+      provider.managed = false
+      provider.subscription = false
+      provider.environment = false
+      provider.connected = false
+      return route.fulfill({ json: {} })
+    })
+    await page.goto('settings/models/openai')
+    const reset = page.getByRole('group', { name: 'Reset credentials' }).getByRole('button', { name: 'Reset' })
+    await reset.click()
+    const confirmation = page.getByRole('dialog', { name: 'Reset OpenAI credentials?' })
+    await expect(confirmation).toContainText('.env')
+    await confirmation.getByRole('button', { name: 'Reset' }).click()
+    const row = page.getByRole('button', { name: 'OpenAI', exact: true })
+    await expect(row).toBeVisible()
+    await expect(row.getByText('Connected')).toHaveCount(0)
+  })
+}

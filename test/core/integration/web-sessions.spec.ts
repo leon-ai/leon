@@ -1201,6 +1201,50 @@ describe('web conversation runtime', () => {
     expect(catalog.body).not.toContain(key)
     expect(catalog.json().providers.find((item: { id: string }) => item.id === 'openrouter'))
       .toMatchObject({ connected: true, subscription: true, environment: true })
+
+    const beforeReset = await fs.readFile(file, 'utf8')
+    expect((await request('DELETE', '/api/v1/model-providers/openrouter')).statusCode).toBe(200)
+    const after = (await request('GET', '/api/v1/sessions/models')).json()
+    expect(after.providers.find((item: { id: string }) => item.id === 'openrouter'))
+      .toMatchObject({ connected: false, managed: false, environment: false })
+    // The account store also keeps its encryption key in this file.
+    const afterReset = await fs.readFile(file, 'utf8')
+    expect(afterReset === beforeReset.replace('fallback-key', '')).toBe(true)
+  })
+
+  it('preserves a variable shared by two providers on reset', async () => {
+    const root = path.join(fixture.root, profile)
+    const file = path.join(root, '.env')
+    const source = 'LEON_OPENAI_API_KEY=shared-key\n'
+
+    await fs.mkdir(root, { recursive: true })
+    await fs.writeFile(file, source)
+    await fs.writeFile(path.join(root, 'config.yml'),
+      'llm: { providers: { anthropic: { api_key: { env: LEON_OPENAI_API_KEY } } } }\n')
+
+    expect((await request('DELETE', '/api/v1/model-providers/anthropic')).statusCode).toBe(409)
+    expect(await fs.readFile(file, 'utf8')).toBe(source)
+  })
+
+  it('clears only the selected provider key from the profile environment', async () => {
+    const root = path.join(fixture.root, profile)
+    const file = path.join(root, '.env')
+    const other = '# Keep this comment\nOTHER_KEY=untouched\n'
+    const models = '/api/v1/sessions/models'
+
+    await fs.mkdir(root, { recursive: true })
+    await fs.writeFile(file, other + 'export LEON_ANTHROPIC_API_KEY=fixture-anthropic-key\n')
+    const provider = (await request('GET', models)).json().providers[0]
+    const choice = { provider: provider.id, model: provider.models[0].model }
+    expect(provider).toMatchObject({ id: 'anthropic', connected: true })
+
+    expect((await request('DELETE', '/api/v1/model-providers/anthropic')).statusCode).toBe(200)
+    const disconnected = await request('GET', models)
+    expect(disconnected.body).not.toContain('fixture-anthropic-key')
+    expect(disconnected.json().providers.find((item: { id: string }) => item.id === 'anthropic'))
+      .toMatchObject({ connected: false, environment: false })
+    expect((await request('PATCH', models, choice)).statusCode).toBe(409)
+    expect(await fs.readFile(file, 'utf8')).toBe(other + 'LEON_ANTHROPIC_API_KEY=\n')
   })
 
   it('keeps account connections and model defaults independent within a profile', async () => {
@@ -1235,6 +1279,13 @@ describe('web conversation runtime', () => {
     expect((await request('GET', models)).json().selection).toMatchObject({
       provider: 'openai', model, settings: { reasoning: 'high', speed: 'fast' }
     })
+    expect((await request('DELETE', connections + '/openai')).statusCode).toBe(409)
+    const anthropic = before.providers[0].models[0].model
+    expect((await request('PATCH', models, { provider: 'anthropic', model: anthropic })).statusCode).toBe(200)
+    expect((await request('DELETE', connections + '/openai')).statusCode).toBe(200)
+    const after = (await request('GET', models)).json()
+    expect(after.providers.find((item: { id: string }) => item.id === 'openai').connected).toBe(false)
+    expect(after.selection.provider).toBe('anthropic')
   })
 
   it('validates model capabilities and preserves settings per session', async () => {

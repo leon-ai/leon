@@ -76,10 +76,12 @@ const llmProviderGenerationBaseURL = Type.Optional(Type.String({
   format: 'uri',
   description: 'Custom base URL for supported image and video generation requests.'
 }))
-const llmProviderAPIKey = strictObject(
-  secretReference.properties,
-  'Environment-backed API key used to authenticate requests to the provider.'
-)
+const llmProviderAPIKey = strictObject({
+  ...secretReference.properties,
+  profile_only: Type.Optional(Type.Boolean({
+    description: 'Read the API key only from the profile .env file, ignoring the process environment.'
+  }))
+}, 'Environment-backed API key used to authenticate requests to the provider.')
 const llmProvider = strictObject({
   account: llmProviderAccount,
   base_url: Type.Optional(llmProviderBaseURL),
