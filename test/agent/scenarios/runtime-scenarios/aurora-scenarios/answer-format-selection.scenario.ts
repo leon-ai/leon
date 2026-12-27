@@ -25,6 +25,25 @@ const scenario: RealAgentScenario = {
       'Identify November as a partial month.'
     )
 
+    const distribution = await runTurn(
+      'Show me the distribution of support requests by channel. Email accounts for 55%, chat for 35% and phone for 10%. Use percentages.'
+    )
+    assert.equal(distribution.finalIntent, 'answer', distribution.output)
+
+    const breakdown = CONVERSATION_REPOSITORY.readMessage(
+      distribution.sessionId,
+      distribution.responseTrace.id
+    )
+    const channels = breakdown?.answerParts
+      ?.flatMap((part) => part.kind === 'ui' ? Object.values(part.surface.spec.elements) : [])
+      .find((node) => node.type === 'Chart')
+
+    assert.ok(channels, 'A small category distribution should publish a native chart.')
+    assert.deepEqual(
+      channels.props.series.flatMap((series) => series.values).sort((a, b) => a - b),
+      [10, 35, 55]
+    )
+
     const reversal = await runTurn(
       'A game publisher’s share price rose 6.2% on review day and fell 3.7% the next day at launch. If investors already expected a hit, why might the launch have produced so little upside? Include both price moves in the answer.'
     )
@@ -53,6 +72,7 @@ const scenario: RealAgentScenario = {
 
     return {
       trend: { sessionId: trend.sessionId, chart, answer: trend.output },
+      distribution: { chart: channels, answer: distribution.output },
       reversal: { chart: moves, answer: reversal.output },
       reference: reference.output
     }
