@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { DialogSection, DialogSectionPagination, DialogSectionTable } from '@/components/dialog/dialog-section'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { useInsightsEvaluations } from '@/data/insights'
 import { EVALUATION_STATUSES, EVALUATION_UNKNOWN_SUITE, type EvaluationMetrics, type EvaluationQuery }
   from '../../../../../server/src/core/insights/insights-contract'
@@ -57,7 +57,7 @@ export default function InsightsEvaluations() {
   }
 
   return <div className="insights-panel" aria-busy={isFetching}>
-    {isPending && <Loader size="md" label="Loading evaluations…" />}
+    {isPending && <DelayedLoader size="md" label="Loading evaluations…" />}
     {(isError || data?.refreshFailed) && <p className="insights-note" role="status">
       {data?.rows.length ? 'I’m showing saved evaluations.' : 'I couldn’t load evaluations.'}
     </p>}

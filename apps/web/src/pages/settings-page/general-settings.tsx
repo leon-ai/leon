@@ -1,6 +1,5 @@
 import { useState } from 'react'
 
-import { Button } from '@/components/button'
 import {
   getStoredSoundsEnabled, saveSoundsEnabled, saveSessionSuggestionsEnabled, useSessionSuggestionsEnabled
 } from '@/theme'
@@ -19,21 +18,21 @@ export function GeneralSettings() {
   return <div className="settings-sections">
     <SettingSection title="Conversations">
       <SettingRow id="settings-session-suggestions" label="New session suggestions"
-        description="I’ll use our chats and my memory.">
+        description="Show ideas for new sessions based on our conversations and my memory.">
         <Switch label="New session suggestions" checked={suggestions} standalone onChange={(event) => {
           saveSessionSuggestionsEnabled(event.currentTarget.checked)
         }} />
       </SettingRow>
     </SettingSection>
     <SettingSection title="Sounds">
-      <SettingRow id="settings-sounds" label="App sounds" description="Play a sound when I finish a response.">
+      <SettingRow id="settings-sounds" label="App sounds" description={<>
+        <button type="button" className="inline-link" disabled={!sounds} onClick={previewCompletionSound}>Play a sound</button>
+        {' '}when I finish a response.
+      </>}>
         <Switch label="App sounds" checked={sounds} standalone onChange={(event) => {
           saveSoundsEnabled(event.currentTarget.checked)
           setSounds(event.currentTarget.checked)
         }} />
-      </SettingRow>
-      <SettingRow id="settings-completion-sound" label="Completion sound" description="Hear the sound I play when I finish a response.">
-        <Button size="sm" disabled={!sounds} onClick={previewCompletionSound}>Preview completion sound</Button>
       </SettingRow>
     </SettingSection>
   </div>

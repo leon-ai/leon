@@ -11,7 +11,6 @@ import { AppLayout } from '@/layout/app-layout'
 import { NotFoundPage } from '@/pages/not-found-page'
 import { queryClient } from '@/query-client'
 import { PROFILE_AUTH_QUERY_KEY } from '@/data/profile'
-import { isSettingsPath } from '@/data/settings-sections'
 import {
   INSIGHTS_SESSIONS_PATH, INSIGHTS_SESSION_PATH, INSIGHTS_TURN_PATH, isInsightsTab, parseUsageBreakdownSearch
 } from '@/layout/app-layout/dialog-navigation'
@@ -96,7 +95,13 @@ const routeTree = rootRoute.addChildren([
     : [])
 ])
 
-function validateSettingsPath({ section, target }: { section: string, target?: string }): void {
+async function validateSettingsPath({ section, target }: { section: string, target?: string }): Promise<void> {
+  // Keep search labels and aliases out of the conversation startup bundle.
+  const { isSettingsPath } = await import('@/data/settings-sections')
+
+  if (section === 'general' && target === 'completion-sound') {
+    throw redirect({ to: '/settings/$section/$target', params: { section, target: 'sounds' }, replace: true })
+  }
   if (!isSettingsPath(section, target)) {
     throw notFound()
   }

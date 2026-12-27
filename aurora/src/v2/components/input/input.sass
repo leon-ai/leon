@@ -49,15 +49,22 @@
     &::-webkit-search-decoration
       appearance: none
 
-.input-medium
+.input-small
   .input-field
-    min-height: 40px
+    min-height: var(--control-md-height, 34px)
+    padding-inline: var(--space-md)
+
+  .input-icon
+    inset-inline-start: var(--space-md)
 
 .input-large
   .input-field
     min-height: 56px
 
 .input-with-icon
+  &.input-small .input-field
+    padding-inline-start: calc((var(--space-md) * 2) + var(--font-size-lg))
+
   &.input-medium .input-field,
   &.input-large .input-field
     padding-inline-start: calc((var(--space-lg) * 2) + var(--font-size-lg))
@@ -65,6 +72,22 @@
   &:focus-within
     .input-icon
       color: var(--color-accent)
+
+.input-with-action
+  display: grid
+  grid-template-columns: minmax(0, 1fr) auto
+
+  .input-field
+    min-width: 0
+    border-inline-end: 0
+    border-start-end-radius: 0
+    border-end-end-radius: 0
+
+  > .button
+    align-self: stretch
+    border-radius: var(--border-radius-md)
+    border-start-start-radius: 0
+    border-end-start-radius: 0
 
 .input-header
   .input-field

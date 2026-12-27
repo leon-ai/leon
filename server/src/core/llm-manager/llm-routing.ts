@@ -62,12 +62,31 @@ export function getLocalLLMModelIdentifier(modelPath: string, llmDirPath: string
  * Lists managed local model files without loading weights or probing inference.
  */
 export async function listInstalledLLMModels(llmDirPath: string): Promise<string[]> {
+  return (await listInstalledLLMFiles(llmDirPath)).map((file) => file.model)
+}
+
+export interface InstalledLLMFile {
+  model: string
+  sizeBytes: number
+}
+
+/**
+ * List selectable GGUF entry points with the total size of their weight files.
+ */
+export async function listInstalledLLMFiles(llmDirPath: string): Promise<InstalledLLMFile[]> {
   try {
     const entries = await fs.promises.readdir(llmDirPath, { withFileTypes: true })
 
-    const models = await Promise.all(entries.map(async (entry) => {
+    const models = await Promise.all(entries.map(async (entry): Promise<InstalledLLMFile[]> => {
       if (entry.isFile() && path.extname(entry.name).toLowerCase() === GGUF_EXTENSION) {
-        return [entry.name]
+        const stat = await fs.promises.stat(path.join(llmDirPath, entry.name)).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') {
+            return undefined
+          }
+          throw error
+        })
+
+        return stat ? [{ model: entry.name, sizeBytes: stat.size }] : []
       }
       if (!entry.isDirectory() || (entry.name === PROJECTOR_DIRECTORY || entry.name === DRAFT_DIRECTORY)) {
         return []
@@ -90,12 +109,23 @@ export async function listInstalledLLMModels(llmDirPath: string): Promise<string
           return []
         }
 
-        return [getLocalLLMModelIdentifier(path.join(directory, file.name), llmDirPath)]
+        const primary = path.join(directory, file.name)
+        const stat = fs.statSync(primary, { throwIfNoEntry: false })
+        if (!stat) {
+          return []
+        }
+
+        // Manifests can list all shards or just the ones after the entry point.
+        const sizeBytes = manifest.shards.reduce((total, shard) => {
+          return shard.fileName === file.name ? total : total + shard.sizeBytes
+        }, stat.size)
+
+        return [{ model: getLocalLLMModelIdentifier(primary, llmDirPath), sizeBytes }]
       })
     }))
 
     return models.flat()
-      .sort((first, second) => first.localeCompare(second))
+      .sort((first, second) => first.model.localeCompare(second.model))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return []

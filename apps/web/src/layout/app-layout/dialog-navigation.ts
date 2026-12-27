@@ -1,7 +1,6 @@
 import { useMatchRoute, useRouter, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 
-import { isSettingsPath } from '@/data/settings-sections'
 import {
   INSIGHTS_INTERVALS, INSIGHTS_RANGES, type UsageBreakdownQuery, type UsageBreakdownScope
 } from '../../../../../server/src/core/insights/insights-contract'
@@ -110,15 +109,15 @@ export function useDialogNavigation(): {
   const usageTurn = match({ to: INSIGHTS_TURN_PATH, fuzzy: false })
   const usageSession = match({ to: INSIGHTS_SESSION_PATH, fuzzy: false })
   const usageSessions = match({ to: INSIGHTS_SESSIONS_PATH, fuzzy: false })
+  // Direct links must pass the route's settings validation before showing the dialog.
+  const routeReady = useRouterState({ select: ({ matches }) => matches.at(-1)?.status === 'success' })
   const directSettings = settingTarget || settingSection || match({ to: '/settings', fuzzy: false })
   let view: DialogView | undefined = masked?.view
 
-  if (!view && directSettings) {
+  if (!view && directSettings && routeReady) {
     const section = settingTarget ? settingTarget.section : settingSection ? settingSection.section : DEFAULT_SETTINGS_CATEGORY
     const target = settingTarget ? settingTarget.target : undefined
-    if (isSettingsPath(section, target)) {
-      view = { kind: 'settings', section, ...(target ? { target } : {}) }
-    }
+    view = { kind: 'settings', section, ...(target ? { target } : {}) }
   } else if (!view && (usageTurn || usageSession || usageSessions)) {
     const { page, chartPage, ...scope } = parseUsageBreakdownSearch(location.search)
     view = { kind: 'insights', tab: 'sessions', scope,

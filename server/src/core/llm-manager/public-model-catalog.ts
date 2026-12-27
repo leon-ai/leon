@@ -8,6 +8,7 @@ import {
 import type { LLMModelReasoning, LLMModelSpeed } from './llm-model-catalog'
 import type { LLMReasoningEffort } from './types'
 import { getLLMProviderAccountConfig } from './llm-provider-account-configs'
+import type { InstalledLLMFile } from './llm-routing'
 import { getLocalLLMModelForFile } from './local-model-catalog'
 import { getNativeCapabilities } from './native-capabilities'
 import { LLMProviders } from './types'
@@ -18,12 +19,14 @@ const LOCAL_MODEL_PROVIDER_LABELS: Partial<Record<LLMProviders, string>> = {
 }
 
 interface PublicModelProvider {
-  id: string
+  id: LLMProviders
   label: string
   accountLabel?: string | undefined
+  apiKeyURL?: string | null | undefined
   models: {
     model: string
     label: string
+    sizeBytes?: number
     supportedInputs?: string[]
     recommended: boolean
     reasoning: readonly LLMModelReasoning[]
@@ -47,11 +50,15 @@ export function getPublicModelProviderLabels(): Record<string, string> {
 /**
  * Projects selector capabilities without exposing account configuration or secrets.
  */
-export function getPublicModelCatalog(localModels: readonly string[] = []): PublicModelProvider[] {
+export function getPublicModelCatalog(
+  localModels: readonly (string | InstalledLLMFile)[] = [],
+  includeLocalSetup = false
+): PublicModelProvider[] {
   const providers: PublicModelProvider[] = getLLMModelCatalogProviders().map((provider) => ({
     id: provider,
     label: modelProviderLabel(provider),
     accountLabel: getLLMProviderAccountConfig(provider)?.accountLabel,
+    apiKeyURL: getLLMProviderAccountConfig(provider)?.apiKeyURL,
     models: getLLMModelCatalogEntries(provider).map((entry) => {
       const defaults = getLLMModelDefaultReasoning(provider, entry.model)
       const { inputMediaTypes, hostedVideo } = getNativeCapabilities(provider, entry.model)
@@ -76,16 +83,18 @@ export function getPublicModelCatalog(localModels: readonly string[] = []): Publ
     })
   }))
 
-  if (localModels.length > 0) {
+  if (includeLocalSetup || localModels.length > 0) {
     providers.push({
       id: LLMProviders.LlamaCPP,
       label: modelProviderLabel(LLMProviders.LlamaCPP),
-      models: localModels.map((model) => {
+      models: localModels.map((file) => {
+        const model = typeof file === 'string' ? file : file.model
         const localModel = getLocalLLMModelForFile(path.basename(model))
 
         return {
           model,
           label: path.parse(model).name,
+          ...(typeof file !== 'string' && { sizeBytes: file.sizeBytes }),
           recommended: false,
           // Unknown GGUF templates retain their own reasoning defaults.
           reasoning: localModel?.reasoning ?? ['auto'],

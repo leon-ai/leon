@@ -4,6 +4,7 @@ import path from 'node:path'
 import YAML from 'yaml'
 import dotenv from 'dotenv'
 
+import { DEFAULT_LLAMACPP_BASE_URL, llamaCPPSettingsSchema, type LlamaCPPSettings } from '@/schemas/llamacpp-settings'
 import { DEFAULT_VIBE_VIEW_PATH } from '@/core/ambient/vibe-catalog'
 import { getRequiredLLMProviderAccountConfig } from '@/core/llm-manager/llm-provider-account-configs'
 import { LLMProviders } from '@/core/llm-manager/types'
@@ -100,7 +101,7 @@ const DEFAULT_CONFIG: LeonConfig = {
     model_settings: {},
     providers: {
       llamacpp: {
-        base_url: 'http://127.0.0.1:8080/v1',
+        base_url: DEFAULT_LLAMACPP_BASE_URL,
         api_key: {
           env: 'LEON_LLAMACPP_API_KEY'
         }
@@ -327,11 +328,14 @@ class ConfigManager {
   }
 
   public getProviderAPIKey(provider: string): string {
-    const providerConfig = this.getProviderConfig(provider)
+    const reference = this.getProviderConfig(provider)?.api_key
+    if (!reference) {
+      return ''
+    }
 
-    return providerConfig
-      ? this.resolveSecretReference(providerConfig.api_key)
-      : ''
+    return reference.profile_only
+      ? this.getProfileEnvValues(getActiveProfileName())[reference.env] || ''
+      : this.resolveSecretReference(reference)
   }
 
   public getProviderBaseURL(provider: string): string {
@@ -362,6 +366,27 @@ class ConfigManager {
     const document = this.readDocument(profileName)
 
     document.setIn(keyPath, value)
+    await this.writeDocument(document, profileName)
+    this.reload(profileName)
+  }
+
+  /**
+   * Save the local launch options together, leaving credentials and YAML comments intact.
+   */
+  public async setLlamaCPPSettings(settings: LlamaCPPSettings): Promise<void> {
+    const profileName = getActiveProfileName()
+    const document = this.readDocument(profileName)
+    const provider = ['llm', 'providers', LLMProviders.LlamaCPP]
+
+    for (const key of Object.keys(llamaCPPSettingsSchema.properties) as (keyof LlamaCPPSettings)[]) {
+      const value = settings[key]
+      if (value === undefined) {
+        document.deleteIn([...provider, key])
+      } else {
+        document.setIn([...provider, key], value)
+      }
+    }
+
     await this.writeDocument(document, profileName)
     this.reload(profileName)
   }

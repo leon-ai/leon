@@ -36,7 +36,7 @@ export function AppearanceSettings() {
     </SettingRow>
     <SettingRow id="settings-accent-color" label="Accent color" description="Choose a highlight color for buttons and selected controls.">
       <div className="workspace-color-options">
-        {ACCENT_COLORS.map((choice) => <Button key={choice.id} size="sm" ariaLabel={choice.label} tooltipMessage={choice.label}
+        {ACCENT_COLORS.map((choice) => <Button key={choice.id} ariaLabel={choice.label} tooltipMessage={choice.label}
           ariaPressed={accent === choice.id} className="workspace-color" onClick={() => {
             saveAccent(choice.id)
             setAccent(choice.id)

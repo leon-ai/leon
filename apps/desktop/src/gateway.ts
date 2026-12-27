@@ -59,6 +59,7 @@ export interface Gateway {
 const MAXIMUM_REQUEST_BYTES = 8 * 1_024 * 1_024
 const SESSION_COOKIE = 'leon-desktop-session'
 const FRONTEND_INDEX = 'index.html'
+const MODEL_SIGN_IN_PATHS = new Set(['/api/v1/onboarding', '/api/v1/model-providers'])
 const OWNER_TURN_PATH = /^\/api\/v1\/sessions\/[^/]+\/messages(?:\/[^/]+\/ui)?$/
 const CLIENT_OS_BY_PLATFORM: Readonly<Partial<Record<NodeJS.Platform, TurnClientOS>>> = {
   darwin: TurnClientOS.MacOS,
@@ -200,7 +201,7 @@ export async function createGateway({ frontend, startupFrontend, backendOrigin, 
       headers[TURN_CLIENT_OS_HEADER] = CLIENT_OS_BY_PLATFORM[process.platform] ?? TurnClientOS.Other
       Object.assign(headers, await computerUse?.turnHeaders())
     }
-    if (request.method === 'POST' && url.pathname === '/api/v1/onboarding') {
+    if (request.method === 'POST' && MODEL_SIGN_IN_PATHS.has(url.pathname)) {
       const scheme = signInScheme?.()
       if (scheme) {
         headers[DESKTOP_SIGN_IN_HEADER] = scheme

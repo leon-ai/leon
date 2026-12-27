@@ -215,7 +215,7 @@ export default class HTTPServer {
       const isConversationMetadata = requestPath === sessionsPath ||
         requestPath.startsWith(`${sessionsPath}/`) ||
         requestPath === `/api/${API_VERSION}/conversation-history`
-      const isManagement = ['tools', 'connections', 'skills', 'updates', 'insights', 'devices', 'onboarding'].some((resource) =>
+      const isManagement = ['tools', 'connections', 'skills', 'updates', 'insights', 'devices', 'onboarding', 'model-providers'].some((resource) =>
         requestPath === `/api/${API_VERSION}/${resource}` || requestPath.startsWith(`/api/${API_VERSION}/${resource}/`))
 
       // Session browsing must remain usable while a model is booting or offline.

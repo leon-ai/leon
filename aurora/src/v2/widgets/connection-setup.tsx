@@ -29,6 +29,7 @@ export interface ConnectionSetupWidgetProps {
   error?: string | undefined
   cancelAuthorization?: (() => void) | undefined
   icon?: ReactNode
+  inlineSubmit?: boolean
   renderCredentials?: (fields: ReactNode, submit: ReactNode) => ReactNode
   onRefresh: () => void
   onAction: (action: ConnectionSetupAction, state: ConnectionSetupView['state'], credentials: Record<string, string>) => Promise<void>
@@ -42,7 +43,7 @@ export interface ConnectionSetupWidgetProps {
  * React state; every attempt clears the fields, including transport failures.
  */
 export function ConnectionSetupWidget({ title, description, view, busy, loading, error, cancelAuthorization, icon,
-  onRefresh, onAction, renderCopyButton, renderLink, renderCredentials }: ConnectionSetupWidgetProps) {
+  onRefresh, onAction, renderCopyButton, renderLink, renderCredentials, inlineSubmit }: ConnectionSetupWidgetProps) {
   const formId = useId()
   const formRef = useRef<HTMLFormElement>(null)
   const pending = useRef(false)
@@ -145,6 +146,9 @@ export function ConnectionSetupWidget({ title, description, view, busy, loading,
     return renderLink ? renderLink(link) : <a href={link.href} target="_blank" rel="noopener noreferrer">{link.label}</a>
   }
 
+  // Keep the submit button outside the label so it remains a separate keyboard target.
+  const embeddedAction = inlineSubmit && view?.state.step === Step.Credentials && view.fields.length === 1 &&
+    primary?.submit ? actionButton(primary) : undefined
   const fields = view && expanded && <form key={view.state.method} id={formId} ref={formRef} autoComplete="off" className="aurora-fields"
     onInput={updateFormValidity}
     onSubmit={(event) => {
@@ -155,15 +159,21 @@ export function ConnectionSetupWidget({ title, description, view, busy, loading,
       }
     }}>
     <fieldset className="aurora-fields" disabled={working} aria-label={`${name} fields`}>
-      {view.fields.map((field) => <label className="aurora-field" key={field.name}>
-        <span>{field.label}</span>
-        <Input ariaLabel={field.label} name={field.name} type={field.type} required={field.required}
+      {view.fields.map((field) => {
+        const input = <Input size={embeddedAction ? 'small' : 'medium'} action={embeddedAction}
+          ariaLabel={field.label} name={field.name} type={field.type} required={field.required}
           maxLength={field.maxLength} autoComplete="off" spellCheck={false}
           defaultValue={field.type === 'password' ? '' : field.value} />
-      </label>)}
+
+        return embeddedAction ? <div className="aurora-field" key={field.name}>{input}</div>
+          : <label className="aurora-field" key={field.name}><span>{field.label}</span>{input}</label>
+      })}
     </fieldset>
   </form>
 
+  if (embeddedAction) {
+    return fields
+  }
   if (renderCredentials && view?.state.step === Step.Credentials && primary?.submit) {
     return renderCredentials(fields, actionButton(primary))
   }

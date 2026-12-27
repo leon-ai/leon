@@ -1,3 +1,5 @@
+@use './control-size'
+
 .aurora-control-label
   display: block
   margin-bottom: var(--space-sm)
@@ -19,6 +21,12 @@
   border-radius: var(--border-radius-md)
   background: var(--color-surface-hover)
 
+.aurora-segmented-md .aurora-segments label > span
+  @include control-size.apply(md)
+
+.aurora-segmented-sm .aurora-segments label > span
+  @include control-size.apply(sm)
+
 .aurora-segments
   position: relative
   display: grid
@@ -30,21 +38,34 @@
   border-radius: var(--border-radius-md)
   background: var(--color-surface)
 
-  // Keep the shared border visible over the selected fill.
-  &::after
-    position: absolute
-    inset: 0
-    padding: 1px
-    border-radius: inherit
-    background: var(--gradient-border)
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)
-    mask-composite: exclude
-    pointer-events: none
-    content: ''
-
   label
     position: relative
     min-width: 0
+
+    // Draw only the outside edge until a segment is selected.
+    &::after
+      position: absolute
+      inset: 0
+      padding-block: 1px
+      background: var(--gradient-secondary-button-border)
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)
+      mask-composite: exclude
+      pointer-events: none
+      content: ''
+
+    &:first-child::after
+      padding-inline-start: 1px
+      border-start-start-radius: var(--border-radius-md)
+      border-end-start-radius: var(--border-radius-md)
+
+    &:last-child::after
+      padding-inline-end: 1px
+      border-start-end-radius: var(--border-radius-md)
+      border-end-end-radius: var(--border-radius-md)
+
+    &:has(input:checked)::after
+      padding-inline: 1px
+      background: var(--gradient-accent-border)
 
     input
       position: absolute
@@ -68,22 +89,14 @@
       justify-content: center
       box-sizing: border-box
       height: 100%
-      min-height: var(--button-md-icon-only-size)
-      padding: 0 var(--space-md)
-      color: var(--color-text-secondary)
+      color: var(--color-text)
       pointer-events: none
       overflow-wrap: anywhere
-      font-size: var(--font-size-sm)
-      line-height: var(--line-height-sm)
       text-align: center
       transition: background-color var(--transition-duration-main) var(--transition-timing-main), color var(--transition-duration-main) var(--transition-timing-main), box-shadow var(--transition-duration-main) var(--transition-timing-main)
 
-    &[data-icon-only] > span
-      font-size: var(--font-size-md)
-
     input:not(:disabled):not(:checked):hover + span
       background: var(--color-surface-hover)
-      color: var(--color-text)
 
     input:checked + span
       background: var(--color-primary-button)

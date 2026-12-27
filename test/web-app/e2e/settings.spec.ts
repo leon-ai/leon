@@ -13,6 +13,92 @@ const notion: ToolCatalogEntry = { id: 'productivity_collaboration.notion', cata
   name: 'Notion', description: 'Work with Notion pages through its official MCP server.', iconName: 'plug-line',
   kind: 'mcp', installed: false, enabled: false, connected: false, canConnect: true }
 
+test('warms settings on hover and reuses a pending keyboard request without navigating early', async ({ page, ui }) => {
+  void ui
+  const release = Promise.withResolvers<void>()
+  let tools = 0
+  let skills = 0
+  await page.route('**/api/v1/tools/catalog', (route) => {
+    tools++
+    return route.fulfill({ json: { tools: [notion] } })
+  })
+  await page.route('**/api/v1/skills/catalog', async (route) => {
+    skills++
+    await release.promise
+    await route.fulfill({ json: { skills: [] } })
+  })
+  await page.goto('settings/general')
+  const link = (name: string): ReturnType<typeof page.getByRole> => page.getByRole('link', { name, exact: true })
+  const toolsLink = link('Tools and connections')
+  const loaded = page.waitForResponse('**/api/v1/tools/catalog')
+  await toolsLink.hover()
+  await loaded
+  await expect(link('General')).toHaveAttribute('aria-current', 'page')
+  expect(skills).toBe(0)
+  await toolsLink.click()
+  await expect(page.getByText('Notion', { exact: true })).toBeVisible()
+  expect(tools).toBe(1)
+
+  await page.keyboard.press('Tab')
+  await expect(link('Skills')).toBeFocused()
+  await expect.poll(() => skills).toBe(1)
+  await expect(toolsLink).toHaveAttribute('aria-current', 'page')
+  await page.keyboard.press('Enter')
+  const loading = page.getByText('Getting your skills ready…')
+  await expect(loading).toBeVisible()
+  release.resolve()
+  await expect(loading).toHaveCount(0)
+  expect(skills).toBe(1)
+})
+
+test('honors data saving on hover and loads a section on demand', async ({ page, ui }) => {
+  void ui
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'connection', { value: { saveData: true, effectiveType: '4g' } })
+  })
+  let reads = 0
+  await page.route('**/api/v1/insights/telemetry', (route) => {
+    reads++
+    return route.fulfill({ json: { enabled: false } })
+  })
+  await page.clock.install()
+  await page.goto('settings/general')
+  const privacy = page.getByRole('link', { name: 'Privacy and security' })
+  await privacy.hover()
+  await page.clock.runFor(500)
+  expect(reads).toBe(0)
+  await privacy.click()
+  await expect(page.getByRole('button', { name: 'Share usage', exact: true })).toBeVisible()
+  expect(reads).toBe(1)
+})
+
+test('keeps invalid settings targets on the not-found page', async ({ page, ui }) => {
+  void ui
+  await page.goto('settings/models/unknown-provider')
+  await expect(page.getByRole('heading', { name: 'A little detour.' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0)
+})
+
+test('keeps failed hover requests silent and retries when the section opens', async ({ page, ui }) => {
+  void ui
+  let reads = 0
+  await page.route('**/api/v1/insights/telemetry', (route) => {
+    reads++
+    return reads === 1 ? route.fulfill({ status: 503, json: { message: 'Offline' } })
+      : route.fulfill({ json: { enabled: false } })
+  })
+  await page.goto('settings/general')
+  const privacy = page.getByRole('link', { name: 'Privacy and security' })
+  const failed = page.waitForResponse('**/api/v1/insights/telemetry')
+  await privacy.hover()
+  await failed
+  await page.getByRole('link', { name: 'General', exact: true }).hover()
+  await privacy.click()
+  await expect(page.getByRole('button', { name: 'Share usage', exact: true })).toBeVisible()
+  await expect(page.locator('.toast-error')).toHaveCount(0)
+  expect(reads).toBe(2)
+})
+
 test('restores menu trigger focus without reopening its tooltip', async ({ page, ui }) => {
   void ui
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -112,18 +198,25 @@ test('keeps catalog navigation virtualized and applies only accepted management 
   await expect(page.getByRole('listitem', { name: 'Workspace tool 179', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'General', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Sounds', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Appearance', exact: true }).click()
+  await page.getByRole('radio', { name: 'Light', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+})
+
+test('opens saved sound links at the inline App sounds preview', async ({ page, ui }) => {
+  void ui
+  await page.goto('settings/general/completion-sound')
+  await expect(page).toHaveURL(/\/settings\/general\/sounds$/)
   const sounds = page.getByRole('switch', { name: 'App sounds', exact: true })
-  const previewSound = page.getByRole('button', { name: 'Preview completion sound' })
+  const previewSound = page.getByRole('button', { name: 'Play a sound', exact: true })
   await expect(sounds).toBeChecked()
-  await expect(previewSound).toHaveCSS('font-size', '16px')
+  await expect(page.getByRole('group', { name: 'App sounds' })).toHaveAccessibleDescription('Play a sound when I finish a response.')
+  await expect(page.getByRole('group', { name: 'Completion sound' })).toHaveCount(0)
   await sounds.press('Space')
   await expect(sounds).not.toBeChecked()
   await expect(previewSound).toBeDisabled()
   await sounds.press('Space')
   await expect(previewSound).toBeEnabled()
-  await page.getByRole('link', { name: 'Appearance', exact: true }).click()
-  await page.getByRole('radio', { name: 'Light', exact: true }).click()
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 })
 
 test('starts trusted OAuth from settings without requiring a chat session', async ({ page, context, ui }) => {
@@ -360,7 +453,9 @@ test('compares measured turns and controlled evaluations while sharing is off', 
     await route.fulfill({ json: lifetime })
   })
   let sharing = false
+  let usageReads = 0
   await page.route('**/api/v1/insights?**', async (route) => {
+    usageReads++
     expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
     const url = new URL(route.request().url())
     const dailyCount = url.searchParams.get('calendar') === 'true' ? 366 : 30
@@ -468,7 +563,10 @@ test('compares measured turns and controlled evaluations while sharing is off', 
     }
   })
   await page.goto('')
-  await page.getByRole('link', { name: 'Insights', exact: true }).click()
+  const insightsLink = page.getByRole('link', { name: 'Insights', exact: true })
+  await insightsLink.hover()
+  await expect.poll(() => [lifetimeReads, usageReads]).toEqual([1, 1])
+  await insightsLink.click()
   const insights = page.getByRole('dialog', { name: 'Insights', exact: true })
   await expect(insights).toBeVisible()
   expect((await insights.boundingBox())!.width).toBeGreaterThan(772)
@@ -477,6 +575,7 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const filters = insights.getByRole('button', { name: 'Filters', exact: true })
   const picker = insights.getByRole('button', { name: /^Insights section ·/ })
   await expect(section('Overview')).toHaveAttribute('aria-current', 'page')
+  expect(usageReads).toBe(1)
   await expect(picker).toBeHidden()
   expect(requestedEvaluations).toHaveLength(0)
   await expect(page.getByText('I couldn’t read some saved activity.', { exact: false })).toHaveCount(0)
@@ -682,8 +781,12 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   await expect(insights.getByRole('table', { name: 'Model usage details' }).getByRole('rowheader')).toHaveCSS('font-weight', '400')
   expect(sharing).toBe(false)
 
+  const beforeContext = usageReads
+  await section('Context window').hover()
+  await expect.poll(() => usageReads).toBe(beforeContext + 1)
   await section('Context window').press('Enter')
   await expect(insights.getByRole('heading', { name: 'Context is everything' })).toBeVisible()
+  expect(usageReads).toBe(beforeContext + 1)
   const turnInspector = insights.getByRole('region', { name: 'Inspect a turn' })
   await expect(turnInspector.getByRole('button', { name: /^Turn ·/ })).toBeVisible()
   await expect(turnInspector.getByText('Turn', { exact: true })).toHaveCount(0)
@@ -1039,6 +1142,8 @@ test('opens searchable Settings by keyboard and preserves the conversation draft
   await expect(page).toHaveURL(/\/settings\/general$/)
   await expect(page.locator('.session-page textarea[name="query"]')).toHaveValue('Keep this draft')
   await expect(settings.locator('.dialog-footer')).toHaveCount(0)
+  await search.fill('completion sound')
+  await expect(settings.getByRole('option', { name: /App sounds/ })).toBeVisible()
   await search.fill('primary color')
   await expect(settings.getByRole('option', { name: /Accent color/ })).toBeVisible()
   await search.press('ArrowDown')

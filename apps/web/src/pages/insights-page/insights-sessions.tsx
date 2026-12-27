@@ -5,7 +5,7 @@ import { getModelProviderLabel } from '@/data/model-catalog'
 import { DialogSection, DialogSectionPagination, DialogSectionTable } from '@/components/dialog/dialog-section'
 import { Button } from '@/components/button'
 import { Icon } from '@/components/icon'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { useUsageBreakdown } from '@/data/insights'
 import { usageDrilldownTarget, type UsageDrilldownView } from '@/layout/app-layout/dialog-navigation'
 import {
@@ -187,7 +187,7 @@ export function InsightsSessions({ view, open }: { view: UsageDrilldownView, ope
         Open conversation
       </Link>}
     </div>}
-    {query.isPending && <Loader size="md" label="Loading usage…" />}
+    {query.isPending && <DelayedLoader size="md" label="Loading usage…" />}
     {query.isError && <Button size="sm" onClick={() => void query.refetch()}>Retry loading session usage</Button>}
     {data?.level === 'missing' && <p className="insights-empty">No matching activity.</p>}
     {data?.level === 'sessions' && data.sessionCount === 0 && <p className="insights-empty">No turns in this period.</p>}

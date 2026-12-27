@@ -9,7 +9,7 @@ export function RestartDialog({ open, onLater, onRestart, requiredReason, busy }
   onLater: () => void
   onRestart: () => void
 }) {
-  return <Dialog open={open} centered dismissible={!requiredReason}
+  return <Dialog open={open} dismissible={!requiredReason}
     title={requiredReason ? 'I need an update' : 'My update is ready'} onClose={onLater}
     description={requiredReason ?? 'Can I restart now to finish updating?'}
     footer={<>

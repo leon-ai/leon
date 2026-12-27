@@ -269,6 +269,48 @@ describe('AISDKRemoteLLMProvider', () => {
     }
   })
 
+  it('refreshes a cached llama.cpp provider after launch settings change and active inference finishes', async () => {
+    const model = path.resolve('local-model')
+    const config = CONFIG_MANAGER.getConfig()
+    const settings: { context_size?: number, base_url?: string } = {}
+    vi.mocked(CONFIG_MANAGER.getConfig).mockReturnValue({
+      llm: { providers: { llamacpp: settings } }
+    } as ReturnType<typeof CONFIG_MANAGER.getConfig>)
+    const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {
+      writeServerLogLine(line: string): void
+    }, 'writeServerLogLine').mockImplementation(() => undefined)
+    const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/props')
+        ? { model_path: model, default_generation_settings: { n_ctx: settings.context_size ?? 16_384 } }
+        : { data: [{ id: model }] }
+    }))
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: { input_tokens: 100 } })
+    const provider = new LlamaCPPLLMProvider({ ...TARGET, provider: LLMProviders.LlamaCPP, model })
+
+    try {
+      await provider.boot()
+      expect(provider.nativeContextWindowTokens).toBe(16_384)
+      const release = await provider.acquireInference({ dutyType: LLMDuties.ReAct })
+      settings.context_size = 32_768
+      expect(provider.isServerReady()).toBe(false)
+      expect(provider.nativeContextWindowTokens).toBeUndefined()
+      const boot = provider.boot()
+      await Promise.resolve()
+      expect(provider.isServerReady()).toBe(false)
+      release()
+      await boot
+      expect(provider.nativeContextWindowTokens).toBe(32_768)
+
+      settings.base_url = 'http://127.0.0.1:8090/v1'
+      await provider.boot()
+      expect(get).toHaveBeenCalledWith('http://127.0.0.1:8090/v1/models', expect.anything())
+    } finally {
+      vi.mocked(CONFIG_MANAGER.getConfig).mockReturnValue(config)
+      provider.dispose()
+      log.mockRestore()
+    }
+  })
+
   it.each([false, true])('sends uploaded images and tool previews only when llama.cpp reports vision (%s)', async (vision) => {
     const model = path.resolve('local-model')
     const log = vi.spyOn(LlamaCPPLLMProvider as unknown as {

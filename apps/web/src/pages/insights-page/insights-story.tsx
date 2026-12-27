@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Button } from '@/components/button'
 import { Icon } from '@/components/icon'
 import { LLMProviderIcon } from '@/components/llm-provider-icon'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { useInsightsLifetime } from '@/data/insights'
 import { getModelProviderLabel } from '@/data/model-catalog'
 import { formatTimeAgo } from '@/utils/format-date'
@@ -27,7 +27,7 @@ export function InsightsStory() {
   const { data, isPending, isError, refetch } = useInsightsLifetime()
 
   return <section className="insights-story" aria-label="Lifetime activity">
-    {isPending && <Loader size="md" label="Loading our story…" />}
+    {isPending && <DelayedLoader size="md" label="Loading our story…" />}
     {isError && <Button size="sm" onClick={() => void refetch()}>Retry loading our story</Button>}
     {data && <ul className="insights-story-cards">
       <StoryCard icon={<Icon name="cake-2-line" />}>

@@ -1,6 +1,14 @@
-.inline-link
-  display: inline
+.inline-link, .catalog-contact a, .dialog .aurora-connection a
   color: var(--color-accent)
+  font-weight: var(--font-weight-regular)
+  text-decoration: none
+
+  &:hover
+    color: var(--color-accent)
+    text-decoration: underline
+
+.markdown-content .inline-link
+  display: inline
   font: inherit
   font-weight: var(--font-weight-semi-bold)
   text-decoration: none

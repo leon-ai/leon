@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 
 import { Button } from '@/components/button'
 import { Input } from '@/components/input'
-import { Loader } from '@/components/loader'
+import { DelayedLoader } from '@/components/loader'
 import { ScrollList } from '@/components/scroll-list'
 import { createSearchIndex, searchIndex } from '@/utils/search'
 import { MaintenanceBadge } from './catalog-identity'
@@ -58,16 +58,16 @@ export function CatalogList<T extends CatalogRow>({ entries, category, loading, 
         }} />{toolbar}
     </div>
     <div className="catalog-list-filters" role="group" aria-label="Catalog filter">
-      <Button size="sm" ariaPressed={!installedOnly} onClick={() => {
+      <Button ariaPressed={!installedOnly} onClick={() => {
         setInstalledOnly(false)
         viewport.current?.scrollTo({ top: 0 })
       }}>All {category}</Button>
-      <Button size="sm" ariaPressed={installedOnly} onClick={() => {
+      <Button ariaPressed={installedOnly} onClick={() => {
         setInstalledOnly(true)
         viewport.current?.scrollTo({ top: 0 })
       }}>Installed</Button>
     </div>
-    {loading ? <Loader size="md" label={`Getting your ${category} ready…`} /> : error ? <div role="alert">
+    {loading ? <DelayedLoader size="md" label={`Getting your ${category} ready…`} /> : error ? <div role="alert">
       <p>I couldn’t load your {category}. Check the connection and try again.</p><Button onClick={onRetry}>Retry</Button>
     </div> : <>
       <p className="catalog-list-note">Extensions become available only after you add them. Availability and accounts stay private to this profile.</p>
@@ -81,7 +81,7 @@ export function CatalogList<T extends CatalogRow>({ entries, category, loading, 
               style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${item.start}px)` }}>
               <PackageIcon logoUrl={entry.logoUrl} iconName={entry.iconName} className="catalog-logo" />
               <div className="catalog-list-summary">
-                <h3><Button className="catalog-list-title" size="sm" onClick={() => onDetails(entry)}>{entry.name}</Button>
+                <h3><Button className="catalog-list-title" onClick={() => onDetails(entry)}>{entry.name}</Button>
                   <span>{entry.kind === 'mcp' ? 'MCP' : entry.kind === 'agent' ? 'Agent skill' : 'Native'}{entry.distribution ? ` · ${entry.distribution === 'built-in' ? 'Built-in' : 'Extension'}` : ''}</span>
                   <MaintenanceBadge entry={entry} onClick={() => onDetails(entry)} />
                 </h3><p>{entry.description}</p><small>{state(entry)}</small>

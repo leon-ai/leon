@@ -1,3 +1,5 @@
+import { LLMProviders } from '../../../../server/src/core/llm-manager/inference-contract'
+
 interface SettingsTarget {
   id: string
   label: string
@@ -16,16 +18,18 @@ export const SETTINGS_SECTIONS: readonly SettingsCategory[] = [
   { id: 'general', label: 'General', icon: 'equalizer-2-line',
     aliases: ['language', 'locale', 'timezone', 'preferences'], targets: [
       { id: 'session-suggestions', label: 'New session suggestions', aliases: ['suggested messages', 'conversation starters'] },
-      { id: 'sounds', label: 'App sounds', aliases: ['sound effects', 'mute', 'notifications'] },
-      { id: 'completion-sound', label: 'Completion sound', aliases: ['preview completion sound', 'completion chime'] }
+      { id: 'sounds', label: 'App sounds',
+        aliases: ['sound effects', 'mute', 'notifications', 'play a sound', 'preview completion sound', 'completion chime'] }
     ] },
   { id: 'appearance', label: 'Appearance', icon: 'palette-line',
     aliases: ['visuals', 'display', 'look and feel'], targets: [
       { id: 'color-mode', label: 'Color mode', aliases: ['theme', 'color scheme', 'dark mode', 'light mode', 'system theme'] },
       { id: 'accent-color', label: 'Accent color', aliases: ['primary color', 'highlight color', 'theme color', 'palette'] }
     ] },
-  { id: 'models', label: 'Models', icon: 'cpu-line',
-    aliases: ['LLM', 'AI provider', 'reasoning', 'service tier'], targets: [] },
+  { id: 'models', label: 'Model providers', icon: 'cpu-line',
+    aliases: ['LLM', 'AI provider', 'reasoning', 'service tier', 'models'], targets: [
+      { id: 'default', label: 'Default model', aliases: ['reasoning', 'speed'] }
+    ] },
   { id: 'tools', label: 'Tools and connections', icon: 'plug-line',
     aliases: ['integrations', 'accounts', 'plugins'], targets: [
       { id: 'tool-catalog', label: 'Tool catalog', aliases: ['available tools', 'MCP servers', 'connections'] }
@@ -52,6 +56,9 @@ export const SETTINGS_SECTIONS: readonly SettingsCategory[] = [
  * Deep links resolve to a settings category or one of its published sections.
  */
 export function isSettingsPath(section: string, target?: string): boolean {
+  if (section === 'models' && Object.values(LLMProviders).some((id) => id === target)) {
+    return true
+  }
   const category = SETTINGS_SECTIONS.find(({ id }) => id === section)
   return Boolean(category && (target === undefined || category.targets.some(({ id }) => id === target)))
 }

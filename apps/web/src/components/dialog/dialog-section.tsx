@@ -9,10 +9,11 @@ import './dialog-section.sass'
 /**
  * Groups one part of a routed dialog under a shared heading and surface.
  */
-export function DialogSection({ title, id, className, actions, padded, children }: {
+export function DialogSection({ title, id, className, actions, leading, padded, children }: {
   title: string
   id?: string
   className?: string
+  leading?: ReactNode
   actions?: ReactNode
   padded?: boolean
   children: ReactNode
@@ -21,7 +22,10 @@ export function DialogSection({ title, id, className, actions, padded, children 
 
   return <section className={clsx('dialog-section', className)} id={id} aria-labelledby={heading}>
     <header className="dialog-section-header">
-      <h3 id={heading}>{title}</h3>
+      <div className="dialog-section-heading">
+        {leading}
+        <h3 id={heading}>{title}</h3>
+      </div>
       {actions}
     </header>
     <div className={clsx('dialog-section-surface', padded && 'dialog-section-surface-padded')}>{children}</div>

@@ -213,6 +213,26 @@ describe('ConfigManager', () => {
     expect(() => manager.reload()).toThrow('satellite.tools')
   })
 
+  it('ignores a startup key after reset and accepts a new profile key', async () => {
+    const file = path.join(tmpDir, '.env')
+    process.env['LEON_OPENAI_API_KEY'] = 'startup-key'
+    fs.writeFileSync(file, 'LEON_OPENAI_API_KEY=startup-key\n')
+    const manager = await loadConfigManager()
+    const { ProfileHelper } = await import('@/helpers/profile-helper')
+    const validate = ajv.compile(configSchemaObject)
+
+    expect(manager.getProviderAPIKey('openai')).toBe('startup-key')
+    await ProfileHelper.resetProviderAPIKey('openai')
+    const config = manager.reload()
+    expect(validate(config), JSON.stringify(validate.errors)).toBe(true)
+    expect(manager.getProviderAPIKey('openai')).toBe('')
+    expect(fs.readFileSync(file, 'utf8')).toBe('LEON_OPENAI_API_KEY=\n')
+    expect(process.env['LEON_OPENAI_API_KEY']).toBe('startup-key')
+
+    await ProfileHelper.updateDotEnvVariable('LEON_OPENAI_API_KEY', 'replacement')
+    expect(manager.getProviderAPIKey('openai')).toBe('replacement')
+  })
+
   it('returns profile config values and syncs runtime env mappings', async () => {
     process.env['LEON_PROFILE_TOKEN'] = 'client-secret'
     process.env['LEON_OPENAI_API_KEY'] = 'openai-secret'

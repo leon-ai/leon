@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, type FetchQueryOptions } from '@tanstack/react-query'
 import { APIError, requestErrors } from '@/data/request-errors'
 
 const QUERY_STALE_TIME = 60_000
@@ -14,3 +14,13 @@ export const queryClient = new QueryClient({
     }
   }
 })
+
+/**
+ * Share fresh and in-flight reads with the next view. A speculative failure
+ * must not trigger a toast or background retries before that view opens.
+ */
+export function prefetchDialogQuery<T>(options: FetchQueryOptions<T>): void {
+  void queryClient.prefetchQuery({
+    ...options, retry: false, meta: { ...options.meta, errorToast: false }
+  })
+}

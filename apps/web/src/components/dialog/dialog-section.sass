@@ -9,18 +9,24 @@
   align-items: center
   justify-content: space-between
   gap: var(--space-sm)
-  padding-inline: calc(1px + var(--space-lg))
+  padding-inline: var(--space-lg)
+
+.dialog-section-heading
+  display: flex
+  align-items: center
+  gap: var(--space-sm)
+  min-width: 0
+  color: var(--color-text)
 
   > h3
     margin: 0
-    color: var(--color-text)
     font-size: var(--font-size-md)
     font-weight: var(--font-weight-semi-bold)
 
 .dialog-section-surface
   --dialog-section-inline-padding: 0px
   min-width: 0
-  border: 1px solid var(--color-border)
+  background-color: var(--color-surface)
   border-radius: var(--border-radius-md)
 
 .dialog-section-surface-padded
@@ -101,6 +107,3 @@
     display: block
     color: var(--color-text-secondary)
     font-size: var(--font-size-sm)
-
-  .inline-link
-    font-weight: inherit

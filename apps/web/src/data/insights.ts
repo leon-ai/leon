@@ -1,6 +1,9 @@
-import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from '@tanstack/react-query'
+import { hashKey, keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from '@tanstack/react-query'
 
 import { useToast } from '@/components/toast'
+import { prefetchDialogQuery } from '@/query-client'
+import type { InsightsTab } from '@/layout/app-layout/dialog-navigation'
+import { DEFAULT_INSIGHTS_DAYS } from '../../../../server/src/core/insights/insights-contract'
 import type {
   InsightsInterval, InsightsLifetime, InsightsUsage, EvaluationHistoryView, EvaluationQuery, PulseInsights, TelemetrySetting,
   UsageBreakdown, UsageBreakdownQuery
@@ -14,13 +17,29 @@ const EVALUATION_STALE_MS = 5 * 60_000
 const INSIGHTS_ENDPOINT = 'insights'
 const PROFILE_HEADER = 'x-leon-insights-profile'
 
+export const DEFAULT_USAGE_FILTERS = {
+  days: DEFAULT_INSIGHTS_DAYS, interval: 'day' as InsightsInterval, provider: '', model: '', contextPage: 0
+}
+
+type UsageFilters = typeof DEFAULT_USAGE_FILTERS
+
+/**
+ * Warm both overview reads independently so the story and charts can render together.
+ */
+export function prefetchOverview(profile: string, filters = DEFAULT_USAGE_FILTERS): void {
+  prefetchDialogQuery(lifetimeOptions(profile))
+  prefetchDialogQuery(usageOptions(profile, 'overview', filters))
+}
+
 /**
  * Loads lifetime activity once per profile, independently of the overview filters.
  */
 export function useInsightsLifetime(): UseQueryResult<InsightsLifetime> {
-  const profile = useProfile()
+  return useQuery(lifetimeOptions(useProfile()))
+}
 
-  return useQuery({
+function lifetimeOptions(profile: string): ReturnType<typeof queryOptions<InsightsLifetime>> {
+  return queryOptions<InsightsLifetime>({
     queryKey: ['insights-lifetime', profile],
     queryFn: ({ signal }) => requestAPI<InsightsLifetime>(`${INSIGHTS_ENDPOINT}/lifetime`, {
       signal, headers: { [PROFILE_HEADER]: profile }
@@ -33,19 +52,11 @@ export function useInsightsLifetime(): UseQueryResult<InsightsLifetime> {
 /**
  * Reads only the active owner's activity and cancels obsolete filter requests.
  */
-export function useInsightsUsage(
-  { days, provider, model, repeated, interval, contextPage, calendar, enabled }: {
-    days: number
-    provider: string
-    model: string
-    repeated: boolean
-    interval: InsightsInterval
-    contextPage: number | undefined
-    calendar: boolean
-    enabled: boolean
-  }
-): UseQueryResult<InsightsUsage> {
-  const profile = useProfile()
+export function usageOptions(profile: string, tab: InsightsTab, filters: UsageFilters): ReturnType<typeof queryOptions<InsightsUsage>> {
+  const { days, provider, model, interval } = filters
+  const contextPage = tab === 'context-window' ? filters.contextPage : undefined
+  const calendar = tab === 'overview'
+  const repeated = tab === 'repeated-queries'
   const query = new URLSearchParams({ days: String(days), interval })
   if (provider) {
     query.set('provider', provider)
@@ -63,12 +74,12 @@ export function useInsightsUsage(
     query.set('calendar', 'true')
   }
 
-  return useQuery({
+  return queryOptions<InsightsUsage>({
     queryKey: ['insights-usage', profile, days, provider, model, repeated, interval, contextPage, calendar],
     queryFn: ({ signal }) => requestAPI<InsightsUsage>(`${INSIGHTS_ENDPOINT}?${query}`, { signal, headers: { [PROFILE_HEADER]: profile } }),
     staleTime: INSIGHTS_STALE_MS,
     placeholderData: keepPreviousData,
-    enabled: Boolean(profile) && enabled
+    enabled: Boolean(profile) && (calendar || repeated || contextPage !== undefined)
   })
 }
 
@@ -76,7 +87,13 @@ export function useInsightsUsage(
  * Fetches the selected level of usage with the active profile and URL scope in the cache key.
  */
 export function useUsageBreakdown(filters: UsageBreakdownQuery): UseQueryResult<UsageBreakdown> {
-  const profile = useProfile()
+  return useQuery(breakdownOptions(useProfile(), filters))
+}
+
+/**
+ * Share the exact selected period and page with the Sessions tab.
+ */
+export function breakdownOptions(profile: string, filters: UsageBreakdownQuery): ReturnType<typeof queryOptions<UsageBreakdown>> {
   const { page = 0, chartPage = 0, through, ...selection } = filters
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(filters)) {
@@ -85,7 +102,7 @@ export function useUsageBreakdown(filters: UsageBreakdownQuery): UseQueryResult<
     }
   }
 
-  return useQuery({
+  return queryOptions<UsageBreakdown>({
     queryKey: ['insights-breakdown', profile, selection, through, page, chartPage],
     queryFn: ({ signal }) => requestAPI<UsageBreakdown>(`${INSIGHTS_ENDPOINT}/breakdown?${query}`, {
       signal, headers: { [PROFILE_HEADER]: profile }
@@ -108,9 +125,14 @@ export function useUsageBreakdown(filters: UsageBreakdownQuery): UseQueryResult<
  * Retrieves one page of recorded Pulse decisions for the active profile.
  */
 export function useInsightsPulse(page: number): UseQueryResult<PulseInsights> {
-  const profile = useProfile()
+  return useQuery(pulseOptions(useProfile(), page))
+}
 
-  return useQuery({
+/**
+ * Share the first Pulse page with navigation.
+ */
+export function pulseOptions(profile: string, page: number): ReturnType<typeof queryOptions<PulseInsights>> {
+  return queryOptions<PulseInsights>({
     queryKey: ['insights-pulse', profile, page],
     queryFn: ({ signal }) => requestAPI<PulseInsights>(`${INSIGHTS_ENDPOINT}/pulse?page=${page}`, {
       signal, headers: { [PROFILE_HEADER]: profile }
@@ -146,6 +168,18 @@ export function useInsightsEvaluations(filters: EvaluationQuery): UseQueryResult
 }
 
 /**
+ * Reuse the consent read without starting a settings mutation.
+ */
+export function telemetryOptions(profile: string): ReturnType<typeof queryOptions<TelemetrySetting>> {
+  const queryKey = ['telemetry-settings', profile] as const
+  return queryOptions<TelemetrySetting>({
+    queryKey,
+    queryFn: ({ signal }) => requestAPI<TelemetrySetting>(`${INSIGHTS_ENDPOINT}/telemetry`, { signal, headers: { [PROFILE_HEADER]: profile } }),
+    enabled: Boolean(profile)
+  })
+}
+
+/**
  * Applies only consent changes acknowledged by the server for the current profile.
  */
 export function useTelemetrySetting(): {
@@ -155,12 +189,8 @@ export function useTelemetrySetting(): {
   const profile = useProfile()
   const client = useQueryClient()
   const { showToast } = useToast()
-  const queryKey = ['telemetry-settings', profile] as const
-  const setting = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => requestAPI<TelemetrySetting>(`${INSIGHTS_ENDPOINT}/telemetry`, { signal, headers: { [PROFILE_HEADER]: profile } }),
-    enabled: Boolean(profile)
-  })
+  const options = telemetryOptions(profile)
+  const setting = useQuery(options)
   const change = useMutation({
     mutationFn: (enabled: boolean) => requestAPI<TelemetrySetting>(`${INSIGHTS_ENDPOINT}/telemetry`, {
       method: 'PUT',
@@ -168,7 +198,7 @@ export function useTelemetrySetting(): {
       body: JSON.stringify({ enabled })
     }),
     onSuccess: (result) => {
-      client.setQueryData(queryKey, result)
+      client.setQueryData(options.queryKey, result)
       if (client.getQueryData<{ profile_name: string | null }>(PROFILE_AUTH_QUERY_KEY)?.profile_name !== profile) {
         return
       }
