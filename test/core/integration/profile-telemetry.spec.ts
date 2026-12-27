@@ -149,7 +149,7 @@ it.each([
       const stop = startProfileTelemetry()
       recordOnboarding({ step: 'model', method: 'key', outcome: 'failed', reason: 'rate_limit', error: 'private key' })
       recordOwnerQuery()
-      recordOnboarding({ step: 'question', question: 'city', outcome: 'skipped', answer: 'private reply' })
+      recordOnboarding({ step: 'question', question: 'city', outcome: 'skipped', processingMs: 125, answer: 'private reply' })
       recordOnboarding({ step: 'personalization', outcome: 'completed' })
       recordActivation('reached_home')
       recordOwnerQuery()
@@ -222,6 +222,7 @@ it.each([
           assert.deepEqual(milestones.map((event) => event.step).sort(),
             ['first_answer', 'first_query', 'personalization', 'question', 'reached_home'])
           assert.equal(milestones.find((event) => event.step === 'question').question, 'city')
+          assert.equal(milestones.find((event) => event.step === 'question').processingMs, 125)
           assert.ok(!JSON.stringify(milestones).includes('private reply'))
           const onboarding = events.get('onboarding')
           assert.ok(isOnboardingReport(onboarding))

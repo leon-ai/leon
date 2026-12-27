@@ -8,7 +8,7 @@ import type { InstallStep, OnboardingMetric, OnboardingReport } from './onboardi
 type ReportingInstallation = NonNullable<Awaited<ReturnType<typeof getReportingInstallation>>>
 
 /**
- * Select only fixed categories. Durations and repeat attempts follow from milestone times.
+ * Keep server processing time distinct from elapsed time between owner actions.
  */
 export function buildOnboardingReport(
   identity: ReportingInstallation, version: string, at: number, metric: OnboardingMetric
@@ -19,6 +19,7 @@ export function buildOnboardingReport(
     installation: identity.installation, version, at, os: SERVER_OS,
     step: metric.step, outcome: metric.outcome,
     ...(metric.outcome === 'failed' ? { reason: isOnboardingFailure(metric.reason) ? metric.reason : 'unknown' } : {}),
+    ...(metric.processingMs !== undefined ? { processingMs: metric.processingMs } : {}),
     ...(metric.question ? { question: metric.question } : {}),
     ...(metric.method ? { method: metric.method } : {})
   }

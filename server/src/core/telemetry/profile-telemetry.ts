@@ -91,6 +91,11 @@ async function readDeliveryState(profile: string): Promise<DeliveryState | undef
  * Keeps outcome totals deliverable while collectors learn the optional diagnostics.
  */
 function legacyFailureReport(report: QueuedReport): QueuedReport | undefined {
+  if (report.kind === 'onboarding' && report.processingMs !== undefined) {
+    const legacy = { ...report }
+    delete legacy.processingMs
+    return legacy
+  }
   if (report.kind === 'pulse_metrics') {
     const { tick_finished: tickFinished, ...counters } = report.counters
     if (tickFinished === undefined && !report.buildCommit &&
