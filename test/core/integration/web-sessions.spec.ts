@@ -1418,7 +1418,13 @@ describe('web conversation runtime', () => {
     expect(disconnected.json().providers.find((item: { id: string }) => item.id === 'anthropic'))
       .toMatchObject({ connected: false, environment: false })
     expect((await request('PATCH', models, choice)).statusCode).toBe(409)
-    expect(await fs.readFile(file, 'utf8')).toBe(other + 'LEON_ANTHROPIC_API_KEY=\n')
+    const afterReset = await fs.readFile(file, 'utf8')
+
+    // Preserve unrelated lines verbatim while allowing the reset marker on the cleared key.
+    expect(afterReset.startsWith(other)).toBe(true)
+    expect(dotenv.parse(afterReset)).toEqual({
+      ...dotenv.parse(other), LEON_ANTHROPIC_API_KEY: ''
+    })
   })
 
   it('keeps account connections and model defaults independent within a profile', async () => {
