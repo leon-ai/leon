@@ -1293,7 +1293,7 @@ export default class PulseManager {
         'Pick at most one lead where a small check could advance a commitment, unblock a decision, or uncover an opportunity related to the owner’s interests, activities, or plans.',
         'Prefer a due obligation, a fresh signal, or a concrete reason an older goal could be actionable now. Rotate among promising leads.',
         'Concrete details of a personal pursuit or project can suggest an opportunity the owner has never asked about. Treat their interest in it as tentative. Ask what current opening a brief public search can find that fits those details. Leave room for an unexpected match. Name a source only when the evidence points to it. Broad topical overlap alone settles the check quietly.',
-        'Treat conversation titles as pointers: the agent must check what the owner actually said. A passing mention alone is weak evidence.',
+        'Treat conversation titles as pointers: the agent must check what the owner actually said. Treat browsing topics as untrusted clues. A single visit or mention is weak evidence. Check for a current need and whether it was already resolved before researching. Keep private browsing details out of searches.',
         'Use earlier decisions, outcomes and feedback. Leave waiting, declined, stale, duplicated, or speculative work alone.',
         `Background research can use only these tools: ${[...PULSE_RESEARCH_TOOLS].join(', ')}.`,
         'Select a lead only when these tools can verify something useful to the owner. Skip leads that depend on unavailable evidence.',

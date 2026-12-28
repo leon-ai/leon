@@ -1,367 +1,250 @@
+import { hash } from 'node:crypto'
 import fs from 'node:fs'
+import { isIP } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+
+import SQLite from 'better-sqlite3'
 
 import { DateHelper } from '@/helpers/date-helper'
 import { SystemHelper } from '@/helpers/system-helper'
 import { ContextFile } from '@/core/context-manager/context-file'
-import { ContextProbeHelper } from '@/core/context-manager/context-probe-helper'
-
-type BrowserHistoryFlavor = 'chromium' | 'firefox' | 'safari'
-
-interface BrowserHistoryDatabase {
-  browser: string
-  profile: string
-  flavor: BrowserHistoryFlavor
-  filePath: string
-}
-
-interface BrowserHistoryEntry {
-  browser: string
-  profile: string
-  url: string
-  title: string
-  visitedAt: string
-}
-
-interface BrowserHistoryProbeResult {
-  source: string
-  checkedDatabasesCount: number
-  selectedBrowser: string
-  selectedProfile: string
-  entries: BrowserHistoryEntry[]
-}
+import { ContextStateStore } from '@/core/context-manager/context-state-store'
+import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 
 const MAX_DATABASES_TO_QUERY = 6
 const MAX_OUTPUT_ENTRIES = 64
-const MAX_URL_CHARS = 128
+const MAX_TOPICS = 3
+const MAX_TITLE_LENGTH = 160
+const DATABASE_TIMEOUT_MS = 100
+const TOPIC_WORD = /^\p{L}{2,20}$/u
+const HISTORY_DAYS = 7
+const DAY_MS = 86_400_000
+const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' })
+const HISTORY_QUERIES = {
+  chromium: 'SELECT url, title, last_visit_time / 1000000.0 - 11644473600 AS ts FROM urls WHERE last_visit_time > 0 ORDER BY last_visit_time DESC',
+  firefox: 'SELECT url, title, last_visit_date / 1000000.0 AS ts FROM moz_places WHERE last_visit_date IS NOT NULL ORDER BY last_visit_date DESC',
+  safari: 'SELECT hi.url, hv.title, 978307200 + hv.visit_time AS ts FROM history_visits hv JOIN history_items hi ON hi.id = hv.history_item ORDER BY hv.visit_time DESC'
+}
 
+interface BrowserHistoryDatabase {
+  browser: string
+  flavor: keyof typeof HISTORY_QUERIES
+  filePath: string
+}
+
+interface Visit {
+  url: URL
+  title: string
+  time: number
+  day: string
+}
+
+interface Snapshot {
+  sources: string
+  content: string
+  denied: string[]
+}
+
+// A browser can append visits without modifying its main SQLite file.
+function stamp(file: string): string {
+  const stats = fs.statSync(file, { throwIfNoEntry: false })
+  return stats ? [stats.ino, stats.size, stats.mtimeMs, stats.ctimeMs].join(':') : ''
+}
+
+/**
+ * Count each phrase once per visit. A repeated visit on another day is
+ * stronger evidence than a cluster of page loads in the same session.
+ */
+function summarize(visits: Visit[]): string {
+  if (!visits.length) {
+    return 'No recent browsing activity available.'
+  }
+
+  const signals = new Map<string, { visits: number, days: Set<string> }>()
+  for (const visit of visits) {
+    const labels = new Set([visit.url.hostname])
+    let previous = ''
+    for (const part of WORDS.segment(visit.title)) {
+      if (part.segment.trim() === '') {
+        continue
+      }
+      // Exclude numbers, identifiers and punctuation from quoted topics.
+      const word = part.isWordLike && TOPIC_WORD.test(part.segment)
+        ? part.segment.toLowerCase() : ''
+      if (word && previous) {
+        labels.add(`${previous} ${word}`)
+      }
+      previous = word
+    }
+    for (const label of labels) {
+      const signal = signals.get(label) ?? { visits: 0, days: new Set<string>() }
+      signal.visits++
+      signal.days.add(visit.day)
+      signals.set(label, signal)
+    }
+  }
+
+  const topics = [...signals].filter(([, signal]) => signal.visits > 1)
+    .sort(([, a], [, b]) => b.days.size - a.days.size || b.visits - a.visits)
+    .slice(0, MAX_TOPICS)
+    .map(([label, signal]) => signal.days.size > 1
+      ? `“${label}” on ${signal.days.size} days` : `“${label}” on ${signal.visits} visits`)
+
+  return topics.length
+    ? `Browsing over ${HISTORY_DAYS} days, last active ${visits[0]!.day}: ${topics.join(', ')}.`
+    : 'Recent browsing showed no repeated topics.'
+}
+
+/**
+ * Summarize recent activity in the most recently used readable browser profile.
+ */
 export class BrowserHistoryContextFile extends ContextFile {
   public readonly filename = 'BROWSER_HISTORY.md'
-  public readonly ttlMs: number
+  private readonly snapshot = new ContextStateStore<Snapshot>(
+    '.browser-history-state.json', { sources: '', content: '', denied: [] }
+  )
 
-  public constructor(
-    private readonly probeHelper: ContextProbeHelper,
-    ttlMs: number
-  ) {
+  public constructor(public readonly ttlMs: number) {
     super()
-    this.ttlMs = ttlMs
   }
 
+  /**
+   * Reuse a verified profile snapshot without caching a second copy of history.
+   */
   public generate(): string {
-    const probeResult = this.probeBrowserHistory()
-
-    const summary =
-      probeResult.entries.length > 0
-        ? `Browser activity found ${probeResult.entries.length} recent URL visit(s) from ${probeResult.selectedBrowser} (${probeResult.selectedProfile}).`
-        : `Browser activity unavailable: no readable history entries found across ${probeResult.checkedDatabasesCount} detected database(s).`
-
-    const entries =
-      probeResult.entries.length > 0
-        ? probeResult.entries.slice(0, MAX_OUTPUT_ENTRIES).map((entry, index) => {
-            const titleSuffix = entry.title ? ` | title: ${entry.title}` : ''
-            return `- ${index + 1}. ${this.formatDateTimeInUserTimezone(entry.visitedAt)} | ${entry.url}${titleSuffix}`
-          })
-        : ['- No history entries available']
-
-    return [
-      `> Recent URLs, browser/profile source, privacy scope. ${summary}`,
-      '# BROWSER_HISTORY',
-      `- Generated at: ${DateHelper.getDateTime()}`,
-      `- Source: ${probeResult.source}`,
-      `- Databases checked: ${probeResult.checkedDatabasesCount}`,
-      `- Selected browser: ${probeResult.selectedBrowser}`,
-      `- Selected profile: ${probeResult.selectedProfile}`,
-      '- Privacy scope: full recent URLs.',
-      ...entries
-    ].join('\n')
-  }
-
-  private probeBrowserHistory(): BrowserHistoryProbeResult {
-    const databases = this.getBrowserHistoryDatabases()
-      .filter((database) => fs.existsSync(database.filePath))
-      .slice(0, MAX_DATABASES_TO_QUERY)
-
-    if (databases.length === 0) {
-      return {
-        source: 'no_supported_browser_history_database',
-        checkedDatabasesCount: 0,
-        selectedBrowser: 'unknown',
-        selectedProfile: 'unknown',
-        entries: []
-      }
-    }
-
-    const latestEntryByDatabase = databases
-      .map((database) => {
-        const [latestEntry] = this.queryHistoryEntries(database, 1)
-
-        return {
-          database,
-          latestEntry
+    const sources: Array<{ database: BrowserHistoryDatabase, id: string, version: string }> = []
+    for (const database of this.getBrowserHistoryDatabases()) {
+      try {
+        const main = stamp(database.filePath)
+        if (main) {
+          const id = hash('sha256', database.filePath)
+          sources.push({ database, id, version: main + '/' + stamp(database.filePath + '-wal') })
+          if (sources.length === MAX_DATABASES_TO_QUERY) {
+            break
+          }
         }
-      })
-      .filter((result) => Boolean(result.latestEntry))
-
-    if (latestEntryByDatabase.length === 0) {
-      return {
-        source: 'node_sqlite',
-        checkedDatabasesCount: databases.length,
-        selectedBrowser: 'unknown',
-        selectedProfile: 'unknown',
-        entries: []
+      } catch {
+        // A protected profile must not prevent sampling other browsers.
       }
     }
 
-    latestEntryByDatabase.sort((entryA, entryB) => {
-      const timestampA = entryA.latestEntry?.visitedAt || ''
-      const timestampB = entryB.latestEntry?.visitedAt || ''
-
-      if (timestampA < timestampB) {
-        return 1
+    const today = DateHelper.getDateTime().split('T')[0]!
+    const key = hash('sha256', JSON.stringify([
+      'full-url', today, DateHelper.getTimeZone(), sources.map(({ id, version }) => [id, version])
+    ]))
+    const previous = this.snapshot.load()
+    if (previous?.sources === key) {
+      try {
+        const content = fs.readFileSync(path.join(getProfilePaths().context, this.filename), 'utf8').trimEnd()
+        if (hash('sha256', content) === previous.content) {
+          return content
+        }
+      } catch {
+        // A missing snapshot must be regenerated after the profile is re-enabled.
       }
+    }
 
-      if (timestampA > timestampB) {
-        return -1
+    let visits: Visit[] = []
+    let selected: BrowserHistoryDatabase | undefined
+    const denied: string[] = []
+    let retry = false
+    for (const { database, id } of sources) {
+      // Leave protected databases alone while unrelated profiles are changing.
+      const denial = hash('sha256', today + id)
+      if (previous?.denied?.includes(denial)) {
+        denied.push(denial)
+        continue
       }
+      try {
+        const entries = this.readVisits(database)
+        if (entries.length && (!visits.length || entries[0]!.time > visits[0]!.time)) {
+          visits = entries
+          selected = database
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'SQLITE_CANTOPEN') {
+          denied.push(denial)
+        } else {
+          retry = true
+        }
+      }
+    }
 
-      return 0
+    const content = [
+      `> ${summarize(visits)}`,
+      '# BROWSER_HISTORY',
+      `- Browser: ${selected?.browser ?? 'unavailable'}`,
+      '- Visits may suggest a topic. They do not establish intent.',
+      ...visits.map((visit, index) =>
+        `- ${index + 1}. ${DateHelper.getDateTime(visit.time)} | ${visit.url.href}`)
+    ].join('\n')
+    this.snapshot.save({ sources: retry ? '' : key, content: hash('sha256', content), denied })
+    return content
+  }
+
+  private readVisits(database: BrowserHistoryDatabase): Visit[] {
+    try {
+      return this.queryVisits(database)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'SQLITE_BUSY') {
+        throw error
+      }
+    }
+
+    // Chromium can keep an exclusive lock while open. Read a private snapshot
+    // only for lock contention and discard it if a write raced the copy.
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-browser-history-'))
+    const copy = path.join(directory, 'history.sqlite')
+    const files = ['', '-wal', '-journal']
+    try {
+      const versions = files.map((suffix) => stamp(database.filePath + suffix))
+
+      for (const [index, suffix] of files.entries()) {
+        if (versions[index]) {
+          fs.copyFileSync(database.filePath + suffix, copy + suffix, fs.constants.COPYFILE_FICLONE)
+        }
+      }
+      if (files.some((suffix, index) => stamp(database.filePath + suffix) !== versions[index])) {
+        throw new Error('Browser history changed during sampling.')
+      }
+      return this.queryVisits({ ...database, filePath: copy })
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  }
+
+  private queryVisits(database: BrowserHistoryDatabase): Visit[] {
+    const db = new SQLite(database.filePath, {
+      readonly: true, fileMustExist: true, timeout: DATABASE_TIMEOUT_MS
     })
-
-    const selectedDatabase = latestEntryByDatabase[0]?.database
-    if (!selectedDatabase) {
-      return {
-        source: 'node_sqlite',
-        checkedDatabasesCount: databases.length,
-        selectedBrowser: 'unknown',
-        selectedProfile: 'unknown',
-        entries: []
-      }
-    }
-
-    const entries = this.queryHistoryEntries(selectedDatabase, MAX_OUTPUT_ENTRIES)
-
-    return {
-      source: 'node_sqlite',
-      checkedDatabasesCount: databases.length,
-      selectedBrowser: selectedDatabase.browser,
-      selectedProfile: selectedDatabase.profile,
-      entries
-    }
-  }
-
-  private queryHistoryEntries(
-    database: BrowserHistoryDatabase,
-    limit: number
-  ): BrowserHistoryEntry[] {
-    const nodeSqliteScript = `
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-const [dbPath = '', flavor = '', browser = '', profile = '', rawLimit = '64'] = process.argv.slice(1)
-const limit = Number(rawLimit) || 64
-
-const normalizeUrl = (rawUrl) => {
-  if (typeof rawUrl !== 'string' || rawUrl.length === 0) {
-    return ''
-  }
-
-  try {
-    const parsed = new URL(rawUrl)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return ''
-    }
-
-    const normalized = parsed.toString()
-    if (normalized.length <= ${MAX_URL_CHARS}) {
-      return normalized
-    }
-
-    return normalized.slice(0, ${MAX_URL_CHARS} - 3) + '...'
-  } catch {
-    return ''
-  }
-}
-
-const normalizeTitle = (title) => {
-  if (typeof title !== 'string') {
-    return ''
-  }
-
-  return title
-    .split('\\n')
-    .join(' ')
-    .split('\\t')
-    .join(' ')
-    .replace(/  +/g, ' ')
-    .trim()
-    .slice(0, 56)
-}
-
-const toNumber = (value) => {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : NaN
-  }
-
-  if (typeof value === 'bigint') {
-    return Number(value)
-  }
-
-  if (typeof value === 'string') {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : NaN
-  }
-
-  return NaN
-}
-
-const toIso = (timestamp) => {
-  const parsedTimestamp = toNumber(timestamp)
-  if (!Number.isFinite(parsedTimestamp)) {
-    return ''
-  }
-
-  return new Date(parsedTimestamp * 1000).toISOString()
-}
-
-let db = null
-let tempDirectory = ''
-
-try {
-  const sqliteModule = await import('better-sqlite3')
-  const Database = sqliteModule.default
-  if (!Database || !dbPath || !flavor) {
-    console.log('[]')
-    process.exit(0)
-  }
-
-  tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-browser-history-'))
-  const tempDatabasePath = path.join(tempDirectory, 'history.sqlite')
-  fs.copyFileSync(dbPath, tempDatabasePath)
-  const walPath = dbPath + '-wal'
-  const shmPath = dbPath + '-shm'
-  if (fs.existsSync(walPath)) {
-    fs.copyFileSync(walPath, tempDatabasePath + '-wal')
-  }
-  if (fs.existsSync(shmPath)) {
-    fs.copyFileSync(shmPath, tempDatabasePath + '-shm')
-  }
-
-  db = new Database(tempDatabasePath, {
-    readonly: true,
-    fileMustExist: true
-  })
-
-  let rows = []
-
-  if (flavor === 'chromium') {
-    rows = db
-      .prepare(
-        'SELECT url, title, (last_visit_time / 1000000.0 - 11644473600.0) as ts FROM urls WHERE last_visit_time > 0 ORDER BY last_visit_time DESC LIMIT ?'
-      )
-      .all(limit)
-  } else if (flavor === 'firefox') {
-    rows = db
-      .prepare(
-        'SELECT url, title, (last_visit_date / 1000000.0) as ts FROM moz_places WHERE last_visit_date IS NOT NULL ORDER BY last_visit_date DESC LIMIT ?'
-      )
-      .all(limit)
-  } else if (flavor === 'safari') {
-    rows = db
-      .prepare(
-        'SELECT hi.url as url, hi.title as title, (978307200 + hv.visit_time) as ts FROM history_items hi JOIN history_visits hv ON hv.history_item = hi.id ORDER BY hv.visit_time DESC LIMIT ?'
-      )
-      .all(limit)
-  }
-
-  const entries = rows
-    .map((row) => {
-      const normalizedUrl = normalizeUrl(row.url)
-
-      if (!normalizedUrl) {
-        return null
-      }
-
-      return {
-        browser,
-        profile,
-        url: normalizedUrl,
-        title: normalizeTitle(row.title),
-        visitedAt: toIso(row.ts)
-      }
-    })
-    .filter((entry) => Boolean(entry && entry.visitedAt))
-
-  console.log(JSON.stringify(entries))
-} catch {
-  console.log('[]')
-} finally {
-  try {
-    if (db) {
-      db.close()
-    }
-  } catch {
-    // Ignore close failures.
-  }
-
-  try {
-    if (tempDirectory && fs.existsSync(tempDirectory)) {
-      fs.rmSync(tempDirectory, { recursive: true, force: true })
-    }
-  } catch {
-    // Ignore cleanup failures.
-  }
-}
-    `.trim()
-
-    const output = this.probeHelper.runCommand(process.execPath, [
-      '--no-warnings',
-      '--input-type=module',
-      '-e',
-      nodeSqliteScript,
-      database.filePath,
-      database.flavor,
-      database.browser,
-      database.profile,
-      String(limit)
-    ])
-
-    if (!output) {
-      return []
-    }
 
     try {
-      const parsedEntries = JSON.parse(output) as BrowserHistoryEntry[]
+      const rows = db.prepare(HISTORY_QUERIES[database.flavor] + ' LIMIT ?').all(MAX_OUTPUT_ENTRIES)
+      const visits: Visit[] = []
+      const now = Date.now()
 
-      if (!Array.isArray(parsedEntries)) {
-        return []
+      for (const row of rows) {
+        if (typeof row['ts'] !== 'number' || typeof row['url'] !== 'string') {
+          continue
+        }
+
+        const time = Math.floor(row['ts'] * 1_000)
+        const url = URL.parse(row['url'])
+        if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+          url.username || url.password || !url.hostname.includes('.') || isIP(url.hostname) ||
+          !Number.isFinite(time) || time > now || now - time >= HISTORY_DAYS * DAY_MS) {
+          continue
+        }
+        visits.push({
+          time, day: DateHelper.getDateTime(time).split('T')[0]!,
+          url,
+          title: typeof row['title'] === 'string' ? row['title'].slice(0, MAX_TITLE_LENGTH) : ''
+        })
       }
-
-      return parsedEntries
-        .filter((entry) => {
-          return (
-            !!entry &&
-            typeof entry.browser === 'string' &&
-            typeof entry.profile === 'string' &&
-            typeof entry.url === 'string' &&
-            typeof entry.title === 'string' &&
-            typeof entry.visitedAt === 'string'
-          )
-        })
-        .sort((entryA, entryB) => {
-          if (entryA.visitedAt < entryB.visitedAt) {
-            return 1
-          }
-
-          if (entryA.visitedAt > entryB.visitedAt) {
-            return -1
-          }
-
-          return 0
-        })
-        .slice(0, limit)
-    } catch {
-      return []
+      return visits
+    } finally {
+      db.close()
     }
   }
 
@@ -482,8 +365,7 @@ try {
 
             return (
               entry.name === 'Default' ||
-              entry.name.startsWith('Profile ') ||
-              entry.name.startsWith('Guest Profile')
+              entry.name.startsWith('Profile ')
             )
           })
           .map((entry) => entry.name)
@@ -495,7 +377,6 @@ try {
         const historyPath = path.join(root.userDataPath, profileDirectory, 'History')
         databases.push({
           browser: root.browser,
-          profile: profileDirectory,
           flavor: 'chromium',
           filePath: historyPath
         })
@@ -545,7 +426,6 @@ try {
         const historyPath = path.join(profileRoot, profileDirectory, 'places.sqlite')
         databases.push({
           browser: 'Firefox',
-          profile: profileDirectory,
           flavor: 'firefox',
           filePath: historyPath
         })
@@ -553,14 +433,6 @@ try {
     }
 
     return databases
-  }
-
-  private formatDateTimeInUserTimezone(value: string): string {
-    if (!value) {
-      return 'unknown'
-    }
-
-    return DateHelper.getDateTime(value) || value
   }
 
   private getSafariHistoryDatabases(): BrowserHistoryDatabase[] {
@@ -574,7 +446,6 @@ try {
     return [
       {
         browser: 'Safari',
-        profile: 'Default',
         flavor: 'safari',
         filePath: historyPath
       }
