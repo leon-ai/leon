@@ -13,6 +13,8 @@ import { getRemoteSearchRoots, localSearchCommand, localSearchScope } from '@@/b
 
 const require = createRequire(import.meta.url)
 const DEFAULT_SETTINGS = { embedding: 'local/potion-code-16m-v2' }
+const INDEX_DIRECTORY = '.zvec-grep'
+const INDEX_MANIFEST = 'manifest.json'
 const MAX_SOURCES = 24
 const MAX_RESULTS = 20
 const DEFAULT_RESULTS = 6
@@ -25,6 +27,30 @@ interface SourceResult {
   content?: string
   truncated?: boolean
   error?: string
+}
+
+/**
+ * Direct search can refresh an existing index in the query process. Leave
+ * missing or incompatible indexes to the native index command, which checks
+ * the configured embedding without rebuilding an owner's index.
+ */
+async function canRefreshIndex(root: string, embedding: string): Promise<boolean> {
+  // On macOS all workspace probes must run inside the protected launcher.
+  if (process.platform === 'darwin') {
+    return false
+  }
+
+  try {
+    const manifest = JSON.parse(await fs.readFile(
+      path.join(root, INDEX_DIRECTORY, INDEX_MANIFEST), 'utf8'
+    ))
+    const model = manifest.index?.descriptor?.defaultEmbeddingModel?.model
+
+    return manifest.index?.state === 'enabled' &&
+      `${model?.provider}/${model?.name}` === embedding
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -94,10 +120,15 @@ export default class ZvecGrepTool extends Tool {
           throw new Error('This resource is not a folder.')
         }
         seen.add(root)
-        // A normal index operation reconciles additions, edits and deletions.
-        // Never request a destructive rebuild of an existing owner's index.
-        await this.run(['--index', '--embedding', embedding], root, false)
-        const content = await this.run(['--hybrid', query, '--limit', String(limit), '--preview', 'short', '--refresh', 'off'], root, true)
+        const refresh = await canRefreshIndex(root, embedding)
+        if (!refresh) {
+          await this.run(['--index', '--embedding', embedding], root, false)
+        }
+
+        const content = await this.run([
+          '--hybrid', query, '--limit', String(limit), '--preview', 'short',
+          '--refresh', refresh ? 'wait' : 'off'
+        ], root, true)
         sources.push({ path: root, content: content.slice(0, MAX_SOURCE_PREVIEW), truncated: content.length > MAX_SOURCE_PREVIEW })
       } catch (error) {
         this.executionContext?.signal?.throwIfAborted()

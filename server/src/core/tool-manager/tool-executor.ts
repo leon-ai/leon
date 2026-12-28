@@ -27,6 +27,7 @@ import { getToolCredentials } from '@/core/connections/connection-catalog'
 import { CONNECTION_STORE } from '@/core/connections/connection-store'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
+import { resolveWorkspaceIndexRoots } from '@/core/session-manager/workspace-context'
 import { getTurnAppearance } from '@/core/leon-interface/turn-client'
 import { SATELLITE_REGISTRY } from '@/core/satellite/satellite-registry'
 import { bindConversationDevice, isSatelliteWorker } from '@/core/satellite/device-context'
@@ -636,6 +637,32 @@ export default class ToolExecutor {
     }
 
     const appearance = normalizeTurnAppearance({ ...input, ...getTurnAppearance() })
+
+    // Only the host owns workspace membership. Resolve the entire batch
+    // before dispatch so a rejected path cannot leave a partial index.
+    if (resolvedTool.toolkitId === 'file_system' &&
+        resolvedTool.toolId === 'zvec_grep' && !isSatelliteWorker()) {
+      const parsedInput = input.parsedInput ?? this.parseToolInput(input.toolInput)
+      const paths = resolveWorkspaceIndexRoots(
+        getActiveConversationSessionId(),
+        satelliteDeviceId,
+        parsedInput?.['paths']
+      )
+
+      if (!parsedInput || !paths) {
+        return this.buildResult({
+          origin: input.origin,
+          status: 'invalid_input',
+          message: 'I can index only my codebase on the host or folders attached to this workspace on the selected device. Use ripgrep for other files.',
+          input: input.toolInput ?? null,
+          resolvedTool,
+          functionName,
+          parsedInput
+        })
+      }
+
+      input = { ...input, parsedInput: { ...parsedInput, paths } }
+    }
 
     if (satelliteDeviceId) {
       if (!TOOLKIT_REGISTRY.getToolFunctions(resolvedTool.toolkitId, resolvedTool.toolId)?.[functionName]) {

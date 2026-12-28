@@ -17,7 +17,8 @@ import * as modelCheck from '@/core/onboarding/model-check'
 import { sessionsPlugin } from '@/core/http-server/api/sessions'
 import { CONVERSATION_SESSION_MANAGER, ConversationSessionManager } from '@/core/session-manager'
 import { CONVERSATION_REPOSITORY } from '@/core/session-manager/conversation-repository'
-import { getWorkspaceGrounding } from '@/core/session-manager/workspace-context'
+import { getWorkspaceGrounding, resolveWorkspaceIndexRoots } from '@/core/session-manager/workspace-context'
+import { CODEBASE_PATH } from '@/leon-roots'
 import { WEB_SESSION_RUNTIME } from '@/core/session-manager/web-session-runtime'
 import { enterProfileContext, getActiveProfileName, runWithProfileContext } from '@/core/profile-runtime/profile-context'
 import type { ReactLLMDutyParams } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
@@ -315,6 +316,38 @@ describe('web conversation runtime', () => {
     expect(context()).not.toHaveProperty('brief')
     const session = await runWithProfileContext({ profileName: profile }, () => CONVERSATION_SESSION_MANAGER.findSession(id))
     expect(session).not.toHaveProperty('workspaceId')
+  })
+
+  it('scopes persistent indexing to the codebase and current workspace folders on their owning device', async () => {
+    const local = syncFs.realpathSync(fixture.root)
+    const remote = 'C:\\Work\\Notes'
+    const device = 'office'
+    const input = {
+      name: 'Research',
+      brief: '',
+      resources: [
+        { kind: 'folder', label: 'Local', location: local },
+        { kind: 'folder', label: 'Notes', location: remote, device }
+      ]
+    }
+    const created = await request('POST', '/api/v1/workspaces', input)
+    const workspaceId = created.json().workspace.id
+    const id = randomUUID()
+    await request('POST', '/api/v1/sessions?compact=true', { id, workspace_id: workspaceId })
+    const roots = (paths?: string[], target: string | null = null): string[] | null =>
+      runWithProfileContext({ profileName: profile }, () => resolveWorkspaceIndexRoots(id, target, paths))
+
+    expect(roots()).toEqual([CODEBASE_PATH])
+    expect(roots([local])).toEqual([local])
+    expect(roots([local, path.dirname(local)])).toBeNull()
+    expect(roots([remote])).toBeNull()
+    expect(roots([local], device)).toBeNull()
+    expect(roots(['C:/Work/Archive/../Notes'], device)).toEqual([remote])
+
+    await request('PUT', `/api/v1/workspaces/${workspaceId}`, { ...input, resources: [] })
+    expect(roots([local])).toBeNull()
+    expect(roots([remote], device)).toBeNull()
+    expect(roots()).toEqual([CODEBASE_PATH])
   })
 
   it('limits workspace folders independently of links on creation and editing', async () => {
