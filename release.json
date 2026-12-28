@@ -1,31 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "2.0.0-alpha.0.42",
-  "date": "2026-12-27",
+  "version": "2.0.0-alpha.0.43",
+  "date": "2026-12-28",
   "desktop": {
     "minimumServerVersion": "2.0.0-alpha.0.34"
   },
-  "title": "Take a conversation in a new direction",
+  "title": "Point me to files and folders with @",
   "summary": [
-    "Want to try a different approach to something we discussed earlier? Preview your questions, jump to my answer and start a new session from there. I’ll bring along our conversation and attachments up to that point and leave the original session intact.",
-    "You can also connect another model provider without changing your default. During setup, you can choose which notes and messages I read and review what I’ve learned about you by topic."
+    "Type `@` and part of a file or folder name while writing to me. Pick a match and press **Tab** to insert its path. You can keep typing or add another reference before you send your message.",
+    "On Desktop, I’ll stay available when you close the window. You can reopen it, check my logs or restart the Leon server from the system tray or macOS menu bar."
   ],
   "changes": {
     "new": [
-      "**Added a way to branch conversations.** Choose **Start new session from here** from the menu on one of my answers. You can continue either session independently.",
-      "**Added shortcuts for navigating long conversations.** Preview your earlier questions using the markers beside the conversation, then select one to jump to my answer.",
-      "**Added model provider settings.** In **Settings → Model providers**, you can connect providers, choose a default model and reasoning level for new sessions, or reset a provider’s credentials for the current profile.",
-      "**Added controls for local models.** You can check the size of installed GGUF files and adjust llama.cpp settings such as the context window.",
-      "**Expanded attachment support.** You can send me exported session archives, Parquet datasets, SQLite databases and MKV videos for local inspection."
+      "**Added file and folder search to the message box.** You can find matches in your home directory and attached workspace folders. When names match, you can tell files apart by their folders.",
+      "**Added Desktop controls to the system tray.** You can restart the server without changing whether I start at login. On macOS, my menu bar icon adapts to light and dark backgrounds.",
+      "**Added a reminder for pending updates.** If an update has been ready for a week, I’ll remind you in the sidebar to restart."
     ],
     "improvements": [
-      "**Gave you more control over personalization.** Choose notes and messages separately for each app. I’ll group what I find by topic and show you the sources so you can edit or remove individual details and undo changes.",
-      "**Reduced the work needed during setup.** I can prepare two tools at once in Desktop. On new profiles, you can add Slidev as an extension when you need to create presentations."
+      "**Made update downloads easier to track.** A ring around the cloud icon shows progress. Hover over it to see the exact percentage.",
+      "**Made my answers more direct.** I’ll use charts more often to show comparisons and distributions, and tables when you need to look up exact values."
     ],
     "fixes": [
-      "**Fixed missing conversation history during personalization.** I now follow Pi’s configured session directory and read messages from both current and older OpenCode databases.",
-      "**Fixed the return to Desktop after browser sign-in on Linux.** I bring the active window back into focus so you can continue setup.",
-      "**Fixed missing tool names during setup.** I now show which tool I’m installing."
+      "**Fixed startup failures caused by unfamiliar profile settings.** I can open profiles saved by newer versions while still checking the settings I recognize.",
+      "**Fixed a problem with clearing provider credentials.** After you reset a connection, I won’t reconnect using the same credentials from the process environment.",
+      "**Shortened the wait when the server exits during Desktop startup.** I’ll report the failure right away so you can check the logs.",
+      "**Freed up space for sessions in the sidebar.** Inbox and Files now scroll with your sessions while search and the new session button stay in reach."
     ],
     "removed": []
   }
