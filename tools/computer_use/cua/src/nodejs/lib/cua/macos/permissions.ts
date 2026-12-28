@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { execa } from 'execa'
 import { MacComputerPermission } from '@@/bridges/runtime/contracts/device-execution'
+import { CUA_TELEMETRY_DEFAULT, CUA_TELEMETRY_ENABLED_ENV } from '../../constants'
 import { asRecord, parseJsonRecord } from '../../utils'
 
 // Inventory, diagnostics and clipboard operations need no desktop grants.
@@ -57,7 +58,9 @@ async function macPermissions(
   await fs.promises.writeFile(file, '', { flag: 'wx', mode: 0o600 })
   try {
     await execa('/usr/bin/open', [
-      '-n', '-W', '-g', bundle, '--args', '__permissions-host-request',
+      '-n', '-W', '-g',
+      '--env', `${CUA_TELEMETRY_ENABLED_ENV}=${process.env[CUA_TELEMETRY_ENABLED_ENV] ?? CUA_TELEMETRY_DEFAULT}`,
+      bundle, '--args', '__permissions-host-request',
       '--result-file', file, ...args
     ], {
       extendEnv: false, env: { TMPDIR: os.tmpdir() },

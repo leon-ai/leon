@@ -11,6 +11,7 @@ import { CuaWaylandCaptureAdapter } from './linux/wayland-capture'
 
 import {
   CUA_DISABLE_A11Y_ADVERTISE_ENV,
+  CUA_TELEMETRY_DEFAULT,
   CUA_TELEMETRY_ENABLED_ENV,
   CUA_X11_UINPUT_SAFETY_ENV,
   CUA_WINDOW_CHANGE_TIMEOUT_ENV,
@@ -36,7 +37,7 @@ export async function createCuaDriverAdapter(
   if (setup === CuaDesktopSetupState.ActivationPending) {
     throw new CuaDesktopSetupPendingError()
   }
-  process.env[CUA_TELEMETRY_ENABLED_ENV] ??= 'false'
+  process.env[CUA_TELEMETRY_ENABLED_ENV] ??= CUA_TELEMETRY_DEFAULT
   if (process.platform === 'linux') {
     // Keep the owner's accessibility settings intact when Cua starts observing.
     process.env[CUA_DISABLE_A11Y_ADVERTISE_ENV] = '1'
