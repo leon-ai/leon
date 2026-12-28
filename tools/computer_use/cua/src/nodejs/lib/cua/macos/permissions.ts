@@ -9,6 +9,10 @@ import { execa } from 'execa'
 import { MacComputerPermission } from '@@/bridges/runtime/contracts/device-execution'
 import { asRecord, parseJsonRecord } from '../../utils'
 
+// Inventory, diagnostics and clipboard operations need no desktop grants.
+const WITHOUT_DESKTOP_ACCESS = new Set([
+  'list_apps', 'list_windows', 'health_report', 'clipboard_read', 'clipboard_write', 'stop_recording'
+])
 const PERMISSION_TIMEOUT_MS = 15_000
 const GRANT_CHECK_INTERVAL_MS = 2_000
 const MAX_GRANT_CHECKS = 45
@@ -36,7 +40,7 @@ function missingPermission(status: Record<string, unknown>): MacComputerPermissi
 export function macDriverBundle(binary: string): string {
   const bundle = path.resolve(fs.realpathSync(binary), '../../..')
   if (path.extname(bundle) !== '.app') {
-    throw new Error('Cua Live requires the macOS application bundle.')
+    throw new Error('Cua requires the macOS application bundle.')
   }
   return bundle
 }
@@ -78,17 +82,15 @@ export class MacPermissions {
   private readonly requested = new Set<MacComputerPermission>()
 
   /**
-   * Request one missing grant at a time during Live setup. Only macOS can
-   * approve it. Never repeat a declined prompt on every observation.
+   * Check the same signed app before either native or Live access, even
+   * when an inventory call already started the worker.
    */
-  public async ensureLive(
-    binary: string,
-    input: Pick<ToolExecutionContext, 'onProgress' | 'signal'>
-  ): Promise<void> {
-    if (this.captureReady) {
+  public async ensure(input: ToolExecutionContext): Promise<void> {
+    if (this.captureReady || !input.getDriverPath || WITHOUT_DESKTOP_ACCESS.has(input.functionName)) {
       return
     }
-    const bundle = macDriverBundle(binary)
+
+    const bundle = macDriverBundle(await input.getDriverPath())
     const readStatus = async (): Promise<MacComputerPermission | undefined> => {
       return missingPermission(await macPermissions(bundle, ['--status-only'], input.signal))
     }
