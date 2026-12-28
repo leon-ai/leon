@@ -3,7 +3,12 @@
   Leon
 </h1>
 
-<p align="center"><em>Your open-source personal AI assistant.</em></p>
+<p align="center">Your open-source personal AI assistant.</p>
+
+<p align="center">
+  <em>The Internet has enough AI slop.<br>
+  We started building Leon in 2017, by pure passion and obsession for personal AI.</em>
+</p>
 
 <p align="center">
   🇬🇧 <a href="./README.md">English</a> ·

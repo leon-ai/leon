@@ -3,7 +3,12 @@
   Leon
 </h1>
 
-<p align="center"><em>你的开源个人 AI 助手。</em></p>
+<p align="center">你的开源个人 AI 助手。</p>
+
+<p align="center">
+  <em>网上粗制滥造的 AI 产品已经够多了。<br>
+  2017 年，我们开始做 Leon，纯粹是因为对个人 AI 的热爱已经到了痴迷的地步。</em>
+</p>
 
 <p align="center">
   🇬🇧 <a href="./README.md">English</a> ·
