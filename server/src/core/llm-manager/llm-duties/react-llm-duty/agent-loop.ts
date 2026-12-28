@@ -91,7 +91,9 @@ import {
 } from './computer-use-convergence'
 import {
   buildBoundedToolObservation,
+  completeFileEvidence,
   createAgentTextPreview,
+  isSuccessfulFileOperation,
   projectSettledAgentEvidence,
   retainRecentToolImages,
   UI_TOOLKIT_IDS
@@ -2061,8 +2063,11 @@ function buildCompletionReviewEvidence(
   const requests = new Map(source.flatMap((message) => message.role === 'assistant'
     ? (message.toolCalls ?? []).map((call) => [call.id, call.function.arguments] as const)
     : []))
+  // The current plan is supplied separately. Its revisions are not evidence
+  // that the agent performed any of the requested actions.
   const observations = source.flatMap((message) =>
-    message.role === 'tool' && typeof message.content === 'string'
+    message.role === 'tool' && message.toolName !== AGENT_PLAN_TOOL_NAME &&
+    typeof message.content === 'string'
     ? [{
         function: message.toolName,
         id: message.toolCallId,
@@ -2084,6 +2089,11 @@ function buildCompletionReviewEvidence(
     ...observations
   ].reverse().map(({ function: tool, id, requestedInput, observation }) => {
     const result = parseToolCallArguments(observation)
+    const file = completeFileEvidence(result)
+    if (file) {
+      // The reviewer needs the resolved source and its text, not an edit token.
+      delete file['contentHash']
+    }
 
     return {
       reference: {
@@ -2093,9 +2103,9 @@ function buildCompletionReviewEvidence(
         artifact: result?.['output_log_path'],
         execution_id: (result?.['execution'] as { id?: unknown } | undefined)?.id
       },
-      result,
-      observation,
-      requestedInput
+      result: file ?? result,
+      observation: file ? JSON.stringify(file) : observation,
+      requestedInput: file ? undefined : requestedInput
     }
   })
   let remainingChars = TOOL_RESULT_INLINE_MAX_CHARS - '[]'.length
@@ -2120,8 +2130,13 @@ function buildCompletionReviewEvidence(
       : observation.length > AGENT_REVIEW_OBSERVATION_MAX_CHARS && result?.['data'] !== undefined
         ? buildBoundedToolObservation(result, AGENT_REVIEW_OBSERVATION_MAX_CHARS)
         : createAgentTextPreview(observation, AGENT_REVIEW_OBSERVATION_MAX_CHARS)
+    // A successful write returns a receipt. The submitted document is in
+    // the arguments, so give it the same preview space as a read.
+    const inputLimit = isSuccessfulFileOperation(result, 'write')
+      ? AGENT_REVIEW_OBSERVATION_MAX_CHARS
+      : Math.floor(AGENT_REVIEW_OBSERVATION_MAX_CHARS / 3)
     const input = requestedInput
-      ? createAgentTextPreview(requestedInput, Math.floor(AGENT_REVIEW_OBSERVATION_MAX_CHARS / 3))
+      ? createAgentTextPreview(requestedInput, inputLimit)
       : undefined
     // Adding a field to the existing reference replaces the opening brace with a comma.
     const observationChars = JSON.stringify({ observation: preview }).length - 1

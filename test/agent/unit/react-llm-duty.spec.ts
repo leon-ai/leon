@@ -3008,6 +3008,36 @@ describe('continuous agent loop', () => {
     expect(JSON.stringify(callModel.mock.calls[2]?.[0])).toContain('Invoice 0003 is verified')
   })
 
+  it('reviews the submitted document alongside its write receipt within the evidence budget', async () => {
+    const content = 'Verified item and source.\n'.repeat(200)
+    const write = toolCall('write', 'file_system__file__write', { path: 'report.md', content })
+    const receipt = JSON.stringify({
+      status: 'success',
+      data: {
+        toolkit_id: 'file_system', tool_id: 'file', function_name: 'write',
+        output: { result: { success: true, data: { path: '/project/report.md', bytesWritten: content.length } } }
+      }
+    })
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: 'I saved the report.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+    await runLongAgentTurn({
+      transcript: [
+        { role: 'user', content: 'Save the verified report.' },
+        { role: 'assistant', content: '', toolCalls: [write] },
+        { role: 'tool', toolName: write.function.name, toolCallId: write.id, content: receipt }
+      ],
+      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null,
+      callModel
+    })
+
+    const evidence = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content).tool_evidence
+    expect(JSON.stringify(evidence).length).toBeLessThanOrEqual(TOOL_RESULT_INLINE_MAX_CHARS)
+    expect(evidence[0].observation).toBe(receipt)
+    expect(JSON.parse(evidence[0].requested_input).content).toBe(content)
+  })
+
   it('reviews the browser source and its full output path before repeated script metadata', async () => {
     const source = 'Verified extraction from the article.'
     const read = toolCall('read', 'browser_use__browser-use__run', { code: 'read()' })
