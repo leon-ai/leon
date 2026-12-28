@@ -123,11 +123,13 @@ async function buildDesktop() {
   await import('./build-host.mjs')
 
   const { default: contract } = await import('../.generated/runtime/bootstrap-contract.mjs')
+  const checkout = !release && !diagnostics
+  const productName = release ? desktop.productName : `${desktop.productName} (Dev)`
   const config = distributionConfig({ root: ROOT, staging, output,
-    manifest: desktop, contract, diagnostics, release })
+    manifest: { ...desktop, productName }, contract, diagnostics, release })
   // A checkout launcher must not shadow an installed copy in the app menu.
   const desktopName = process.platform === 'linux'
-    ? `${config.appId}${release || diagnostics ? '' : '.checkout'}.desktop`
+    ? `${config.appId}${checkout ? '.checkout' : ''}.desktop`
     : undefined
   const electronDirectory = path.dirname(require.resolve('electron/package.json'))
   const electronVersion = desktop.devDependencies.electron
@@ -162,7 +164,7 @@ async function buildDesktop() {
   await cp(diagnostics && webDist ? webDist : path.join(REPOSITORY, 'apps/web/dist'), path.join(staging, 'web'), { recursive: true })
   await writeFile(path.join(staging, 'package.json'), JSON.stringify({
     name: desktop.name,
-    productName: desktop.productName,
+    productName,
     appId: config.appId,
     desktopName,
     dataDirectoryName: desktop.dataDirectoryName,
@@ -194,7 +196,7 @@ async function buildDesktop() {
       ? `win${process.arch === 'arm64' ? '-arm64' : ''}-unpacked`
       : `linux${process.arch === 'arm64' ? '-arm64' : ''}-unpacked`)
   let linuxLauncher
-  if (desktopName && !release && !diagnostics) {
+  if (desktopName && checkout) {
     const digest = await fileDigest(windowIcon, 'sha256')
     // Give the shell a new icon path when the packaged artwork changes.
     const icon = path.join(directory, 'resources', `leon-icon-${digest}.png`)
