@@ -9,6 +9,9 @@ on:
         default: 15
   workflow_call:
     inputs:
+      release:
+        type: boolean
+        default: false
       max-input-growth:
         type: number
         default: 15
@@ -58,6 +61,8 @@ jobs:
           overwrite: true
       - name: Prepare the metrics-only report
         id: prepare
+        env:
+          LEON_RELEASE_EVAL: ${{ inputs.release }}
         if: ${{ !cancelled() }}
         run: node scripts/ci/prepare-quick-eval-report.js "$RUNNER_TEMP/quick-evals.json"
       - name: Retain the metrics-only report

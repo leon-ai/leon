@@ -1,0 +1,76 @@
+name: Verify release candidate
+
+on:
+  push:
+    branches: ['release/*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    name: Validate release source
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - id: source
+        name: Check version and content are committed
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import assert from "node:assert/strict";
+            import { createPublicKey } from "node:crypto";
+            import { RELEASE_PUBLIC_KEY } from "./scripts/distribution/signatures.js";
+            assert(RELEASE_PUBLIC_KEY, "Pin the Leon server release verification key before tagging");
+            assert.equal(createPublicKey(RELEASE_PUBLIC_KEY).asymmetricKeyType, "ed25519");
+            const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const content = JSON.parse(fs.readFileSync("release.json", "utf8"));
+            assert.equal(process.env.GITHUB_REF_NAME, `release/${version}`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=v${version}\n`);
+            assert.equal(content.version, version);
+          '
+
+  verification:
+    name: Lint, build and tests
+    needs: candidate
+    uses: ./.github/workflows/build.yml
+    with:
+      platforms: '["ubuntu-24.04"]'
+
+  desktop-verification:
+    name: Desktop build and tests
+    needs: candidate
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      package-linux: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
+      unsigned-windows: ${{ vars.LEON_RELEASE_DESKTOP == 'true' && vars.LEON_UNSIGNED_WINDOWS_TAG == needs.candidate.outputs.tag }}
+
+  quick-evals:
+    name: Quick Evals
+    needs: candidate
+    uses: ./.github/workflows/quick-evals.yml
+    with:
+      release: true
+    secrets:
+      LEON_DEEPSEEK_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
+
+  installation-and-ota:
+    name: Fresh installation and OTA
+    needs: candidate
+    uses: ./.github/workflows/fresh-install.yml
+    with:
+      verify-ota: true
+    secrets:
+      LEON_DEEPSEEK_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}

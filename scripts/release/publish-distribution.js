@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 
 import semver from 'semver'
 
+import { UNSIGNED_WINDOWS_NOTICE } from './readmes.js'
+
 import { REQUIRED_RUNTIME_PLATFORMS, RUNTIME_RELEASE_ASSET, releaseDownloadURL,
   runtimeArchiveName, UPDATE_FEED_TAG } from '../../bridges/runtime/contracts/distribution.js'
 import { fileDigest } from '../../apps/desktop/scripts/file-digest.mjs'
@@ -43,7 +45,7 @@ export function downloadTable(repository, verified, builds) {
   }
 
   if (unsignedWindows) {
-    rows.push('', '> **Windows:** This installer is unsigned while we wait for our signing certificate. Windows may warn you or block installation.')
+    rows.push('', UNSIGNED_WINDOWS_NOTICE)
   }
   return rows.join('\n')
 }
@@ -93,7 +95,7 @@ export async function advanceUpdateFeed({ feeds, verified, repository, getReleas
 }
 
 /**
- * Publishes only the exact content and commit verified by this workflow run.
+ * Publishes only the exact content and commit verified by the candidate run.
  * Uploads finish while the release is a draft so clients never see half a release.
  */
 export async function publishDistribution({ publicKey } = {}) {
@@ -109,7 +111,7 @@ export async function publishDistribution({ publicKey } = {}) {
   const content = await read(RELEASE_ASSET_NAME)
   const evaluation = await read(QUICK_EVAL_ASSET)
   const manifest = JSON.parse(await fs.readFile('package.json', 'utf8'))
-  assert.equal(verified.runId, process.env.GITHUB_RUN_ID, 'The receipt must belong to this workflow run')
+  assert.equal(verified.runId, process.env.LEON_CANDIDATE_RUN || process.env.GITHUB_RUN_ID, 'The receipt must belong to the verified candidate run')
   assert.equal(verified.commit, process.env.GITHUB_SHA, 'The verified commit must match the release event')
   assert.equal(await run('git', ['rev-parse', 'HEAD']), verified.commit)
   assert.equal(verified.tag, process.env.GITHUB_REF_NAME)
@@ -118,7 +120,7 @@ export async function publishDistribution({ publicKey } = {}) {
   assert.equal(content.version, verified.version)
   assert.equal(evaluation.sha, verified.commit, 'The evaluation must match the release commit')
   assert.equal(evaluation.version, verified.version, 'The evaluation must match the release version')
-  assert.equal(evaluation.runId, verified.runId, 'The evaluation must belong to this workflow run')
+  assert.equal(evaluation.runId, verified.runId, 'The evaluation must belong to the verified candidate run')
   assert.equal(evaluation.source, 'release', 'Expected a release evaluation')
   const report = publicQuickEvalReport(evaluation, evaluation)
   assert(report.results.every(({ status }) => status !== 'Failed'), 'Quick Evals must pass before publication')

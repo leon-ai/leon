@@ -6,6 +6,8 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 
+import { verifiedCandidate } from './candidate.js'
+import { syncReadmes, waitForPublication } from './readmes.js'
 import { isGitHubPrerelease } from '../distribution/release-version.js'
 import { RELEASE_SOURCE_NAME, selectPreviousDistribution, validateReleaseContent,
   type PublishedDistribution } from './release-content'
@@ -22,9 +24,9 @@ const semver = createRequire(import.meta.url)('semver') as {
 
 /**
  * Prepares reviewed release content, then pushes one immutable version tag from
- * a clean, already-pushed commit. GitHub's release gates own all publication.
+ * a verified branch. Synchronize Desktop links once publication succeeds.
  */
-export async function release({ root = process.cwd(), dryRun = false } = {}): Promise<void> {
+export async function release({ root = process.cwd(), dryRun = false, syncOnly = false } = {}): Promise<void> {
   const run = async (command: string, args: string[]): Promise<string> =>
     (await execute(command, args, { cwd: root, timeout: COMMAND_TIMEOUT_MS,
       maxBuffer: 16 * 1_024 * 1_024, windowsHide: true })).stdout.trim()
@@ -44,6 +46,12 @@ export async function release({ root = process.cwd(), dryRun = false } = {}): Pr
   const name = segments[1]!
   segments[1] = name.endsWith('.git') ? name.slice(0, -4) : name
   const repository = { nameWithOwner: segments.join('/'), url: `https://github.com/${segments.join('/')}` }
+  const tag = `v${version}`
+  if (syncOnly) {
+    await syncReadmes(git, repository.nameWithOwner, tag, dryRun)
+    return
+  }
+
   const api = new URL(process.env['GITHUB_API_URL'] ?? 'https://api.github.com')
   const token = process.env['GH_TOKEN'] ?? process.env['GITHUB_TOKEN']
   const published: PublishedDistribution[] = []
@@ -72,7 +80,6 @@ export async function release({ root = process.cwd(), dryRun = false } = {}): Pr
     .map((line) => line.split('\t')[1]).filter((ref): ref is string => Boolean(ref))
   const tags = refs.filter((ref) => ref.startsWith(CORE_TAG_PREFIX) && !ref.endsWith('^{}'))
     .map((ref) => ref.slice(TAG_PREFIX.length)).filter((tag) => semver.valid(tag))
-  const tag = `v${version}`
   assert(!refs.includes(`${TAG_PREFIX}${tag}`), `${tag} already exists upstream. Check its Actions run; do not reuse published tags.`)
   // Pushed tags count as used versions even if their release gates failed.
   selectPreviousDistribution([...published, ...tags.map((tag_name) => ({
@@ -108,6 +115,8 @@ export async function release({ root = process.cwd(), dryRun = false } = {}): Pr
   const commit = await git('rev-parse', 'HEAD')
   const upstream = await git('ls-remote', 'origin', `refs/heads/${branch}`)
   assert.equal(upstream.split('\t')[0], commit, 'Push the current branch to origin before releasing.')
+  assert.equal(branch, `release/${version}`, 'Run the release from the matching release branch')
+  const candidate = await verifiedCandidate(repository.nameWithOwner, version, commit)
   const localTags = (await git('tag', '--list', tag)).split('\n')
   if (localTags.includes(tag)) {
     assert.equal(await git('rev-parse', `${tag}^{commit}`), commit, 'The local release tag points to another commit.')
@@ -120,12 +129,17 @@ export async function release({ root = process.cwd(), dryRun = false } = {}): Pr
     }
     await git('push', 'origin', `${TAG_PREFIX}${tag}:${TAG_PREFIX}${tag}`)
   }
-  console.log(`GitHub gates build and publish Leon. Verified desktop installers join the same product release when desktop delivery is enabled.\n${repository.url}/actions/workflows/release.yml`)
+  if (!dryRun && candidate.desktop) {
+    console.log(`Waiting for publication before updating downloads. Resume with pnpm release --sync-readmes.\n${repository.url}/actions/workflows/release.yml`)
+    await waitForPublication(repository.nameWithOwner, tag, commit)
+    await syncReadmes(git, repository.nameWithOwner, tag, false)
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  assert(process.argv.slice(2).every((argument) => argument === '--dry-run'), 'Supported option: --dry-run')
-  release({ dryRun: process.argv.includes('--dry-run') }).catch((error: unknown) => {
+  assert(process.argv.slice(2).every((argument) => ['--dry-run', '--sync-readmes'].includes(argument)),
+    'Supported options: --dry-run, --sync-readmes')
+  release({ dryRun: process.argv.includes('--dry-run'), syncOnly: process.argv.includes('--sync-readmes') }).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = 1
   })

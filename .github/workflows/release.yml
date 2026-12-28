@@ -1,4 +1,3 @@
-# A version tag requests publication after the server and Desktop checks pass.
 name: Release
 
 on:
@@ -14,37 +13,27 @@ concurrency:
 
 jobs:
   candidate:
-    name: Validate release source
+    name: Match the tag to a verified candidate
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.verify.outputs.run }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.sha }}
-      - name: Check version and content are committed
-        run: |
-          node --input-type=module -e '
-            import fs from "node:fs";
-            import assert from "node:assert/strict";
-            import { createPublicKey } from "node:crypto";
-            import { RELEASE_PUBLIC_KEY } from "./scripts/distribution/signatures.js";
-            assert(RELEASE_PUBLIC_KEY, "Pin the Leon server release verification key before tagging");
-            assert.equal(createPublicKey(RELEASE_PUBLIC_KEY).asymmetricKeyType, "ed25519");
-            const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            const content = JSON.parse(fs.readFileSync("release.json", "utf8"));
-            assert.equal(process.env.GITHUB_REF_NAME, `v${version}`);
-            assert.equal(content.version, version);
-          '
+          persist-credentials: false
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEON_RELEASE_DESKTOP: ${{ vars.LEON_RELEASE_DESKTOP }}
+          LEON_UNSIGNED_WINDOWS_TAG: ${{ vars.LEON_UNSIGNED_WINDOWS_TAG }}
+        run: node scripts/release/candidate.js
 
-  verification:
-    name: Lint, build and tests
-    needs: candidate
-    uses: ./.github/workflows/build.yml
-    with:
-      platforms: '["ubuntu-24.04"]'
-
-  desktop-verification:
-    name: Desktop build and tests
+  signing:
+    name: Sign Desktop installers
+    if: vars.LEON_RELEASE_DESKTOP == 'true'
     needs: candidate
     permissions:
       contents: read
@@ -60,30 +49,18 @@ jobs:
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     with:
-      package-linux: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
-      sign-macos: ${{ vars.LEON_RELEASE_DESKTOP == 'true' }}
-      sign-windows: ${{ vars.LEON_RELEASE_DESKTOP == 'true' && vars.LEON_UNSIGNED_WINDOWS_TAG != github.ref_name }}
-      unsigned-windows: ${{ vars.LEON_RELEASE_DESKTOP == 'true' && vars.LEON_UNSIGNED_WINDOWS_TAG == github.ref_name }}
-
-  quick-evals:
-    name: Quick Evals
-    needs: candidate
-    uses: ./.github/workflows/quick-evals.yml
-    secrets:
-      LEON_DEEPSEEK_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
-
-  installation-and-ota:
-    name: Fresh installation and OTA
-    needs: candidate
-    uses: ./.github/workflows/fresh-install.yml
-    with:
-      verify-ota: true
-    secrets:
-      LEON_DEEPSEEK_API_KEY: ${{ secrets.LEON_DEEPSEEK_API_KEY }}
+      signing-only: true
+      sign-macos: true
+      sign-windows: ${{ vars.LEON_UNSIGNED_WINDOWS_TAG != github.ref_name }}
 
   publish:
     name: Publish verified release
-    needs: [verification, desktop-verification, quick-evals, installation-and-ota]
+    needs: [candidate, signing]
+    if: >-
+      !cancelled() && needs.candidate.result == 'success' &&
+      (needs.signing.result == 'success' || (vars.LEON_RELEASE_DESKTOP != 'true' && needs.signing.result == 'skipped'))
+    env:
+      LEON_CANDIDATE_RUN: ${{ needs.candidate.outputs.run }}
     environment:
       name: release
       deployment: false
@@ -106,17 +83,17 @@ jobs:
       - name: Read verified release content
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name verified-release --dir "$RUNNER_TEMP/leon-release"
+        run: gh run download "$LEON_CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" --name verified-release --dir "$RUNNER_TEMP/leon-release"
 
       - name: Read verified platform runtimes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'core-runtime-*' --dir "$RUNNER_TEMP/leon-runtimes"
+        run: gh run download "$LEON_CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" --pattern 'core-runtime-*' --dir "$RUNNER_TEMP/leon-runtimes"
 
       - name: Read verified Quick Evals
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name leon-quick-evals --dir "$RUNNER_TEMP/leon-release"
+        run: gh run download "$LEON_CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" --name leon-quick-evals --dir "$RUNNER_TEMP/leon-release"
 
       - uses: pnpm/action-setup@v6.1.1
         with:
@@ -129,8 +106,15 @@ jobs:
         if: vars.LEON_RELEASE_DESKTOP == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          LEON_UNSIGNED_WINDOWS_TAG: ${{ vars.LEON_UNSIGNED_WINDOWS_TAG }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'desktop-release-*' --dir "$RUNNER_TEMP/leon-desktop"
+          for platform in linux-x64 linux-arm64 darwin-arm64 win32-x64; do
+            run="$LEON_CANDIDATE_RUN"
+            if [[ "$platform" == darwin-* || ("$platform" == win32-* && "$LEON_UNSIGNED_WINDOWS_TAG" != "$GITHUB_REF_NAME") ]]; then
+              run="$GITHUB_RUN_ID"
+            fi
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "desktop-release-$platform" --dir "$RUNNER_TEMP/leon-desktop/$platform"
+          done
           echo "LEON_DESKTOP_ASSETS=$RUNNER_TEMP/leon-desktop" >> "$GITHUB_ENV"
 
       - name: Publish completed draft
@@ -143,8 +127,11 @@ jobs:
         run: node scripts/release/publish-distribution.js
 
   archive-quick-evals:
-    needs: publish
+    needs: [candidate, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     uses: ./.github/workflows/archive-quick-eval.yml
+    with:
+      candidate-run: ${{ needs.candidate.outputs.run }}
     permissions:
       contents: write
       actions: read

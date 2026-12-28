@@ -2,6 +2,9 @@ name: Archive Quick Evals
 
 on:
   workflow_call:
+    inputs:
+      candidate-run:
+        type: string
 
 permissions:
   contents: write
@@ -21,8 +24,9 @@ jobs:
           package-manager-cache: false
       - name: Archive the evaluated commit
         env:
+          LEON_EVAL_RUN: ${{ inputs.candidate-run || github.run_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name leon-quick-evals --dir "$RUNNER_TEMP/quick-evals"
+          gh run download "$LEON_EVAL_RUN" --repo "$GITHUB_REPOSITORY" --name leon-quick-evals --dir "$RUNNER_TEMP/quick-evals"
           gh auth setup-git
           node scripts/ci/archive-quick-eval.js "$RUNNER_TEMP/quick-evals/leon-quick-evals.json" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"

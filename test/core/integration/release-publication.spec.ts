@@ -240,6 +240,14 @@ it.skipIf(process.platform === 'win32')('publishes installers in the product dra
   await fs.writeFile(path.join(output, 'leon-release.json'), JSON.stringify(policy))
   env['LEON_DESKTOP_ASSETS'] = path.join(root, 'desktop')
   await createDesktopReceipts(env['LEON_DESKTOP_ASSETS'], { version: VERSION, commit, runId: '42' })
+  env['LEON_CANDIDATE_RUN'] = '42'
+  env['GITHUB_RUN_ID'] = '43'
+  // Linux packages come from the candidate, native signatures from the tag.
+  for (const platform of ['darwin-arm64', 'win32-x64']) {
+    const receipt = path.join(env['LEON_DESKTOP_ASSETS'], platform, 'desktop-verification.json')
+    const verified = JSON.parse(await fs.readFile(receipt, 'utf8'))
+    await fs.writeFile(receipt, JSON.stringify({ ...verified, runId: '43' }))
+  }
   env['INCOMPLETE_UPLOAD'] = 'true'
   await expect(publish()).rejects.toThrow()
   expect(JSON.parse(await fs.readFile(statePath, 'utf8'))).toMatchObject({

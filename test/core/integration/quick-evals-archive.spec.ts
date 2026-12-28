@@ -46,7 +46,7 @@ it('archives concurrent eval attempts on a single branch and skips identical ret
     await fs.writeFile(releaseFile, JSON.stringify({
       ...JSON.parse(stored), runId: '43', source: 'release', recordedAt: 1_800_000_000_003
     }))
-    await execute(process.execPath, [script, releaseFile, repository], { env: { ...env, GITHUB_RUN_ID: '43', GITHUB_REF_TYPE: 'tag' } })
+    await execute(process.execPath, [script, releaseFile, repository], { env: { ...env, LEON_EVAL_RUN: '43', GITHUB_RUN_ID: '44', GITHUB_REF_TYPE: 'tag' } })
     const index = JSON.parse(await git('show', 'eval-history:quick-evals/index.json'))
     expect(index.runs.every(({ committedAt }: { committedAt: number }) => committedAt === 1_799_000_000_000)).toBe(true)
     expect(index.runs.map(({ source, runId, attempt }: { source: string, runId: string, attempt: number }) =>

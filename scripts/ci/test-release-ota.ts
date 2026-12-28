@@ -97,10 +97,9 @@ export async function verifyReleaseOTA(): Promise<void> {
 
   try {
     const version = (JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8')) as { version: string }).version
-    const tag = process.env['GITHUB_REF_NAME'] ?? `v${version}`
+    const tag = `v${version}`
     const commit = await git(['rev-parse', 'HEAD'])
     assert.equal(commit, process.env['GITHUB_SHA'] ?? commit, 'Verify the exact release commit')
-    assert.equal(await git(['rev-parse', `${tag}^{commit}`]), commit, 'The candidate tag must resolve to the tested commit')
     const content = validateReleaseContent(JSON.parse(fs.readFileSync(path.join(source, RELEASE_SOURCE_NAME), 'utf8')), version, tag)
     const repository = process.env['GITHUB_REPOSITORY']
     assert(repository, 'GITHUB_REPOSITORY is required')
@@ -112,7 +111,11 @@ export async function verifyReleaseOTA(): Promise<void> {
     let targetHead = commit
 
     if (previous) {
-      upstream = await git(['remote', 'get-url', 'origin'])
+      // Exercise the real tag fetch against a private remote without reserving the public version.
+      const candidate = path.join(home, 'candidate.git')
+      await git(['clone', '--bare', '--shared', source, candidate])
+      await git(['tag', tag, commit], candidate)
+      upstream = pathToFileURL(candidate).href
     } else {
       // No published version can yet run OTA. Seed a clearly identified smoke
       // upgrade from candidate source; never claim this tests a legacy upgrade.

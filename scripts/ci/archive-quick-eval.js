@@ -17,7 +17,7 @@ const [filename, remote] = process.argv.slice(2)
 const input = JSON.parse(await fs.readFile(filename, 'utf8'))
 const source = process.env.GITHUB_REF_TYPE === 'tag' ? 'release' : 'development'
 assert.equal(input.sha, process.env.GITHUB_SHA, 'The evaluation must match the workflow commit')
-assert.equal(input.runId, process.env.GITHUB_RUN_ID, 'The evaluation must come from this workflow run')
+assert.equal(input.runId, process.env.LEON_EVAL_RUN || process.env.GITHUB_RUN_ID, 'The evaluation must come from this workflow run')
 assert.equal(input.source, source, 'The evaluation source must match the workflow')
 assert(remote, 'An archive repository is required')
 

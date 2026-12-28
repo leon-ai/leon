@@ -26,7 +26,8 @@ export async function listRuntimeSources(source, assets = []) {
     ':(glob)**/src/**', ':(glob)**/scripts/**', ':(glob)**/runtime/**',
     ':(glob)**/AGENTS.md', 'docs/reference', ':(exclude)apps/web-legacy'
   ]
-  const revision = process.env.GITHUB_REPOSITORY === 'leon-ai/leon' && process.env.GITHUB_REF_TYPE === 'tag'
+  const revision = process.env.GITHUB_REPOSITORY === 'leon-ai/leon' &&
+    (process.env.GITHUB_REF_TYPE === 'tag' || process.env.GITHUB_REF?.startsWith('refs/heads/release/'))
     ? process.env.GITHUB_SHA : undefined
   if (revision) {
     assert.equal((await execute('git', ['rev-parse', 'HEAD'], { cwd: source })).stdout.trim(), revision,

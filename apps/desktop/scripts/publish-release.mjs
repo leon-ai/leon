@@ -68,7 +68,10 @@ export async function collectDesktopAssets(directory, verified, output, reposito
     assert.equal(receipt.version, version)
     assert.equal(receipt.feedURL, feedURL)
     assert.equal(receipt.commit, verified.commit)
-    assert.equal(receipt.runId, verified.runId)
+    // Native signatures are issued only by the protected tag workflow.
+    const signedHere = platform === 'darwin-arm64' || (platform === 'win32-x64' && !unsignedWindows)
+    const expectedRun = signedHere && process.env.LEON_CANDIDATE_RUN ? process.env.GITHUB_RUN_ID : verified.runId
+    assert.equal(receipt.runId, expectedRun)
     assert(REQUIRED_RUNTIME_PLATFORMS.includes(platform) && !downloads.has(platform), 'Unexpected or duplicated platform')
     assert.equal(receipt.installedAndRelaunched, true, 'Installation and update checks are required')
     if (platform === 'win32-x64') {
