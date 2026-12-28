@@ -1576,6 +1576,37 @@ describe('agent context budget', () => {
     ] }])).toBeNull()
   })
 
+  it('keeps full file text and edit safeguards without replaying page metadata', () => {
+    const page = {
+      path: '/project/report.md', content: 'Done', contentHash: 'snapshot',
+      modelContextId: 'report', offsetChars: 0, returnedChars: 4,
+      totalChars: 4, truncated: false, nextOffsetChars: null,
+      repositoryInstructions: [{ content: 'Keep the heading.' }]
+    }
+    const read = (id: string, totalChars: number): AgentToolTranscriptMessage => ({
+      role: 'tool', toolCallId: id, toolName: 'file_system__file__read',
+      content: JSON.stringify({
+        status: 'success',
+        data: {
+          toolkit_id: 'file_system', tool_id: 'file', function_name: 'read',
+          output: { result: { success: true, data: { ...page, totalChars } } }
+        }
+      })
+    })
+    const source = read('source', page.totalChars)
+    const range = read('head', 40)
+
+    const [first, repeat] = reuseToolContext([source, read('repeat', page.totalChars)])
+
+    expect(JSON.parse(first!.content)).toEqual({
+      status: 'success', path: page.path, content: page.content, contentHash: page.contentHash,
+      truncated: false, repositoryInstructions: page.repositoryInstructions
+    })
+    expect(JSON.parse(repeat!.content).contentReference).toContain('source')
+    expect(reuseToolContext([range])[0]).toBe(range)
+    expect(JSON.parse(source.content).data.output.result.data).toEqual(page)
+  })
+
   it('reuses visible context, refreshes changed content and restores it after compaction', () => {
     const result = (id: string, content: string): AgentToolTranscriptMessage => ({
       role: 'tool', toolCallId: id, toolName: 'source',

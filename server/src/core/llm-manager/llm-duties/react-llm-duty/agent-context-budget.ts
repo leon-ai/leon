@@ -760,6 +760,58 @@ function findRecentToolkitIds(
 }
 
 /**
+ * Only project settled file operations. Failures and retained executions
+ * need their original diagnostics and handles.
+ */
+export function isSuccessfulFileOperation(
+  observation: Record<string, unknown> | null,
+  operation: 'read' | 'write'
+): boolean {
+  const data = readRecord(observation?.['data'])
+
+  return observation?.['status'] === 'success' && !observation['execution'] &&
+    !observation['observed_tool_failure'] && !observation['observation_compacted'] &&
+    data?.['toolkit_id'] === 'file_system' && data['tool_id'] === 'file' &&
+    data['function_name'] === operation
+}
+
+/**
+ * A complete file needs its source, text and edit safeguards in the model
+ * view. Keep paging and recovery metadata in the original execution record.
+ */
+export function completeFileEvidence(
+  observation: Record<string, unknown> | null
+): Record<string, unknown> | null {
+  if (!observation || !isSuccessfulFileOperation(observation, 'read')) {
+    return null
+  }
+
+  const data = readRecord(observation['data'])
+  const output = readRecord(data?.['output'])
+  const result = readRecord(output?.['result'])
+  const page = readRecord(result?.['data'])
+
+  if (
+    result?.['success'] !== true || !page || typeof page['path'] !== 'string' ||
+    page['truncated'] !== false || page['offsetChars'] !== 0 ||
+    typeof page['totalChars'] !== 'number' || page['returnedChars'] !== page['totalChars'] ||
+    (typeof page['content'] !== 'string' && typeof page['contentReference'] !== 'string') ||
+    typeof page['modelContextId'] !== 'string'
+  ) {
+    return null
+  }
+
+  const evidence = { ...page }
+  delete evidence['modelContextId']
+  delete evidence['returnedChars']
+  delete evidence['totalChars']
+  delete evidence['offsetChars']
+  delete evidence['nextOffsetChars']
+
+  return { status: observation['status'], ...evidence }
+}
+
+/**
  * References identical tool-owned context only when its latest full version is
  * still in this request. Rebuilding from raw history restores it after compaction
  * without sharing state across conversations or changing saved evidence.
@@ -825,14 +877,14 @@ export function reuseToolContext(
 
       // Only tool-owned output opts in. Echoed model arguments are not context.
       const projectedOutput = project(output)
-      const projected = changed
-        ? { ...message, content: JSON.stringify({
-            ...observation,
-            data: { ...data, output: projectedOutput }
-          }) }
-        : message
+      const view = changed
+        ? { ...observation, data: { ...data, output: projectedOutput } }
+        : observation
+      const file = completeFileEvidence(view)
       visible = nextVisible
-      return projected
+      return file || changed
+        ? { ...message, content: JSON.stringify(file ?? view) }
+        : message
     } catch {
       // Plain text and incomplete observations remain available verbatim.
       return message
