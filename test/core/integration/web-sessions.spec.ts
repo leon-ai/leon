@@ -378,7 +378,12 @@ describe('web conversation runtime', () => {
     const dependencies = path.join(project, 'node_modules')
     const cache = process.platform === 'darwin' ? path.join(root, 'Library', 'Caches')
       : process.platform === 'win32' ? path.join(root, 'AppData', 'Local', 'Temp') : path.join(root, '.cache')
-    for (const folder of [project, web, path.join(root, '.private'), dependencies, cache]) {
+    const excluded = [cache, dependencies]
+    if (process.platform === 'darwin') {
+      excluded.push(path.join(root, 'Library', 'Application Support', 'Example'))
+    }
+
+    for (const folder of [project, web, path.join(root, '.private'), ...excluded]) {
       await fs.mkdir(folder, { recursive: true })
       const target = path.join(folder, 'AGENTS.md')
       await fs.writeFile(target, '')
@@ -395,7 +400,7 @@ describe('web conversation runtime', () => {
       await expect.poll(() => search('AGENT')).toEqual([
         path.join(project, 'AGENTS.md'), path.join(web, 'AGENTS.md'), path.join(root, 'agent') + path.sep
       ])
-      for (const directory of [cache, dependencies]) {
+      for (const directory of excluded) {
         const browse = await request('POST', '/api/v1/file-system/list', { directory, value: '' })
         expect(browse.json().entries).toMatchObject([{ absolutePath: path.join(directory, 'AGENTS.md') }])
       }
