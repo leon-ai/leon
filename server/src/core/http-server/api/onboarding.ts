@@ -288,8 +288,7 @@ export const onboardingPlugin: FastifyPluginAsync<APIOptions> = async (app, opti
             report('cancelled')
             return reply.code(409).send({ message: 'I stopped loading the model.' })
           }
-          const reason = classifySetupFailure(error)
-          report('failed', reason === 'unknown' ? 'model_unavailable' : reason)
+          report('failed', classifySetupFailure(error))
           return reply.code(422).send({ message: LOCAL_LOAD_FAILURE })
         }
         connected = { provider: LLMProviders.LlamaCPP, name: body.model }
