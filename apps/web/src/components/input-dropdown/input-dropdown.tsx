@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type Ref } from 'react'
+import { useState, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 
 import { Dropdown } from '@/components/dropdown'
 import { Input } from '@/components/input'
@@ -53,8 +53,13 @@ export function InputDropdown({ label, fieldRef, value, placeholder, disabled = 
 /**
  * Keeps keyboard navigation identical for field and composer results.
  */
-export function InputDropdownBody({ children, ref }: { children: ReactNode, ref?: Ref<HTMLDivElement> }) {
+export function InputDropdownBody({ children, ref, onKeyDown }: {
+  children: ReactNode
+  ref?: Ref<HTMLDivElement>
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>
+}) {
   return <div ref={ref} className="input-dropdown-body" onKeyDown={(event) => {
+    onKeyDown?.(event)
     const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
     const next = getListNavigationIndex(event, { count: buttons.length,
       currentIndex: buttons.indexOf(document.activeElement as HTMLButtonElement), loop: true })

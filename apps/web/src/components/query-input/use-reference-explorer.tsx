@@ -65,16 +65,31 @@ export function useReferenceExplorer(field: RefObject<HTMLTextAreaElement | null
     setQuery(query.slice(0, start) + text + suffix)
   }
 
-  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (!open || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+  function firstEntry() {
+    return results.current?.querySelector<HTMLButtonElement>('button[data-entry]')
+  }
+
+  function keyDown(event: KeyboardEvent<HTMLElement>) {
+    if (!open || event.nativeEvent.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
       return
     }
 
-    if (event.key !== 'Enter' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') {
+    const inField = event.target === field.current
+    if (event.key === 'Tab') {
+      // Leave normal focus traversal available when there is no suggestion.
+      const target = inField ? firstEntry() : event.target
+      if (target instanceof HTMLButtonElement && !target.disabled) {
+        event.preventDefault()
+        target.click()
+      }
       return
     }
 
-    const first = results.current?.querySelector<HTMLButtonElement>('button[data-entry]')
+    if (!inField || (event.key !== 'Enter' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) {
+      return
+    }
+
+    const first = firstEntry()
     // Enter belongs to the explorer even while a lookup is pending.
     event.preventDefault()
     if (event.key === 'Enter') {
@@ -97,7 +112,7 @@ export function useReferenceExplorer(field: RefObject<HTMLTextAreaElement | null
     popup: open && <Dropdown anchorRef={form} externalTrigger={field} open matchTriggerWidth height={INPUT_DROPDOWN_HEIGHT}
       className="input-dropdown" preferredPlacement="top" contentLabel="Reference files and folders"
       onOpenChange={() => setReference(undefined)}
-      content={() => <InputDropdownBody ref={results}>
+      content={() => <InputDropdownBody ref={results} onKeyDown={keyDown}>
         <ReferenceResults workspaceId={workspaceId} directory={reference.directory}
           filter={query.slice(reference.start + REFERENCE_TRIGGER.length, reference.end)} replace={replace} />
       </InputDropdownBody>} />

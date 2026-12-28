@@ -37,12 +37,13 @@ for (const theme of ['dark', 'light'] as const) {
     await explorer.screenshot({ path: testInfo.outputPath('references.png') })
     await field.press('ArrowDown')
     await expect(explorer.getByRole('button', { name: 'My notes' })).toBeFocused()
-    await page.keyboard.press('Enter')
+    const accept = theme === 'dark' ? 'Enter' : 'Tab'
+    await page.keyboard.press(accept)
     await expect(explorer.getByText(nested, { exact: true })).toBeVisible()
     await expect(field).toBeFocused()
     await field.pressSequentially('ind')
     await expect(explorer.getByRole('button', { name: 'index.ts' })).toBeVisible()
-    await field.press('Enter')
+    await field.press(accept)
     await expect(field).toHaveValue('Read ' + nested + 'index.ts please')
     await field.pressSequentially(' and @')
     await explorer.getByRole('button', { name: 'Reference this folder' }).click()
@@ -76,7 +77,11 @@ test('distinguishes matching filenames by folder and inserts the chosen nested p
   const explorer = page.getByRole('dialog', { name: 'Reference files and folders' })
   await expect(explorer.getByRole('button', { name: /AGENTS.md/ })).toHaveCount(2)
   await explorer.screenshot({ path: testInfo.outputPath('nested.png') })
-  await explorer.getByRole('button', { name: /apps\/web/ }).click()
+  await field.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await expect(explorer.getByRole('button', { name: /apps\/web/ })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(field).toBeFocused()
   await expect(field).toHaveValue('Read /projects/Leon/apps/web/AGENTS.md ')
 })
 
@@ -104,4 +109,23 @@ test('updates home suggestions as nested matches arrive without an attached work
   await explorer.getByRole('button', { name: /AGENTS.md/ }).click()
   await expect(field).toHaveValue('hey ' + absolutePath + ' ')
   await expect(explorer).toBeHidden()
+})
+
+test('keeps native focus traversal for Shift+Tab and a closed explorer', async ({ page, ui }) => {
+  void ui
+  await page.route('**/api/v1/file-system/list', (route) => route.fulfill({ json: {
+    success: true, directory: '/home/', parent: '/', entries: [{ name: 'draft.md', type: 'file', absolutePath: '/home/draft.md' }]
+  } }))
+  await page.goto('./')
+  const field = page.getByRole('textbox', { name: 'Message Leon' })
+  const explorer = page.getByRole('dialog', { name: 'Reference files and folders' })
+  await field.press('@')
+  await expect(explorer.getByRole('button', { name: 'draft.md' })).toBeVisible()
+  await field.press('Shift+Tab')
+  await expect(field).toHaveValue('@')
+  await expect(field).not.toBeFocused()
+  await expect(explorer).toBeHidden()
+  await field.press('Tab')
+  await expect(field).not.toBeFocused()
+  await expect(field).toHaveValue('@')
 })
