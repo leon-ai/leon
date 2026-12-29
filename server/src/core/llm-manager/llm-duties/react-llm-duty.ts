@@ -921,32 +921,20 @@ export class ReActLLMDuty extends LLMDuty {
             options.isContextRecoveryAttempt || options.isFinalizationAttempt ||
             !hasOnlyFileTools(catalog) ||
             messages.some((message) =>
-              message.role === 'tool' && message.toolName === CATALOG_SEARCH_TOOL_NAME
+              message.role === 'tool' && (
+                message.toolName === CATALOG_SEARCH_TOOL_NAME || message.toolName === AGENT_TOOLKIT_LOADER_NAME
+              )
             )
           )) {
             fileLoader = undefined
           }
           if (fileLoader) {
             const loader = fileLoader
-            tools = tools.map((tool) => {
-              if (tool.function.name === AGENT_TOOLKIT_LOADER_NAME) {
-                return loader
-              }
-
-              // The execution stream already reports each file operation. Keep
-              // planning available without requiring a second record of that work.
-              if (tool.function.name === AGENT_PLAN_TOOL_NAME) {
-                return {
-                  ...tool,
-                  function: {
-                    ...tool.function,
-                    description: 'For a requested plan or unfinished worklist, record only changed steps alongside actions. Reuse step labels and item IDs.'
-                  }
-                }
-              }
-
-              return tool
-            })
+            // Restore the full catalog after discovery. Leave the underlying
+            // registry and the tool order saved for continuations intact.
+            tools = tools
+              .filter((tool) => tool.function.name !== AGENT_PLAN_TOOL_NAME)
+              .map((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME ? loader : tool)
           }
 
           if (lookupToolName && (

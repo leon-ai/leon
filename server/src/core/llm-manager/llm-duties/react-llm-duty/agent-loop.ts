@@ -105,7 +105,7 @@ import {
   projectAgentImageBatch,
   type AgentImageBatch
 } from './agent-image-batches'
-import { parseToolCallArguments, validateToolInput } from './agent-utils'
+import { asRecord, parseToolCallArguments, validateToolInput } from './agent-utils'
 import { AgentRunDeadlineError, type AgentRunBudget } from './agent-run-budget'
 import { describeProviderConnectionFailure } from '@/core/llm-manager/llm-provider/provider-request-activity'
 
@@ -120,7 +120,7 @@ const SHELL_COMMAND = `${SHELL_TOOLKIT}.${SHELL_TOOL}.executeCommand`
 const RESULT_TOOLKIT = 'system_utilities'
 const RESULT_TOOL = 'tool_executions'
 const LOCAL_FILE_FUNCTIONS = [
-  'ripgrep.listFiles', 'file.read', 'file.write', 'file.attach'
+  'ripgrep.listFiles', 'file.read', 'file.write', 'file.patch', 'file.attach'
 ].map((name) => `${FILE_TOOLKIT}.${name}`)
 const WORKSPACE_PATH_TOKENS = /(?:^|\s)(?:(['"`])(.+?)\1|(\S+))/gu
 const AGENT_LIMIT_RECOVERY_EXECUTION_LIMIT = 8
@@ -268,7 +268,7 @@ export const LOCAL_FILE_SYSTEM_PROMPT = `${AGENT_LOOP_INSTRUCTIONS}
 - Use the provided file functions directly. Load only missing capabilities alongside independent work. Give each executable call a concise ${AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME} naming the goal and target.
 - Read known paths directly. For unknown paths list files with ripgrep. Batch independent reads, use file.patch for targeted edits and file.write for new files. Report resolved paths in the reply and deliver chat files as artifacts. Keep chat markup out of saved files.
 - Load relevant Agent Skills before specialized work. Before repository edits load the coding skill when enabled and follow repository rules and required baseline checks. Consult applicable experiences unless the owner opts out.
-- File operations already report progress and retain results. Use update_plan when the owner asks or a separate worklist is needed to resume unresolved work. Keep existing plans current alongside actions.
+- File operations already report progress and retain results. For a requested plan or a separate worklist, call load_toolkit with {} to enable update_plan.
 - For structured or multi-file analysis, use a bounded local command to combine extraction, calculation and validation when individual file tools cannot do that together. Return only relevant evidence with source paths, exceptions and counts. Keep writes and checks within the authorized scope.
 - Apply the supplied decision rules to each item, resolving conflicts from authoritative evidence. Distinguish recommendations from permission to act. Verify coverage, format and source references together. State unresolved gaps.
 - Follow the latest owner statements, temporary facts and durable defaults in that order. Use structured_knowledge for prior conversations, personal facts, earlier attachments and owner profile or memory updates. Use the toolkit loader for work outside local files.
@@ -770,17 +770,25 @@ export function mentionsWorkspacePath(input: string, workspace: string): boolean
 }
 
 /**
- * Keep the complete toolkit selection schema. Index local functions only
- * while the turn stays focused on files, with ordinary discovery for the rest.
+ * Local actions already have schemas. Keep every toolkit addressable by ID
+ * and let the model request the full index without guessing a capability.
  */
 export function localFileLoader(catalog: AgentToolCatalog): OpenAITool | undefined {
   const files = catalog.availableToolkitsById.get(FILE_TOOLKIT)
-  if (!files || catalog.restricted ||
+  const loader = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
+  if (!loader || !files || catalog.restricted ||
       files.tools.some(({ id }) => TOOLKIT_REGISTRY.getToolSatelliteDevice(FILE_TOOLKIT, id))) {
     return undefined
   }
 
-  return createToolkitLoaderTool(catalog.availableToolkitsById, files)
+  return {
+    ...loader,
+    function: {
+      ...loader.function,
+      description: 'Load missing capabilities by toolkit ID or pass {} to see the full function index and planning tools.',
+      parameters: { ...loader.function.parameters, required: [] }
+    }
+  }
 }
 
 /**
@@ -2296,7 +2304,22 @@ function buildCompletionReviewEvidence(
     // round trip can replace text, including when numbers exceed JS precision.
     for (const [index, entry] of entries.entries()) {
       const result = selected[index]?.result
-      if (result && entry['observation'] === JSON.stringify(result)) {
+      if (!result || entry['observation'] !== JSON.stringify(result)) {
+        continue
+      }
+
+      // Keep one copy of the receipt metadata so the document it verifies
+      // can fit alongside the source evidence. Preserve tool-specific fields.
+      const data = asRecord(result['data'])
+      const tool = data && [data['toolkit_id'], data['tool_id'], data['function_name']].join(AGENT_TOOL_NAME_SEPARATOR)
+      if (data && tool === entry['tool'] && result['output_log_path'] &&
+          result['output_log_path'] === entry['artifact'] && result['status'] === entry['status']) {
+        const details = { ...data }
+        delete details['toolkit_id']
+        delete details['tool_id']
+        delete details['function_name']
+        entry['observation'] = { ...result, status: undefined, output_log_path: undefined, data: details }
+      } else {
         entry['observation'] = result
       }
     }
@@ -2306,13 +2329,19 @@ function buildCompletionReviewEvidence(
     remainingChars = TOOL_RESULT_INLINE_MAX_CHARS - JSON.stringify(entries).length
     for (const [index, entry] of entries.entries()) {
       const item = selected[index]
-      const input = item?.requestedInput
-      if (!input || input.length > 2 * AGENT_REVIEW_OBSERVATION_MAX_CHARS) {
+      if (!item?.requestedInput) {
         continue
       }
 
       const command = item.reference.tool.replaceAll(AGENT_TOOL_NAME_SEPARATOR, '.') === SHELL_COMMAND
       if (!command && (!entry['observation'] || !isSuccessfulFileOperation(item.result, 'write'))) {
+        continue
+      }
+
+      // Budget the arguments sent to the tool. The display title belongs
+      // to the progress feed and can otherwise displace the submitted text.
+      const { toolInput: input } = extractToolCallInput(item.requestedInput)
+      if (input.length > 2 * AGENT_REVIEW_OBSERVATION_MAX_CHARS) {
         continue
       }
 
@@ -3291,7 +3320,12 @@ async function executeAgentToolCall(
       toolCall.function.arguments,
       'toolkit_id'
     )
+    const args = parseToolCallArguments(toolCall.function.arguments)
     if (!toolkitId) {
+      if (params.isLocalFileTurn?.() && args && !Object.keys(args).length) {
+        return { content: 'Full discovery and planning tools available.', trackedSteps }
+      }
+
       return {
         content: 'Toolkit load rejected: toolkit_id is required.',
         rejected: true,
@@ -3316,7 +3350,6 @@ async function executeAgentToolCall(
       }
     }
 
-    const args = parseToolCallArguments(toolCall.function.arguments)
     let toolId = args?.['tool_id']
     let names = args?.['functions']
     if (toolId !== undefined && (typeof toolId !== 'string' || !toolkit.tools.some((tool) => tool.id === toolId))) {
@@ -3857,20 +3890,18 @@ function enableAgentPlanTracking(catalog: AgentToolCatalog): void {
 }
 
 function createToolkitLoaderTool(
-  toolkitsById: Map<string, AgentToolkitSummary>,
-  focus?: AgentToolkitSummary
+  toolkitsById: Map<string, AgentToolkitSummary>
 ): OpenAITool {
   // Keep loaded toolkits addressable: context compaction can hide their schemas
   // temporarily, and a loader call makes that toolkit recent again.
   const toolkits = [...toolkitsById.values()]
-  const indexed = focus ? [focus] : toolkits
-  const toolkitCatalog = indexed
+  const toolkitCatalog = toolkits
     .map((toolkit) => `${toolkit.id}: ${toolkit.name} - ${toolkit.description}`)
     .join('\n')
   let remainingIndexChars = AGENT_FUNCTION_INDEX_MAX_CHARS
   // Function identifiers let the model select exact contracts in its first
   // load, without exposing every schema or changing the index as tools load.
-  const functionIndex = indexed.flatMap((toolkit) =>
+  const functionIndex = toolkits.flatMap((toolkit) =>
     toolkit.tools.flatMap((tool) => {
       const names = Object.keys(
         TOOLKIT_REGISTRY.getToolFunctions(toolkit.id, tool.id, { forAgent: true }) || {}

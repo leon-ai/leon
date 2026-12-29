@@ -26,6 +26,7 @@ import {
 } from './agent-constants'
 
 const TOOL_NAME_SEPARATOR = '__'
+const FILE_INVENTORY_TOOL_NAME = ['file_system', 'ripgrep', 'listFiles'].join(TOOL_NAME_SEPARATOR)
 export const UI_TOOLKIT_IDS = [COMPUTER_USE_TOOLKIT_ID, BROWSER_USE_TOOLKIT_ID] as const
 const SUMMARY_RECENT_EXCHANGES = 8
 const RETAINED_RESULT_PREVIEW_MAX_CHARS = 4_096
@@ -812,6 +813,52 @@ export function completeFileEvidence(
 }
 
 /**
+ * Share directory prefixes across adjacent paths in complete inventories.
+ * Keep the original order and literal separators, including on Satellites.
+ * Retained queries and the saved transcript still use the raw file records.
+ */
+function projectFileInventory(
+  message: ToolTranscriptMessage,
+  observation: Record<string, unknown>,
+  output: Record<string, unknown>
+): ToolTranscriptMessage {
+  const result = readRecord(output['result'])
+  const files = result?.['files']
+  if (observation['status'] !== 'success' || !result || result['truncated'] !== false ||
+      readRecord(result['summary'])?.['complete'] !== true ||
+      !Array.isArray(files) || !files.length) {
+    return message
+  }
+
+  const groups: { directory: string, names: string[] }[] = []
+  for (const entry of files) {
+    const record = readRecord(entry)
+    const path = record?.['text']
+    // Non-UTF-8 names carry bytes. Never convert or discard extra fields.
+    if (!record || typeof path !== 'string' || Object.keys(record).length !== 1) {
+      return message
+    }
+
+    const boundary = path.lastIndexOf(path.includes('/') ? '/' : '\\') + 1
+    const directory = path.slice(0, boundary)
+    const name = path.slice(boundary)
+    const last = groups.at(-1)
+    if (last?.directory === directory) {
+      last.names.push(name)
+    } else {
+      groups.push({ directory, names: [name] })
+    }
+  }
+
+  // Only the freshly parsed model view is changed.
+  delete result['files']
+  result['filesByDirectory'] = groups
+  const content = JSON.stringify(observation)
+
+  return content.length < message.content.length ? { ...message, content } : message
+}
+
+/**
  * References identical tool-owned context only when its latest full version is
  * still in this request. Rebuilding from raw history restores it after compaction
  * without sharing state across conversations or changing saved evidence.
@@ -822,7 +869,8 @@ export function reuseToolContext(
   let visible = new Map<string, { content: string, callId: string }>()
 
   return transcript.map((message) => {
-    if (message.role !== 'tool' || !message.content.includes('"modelContextId"')) {
+    if (message.role !== 'tool' ||
+        (message.toolName !== FILE_INVENTORY_TOOL_NAME && !message.content.includes('"modelContextId"'))) {
       return message
     }
 
@@ -873,6 +921,10 @@ export function reuseToolContext(
 
       if (!observation || !data || !output) {
         return message
+      }
+
+      if (message.toolName === FILE_INVENTORY_TOOL_NAME) {
+        return projectFileInventory(message, observation, output)
       }
 
       // Only tool-owned output opts in. Echoed model arguments are not context.

@@ -3028,9 +3028,12 @@ describe('continuous agent loop', () => {
         } } }
       }
     })
-    const write = toolCall('write', 'file_system__file__write', { path: 'report.md', content })
+    const write = toolCall('write', 'file_system__file__write', {
+      path: 'report.md', content,
+      [AGENT_TOOL_CALL_TITLE_ARGUMENT_NAME]: 'Save report'
+    })
     const receipt = JSON.stringify({
-      status: 'success',
+      status: 'success', output_log_path: '/logs/write.json',
       data: {
         toolkit_id: 'file_system', tool_id: 'file', function_name: 'write',
         output: { result: { success: true, data: { path: '/project/report.md', bytesWritten: content.length } } }
@@ -3057,7 +3060,10 @@ describe('continuous agent loop', () => {
     expect(JSON.stringify(evidence).length).toBeLessThanOrEqual(TOOL_RESULT_INLINE_MAX_CHARS)
     if (local) {
       expect(evidence[0]).toMatchObject({ path: '/project/source.txt', observation: source })
-      expect(evidence[1].observation).toEqual(JSON.parse(receipt))
+      expect(evidence[1]).toMatchObject({
+        tool: write.function.name, status: 'success', artifact: '/logs/write.json'
+      })
+      expect(evidence[1].observation).toEqual({ data: { output: JSON.parse(receipt).data.output } })
       expect(evidence[1].requested_input).toEqual({ path: 'report.md', content })
     } else {
       expect(JSON.parse(evidence[0].observation).content).toBe(source)
@@ -6492,26 +6498,27 @@ describe('continuous agent loop', () => {
     expect(mentionsWorkspacePath('Use /home/owner', '/')).toBe(false)
   })
 
-  it('keeps broader toolkit discovery available while indexing only local files', () => {
+  it('offers direct edits and deferred discovery without changing the general catalog', () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
       { toolkitId: 'weather', toolkitName: 'Weather', toolId: 'forecast', toolName: 'Forecast' }
     ])
-    coreMocks.getToolFunctions.mockReturnValue({
-      read: { description: 'Read.', parameters: { type: 'object', properties: {} } }
-    })
+    const config = { description: 'File operation.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockReturnValue({ read: config, patch: config })
     coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
     const catalog = buildAgentToolCatalog()
     const loader = localFileLoader(catalog)
     const general = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
 
-    expect(loader?.function.parameters).toEqual(general?.function.parameters)
-    expect(loader?.function.description).toContain('file.read')
+    expect(loader?.function.parameters).toEqual({ ...general?.function.parameters, required: [] })
     expect(loader?.function.description).not.toContain('forecast.read')
     expect(general?.function.description).toContain('forecast.read')
+    expect(general?.function.parameters['required']).toEqual(['toolkit_id'])
 
     const local = preloadLocalFileTools(catalog, (value) => value.length)
-    expect([...local.functionsByToolName.keys()]).toEqual(['file_system__file__read'])
+    expect([...local.functionsByToolName.keys()]).toEqual([
+      'file_system__file__read', 'file_system__file__patch'
+    ])
     expect(catalog.functionsByToolName.size).toBe(0)
     local.loadedToolNames.add('system_utilities.tool_executions')
     expect(hasOnlyFileTools(local)).toBe(true)

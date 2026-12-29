@@ -1382,6 +1382,30 @@ describe('agent context budget', () => {
     expect(original.result.stdout).toBe(stdout)
   })
 
+  it('shares repeated file prefixes without changing order, path spelling or retained records', () => {
+    const folders = ['/reports/daily/', 'C:\\work\\reports\\', '/reports/daily/']
+    const paths = folders.flatMap((folder) => ['draft.txt', 'final.txt', 'notes.txt'].map((name) => folder + name))
+    const files = paths.map((text) => ({ text }))
+    const inventory = (entries: unknown[]): AgentToolTranscriptMessage => ({
+      role: 'tool', toolName: 'file_system__ripgrep__listFiles', toolCallId: 'inventory',
+      content: JSON.stringify({
+        status: 'success', execution: { id: 'original' },
+        data: { output: { result: { files: entries, truncated: false, summary: { complete: true } } } }
+      })
+    })
+    const original = inventory(files)
+    const [view] = reuseToolContext([original])
+    const projected = JSON.parse(view!.content as string)
+    const groups: { directory: string, names: string[] }[] = projected.data.output.result.filesByDirectory
+
+    expect(groups.flatMap(({ directory, names }) => names.map((name) => directory + name))).toEqual(paths)
+    expect(projected.execution.id).toBe('original')
+    expect(original).toEqual(inventory(files))
+
+    const encoded = inventory([...files, { bytes: '/w==' }])
+    expect(reuseToolContext([encoded])).toEqual([encoded])
+  })
+
   it('keeps retained command pages readable from their original absolute cursor', () => {
     const offsetChars = 120
     const output = 'Completed asset check.\n'.repeat(520)
