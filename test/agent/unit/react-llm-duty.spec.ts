@@ -3014,8 +3014,8 @@ describe('continuous agent loop', () => {
     expect(JSON.stringify(callModel.mock.calls[2]?.[0])).toContain('Invoice 0003 is verified')
   })
 
-  it.each([false, true])('reviews the submitted document with its receipt within budget (local=%s)', async (local) => {
-    const content = 'Verified item and source.\n'.repeat(local ? 400 : 200)
+  it('reviews the submitted document alongside its source and receipt within budget', async () => {
+    const content = 'Verified item and source.\n'.repeat(400)
     const source = 'Reviewed source row.\n'.repeat(100)
     const read = toolCall('source', 'file_system__file__read', { path: 'source.txt' })
     const observation = JSON.stringify({
@@ -3044,7 +3044,6 @@ describe('continuous agent loop', () => {
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
 
     await runLongAgentTurn({
-      isLocalFileTurn: () => local,
       transcript: [
         { role: 'user', content: 'Save the verified report.' },
         { role: 'assistant', content: '', toolCalls: [read] },
@@ -3058,17 +3057,55 @@ describe('continuous agent loop', () => {
 
     const evidence = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content).tool_evidence
     expect(JSON.stringify(evidence).length).toBeLessThanOrEqual(TOOL_RESULT_INLINE_MAX_CHARS)
-    if (local) {
-      expect(evidence[0]).toMatchObject({ path: '/project/source.txt', observation: source })
-      expect(evidence[1]).toMatchObject({
-        tool: write.function.name, status: 'success', artifact: '/logs/write.json'
-      })
-      expect(evidence[1].observation).toEqual({ data: { output: JSON.parse(receipt).data.output } })
-      expect(evidence[1].requested_input).toEqual({ path: 'report.md', content })
-    } else {
-      expect(JSON.parse(evidence[0].observation).content).toBe(source)
-      expect(evidence[1].observation).toBe(receipt)
-      expect(JSON.parse(evidence[1].requested_input).content).toBe(content)
+    expect(evidence[0]).toMatchObject({ path: '/project/source.txt', observation: source })
+    expect(evidence[1]).toMatchObject({
+      tool: write.function.name, status: 'success', artifact: '/logs/write.json'
+    })
+    expect(evidence[1].observation).toEqual({ data: { output: JSON.parse(receipt).data.output } })
+    expect(evidence[1].requested_input).toEqual({ path: 'report.md', content })
+  })
+
+  it('keeps earlier source evidence when the verified batches fit together in review', async () => {
+    const source = 'Source record with verified authorization.\n'.repeat(120)
+    const batchSize = 250
+    const calls = Array.from({ length: 4 }, (_, page) =>
+      toolCall(`batch-${page}`, CALLABLE_TOOL_NAME, { page })
+    )
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: 'I verified all batches.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+    await runLongAgentTurn({
+      initialExecutionHistory: [
+        { function: callable.qualifiedName, status: 'success', observation: source }
+      ],
+      transcript: [
+        { role: 'user', content: 'Verify each batch against the authorized source.' },
+        { role: 'assistant', content: '', toolCalls: calls },
+        ...calls.map((call, page) => ({
+          role: 'tool' as const, toolName: call.function.name, toolCallId: call.id,
+          content: JSON.stringify({
+            status: 'success', output_log_path: `/logs/${call.id}`,
+            data: {
+              toolkit_id: 'test', tool_id: 'lookup', function_name: 'run',
+              rows: Array.from({ length: batchSize }, (_, row) => ({
+                id: page * batchSize + row, ok: true
+              }))
+            }
+          })
+        }))
+      ],
+      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null,
+      callModel
+    })
+
+    const evidence = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content).tool_evidence
+    expect(JSON.stringify(evidence).length).toBeLessThanOrEqual(TOOL_RESULT_INLINE_MAX_CHARS)
+    expect(evidence[0].observation).toBe(source)
+    for (const [page, call] of calls.entries()) {
+      const batch = evidence[page + 1]
+      expect(batch.artifact).toBe(`/logs/${call.id}`)
+      expect(batch.observation.data.rows).toHaveLength(batchSize)
     }
   })
 

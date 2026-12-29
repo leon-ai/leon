@@ -2186,8 +2186,7 @@ function isCompleteOptionalLookup(
  */
 function buildCompletionReviewEvidence(
   source: AgentToolTranscriptMessage[],
-  executionHistory: ExecutionRecord[],
-  localFiles: boolean
+  executionHistory: ExecutionRecord[]
 ): { entries: Record<string, unknown>[], omittedCount: number } {
   const requests = new Map(source.flatMap((message) => message.role === 'assistant'
     ? (message.toolCalls ?? []).map((call) => [call.id, call.function.arguments] as const)
@@ -2219,7 +2218,7 @@ function buildCompletionReviewEvidence(
   ].reverse().map(({ function: tool, id, requestedInput, observation }) => {
     const result = parseToolCallArguments(observation)
     const file = completeFileEvidence(result)
-    if (localFiles && typeof file?.['content'] === 'string') {
+    if (typeof file?.['content'] === 'string') {
       // Keep source identity when the text no longer fits. Embedding the
       // complete result as JSON would escape every line a second time.
       return {
@@ -2247,7 +2246,10 @@ function buildCompletionReviewEvidence(
       },
       result: file ?? result,
       observation: file ? JSON.stringify(file) : observation,
-      requestedInput: file ? undefined : requestedInput
+      // Review the arguments sent to the tool, without the activity title.
+      requestedInput: requestedInput && !file
+        ? extractToolCallInput(requestedInput).toolInput
+        : undefined
     }
   })
   let remainingChars = TOOL_RESULT_INLINE_MAX_CHARS - '[]'.length
@@ -2263,7 +2265,8 @@ function buildCompletionReviewEvidence(
   }
 
   // Count serialized fields so escaping cannot force a second cut through the list.
-  const entries: Record<string, unknown>[] = selected.map(({ reference, result, observation, requestedInput }) => {
+  const deferred: { entry: Record<string, unknown>, preview: string, chars: number }[] = []
+  const entries = selected.map(({ reference, result, observation, requestedInput }) => {
     // Browser scripts can be longer than their findings. Put the returned
     // evidence first so the reviewer sees the source rather than repeated code.
     const sourceText = browserReviewText(reference.tool, result)
@@ -2283,75 +2286,77 @@ function buildCompletionReviewEvidence(
     // Adding a field to the existing reference replaces the opening brace with a comma.
     const observationChars = JSON.stringify({ observation: preview }).length - 1
     const inputChars = JSON.stringify({ requested_input: input }).length - 1
-    const keepObservation = observationChars <= remainingChars
-    if (keepObservation) {
+    const entry: Record<string, unknown> = { ...reference }
+    if (observationChars <= remainingChars) {
+      entry['observation'] = preview
       remainingChars -= observationChars
+    } else if (preview === observation) {
+      deferred.push({ entry, preview, chars: observationChars })
     }
-    const keepInput = input !== undefined && inputChars <= remainingChars
-    if (keepInput) {
+    if (input !== undefined && inputChars <= remainingChars) {
+      entry['requested_input'] = input
       remainingChars -= inputChars
     }
 
-    return {
-      ...reference,
-      ...(keepObservation ? { observation: preview } : {}),
-      ...(keepInput ? { requested_input: input } : {})
-    }
+    return entry
   })
 
-  if (localFiles) {
-    // Encode complete results once, after choosing sources. Only a lossless
-    // round trip can replace text, including when numbers exceed JS precision.
-    for (const [index, entry] of entries.entries()) {
-      const result = selected[index]?.result
-      if (!result || entry['observation'] !== JSON.stringify(result)) {
-        continue
-      }
-
-      // Keep one copy of the receipt metadata so the document it verifies
-      // can fit alongside the source evidence. Preserve tool-specific fields.
-      const data = asRecord(result['data'])
-      const tool = data && [data['toolkit_id'], data['tool_id'], data['function_name']].join(AGENT_TOOL_NAME_SEPARATOR)
-      if (data && tool === entry['tool'] && result['output_log_path'] &&
-          result['output_log_path'] === entry['artifact'] && result['status'] === entry['status']) {
-        const details = { ...data }
-        delete details['toolkit_id']
-        delete details['tool_id']
-        delete details['function_name']
-        entry['observation'] = { ...result, status: undefined, output_log_path: undefined, data: details }
-      } else {
-        entry['observation'] = result
-      }
+  // Encode complete results once, after choosing sources. Only a lossless
+  // round trip can replace text, including when numbers exceed JS precision.
+  for (const [index, entry] of entries.entries()) {
+    const result = selected[index]?.result
+    if (!result || entry['observation'] !== JSON.stringify(result)) {
+      continue
     }
 
-    // Use spare space for the commands that establish what ran and the
-    // documents a write receipt alone cannot verify.
-    remainingChars = TOOL_RESULT_INLINE_MAX_CHARS - JSON.stringify(entries).length
-    for (const [index, entry] of entries.entries()) {
-      const item = selected[index]
-      if (!item?.requestedInput) {
-        continue
-      }
+    // Keep one copy of the receipt metadata so the document it verifies
+    // can fit alongside the source evidence. Preserve tool-specific fields.
+    const data = asRecord(result['data'])
+    const tool = data && [data['toolkit_id'], data['tool_id'], data['function_name']].join(AGENT_TOOL_NAME_SEPARATOR)
+    if (data && tool === entry['tool'] && result['output_log_path'] &&
+        result['output_log_path'] === entry['artifact'] && result['status'] === entry['status']) {
+      const details = { ...data }
+      delete details['toolkit_id']
+      delete details['tool_id']
+      delete details['function_name']
+      entry['observation'] = { ...result, status: undefined, output_log_path: undefined, data: details }
+    }
+  }
 
-      const command = item.reference.tool.replaceAll(AGENT_TOOL_NAME_SEPARATOR, '.') === SHELL_COMMAND
-      if (!command && (!entry['observation'] || !isSuccessfulFileOperation(item.result, 'write'))) {
-        continue
-      }
+  // Use spare space for the commands that establish what ran and the
+  // documents a write receipt alone cannot verify.
+  remainingChars = TOOL_RESULT_INLINE_MAX_CHARS - JSON.stringify(entries).length
+  for (const [index, entry] of entries.entries()) {
+    const item = selected[index]
+    if (!item?.requestedInput) {
+      continue
+    }
 
-      // Budget the arguments sent to the tool. The display title belongs
-      // to the progress feed and can otherwise displace the submitted text.
-      const { toolInput: input } = extractToolCallInput(item.requestedInput)
-      if (input.length > 2 * AGENT_REVIEW_OBSERVATION_MAX_CHARS) {
-        continue
-      }
+    const command = item.reference.tool.replaceAll(AGENT_TOOL_NAME_SEPARATOR, '.') === SHELL_COMMAND
+    if (!command && (!entry['observation'] || !isSuccessfulFileOperation(item.result, 'write'))) {
+      continue
+    }
 
-      const parsed = parseToolCallArguments(input)
-      const value = parsed && JSON.stringify(parsed) === input ? parsed : input
-      const extra = JSON.stringify({ ...entry, requested_input: value }).length - JSON.stringify(entry).length
-      if (extra <= remainingChars) {
-        entry['requested_input'] = value
-        remainingChars -= extra
-      }
+    const input = item.requestedInput
+    if (input.length > 2 * AGENT_REVIEW_OBSERVATION_MAX_CHARS) {
+      continue
+    }
+
+    const parsed = parseToolCallArguments(input)
+    const value = parsed && JSON.stringify(parsed) === input ? parsed : input
+    const extra = JSON.stringify({ ...entry, requested_input: value }).length - JSON.stringify(entry).length
+    if (extra <= remainingChars) {
+      entry['requested_input'] = value
+      remainingChars -= extra
+    }
+  }
+
+  // A later lookup can displace a source the reviewer needs to verify
+  // the draft. Fill space recovered from receipts with complete results.
+  for (const { entry, preview, chars } of deferred) {
+    if (chars <= remainingChars) {
+      entry['observation'] = preview
+      remainingChars -= chars
     }
   }
 
@@ -2436,8 +2441,7 @@ async function reviewAgentCompletion(
   const source = restoreCompactionSources(transcript)
   const { entries, omittedCount } = buildCompletionReviewEvidence(
     source,
-    state.executionHistory,
-    intent === 'answer' && Boolean(params.isLocalFileTurn?.())
+    state.executionHistory
   )
   const lastOwnerMessage = source.findLastIndex((message) =>
     message.role === 'user' && !message.runtimeContext

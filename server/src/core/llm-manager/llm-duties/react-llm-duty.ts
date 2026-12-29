@@ -637,11 +637,13 @@ export class ReActLLMDuty extends LLMDuty {
         )
         const addedFunctions = candidateCatalog.functionsByToolName.size - catalog.functionsByToolName.size
 
-        // A toolkit name alone cannot select among several functions. Avoid
-        // paying to reprocess a warm conversation for a speculative expansion.
+        // A matching label can occur in ordinary prose. Keep the shared
+        // discovery prefix until it identifies one function. Desktop entry
+        // points are a bounded set selected together for a fresh interaction.
+        const desktopEntry = !conversationState && matchedToolkitId === COMPUTER_USE_TOOLKIT_ID
         if (
           cost.shouldPreload &&
-          (conversationState ? addedFunctions === 1 : addedFunctions > 0) &&
+          (desktopEntry ? addedFunctions > 0 : addedFunctions === 1) &&
           candidateCatalog.loadedToolkitIds.has(matchedToolkitId)
         ) {
           catalog = candidateCatalog
