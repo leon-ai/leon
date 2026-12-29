@@ -61,7 +61,7 @@ beforeEach(() => {
   fixture.selectEndpoint.mockReset().mockImplementation(async (url: string) => url)
   fixture.get.mockReset().mockImplementation(async (url: string, options?: { responseType?: string }) =>
     options?.responseType === 'arraybuffer' ? { data: Buffer.from('GGUF') } : { data: {
-    sha: 'pinned-revision',
+    sha: LOCAL_LLM_MODELS.find((model) => url.includes(model.repository))?.revision ?? 'pinned-revision',
     siblings: LOCAL_LLM_MODELS.filter((model) => url.includes(model.repository)).flatMap((model) => [
       ...model.precisions.flatMap(({ name }) => getLocalLLMWeightFiles(model, name).map(({ repositoryPath }) => ({
         rfilename: repositoryPath, size: 1_024, lfs: { sha256: 'a'.repeat(64) }
@@ -339,6 +339,8 @@ describe('local model selection', () => {
 
     const selected = await selectLocalLLM()
 
+    expect(fixture.get.mock.calls.some(([url]) =>
+      url.includes(`/${selected.repository}/revision/${selected.revision}?`))).toBe(true)
     expect(selected).toMatchObject({
       fileName: 'Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf',
       shards: [{
