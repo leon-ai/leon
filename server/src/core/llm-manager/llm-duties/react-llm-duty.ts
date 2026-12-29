@@ -146,6 +146,12 @@ import {
   AGENT_LIMIT_FINALIZATION_INSTRUCTIONS,
   AGENT_SYSTEM_PROMPT,
   AGENT_INTERACTION_SYSTEM_PROMPT,
+  LOCAL_FILE_SYSTEM_PROMPT,
+  FILE_TOOLKIT,
+  hasOnlyFileTools,
+  localFileLoader,
+  preloadLocalFileTools,
+  mentionsWorkspacePath,
   AgentModelProviderError,
   AgentModelResponseTimeoutError,
   buildAgentConnectionGuidance,
@@ -789,9 +795,22 @@ export class ReActLLMDuty extends LLMDuty {
       const native = target.isLocal ? undefined : await LLM_PROVIDER.getAgentNativeModelCapabilities()
       this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
+      const selectedDevice = getSelectedDevice()
+      let fileLoader = canPreload && !loadedState && transcript.length === 1 &&
+        !this.files?.length && !this.additionalInstructions && !lookupToolName &&
+        (!selectedDevice || selectedDevice === CORE_DEVICE_SELECTION) &&
+        (!matchedSelection || matchedSelection.toolkitId === FILE_TOOLKIT) &&
+        mentionsWorkspacePath(originalInput, process.cwd())
+        ? localFileLoader(catalog)
+        : undefined
+      const fileSystemPrompt = fileLoader ? withPersona(LOCAL_FILE_SYSTEM_PROMPT) : undefined
+
+      if (fileLoader && !catalog.loadedToolkitIds.size) {
+        catalog = preloadLocalFileTools(catalog, this.estimateTokensFromText.bind(this))
+      }
+
       // Only an explicit Browser Use command on the owner's selected device
       // can begin with a read. An installed tool or a warm worker is insufficient.
-      const selectedDevice = getSelectedDevice()
       const inspectBrowserOnEntry = this.activeForcedToolName === BROWSER_USE_TOOL_ID && selectedDevice &&
         !this.backgroundTools && !loadedState && !caller.agentSkillContext && !this.additionalInstructions &&
         !this.files?.length && transcript.length === 1 &&
@@ -805,6 +824,7 @@ export class ReActLLMDuty extends LLMDuty {
       const result = await runAgentLoop({
         ...(native?.videoInspectionTool ? { videoInspectionTool: native.videoInspectionTool } : {}),
         turnStartedAt: this.executionStartedAt,
+        isLocalFileTurn: () => Boolean(fileLoader),
         onPresentUI: isVisible ? async (spec, purpose, surfaceId): Promise<string> => {
           const surface = await presentAurora(sessionId, traceId, spec, purpose, surfaceId)
           hasAurora = true
@@ -892,6 +912,43 @@ export class ReActLLMDuty extends LLMDuty {
             )
             await this.emitProgress(activity.content, null, activity)
           }
+          // Local tool errors can be corrected in place. Keep the same
+          // instructions for corrections until the scope or recovery mode changes.
+          if (fileLoader && (
+            activeSkill || this.activeExperiences.size || this.hasOwnerMessages ||
+            temporaryContext.hasMore || catalog.assistedProvider || catalog.auroraMode ||
+            options.isRecoveryAttempt || options.isOutputRecoveryAttempt ||
+            options.isContextRecoveryAttempt || options.isFinalizationAttempt ||
+            !hasOnlyFileTools(catalog) ||
+            messages.some((message) =>
+              message.role === 'tool' && message.toolName === CATALOG_SEARCH_TOOL_NAME
+            )
+          )) {
+            fileLoader = undefined
+          }
+          if (fileLoader) {
+            const loader = fileLoader
+            tools = tools.map((tool) => {
+              if (tool.function.name === AGENT_TOOLKIT_LOADER_NAME) {
+                return loader
+              }
+
+              // The execution stream already reports each file operation. Keep
+              // planning available without requiring a second record of that work.
+              if (tool.function.name === AGENT_PLAN_TOOL_NAME) {
+                return {
+                  ...tool,
+                  function: {
+                    ...tool.function,
+                    description: 'For a requested plan or unfinished worklist, record only changed steps alongside actions. Reuse step labels and item IDs.'
+                  }
+                }
+              }
+
+              return tool
+            })
+          }
+
           if (lookupToolName && (
             temporaryContext.hasMore || this.hasOwnerMessages || catalog.assistedProvider ||
             options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
@@ -969,7 +1026,7 @@ export class ReActLLMDuty extends LLMDuty {
               transcript,
               requestOptions.interactionFocus
                 ? interactionSystemPrompt ??= withPersona(AGENT_INTERACTION_SYSTEM_PROMPT)
-                : agentSystemPrompt,
+                : fileLoader && fileSystemPrompt ? fileSystemPrompt : agentSystemPrompt,
               availableTools, requestOptions, checkpoint, catalog.functionsByToolName
             ),
             (id, message) => this.closeStreamedToolCall(id, message),

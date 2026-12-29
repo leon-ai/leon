@@ -55,6 +55,10 @@ import {
   buildAgentToolkitPreload,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
+  hasOnlyFileTools,
+  localFileLoader,
+  preloadLocalFileTools,
+  mentionsWorkspacePath,
   offerInteractionTools,
   runAgentLoop as runAgentLoopWithCompletionReview
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-loop'
@@ -107,6 +111,7 @@ import { validateGeneratedSurfaces } from '@/core/aurora/generated-validation'
 
 const coreMocks = vi.hoisted(() => ({
   getToolDeviceSelection: vi.fn(),
+  getToolSatelliteDevice: vi.fn(),
   getToolAvailability: vi.fn(),
   getFlattenedTools: vi.fn(),
   getToolFunctions: vi.fn(),
@@ -167,6 +172,7 @@ vi.mock('@/core', () => ({
   },
   TOOLKIT_REGISTRY: {
     getToolDeviceSelection: coreMocks.getToolDeviceSelection,
+    getToolSatelliteDevice: coreMocks.getToolSatelliteDevice,
     getToolAvailability: coreMocks.getToolAvailability,
     getConnectionTools: (): never[] => [],
     getConnectionTool: (): Record<string, unknown> => ({
@@ -3008,8 +3014,20 @@ describe('continuous agent loop', () => {
     expect(JSON.stringify(callModel.mock.calls[2]?.[0])).toContain('Invoice 0003 is verified')
   })
 
-  it('reviews the submitted document alongside its write receipt within the evidence budget', async () => {
-    const content = 'Verified item and source.\n'.repeat(200)
+  it.each([false, true])('reviews the submitted document with its receipt within budget (local=%s)', async (local) => {
+    const content = 'Verified item and source.\n'.repeat(local ? 400 : 200)
+    const source = 'Reviewed source row.\n'.repeat(100)
+    const read = toolCall('source', 'file_system__file__read', { path: 'source.txt' })
+    const observation = JSON.stringify({
+      status: 'success',
+      data: {
+        toolkit_id: 'file_system', tool_id: 'file', function_name: 'read',
+        output: { result: { success: true, data: {
+          path: '/project/source.txt', content: source, modelContextId: 'source',
+          offsetChars: 0, returnedChars: source.length, totalChars: source.length, truncated: false
+        } } }
+      }
+    })
     const write = toolCall('write', 'file_system__file__write', { path: 'report.md', content })
     const receipt = JSON.stringify({
       status: 'success',
@@ -3023,8 +3041,11 @@ describe('continuous agent loop', () => {
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
 
     await runLongAgentTurn({
+      isLocalFileTurn: () => local,
       transcript: [
         { role: 'user', content: 'Save the verified report.' },
+        { role: 'assistant', content: '', toolCalls: [read] },
+        { role: 'tool', toolName: read.function.name, toolCallId: read.id, content: observation },
         { role: 'assistant', content: '', toolCalls: [write] },
         { role: 'tool', toolName: write.function.name, toolCallId: write.id, content: receipt }
       ],
@@ -3034,8 +3055,15 @@ describe('continuous agent loop', () => {
 
     const evidence = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content).tool_evidence
     expect(JSON.stringify(evidence).length).toBeLessThanOrEqual(TOOL_RESULT_INLINE_MAX_CHARS)
-    expect(evidence[0].observation).toBe(receipt)
-    expect(JSON.parse(evidence[0].requested_input).content).toBe(content)
+    if (local) {
+      expect(evidence[0]).toMatchObject({ path: '/project/source.txt', observation: source })
+      expect(evidence[1].observation).toEqual(JSON.parse(receipt))
+      expect(evidence[1].requested_input).toEqual({ path: 'report.md', content })
+    } else {
+      expect(JSON.parse(evidence[0].observation).content).toBe(source)
+      expect(evidence[1].observation).toBe(receipt)
+      expect(JSON.parse(evidence[1].requested_input).content).toBe(content)
+    }
   })
 
   it('reviews the browser source and its full output path before repeated script metadata', async () => {
@@ -6450,6 +6478,78 @@ describe('continuous agent loop', () => {
     expect(Reflect.has(offered?.['properties'] as object, 'target')).toBe(!supported)
     expect((offered?.['required'] as string[]).includes('steps')).toBe(supported)
     expect(catalog.functionsByToolName.get(name)?.functionConfig.parameters).toEqual(parameters)
+  })
+
+  it('recognizes workspace paths without matching siblings, URLs or escaping paths', () => {
+    expect(mentionsWorkspacePath('Compare `/work/reports`', '/work')).toBe(true)
+    expect(mentionsWorkspacePath('Read C:\\work\\old\\..\\memo.txt', 'C:/work')).toBe(true)
+    expect(mentionsWorkspacePath('Visit https://example.org/work/data', '/work')).toBe(false)
+    expect(mentionsWorkspacePath('Use "/my work/reports"', '/my work')).toBe(true)
+    expect(mentionsWorkspacePath('Use "/work/my files/../../other"', '/work')).toBe(false)
+    expect(mentionsWorkspacePath('Use /workshop/data', '/work')).toBe(false)
+    expect(mentionsWorkspacePath('Use /work/../elsewhere', '/work')).toBe(false)
+    expect(mentionsWorkspacePath('Use D:\\work\\memo.txt', 'C:\\work')).toBe(false)
+    expect(mentionsWorkspacePath('Use /home/owner', '/')).toBe(false)
+  })
+
+  it('keeps broader toolkit discovery available while indexing only local files', () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: 'weather', toolkitName: 'Weather', toolId: 'forecast', toolName: 'Forecast' }
+    ])
+    coreMocks.getToolFunctions.mockReturnValue({
+      read: { description: 'Read.', parameters: { type: 'object', properties: {} } }
+    })
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    const catalog = buildAgentToolCatalog()
+    const loader = localFileLoader(catalog)
+    const general = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
+
+    expect(loader?.function.parameters).toEqual(general?.function.parameters)
+    expect(loader?.function.description).toContain('file.read')
+    expect(loader?.function.description).not.toContain('forecast.read')
+    expect(general?.function.description).toContain('forecast.read')
+
+    const local = preloadLocalFileTools(catalog, (value) => value.length)
+    expect([...local.functionsByToolName.keys()]).toEqual(['file_system__file__read'])
+    expect(catalog.functionsByToolName.size).toBe(0)
+    local.loadedToolNames.add('system_utilities.tool_executions')
+    expect(hasOnlyFileTools(local)).toBe(true)
+    local.loadedToolNames.add('system_utilities.network')
+    expect(hasOnlyFileTools(local)).toBe(false)
+
+    coreMocks.getToolSatelliteDevice.mockReturnValue('paired')
+    expect(localFileLoader(catalog)).toBeUndefined()
+  })
+
+  it('retains local guidance for finite commands but excludes remote shells and persistent sessions', () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: 'operating_system_control', toolkitName: 'OS', toolId: 'shell', toolName: 'Shell' }
+    ])
+    const config = { description: 'Execute.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((id: string) => {
+      return id === 'file_system' ? { read: config } : { executeCommand: config, startSession: config }
+    })
+    const catalog = buildAgentToolCatalog()
+    coreMocks.getToolSatelliteDevice.mockReturnValue(null)
+    const local = preloadLocalFileTools(catalog, (value) => value.length)
+
+    expect([...local.functionsByToolName.keys()]).toEqual([
+      'file_system__file__read', 'operating_system_control__shell__executeCommand'
+    ])
+    expect(hasOnlyFileTools(local)).toBe(true)
+    const session = buildAgentToolkitPreload(local, 'operating_system_control', [
+      'operating_system_control.shell.startSession'
+    ])
+    expect(hasOnlyFileTools(session)).toBe(false)
+
+    coreMocks.getToolSatelliteDevice.mockImplementation((id: string) => {
+      return id === 'operating_system_control' ? 'paired' : null
+    })
+    expect(hasOnlyFileTools(local)).toBe(false)
+    const remote = preloadLocalFileTools(catalog, (value) => value.length)
+    expect([...remote.functionsByToolName.keys()]).toEqual(['file_system__file__read'])
   })
 
   it('offers local app activation, reads and direct PDF export without loading either toolkit', async () => {

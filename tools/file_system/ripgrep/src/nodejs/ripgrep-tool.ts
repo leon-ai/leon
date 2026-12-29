@@ -18,6 +18,8 @@ const MAX_RECORDS = 1_000_000
 const MAX_RETAINED_BYTES = 128 * 1_024 * 1_024
 const MAX_PREVIEW_RECORDS = 100
 const MAX_PREVIEW_BYTES = 32_000
+// Reserve space for metadata and escaping when the model receives the inventory.
+const COMPLETE_INVENTORY_BYTES = MAX_PREVIEW_BYTES / 2
 const MAX_MATCH_PREVIEW_RECORDS = 24
 const MAX_MATCH_PREVIEW_BYTES = 8_000
 const WRITE_BUFFER_BYTES = 64 * 1_024
@@ -236,6 +238,7 @@ export default class RipgrepTool extends Tool {
     const preview: (TextData | MatchData)[] = []
     const maxPreviewRecords = field === 'matches' ? MAX_MATCH_PREVIEW_RECORDS : MAX_PREVIEW_RECORDS
     const maxPreviewBytes = field === 'matches' ? MAX_MATCH_PREVIEW_BYTES : MAX_PREVIEW_BYTES
+    const extraFiles: (TextData | MatchData)[] = []
     let previewBytes = 0
     let retainedBytes = 0
     let records = 0
@@ -270,6 +273,10 @@ export default class RipgrepTool extends Tool {
           preview.push(value)
           previewBytes += bytes
           this.emitOutput(`${serialized}\n`)
+        } else if (field === 'files' && retainedBytes <= COMPLETE_INVENTORY_BYTES) {
+          // A complete list avoids a second query. Keep streaming and partial
+          // previews small when the full inventory would not fit.
+          extraFiles.push(value)
         }
 
         // Batch writes rather than issuing one filesystem operation per path.
@@ -284,6 +291,10 @@ export default class RipgrepTool extends Tool {
 
       // Cancellation does not publish an orphaned partial inventory.
       this.executionContext?.signal?.throwIfAborted()
+
+      if (!outcome.truncated && preview.length + extraFiles.length === records) {
+        preview.push(...extraFiles)
+      }
 
       const metadata = {
         paths: prepared.paths,

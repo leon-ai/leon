@@ -3,7 +3,7 @@
   "tool_id": "ripgrep",
   "toolkit_id": "file_system",
   "name": "ripgrep",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Fast, bounded, read-only local content search and file discovery with ripgrep. Prefer over shell rg/grep/find for filesystem search.",
   "icon_name": "file-search-line",
   "distribution": "built-in",
@@ -112,7 +112,7 @@
     "listFiles": {
       "read_only": true,
       "description": "List local files using ripgrep, optionally filtered by include/exclude globs. Filenames including newlines are preserved.",
-      "progressive_guidance": "Enumerate file paths without reading contents. Case-insensitive globs include uppercase extensions. Filenames containing newlines or non-UTF-8 bytes are preserved. files is only an inline preview; summary counts the saved inventory. Use system_utilities.tool_executions.read with jq to count, group or filter the full inventory without rescanning. Check summary.complete before treating counts as totals.",
+      "progressive_guidance": "Enumerate file paths without reading contents. Case-insensitive globs include uppercase extensions. Filenames containing newlines or non-UTF-8 bytes are preserved. Use files directly when preview.truncated is false. Otherwise summary counts the saved inventory. Use system_utilities.tool_executions.read with jq to count, group or filter the full inventory without rescanning. Check summary.complete before treating counts as totals.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -187,5 +187,5 @@
       "sha256": "3302ede09745d33ca2b287bf3c6434c54cb35c3b408a7d3a265939961add5a1a"
     }
   },
-  "progressive_guidance": "Uses Leon-managed upstream rg. Searches are read-only and shell-free, skip recursive symlinks, and respect hidden/ignore rules unless requested otherwise. Report skipped cloud or remote paths as partial search coverage. Include globs override ignore rules. Literal content matching is the default; set regex for Rust regex syntax. Filename discovery ignores case by default. Searches are unsorted. RIPGREP_THREADS can set the host thread limit; otherwise rg selects it automatically. File and match inventories stream to session storage; files/matches contain only a small inline preview. preview.truncated means more saved records are available through system_utilities.tool_executions.read with the same .result.files/.result.matches jq paths; do not rescan for counts or groups. A storage/record limit or timeout sets truncated=true and summary.complete=false; counts are exact only when complete. Text uses {text} or base64 {bytes} for non-UTF-8 data."
+  "progressive_guidance": "Uses Leon-managed upstream rg. Searches are read-only and shell-free, skip recursive symlinks, and respect hidden/ignore rules unless requested otherwise. Report skipped cloud or remote paths as partial search coverage. Include globs override ignore rules. Literal content matching is the default; set regex for Rust regex syntax. Filename discovery ignores case by default. Searches are unsorted. RIPGREP_THREADS can set the host thread limit; otherwise rg selects it automatically. File and match inventories stream to session storage; files/matches contain a bounded inline preview. preview.truncated means more saved records are available through system_utilities.tool_executions.read with the same .result.files/.result.matches jq paths; do not rescan for counts or groups. A storage/record limit or timeout sets truncated=true and summary.complete=false; counts are exact only when complete. Text uses {text} or base64 {bytes} for non-UTF-8 data."
 }
