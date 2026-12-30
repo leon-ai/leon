@@ -3,7 +3,7 @@
   "tool_id": "sessions",
   "toolkit_id": "structured_knowledge",
   "name": "Sessions",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Discover prior conversations and supplied documents, then read selected archived source text.",
   "icon_name": "chat-history-line",
   "distribution": "built-in",
@@ -84,7 +84,7 @@
     },
     "searchSessions": {
       "description": "Search visible messages across prior sessions. Returns the best match per session with nearby turns for evidence and provenance.",
-      "progressive_guidance": "Start with concrete concepts from the owner request or memory results. When a result reveals a candidate entity, search again with alternative wording for the relationship being verified. Prefer owner-authored matches for claims about the owner; research or interest alone does not prove ownership or preference. Results are discovery excerpts, not full documents. For clipped source text, load readMessage and use the returned sessionId and messageId. Recover required archived material before asking the owner to resend it. Refine search when the strongest match is an acknowledgement rather than the supplied source. For project-specific recall, use workspaceId from runtime grounding. Omit that scope when the owner asks across projects.",
+      "progressive_guidance": "Start with concrete concepts from the owner request or memory results. When a result reveals a candidate entity, search again with alternative wording for the relationship being verified. Prefer owner-authored matches for claims about the owner; research or interest alone does not prove ownership or preference. Use excerpts to locate sources. Keep unrelated matches and their names out of the answer, including exclusion notes. For clipped source text, load readMessage and use the returned sessionId and messageId. Recover required archived material before asking the owner to resend it. Refine search when the strongest match is an acknowledgement rather than the supplied source. For project-specific recall, use workspaceId from runtime grounding. Omit that scope when the owner asks across projects.",
       "parameters": {
         "type": "object",
         "properties": {

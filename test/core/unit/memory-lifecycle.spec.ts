@@ -677,6 +677,33 @@ describe('memory lifecycle', () => {
     expect(getTemporaryContextSize(snapshot)).toBeLessThanOrEqual(600)
   })
 
+  it('keeps the current stay visible among inferences without promoting it to an owner statement', async () => {
+    state.settings = { temporaryContext: { maxItems: 2 } }
+    const location = await remember('The owner is visiting Lyon.', {
+      scope: 'temporary',
+      sourceType: 'inferred',
+      metadata: { evidence: 'I am in Lyon for a week.', currentLocation: { city: 'Lyon' } }
+    })
+    const direct = await remember('My phone is offline.', {
+      scope: 'temporary',
+      metadata: { evidence: 'My phone is offline.' }
+    })
+
+    for (const topic of ['books', 'music', 'films']) {
+      await remember(`The owner is comparing ${topic}.`, {
+        scope: 'temporary',
+        sourceType: 'inferred',
+        importance: 1,
+        metadata: { evidence: `I am comparing ${topic}.` }
+      })
+    }
+
+    const { entries, hasMore } = await manager.getTemporaryContextSnapshot()
+    expect(entries.map((entry) => entry.id)).toEqual([direct.id, location.id])
+    expect(entries[1]?.sourceType).toBe('inferred')
+    expect(hasMore).toBe(true)
+  })
+
   it('fits ten concise multilingual circumstances in the default context budget', async () => {
     const contents = [
       'I am staying in Lyon with my family until the end of the week.',

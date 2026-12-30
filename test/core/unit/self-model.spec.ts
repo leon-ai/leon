@@ -33,12 +33,11 @@ afterEach(async () => {
   await fs.rm(fixture.root, { recursive: true, force: true })
 })
 
-it('records basic lookups and reflects periodically while responding immediately to a failed tool', async () => {
+it('reflects on successful tool turns together and on a failure immediately', async () => {
   const manager = new SelfModelManager()
   const lookup = {
     userMessage: 'What is the weather?',
     route: 'react' as const,
-    routineLookup: true,
     toolExecutions: [{ functionName: 'weather.lookup', status: 'success' as const, observation: 'Clear' }]
   }
 
@@ -53,8 +52,14 @@ it('records basic lookups and reflects periodically while responding immediately
   fixture.infer.mockResolvedValue({ output: { retrospection: 'I retain useful observations.' } })
   await manager.observeTurn({ ...lookup, assistantMessage: 'Clear in Calgary.' })
   expect(fixture.infer).toHaveBeenCalledTimes(1)
+  const prompt = fixture.infer.mock.calls[0]?.[0].prompt
+  for (const city of ['Shenzhen', 'Paris', 'Haarlem', 'Calgary']) {
+    expect(prompt).toContain(city)
+  }
 
-  await manager.observeTurn({ ...lookup, routineLookup: false, assistantMessage: 'The lookup failed.',
+  await manager.observeTurn({
+    ...lookup,
+    assistantMessage: 'The lookup failed.',
     toolExecutions: [{ functionName: 'weather.lookup', status: 'error', observation: 'Unavailable' }]
   })
   expect(fixture.infer).toHaveBeenCalledTimes(2)

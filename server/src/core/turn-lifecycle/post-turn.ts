@@ -70,7 +70,6 @@ export function schedulePostTurn(
     sentAt,
     route: 'react',
     finalIntent: finalIntent ?? 'answer',
-    routineLookup: result?.data?.['routineLookup'] === true,
     toolExecutions
   }))
 

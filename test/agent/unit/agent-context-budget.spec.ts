@@ -1565,6 +1565,21 @@ describe('agent context budget', () => {
     expect(projectImplicitSourcePage(original, { startLine: 1, endLine: 2 })).toBe(original)
   })
 
+  it('keeps small saved pages byte-identical across follow-ups within the replay budget', () => {
+    const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Read the release notes.' }]
+    const page = JSON.stringify({
+      status: 'success',
+      output_log_path: '/tmp/notes.json',
+      data: { content: 'Release notes. '.repeat(340) }
+    })
+
+    appendToolExchange(transcript, 'notes', page)
+    appendToolExchange(transcript, 'related', page)
+    transcript.push({ role: 'user', content: 'Which release was that?' })
+
+    expect(projectSettledAgentEvidence(transcript, true)).toBe(transcript)
+  })
+
   it('bounds archived tool results without losing their source or touching the latest exchange', () => {
     const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Inspect the records.' }]
     const fullResult = JSON.stringify({

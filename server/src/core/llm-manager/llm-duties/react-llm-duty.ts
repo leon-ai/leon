@@ -147,6 +147,10 @@ import {
   AGENT_LIMIT_FINALIZATION_INSTRUCTIONS,
   AGENT_SYSTEM_PROMPT,
   AGENT_INTERACTION_SYSTEM_PROMPT,
+  KNOWLEDGE_TOOLKIT,
+  MEMORY_FUNCTIONS,
+  MEMORY_READ,
+  MEMORY_TOOL,
   LOCAL_FILE_SYSTEM_PROMPT,
   RECENT_FILES,
   FILE_TOOLKIT,
@@ -809,12 +813,18 @@ export class ReActLLMDuty extends LLMDuty {
       // A label can match several functions and fail admission. Only a
       // toolkit actually loaded for this turn owns the opening decision.
       const unbound = catalog.loadedToolkitIds.size === 0
-      const fileLoader = canPreload && !loadedState && transcript.length === 1 &&
-        !this.files?.length && !this.additionalInstructions && !lookupToolName &&
-        (!selectedDevice || selectedDevice === CORE_DEVICE_SELECTION) &&
-        (unbound || matchedSelection?.toolkitId === FILE_TOOLKIT) &&
-        (mentionsWorkspacePath(originalInput, process.cwd()) ||
-          (canAppendTools && !target.isLocal && !selectedDevice && unbound))
+      const fresh = !loadedState && transcript.length === 1
+      const canOfferTools = canPreload && !this.files?.length && !this.additionalInstructions &&
+        !catalog.restricted
+      const localDevice = !selectedDevice || selectedDevice === CORE_DEVICE_SELECTION
+      const canChooseDefaults = fresh && unbound && !selectedDevice && !target.isLocal
+      // Keep the file prefix on follow-ups until another capability is selected.
+      const followUp = conversationState?.localFileTurn === true &&
+        !matchedSelection && hasOnlyFileTools(catalog)
+      const namedFile = fresh && (unbound || matchedSelection?.toolkitId === FILE_TOOLKIT) &&
+        mentionsWorkspacePath(originalInput, process.cwd())
+      const fileLoader = canOfferTools && localDevice && !lookupToolName &&
+        (followUp || namedFile || (canChooseDefaults && canAppendTools))
         ? localFileLoader(catalog)
         : undefined
       const hasWorkspace = Boolean(asRecord(grounding['workspace_context'])?.['id'])
@@ -836,6 +846,33 @@ export class ReActLLMDuty extends LLMDuty {
           this.estimateTokensFromText.bind(this),
           hasWorkspace
         )
+      }
+
+      // A lookup with incomplete current context needs access to the omitted
+      // facts before relying on profile defaults. Ordinary lookups still expose
+      // only their selected tool. Reserve writes for named memory requests.
+      const namedMemory = matchedSelection?.toolkitId === KNOWLEDGE_TOOLKIT &&
+        matchedSelection.toolIds?.length === 1 && matchedSelection.toolIds[0] === MEMORY_TOOL
+      if (!fileLoader && canOfferTools && fresh && !selectedDevice && !target.isLocal &&
+          loading === DeferredToolLoading.ToolReferences &&
+          (lookupToolName || (unbound && (namedMemory || !matchedSelection))) &&
+          catalog.availableToolkitsById.get(KNOWLEDGE_TOOLKIT)?.tools.some(({ id }) => id === MEMORY_TOOL) &&
+          !TOOLKIT_REGISTRY.getToolSatelliteDevice(KNOWLEDGE_TOOLKIT, MEMORY_TOOL)) {
+        const memory = buildAgentToolkitPreload(
+          catalog,
+          KNOWLEDGE_TOOLKIT,
+          namedMemory ? MEMORY_FUNCTIONS : [MEMORY_READ]
+        )
+        const cost = evaluateAgentToolkitPreloadCost(
+          catalog,
+          memory,
+          '',
+          this.estimateTokensFromText.bind(this)
+        )
+
+        if (cost.shouldPreload) {
+          catalog = memory
+        }
       }
 
       // Preserve the first tool contracts across discovery. The provider
@@ -1019,6 +1056,9 @@ export class ReActLLMDuty extends LLMDuty {
             ...context,
             temporary_context: temporaryContext.entries,
             temporary_context_has_more: temporaryContext.hasMore,
+            temporary_context_guidance: temporaryContext.hasMore
+              ? 'Before using a profile default for a missing current circumstance, read memory with options.scope temporary. Wait for the result before any dependent call. Reuse established facts.'
+              : null,
             active_experiences: [...this.activeExperiences.values()].map((experience) => ({
               id: experience.id, instructions: experience.instructions
             })),
@@ -1219,6 +1259,7 @@ export class ReActLLMDuty extends LLMDuty {
             ),
             toolOrder: catalog.tools.map((tool) => tool.function.name),
             planTracking: catalog.planTracking === true,
+            ...(localFileTurn ? { localFileTurn } : {}),
             ...(catalog.auroraMode ? { auroraMode: catalog.auroraMode } : {})
           },
           StringHelper.normalizeUserFacingText(result.answer),

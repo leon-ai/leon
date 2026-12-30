@@ -133,6 +133,15 @@ const FILE_EXTENSION_REMIX_ICON_NAMES = new Map<string, string>([
 
 export class FileHelper {
   /**
+   * Recognize text and source file references without probing the owner's filesystem.
+   */
+  public static hasTextFileExtension(filename: string): boolean {
+    const extension = path.extname(filename).toLowerCase()
+
+    return TEXT_FILE_EXTENSIONS.includes(extension) || CODE_FILE_EXTENSIONS.includes(extension)
+  }
+
+  /**
    * Publishes synchronous runtime checkpoints without exposing partial JSON.
    */
   public static writeAtomicJSONSync(filename: string, value: unknown): void {

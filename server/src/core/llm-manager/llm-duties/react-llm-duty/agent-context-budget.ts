@@ -665,6 +665,13 @@ export function projectSettledAgentEvidence(
     }
   }
 
+  // Repacking a small preview invalidates the cached prefix for every later
+  // exchange. Keep it intact when the original archive fits the replay cap.
+  if (atTurnBoundary && savedChars < RETAINED_RESULT_PREVIEW_MAX_CHARS &&
+      archivedChars + savedChars <= ARCHIVED_RESULT_REPLAY_MAX_CHARS) {
+    return transcript
+  }
+
   // Keep recent evidence at full fidelity. Replace the oldest recoverable previews first
   // so a long series of individually small results still has a bounded replay cost.
   for (const { message, observation } of archived) {

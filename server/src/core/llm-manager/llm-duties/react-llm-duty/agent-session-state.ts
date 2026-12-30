@@ -24,6 +24,7 @@ export interface AgentConversationState {
   loadedToolNames: string[]
   toolOrder: string[]
   planTracking: boolean
+  localFileTurn?: boolean
   auroraMode?: AuroraMode
 }
 

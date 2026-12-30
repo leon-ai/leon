@@ -32,7 +32,6 @@ export interface SelfModelObservationInput {
   sentAt?: number
   route: 'react' | 'controlled' | 'pulse'
   finalIntent?: FinalIntent
-  routineLookup?: boolean
   toolExecutions?: ToolExecutionDigest[]
 }
 
@@ -116,6 +115,7 @@ interface ReflectionPatch {
 const PRIVATE_DIARY_FILENAME = 'LEON_PRIVATE_DIARY.md'
 const PRIVATE_STATE_FILENAME = '.leon-private-self-model.json'
 const MAX_RECENT_TURNS = 10
+const REFLECTION_INTERVAL = 4
 const MAX_RETROSPECTIONS = 6
 const MAX_BEHAVIORAL_PRINCIPLES = 6
 const MAX_FOCUS_ITEMS = 4
@@ -674,23 +674,21 @@ export default class SelfModelManager {
 
   private shouldReflectTurn(
     state: SelfModelState,
-    input: SelfModelObservationInput
+    input: SelfModelObservationInput,
+    digest: TurnDigest
   ): boolean {
-    if (input.finalIntent && input.finalIntent !== 'answer') {
+    if (digest.finalIntent !== 'answer' || digest.hadFailure ||
+        state.turnsSinceReflection >= REFLECTION_INTERVAL - 1) {
       return true
     }
 
-    // A complete basic lookup still records its digest and counts toward
-    // periodic reflection. It does not need reflection just for using a tool.
-    if (!input.routineLookup && input.toolExecutions?.length) {
-      return true
+    // A successful action is evidence for the diary. Reflect on patterns
+    // across completed tool turns, keeping failures and owner feedback timely.
+    if (input.route === 'react' && digest.toolCount > 0) {
+      return false
     }
 
-    if (normalizeText(input.userMessage).length >= 96) {
-      return true
-    }
-
-    return state.turnsSinceReflection >= 3
+    return digest.toolCount > 0 || normalizeText(input.userMessage).length >= 96
   }
 
   private async maybeReflectTurn(
@@ -699,12 +697,14 @@ export default class SelfModelManager {
     digest: TurnDigest,
     toolExecutions: ToolExecutionDigest[]
   ): Promise<ReflectionPatch | null> {
-    if (!this.shouldReflectTurn(state, input)) {
+    if (!this.shouldReflectTurn(state, input, digest)) {
       return null
     }
 
     try {
       const owner = readOwnerProfileSync()
+      const pending = Math.min(state.turnsSinceReflection, REFLECTION_INTERVAL - 1)
+      const priorTurns = state.recentTurns.slice(1, pending + 1).reverse()
       const prompt = [
         'Current self model:',
         this.buildReflectionStateSection(state),
@@ -715,6 +715,11 @@ export default class SelfModelManager {
           interactionPreferences: owner.interactionPreferences
         }),
         '',
+        // Keep prior turns attributed and bounded. The current interaction
+        // follows separately with its full tool summary.
+        ...priorTurns.map((turn) =>
+          JSON.stringify(buildOwnerTurnEvidence(turn.ownerSummary, turn.leonSummary))
+        ),
         'Current interaction:',
         `- Route: ${input.route}`,
         `- Final intent: ${digest.finalIntent}`,

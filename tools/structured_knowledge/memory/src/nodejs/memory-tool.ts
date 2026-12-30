@@ -56,6 +56,7 @@ const DEFAULT_TOP_K = 12
 const DEFAULT_TOKEN_BUDGET = 480
 const CONTEXT_FULL_CONTENT_CAP = 8_000
 const BRIDGE_SOURCE_CONTENT_CAP = 96_000
+const CHARS_PER_TOKEN = 4
 const MIN_HIT_TOKEN_BUDGET = 48
 const MAX_READ_ITEMS = 48
 const MAX_DATABASE_RESCUE_ITEMS = 500
@@ -129,6 +130,16 @@ interface QMDHit {
   updatedAt?: number
 }
 
+interface RankedMemoryHit { hit: QMDHit, rankingScore: number, overlapCount: number }
+
+interface MemoryRetrieval {
+  rankedHits: RankedMemoryHit[]
+  retrievalStages: string[]
+  rewrittenQueries: string[]
+  secondPassSupportTokens: string[]
+  rescueSupportTokens: string[]
+}
+
 const MEMORY_PERSISTENT_PATH = path.join(PROFILE_MEMORY_PATH, 'persistent')
 const MEMORY_DAILY_PATH = path.join(PROFILE_MEMORY_PATH, 'daily')
 const MEMORY_DISCUSSION_PATH = path.join(PROFILE_MEMORY_PATH, 'discussion')
@@ -195,14 +206,14 @@ function clipWithTokenBudget(
     return null
   }
 
-  const fullTokens = Math.max(1, Math.ceil(content.length / 4))
+  const fullTokens = Math.max(1, Math.ceil(content.length / CHARS_PER_TOKEN))
   if (fullTokens <= remainingTokens) {
     return { content, tokens: fullTokens }
   }
 
-  const maxChars = remainingTokens * 4
+  const maxChars = remainingTokens * CHARS_PER_TOKEN
   const clipped = content.slice(0, maxChars)
-  return { content: clipped, tokens: Math.ceil(clipped.length / 4) }
+  return { content: clipped, tokens: Math.ceil(clipped.length / CHARS_PER_TOKEN) }
 }
 
 export default class MemoryTool extends Tool {
@@ -238,46 +249,83 @@ export default class MemoryTool extends Tool {
     return this.config['description']
   }
 
-  public async read(
-    query: string,
-    options: MemoryReadOptions = {}
-  ): Promise<Record<string, unknown>> {
-    const normalizedQuery = String(query || '').trim()
-    if (!normalizedQuery) {
-      return {
-        success: false,
-        error: 'Query is required.'
-      }
-    }
-    await this.ensureStorage()
-    if (options.itemIds?.length) {
-      return this.readItems(normalizedQuery, options)
-    }
-    const includeContext = options.includeContext === true
-    const namespaces = this.normalizeNamespaces(options.namespaces, includeContext)
-    const topK = Math.min(MAX_READ_ITEMS, this.normalizePositiveInt(options.topK, DEFAULT_TOP_K))
-    const tokenBudget = Math.min(MAX_READ_TOKEN_BUDGET, this.normalizePositiveInt(
-      options.tokenBudget,
-      DEFAULT_TOKEN_BUDGET
-    ))
-    const includeFacts = options.includeFacts !== false
-    if (options.scope === 'temporary') {
-      return this.readTemporary(normalizedQuery, topK, tokenBudget)
+  /**
+   * Use the same ranking and output budgets for database and indexed evidence.
+   */
+  private async retrieveHits(
+    normalizedQuery: string,
+    queryTokens: Set<string>,
+    namespaces: KnowledgeNamespace[],
+    options: MemoryReadOptions,
+    topK: number,
+    tokenBudget: number
+  ): Promise<MemoryRetrieval> {
+    const namespaceWeights: Partial<Record<KnowledgeNamespace, number>> =
+      DEFAULT_QMD_NAMESPACE_WEIGHTS
+
+    const rankHitsByQuery = (
+      hitsInput: QMDHit[]
+    ): RankedMemoryHit[] => {
+      return rankRetrievedHits(
+        hitsInput.flatMap((hit) => this.resolveMemoryHit(hit)),
+        queryTokens,
+        COLLECTIONS,
+        namespaceWeights,
+        BRIDGE_SOURCE_CONTENT_CAP
+      )
     }
 
-    // SQLite is authoritative: an empty store cannot produce valid indexed hits.
-    // Avoid loading hybrid search models just to rediscover that there is no evidence.
-    const hasMemory = this.getDb().prepare(
-      'SELECT 1 FROM active_memory_items WHERE scope != \'temporary\' LIMIT 1'
-    ).get()
-    if (!namespaces.includes('context') && !hasMemory &&
-      (!includeFacts || this.readFacts(1).length === 0)) {
-      return {
-        success: true,
-        data: {
-          query: normalizedQuery, namespaces, topK, tokenBudget,
-          usedTokenEstimate: 0, hits: [], facts: [],
-          candidateCount: 0, omittedCandidateCount: 0
+    const rankRecords = (records: Record<string, unknown>[]): RankedMemoryHit[] => {
+      const hits: QMDHit[] = []
+
+      for (const record of records) {
+        const namespace = `memory_${record['scope']}` as KnowledgeNamespace
+        const requestedNamespace = namespaces.includes(namespace) ? namespace
+          : namespace === 'memory_daily' && namespaces.includes('conversation_daily') ? 'conversation_daily' : null
+        if (!requestedNamespace) {
+          continue
+        }
+        const hit: QMDHit = {
+          id: String(record['id']), path: `memory-db://${record['id']}`,
+          title: String(record['title'] || record['kind']),
+          content: String(record['content_md']), score: 0,
+          namespace: requestedNamespace, authoritative: true
+        }
+        if (extractOverlapCount(queryTokens, hit, COLLECTIONS, BRIDGE_SOURCE_CONTENT_CAP) > 0) {
+          hits.push(hit)
+        }
+      }
+
+      return rankHitsByQuery(hits)
+    }
+
+    // A small store needs no index when every visible record matches and
+    // fits in full. One extra row detects overflow. Daily events are inputs
+    // to summaries, not separate indexed documents.
+    if (!namespaces.includes('context') && queryTokens.size > 0) {
+      const records = this.getDb().prepare(`SELECT id, scope, title, kind, day_key,
+          CASE WHEN length(CAST(content_md AS BLOB)) <= ? THEN content_md END AS content_md
+        FROM active_memory_items
+        WHERE scope != 'temporary' AND (scope != 'daily' OR kind = 'summary')
+        LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, topK + 1)
+      const daily = records.filter((record) => record['scope'] === 'daily')
+      const perItem = Math.floor(tokenBudget / Math.max(1, records.length))
+
+      // Multiple summaries for one day require normal mirror resolution.
+      if (records.length > 0 && records.length <= topK &&
+          new Set(daily.map((record) => record['day_key'])).size === daily.length &&
+          records.every((record) => typeof record['content_md'] === 'string' &&
+            record['content_md'].length <= perItem * CHARS_PER_TOKEN)) {
+        const rankedHits = rankRecords(records)
+
+        if (rankedHits.length === records.length) {
+          return {
+            rankedHits,
+            retrievalStages: [`complete:database:${rankedHits.length}`],
+            rewrittenQueries: [],
+            secondPassSupportTokens: [],
+            rescueSupportTokens: []
+          }
         }
       }
     }
@@ -293,7 +341,6 @@ export default class MemoryTool extends Tool {
 
     const rawHits: QMDHit[] = []
     const perNamespaceLimit = Math.max(topK * 3, topK)
-    const queryTokens = buildQueryTokenSet(normalizedQuery)
     const collectionNames = [
       ...new Set(
         namespaces
@@ -357,21 +404,6 @@ export default class MemoryTool extends Tool {
         rows,
         modeUsed: 'search'
       }
-    }
-
-    const namespaceWeights: Partial<Record<KnowledgeNamespace, number>> =
-      DEFAULT_QMD_NAMESPACE_WEIGHTS
-
-    const rankHitsByQuery = (
-      hitsInput: QMDHit[]
-    ): Array<{ hit: QMDHit, rankingScore: number, overlapCount: number }> => {
-      return rankRetrievedHits(
-        hitsInput.flatMap((hit) => this.resolveMemoryHit(hit)),
-        queryTokens,
-        COLLECTIONS,
-        namespaceWeights,
-        BRIDGE_SOURCE_CONTENT_CAP
-      )
     }
 
     const appendRows = (
@@ -641,26 +673,60 @@ export default class MemoryTool extends Tool {
       const records = this.getDb().prepare(
         'SELECT * FROM active_memory_items WHERE scope != \'temporary\' ORDER BY updated_at DESC LIMIT ?'
       ).all(MAX_DATABASE_RESCUE_ITEMS)
-      for (const record of records) {
-        const namespace = `memory_${record['scope']}` as KnowledgeNamespace
-        const requestedNamespace = namespaces.includes(namespace) ? namespace
-          : namespace === 'memory_daily' && namespaces.includes('conversation_daily') ? 'conversation_daily' : null
-        if (!requestedNamespace) {
-          continue
-        }
-        const hit: QMDHit = {
-          id: String(record['id']), path: `memory-db://${record['id']}`,
-          title: String(record['title'] || record['kind']),
-          content: String(record['content_md']), score: 0,
-          namespace: requestedNamespace, authoritative: true
-        }
-        if (extractOverlapCount(queryTokens, hit, COLLECTIONS, BRIDGE_SOURCE_CONTENT_CAP) > 0) {
-          rawHits.push(hit)
-        }
-      }
-      rankedHits = rankHitsByQuery(rawHits)
+      rankedHits = rankRecords(records)
       retrievalStages.push(`rescue:database:${rankedHits.length}`)
     }
+
+    return { rankedHits, retrievalStages, rewrittenQueries, secondPassSupportTokens, rescueSupportTokens }
+  }
+
+  public async read(
+    query: string,
+    options: MemoryReadOptions = {}
+  ): Promise<Record<string, unknown>> {
+    const normalizedQuery = String(query || '').trim()
+    if (!normalizedQuery) {
+      return {
+        success: false,
+        error: 'Query is required.'
+      }
+    }
+    await this.ensureStorage()
+    if (options.itemIds?.length) {
+      return this.readItems(normalizedQuery, options)
+    }
+    const includeContext = options.includeContext === true
+    const namespaces = this.normalizeNamespaces(options.namespaces, includeContext)
+    const topK = Math.min(MAX_READ_ITEMS, this.normalizePositiveInt(options.topK, DEFAULT_TOP_K))
+    const tokenBudget = Math.min(MAX_READ_TOKEN_BUDGET, this.normalizePositiveInt(
+      options.tokenBudget,
+      DEFAULT_TOKEN_BUDGET
+    ))
+    const includeFacts = options.includeFacts !== false
+    if (options.scope === 'temporary') {
+      return this.readTemporary(normalizedQuery, topK, tokenBudget)
+    }
+
+    // SQLite is authoritative: an empty store cannot produce valid indexed hits.
+    // Avoid loading hybrid search models just to rediscover that there is no evidence.
+    const hasMemory = this.getDb().prepare(
+      'SELECT 1 FROM active_memory_items WHERE scope != \'temporary\' LIMIT 1'
+    ).get()
+    if (!namespaces.includes('context') && !hasMemory &&
+      (!includeFacts || this.readFacts(1).length === 0)) {
+      return {
+        success: true,
+        data: {
+          query: normalizedQuery, namespaces, topK, tokenBudget,
+          usedTokenEstimate: 0, hits: [], facts: [],
+          candidateCount: 0, omittedCandidateCount: 0
+        }
+      }
+    }
+
+    const queryTokens = buildQueryTokenSet(normalizedQuery)
+    const { rankedHits, retrievalStages, rewrittenQueries, secondPassSupportTokens, rescueSupportTokens } =
+      await this.retrieveHits(normalizedQuery, queryTokens, namespaces, options, topK, tokenBudget)
 
     const excerptQueryTokens = buildAdaptiveQueryTokenSet(
       queryTokens,
@@ -756,12 +822,12 @@ export default class MemoryTool extends Tool {
         excerpted: normalizeContent(focused) !== normalizeContent(hit.content),
         truncated: content.length < focused.length
       })
-      usedTokenEstimate += Math.ceil(content.length / 4)
+      usedTokenEstimate += Math.ceil(content.length / CHARS_PER_TOKEN)
     }
 
     // Optional facts share the same budget and must not repeat selected records.
     const facts = includeFacts ? this.readFacts(8).filter((fact) => {
-      const cost = Math.ceil(fact.text.length / 4)
+      const cost = Math.ceil(fact.text.length / CHARS_PER_TOKEN)
       if (selected.some((hit) => hit.id === fact.id) ||
         ![...buildQueryTokenSet(fact.text)].some((token) => queryTokens.has(token)) ||
         cost > tokenBudget - usedTokenEstimate) {

@@ -6712,6 +6712,11 @@ describe('continuous agent loop', () => {
 
   it('recognizes workspace paths without matching siblings, URLs or escaping paths', () => {
     expect(mentionsWorkspacePath('Compare `/work/reports`', '/work')).toBe(true)
+    expect(mentionsWorkspacePath('Inspect "release notes.TXT"', '/work')).toBe(true)
+    expect(mentionsWorkspacePath('Open report.csv.', 'C:/work')).toBe(true)
+    expect(mentionsWorkspacePath('Use ../report.csv', '/work')).toBe(false)
+    expect(mentionsWorkspacePath('Read https://example.org/report.csv', '/work')).toBe(false)
+    expect(mentionsWorkspacePath('Use agent@example.ts', '/work')).toBe(false)
     expect(mentionsWorkspacePath('Read C:\\work\\old\\..\\memo.txt', 'C:/work')).toBe(true)
     expect(mentionsWorkspacePath('Visit https://example.org/work/data', '/work')).toBe(false)
     expect(mentionsWorkspacePath('Use "/my work/reports"', '/my work')).toBe(true)
@@ -7539,7 +7544,9 @@ describe('conversation protocol history', () => {
   })
 
   it('reuses completed tool exchanges and catalog order while appending unseen chat', async () => {
-    await manager.saveConversationState(snapshot, answer.message, 'Project instructions.', [])
+    await manager.saveConversationState(
+      { ...snapshot, localFileTurn: true }, answer.message, 'Project instructions.', []
+    )
     coreMocks.loadConversationLogs.mockResolvedValue([
       owner,
       answer,
@@ -7548,6 +7555,7 @@ describe('conversation protocol history', () => {
     ])
     const restored = (await manager.loadPreparedHistory('Continue.')).conversationState
 
+    expect(restored?.localFileTurn).toBe(true)
     expect(restored?.transcript.slice(0, transcript.length)).toEqual(transcript)
     expect(restored?.transcript.at(-1)).toEqual({ role: 'user', content: 'Use CSV.' })
     expect(restored?.toolOrder).toEqual(snapshot.toolOrder)
