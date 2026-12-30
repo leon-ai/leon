@@ -146,6 +146,7 @@ vi.mock('@/core', () => ({
     recordUse: (): void => undefined
   },
   CONVERSATION_LOGGER: { loadContextWindow: coreMocks.loadConversationLogs, upsert: vi.fn() },
+  POST_TURN_MAINTENANCE_QUEUE: { enqueueIfNeeded: vi.fn() },
   MEMORY_MANAGER: { getTemporaryContextSnapshot: vi.fn().mockResolvedValue({ entries: [], hasMore: false }) },
   PERSONA: {
     getDutyRuntimeContextFields: (): object => ({}),
@@ -7550,6 +7551,40 @@ describe('conversation protocol history', () => {
     expect(second).toBeGreaterThan(first!)
     expect(second).toBeGreaterThan(current!)
     expect(withInstructions).toBeGreaterThan(second!)
+  })
+
+  it('keeps the same local tool contracts across follow-ups without new capabilities', async () => {
+    vi.spyOn(AgentSessionState.prototype, 'getConversationStore').mockReturnValue(store)
+    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
+      provider: LLMProviders.OpenAI, model: 'gpt-6-sol'
+    })
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' }
+    ])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    coreMocks.getToolFunctions.mockReturnValue({ read: fileTool.functions.read })
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+
+    const followUp = { ...owner, message: 'Explain the result.', sentAt: 3 }
+    for (const logs of [[owner], [owner, answer, followUp]]) {
+      coreMocks.loadConversationLogs.mockResolvedValue(logs)
+      const duty = new ReActLLMDuty({ input: logs.at(-1)!.message })
+      Object.assign(duty, {
+        createLLMCaller: () => ({}),
+        buildAgentGrounding: async () => ({}),
+        writeAgentPromptLog: vi.fn()
+      })
+
+      const result = await duty.execute()
+
+      expect(result?.output).toBe(answer.message)
+    }
+
+    const [initial, next] = coreMocks.prompt.mock.calls
+    expect(initial?.[1].tools).toContainEqual(expect.objectContaining({
+      function: expect.objectContaining({ name: 'file_system__file__read' })
+    }))
+    expect(next?.[1].tools).toEqual(initial?.[1].tools)
   })
 
   it('reuses completed tool exchanges and catalog order while appending unseen chat', async () => {

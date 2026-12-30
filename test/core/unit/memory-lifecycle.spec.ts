@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MemoryManager from '@/core/memory-manager/memory-manager'
 import MemoryRepository from '@/core/memory-manager/memory-repository'
+import {
+  buildLexicalSearchQuery,
+  buildQueryTokenSet
+} from '@/core/memory-manager/qmd/qmd-retrieval'
 import { buildDailyMarkdownSummary } from '@/core/memory-manager/summarizer'
 import type { MemoryRecord, MemoryWriteInput } from '@/core/memory-manager/types'
 import { upgradeMemoryScope } from '@@/scripts/setup/migrations/2026102907370753-add-temporary-memory-scope.js'
@@ -52,6 +56,13 @@ vi.mock('@/core/memory-manager/qmd/qmd-store', () => ({
     state.rows.filter((row) => collectionNames.includes(String(row['collection'])))
   )
 }))
+
+it('keeps short identifiers distinct from common words in memory searches', () => {
+  const query = 'Is B7 in bay C2?'
+
+  expect(buildQueryTokenSet(query)).toEqual(new Set(['b7', 'bay', 'c2']))
+  expect(buildLexicalSearchQuery(query)).toBe('b7 bay c2')
+})
 
 it('keeps repeated messages at their latest position on a quiet day', () => {
   const summary = buildDailyMarkdownSummary('2026-01-01', [

@@ -877,7 +877,11 @@ export class ReActLLMDuty extends LLMDuty {
 
       // Preserve the first tool contracts across discovery. The provider
       // can then attach newly loaded capabilities to their own results.
-      const compactOpening = unbound && !hasWorkspace
+      // A restored catalog already contains the default tools. Keep their
+      // opening descriptions until the owner or agent changes scope.
+      const compactOpening = !hasWorkspace && (
+        unbound || (followUp && conversationState?.compactFileTools === true)
+      )
       const openingTools = new Map<string, OpenAITool>()
       if (fileLoader) {
         openingTools.set(AGENT_TOOLKIT_LOADER_NAME, fileLoader)
@@ -894,6 +898,16 @@ export class ReActLLMDuty extends LLMDuty {
             })
           }
         }
+      }
+
+      const projectOpeningTools = (tools: OpenAITool[]): OpenAITool[] => {
+        if (!openingTools.size) {
+          return tools
+        }
+
+        return tools
+          .filter((tool) => !localFileTurn || tool.function.name !== AGENT_PLAN_TOOL_NAME)
+          .map((tool) => openingTools.get(tool.function.name) ?? tool)
       }
 
       // Only an explicit Browser Use command on the owner's selected device
@@ -1016,11 +1030,7 @@ export class ReActLLMDuty extends LLMDuty {
             localFileTurn = false
           }
 
-          if (openingTools.size) {
-            tools = tools
-              .filter((tool) => !localFileTurn || tool.function.name !== AGENT_PLAN_TOOL_NAME)
-              .map((tool) => openingTools.get(tool.function.name) ?? tool)
-          }
+          tools = projectOpeningTools(tools)
 
           if (lookupToolName && (
             temporaryContext.hasMore || this.hasOwnerMessages || catalog.assistedProvider ||
@@ -1253,6 +1263,10 @@ export class ReActLLMDuty extends LLMDuty {
           )
         }
       } else if (!this.backgroundTools) {
+        // Estimate and compact against the contracts the next turn can reuse.
+        const historyPrompt = localFileTurn && fileSystemPrompt ? fileSystemPrompt : agentSystemPrompt
+        const historyTools = localFileTurn ? projectOpeningTools(catalog.tools) : catalog.tools
+
         this.sessionContextTokens = await ReActLLMDuty.historyManager.saveConversationState(
           {
             transcript: retainRecentToolImages(result.transcript),
@@ -1265,15 +1279,16 @@ export class ReActLLMDuty extends LLMDuty {
             toolOrder: catalog.tools.map((tool) => tool.function.name),
             planTracking: catalog.planTracking === true,
             ...(localFileTurn ? { localFileTurn } : {}),
+            ...(localFileTurn && compactOpening ? { compactFileTools: true } : {}),
             ...(catalog.auroraMode ? { auroraMode: catalog.auroraMode } : {})
           },
           StringHelper.normalizeUserFacingText(result.answer),
-          agentSystemPrompt,
-          catalog.tools
+          historyPrompt,
+          historyTools
         )
         ReActLLMDuty.sessionState.getContinuationStore().save(null)
         if (this.sessionContextTokens !== undefined && result.intent === 'answer') {
-          this.scheduleHistoryCompactionAfterAnswer(agentSystemPrompt, catalog.tools, !isPulse)
+          this.scheduleHistoryCompactionAfterAnswer(historyPrompt, historyTools, !isPulse)
         }
       }
 

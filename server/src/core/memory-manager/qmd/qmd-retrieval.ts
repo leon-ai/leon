@@ -4,6 +4,7 @@ import { gunzipSync } from 'node:zlib'
 
 const LEXICAL_FALLBACK_QUERY_LIMIT = 2
 const HAN_CHARACTER_PATTERN = /\p{Script=Han}/u
+const LETTER_NUMBER_PATTERN = /\p{L}\p{N}/u
 const HAN_WORD_SEGMENTER = new Intl.Segmenter('zh', { granularity: 'word' })
 
 export interface QMDCollectionSpec {
@@ -134,7 +135,8 @@ export function tokenLength(token: string): number {
 }
 
 function isInformativeQueryToken(token: string, han = containsHan(token)): boolean {
-  return tokenLength(token) >= (han ? 2 : 3)
+  // A short identifier can be the only link between a request and a correction.
+  return tokenLength(token) >= (han ? 2 : 3) || LETTER_NUMBER_PATTERN.test(token)
 }
 
 function sanitizeQmdQueryLine(value: string): string {

@@ -108,6 +108,7 @@ export class AgentHistoryManager {
       ) ||
       typeof state.planTracking !== 'boolean' ||
       (state.localFileTurn !== undefined && typeof state.localFileTurn !== 'boolean') ||
+      (state.compactFileTools !== undefined && typeof state.compactFileTools !== 'boolean') ||
       (state.auroraMode !== undefined && !isAuroraMode(state.auroraMode)) ||
       state.historyHash !== hashHistory(history.slice(0, state.historyLength))
     ) {
