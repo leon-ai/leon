@@ -178,6 +178,8 @@ async function providerResponse(_input: unknown, params: CompletionParams): Prom
       output = fixture.invalidVerification ? { invalid: true }
         : fixture.rejectProfile ? { safe: false, missingFacts: ['Private fact must never enter diagnostics.'] }
           : { safe: true, missingFacts: [] }
+    } else if (Object.hasOwn(params.data?.['properties'] ?? {}, 'changes')) {
+      output = { changes: [{ section: 'Home & Important Places', facts: [`Lives in ${profile}.`] }] }
     } else if (params.systemPrompt?.startsWith('Extract a tiny')) {
       output = normalizeOwnerProfile({ owner_current_city: profile })
     } else {

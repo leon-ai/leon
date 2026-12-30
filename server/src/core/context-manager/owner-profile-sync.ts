@@ -1,6 +1,8 @@
 import { runTurnPhase, TurnPhase, type MaintenanceTaskResult } from '@/core/turn-lifecycle/observability/timing'
 import fs from 'node:fs'
 import path from 'node:path'
+import { Type } from '@sinclair/typebox'
+import { Value } from '@sinclair/typebox/value'
 
 import {
   buildOwnerDocument,
@@ -18,7 +20,12 @@ import { LLMDuties, InferencePurpose } from '@/core/llm-manager/types'
 import { LogHelper } from '@/helpers/log-helper'
 import { buildOwnerTurnEvidence } from './owner-evidence'
 
-const OWNER_DOCUMENT_UNCHANGED = 'UNCHANGED'
+const OWNER_EDITS_SCHEMA = Type.Object({
+  changes: Type.Array(Type.Object({
+    section: Type.String({ enum: OWNER_PROFILE_SECTIONS.map(({ title }) => title) }),
+    facts: Type.Array(Type.String())
+  }, { additionalProperties: false }), { maxItems: OWNER_PROFILE_SECTIONS.length })
+}, { additionalProperties: false })
 const OWNER_DOCUMENT_TOKEN_BUDGET = 2_000
 const OWNER_DOCUMENT_UPDATE_TIMEOUT_MS = 30_000
 const OWNER_DOCUMENT_COMPACT_TIMEOUT_MS = 30_000
@@ -337,69 +344,58 @@ async function repairOwnerDocumentCandidate(
   }
 }
 
-async function rewriteOwnerDocumentFromTurn(
+// The model edits facts only. Leon owns the document structure, derived
+// metadata and unchanged sections, even when the profile is large.
+async function editOwnerSections(
   currentDocument: string,
   userMessage: string,
   assistantMessage: string
-): Promise<OwnerProfile | typeof OWNER_DOCUMENT_UNCHANGED | null> {
+): Promise<OwnerProfile | null> {
   const prompt = [
-    'Update this OWNER.md document from the latest conversation turn.',
-    'Return the full revised OWNER.md document.',
-    assistantMessage
-      ? `If neither the latest turn nor profile curation requires a change, return only ${OWNER_DOCUMENT_UNCHANGED}.`
-      : `If the owner does not disclose, correct or remove a durable profile fact, or it is already recorded, return only ${OWNER_DOCUMENT_UNCHANGED}.`,
     OWNER_PROFILE_CURATION_RULES,
-    'Do not use task details, temporary instructions, transient project context, or assistant wording as owner-profile facts.',
-    'You may add, replace, move, merge, or delete lines.',
-    'Preserve valid in-scope facts unless the owner explicitly corrects or removes them. Merge equivalent facts and remove out-of-scope material.',
-    'Keep one durable fact per bullet line.',
-    'Keep the most important current fact first within each section when possible.',
-    'The manifest one-liner should prioritize: full name, home/location, birth date, current work/career, then family and other durable facts.',
-    'Keep the exact section structure and section order already used in OWNER.md.',
-    'Leave empty sections blank or preserve their exact placeholder lines.',
-    'Keep ## To Learn aligned with major profile gaps that remain.',
-    'No code fences. Markdown only.',
-    '',
-    'Current OWNER.md:',
-    currentDocument,
-    '',
+    'Return only changed sections. For each, give the complete replacement list of facts, one fact per string, most important first.',
+    'Keep unrelated valid facts. Merge equivalent facts. Use an empty list only to clear a section.',
+    assistantMessage
+      ? 'Return no changes if the turn and profile curation require none.'
+      : 'Return no changes unless the owner discloses, corrects or removes a durable profile fact.',
+    'Current owner facts:',
+    getOwnerFactsBySection(currentDocument),
     'Latest turn:',
     JSON.stringify(buildOwnerTurnEvidence(userMessage, assistantMessage))
-  ].filter(Boolean).join('\n')
+  ].join('\n')
 
   try {
     const output = await promptForOwnerDocument(
       TurnPhase.OwnerRewrite,
       prompt,
-      'Maintain a compact durable OWNER.md profile for Leon. Edit the whole document conservatively and accurately.',
+      'Maintain a compact durable owner profile for Leon.',
       getOwnerDocumentOutputBudget(currentDocument),
-      OWNER_DOCUMENT_UPDATE_TIMEOUT_MS
+      OWNER_DOCUMENT_UPDATE_TIMEOUT_MS,
+      OWNER_EDITS_SCHEMA
     )
-
-    if (typeof output === 'string' && output.trim() === OWNER_DOCUMENT_UNCHANGED) {
-      return OWNER_DOCUMENT_UNCHANGED
+    if (!Value.Check(OWNER_EDITS_SCHEMA, output)) {
+      return null
     }
 
-    const parsedProfile = parseOwnerDocumentCandidate(output)
-    if (parsedProfile) {
-      return parsedProfile
-    }
-
-    if (typeof output === 'string') {
-      const repaired = await repairOwnerDocumentCandidate(
-        currentDocument,
-        output,
-        userMessage
-      )
-      if (repaired) {
-        return parseOwnerDocumentCandidate(repaired)
+    const profile = parseOwnerDocument(currentDocument)
+    const changed = new Set<string>()
+    for (const { section, facts } of output.changes) {
+      const target = OWNER_PROFILE_SECTIONS.find(({ title }) => title === section)
+      // Reject ambiguous replacements as a unit. A blank fact must never
+      // normalize to an instruction to clear an existing section.
+      if (!target || changed.has(section) ||
+          facts.some((fact) => !fact.trim() || fact.trim() === target.emptyLine)) {
+        return null
       }
+
+      changed.add(section)
+      profile[target.key] = facts
     }
+
+    return normalizeOwnerProfile(profile)
   } catch {
     return null
   }
-
-  return null
 }
 
 async function compactOwnerDocument(
@@ -450,10 +446,10 @@ async function compactOwnerDocument(
 }
 
 /**
- * Verify editable owner facts. The manifest, gap list and counts are generated
+ * Serialize editable owner facts. The manifest, gap list and counts are generated
  * from these sections and repeat their contents by design.
  */
-function getOwnerFactsForVerification(document: string): string {
+function getOwnerFactsBySection(document: string): string {
   const profile = parseOwnerDocument(document)
 
   return JSON.stringify(Object.fromEntries(
@@ -480,10 +476,10 @@ async function verifyOwnerDocumentPreservesFacts(
     'JSON only.',
     '',
     'Original owner facts:',
-    getOwnerFactsForVerification(previousDocument),
+    getOwnerFactsBySection(previousDocument),
     '',
     'Revised owner facts:',
-    getOwnerFactsForVerification(nextDocument)
+    getOwnerFactsBySection(nextDocument)
   ].join('\n')
 
   try {
@@ -646,18 +642,14 @@ export async function syncOwnerProfileFromTurn(
 
   const currentProfile = readOwnerProfileSync()
   const currentDocument = readOwnerDocumentSync().trimEnd()
-  const updatedProfile = await rewriteOwnerDocumentFromTurn(
+  const updatedProfile = await editOwnerSections(
     currentDocument,
     normalizedUserMessage,
     normalizedAssistantMessage
   )
 
-  if (updatedProfile === OWNER_DOCUMENT_UNCHANGED) {
-    return { outcome: 'skipped', profileChanged: false, contextChanged: false }
-  }
-
   if (!updatedProfile) {
-    LogHelper.error('Owner profile sync: rewrite/repair failed or returned an incomplete document')
+    LogHelper.error('Owner profile sync: invalid or incomplete section edits')
     return {
       outcome: 'failed',
       reason: OwnerProfileSyncReason.RewriteFailed,
@@ -666,9 +658,12 @@ export async function syncOwnerProfileFromTurn(
     }
   }
 
+  if (areOwnerDocumentProfilesEquivalent(currentProfile, updatedProfile)) {
+    return { outcome: 'skipped', profileChanged: false, contextChanged: false }
+  }
+
   // Use fields from the verifier of the exact document being published.
   // A rejected draft must never contribute values to the profile cache.
-  let verifiedFields: OwnerStaticFields | null = null
   let finalProfile = updatedProfile
   let finalDocument = buildOwnerDocument({
     ...updatedProfile,
@@ -676,55 +671,53 @@ export async function syncOwnerProfileFromTurn(
   })
 
   // Replacing a fact or adding unsupported content need not change the bullet count.
-  if (!areOwnerDocumentProfilesEquivalent(currentProfile, updatedProfile)) {
-    let verification = await verifyOwnerDocumentPreservesFacts(
+  let verification = await verifyOwnerDocumentPreservesFacts(
+    currentDocument,
+    finalDocument,
+    normalizedUserMessage,
+    normalizedAssistantMessage
+  )
+  // Give the writer one correction when the verifier identifies specific issues.
+  if (verification && !verification.safe && verification.missingFacts.length > 0) {
+    const repaired = await repairOwnerDocumentCandidate(
       currentDocument,
       finalDocument,
       normalizedUserMessage,
-      normalizedAssistantMessage
+      verification.missingFacts
     )
-    // Give the writer one correction when the verifier identifies specific issues.
-    if (verification && !verification.safe && verification.missingFacts.length > 0) {
-      const repaired = await repairOwnerDocumentCandidate(
+    const correctedProfile = parseOwnerDocumentCandidate(repaired)
+
+    if (correctedProfile) {
+      finalProfile = correctedProfile
+      finalDocument = buildOwnerDocument({
+        ...correctedProfile,
+        updatedAt: currentProfile.updatedAt
+      })
+      verification = await verifyOwnerDocumentPreservesFacts(
         currentDocument,
         finalDocument,
         normalizedUserMessage,
-        verification.missingFacts
+        normalizedAssistantMessage
       )
-      const correctedProfile = parseOwnerDocumentCandidate(repaired)
-
-      if (correctedProfile) {
-        finalProfile = correctedProfile
-        finalDocument = buildOwnerDocument({
-          ...correctedProfile,
-          updatedAt: currentProfile.updatedAt
-        })
-        verification = await verifyOwnerDocumentPreservesFacts(
-          currentDocument,
-          finalDocument,
-          normalizedUserMessage,
-          normalizedAssistantMessage
-        )
-      }
     }
-
-    if (!verification?.safe) {
-      // The maintenance queue reports rejected drafts with a reason and issue count.
-      if (!verification) {
-        LogHelper.error('Owner profile sync: revision verification failed or returned invalid output')
-      }
-
-      return {
-        outcome: verification ? 'rejected' : 'failed',
-        reason: verification ? OwnerProfileSyncReason.VerificationRejected : OwnerProfileSyncReason.VerificationFailed,
-        ...(verification ? { issueCount: verification.missingFacts.length } : {}),
-        profileChanged: false,
-        contextChanged: false
-      }
-    }
-
-    verifiedFields = verification.fields
   }
+
+  if (!verification?.safe) {
+    // The maintenance queue reports rejected drafts with a reason and issue count.
+    if (!verification) {
+      LogHelper.error('Owner profile sync: revision verification failed or returned invalid output')
+    }
+
+    return {
+      outcome: verification ? 'rejected' : 'failed',
+      reason: verification ? OwnerProfileSyncReason.VerificationRejected : OwnerProfileSyncReason.VerificationFailed,
+      ...(verification ? { issueCount: verification.missingFacts.length } : {}),
+      profileChanged: false,
+      contextChanged: false
+    }
+  }
+
+  let verifiedFields = verification.fields
 
   if (estimateTokenCount(finalDocument) > OWNER_DOCUMENT_TOKEN_BUDGET) {
     const compactedProfile = await compactOwnerDocument(

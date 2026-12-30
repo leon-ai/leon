@@ -41,7 +41,7 @@ it.each([
   const paths = [getOwnerContextPath(), getOwnerProfilePath()]
   const before = await Promise.all(paths.map((file) => fs.readFile(file, 'utf8')))
   const revision = normalizeOwnerProfile({ identity: ['First name: Leon.'] })
-  fixture.prompt.mockResolvedValueOnce({ output: buildOwnerDocument(revision) })
+  fixture.prompt.mockResolvedValueOnce({ output: { changes: [{ section: 'Identity', facts: revision.identity }] } })
     .mockResolvedValueOnce({ output: verification })
 
   if (verification.missingFacts?.length) {
@@ -70,7 +70,9 @@ it('publishes a verified home residence correction to the owner document and cac
   })
   const issue = 'The owner described a home residence, not a visit.'
 
-  fixture.prompt.mockResolvedValueOnce({ output: buildOwnerDocument(rejected) })
+  fixture.prompt.mockResolvedValueOnce({ output: {
+    changes: [{ section: 'Home & Important Places', facts: rejected.homeAndImportantPlaces }]
+  } })
     .mockResolvedValueOnce({ output: { safe: false, missingFacts: [issue] } })
     .mockResolvedValueOnce({ output: buildOwnerDocument(corrected) })
     .mockResolvedValueOnce({ output: { safe: true, missingFacts: [], fields: corrected } })
@@ -81,11 +83,12 @@ it('publishes a verified home residence correction to the owner document and cac
   expect(fixture.prompt.mock.calls[2]?.[0]).toContain(issue)
   expect(await fs.readFile(getOwnerContextPath(), 'utf8')).toContain('Lives in Lyon.')
   expect(readOwnerProfileSync().owner_current_city).toBe('Lyon')
+  expect(readOwnerProfileSync().identity).toEqual(owner.identity)
 })
 
 it('accepts an explicit owner name correction even when the owner shares the assistant name', async () => {
   const revision = normalizeOwnerProfile({ owner_first_name: 'Leon', identity: ['First name: Leon.'] })
-  fixture.prompt.mockResolvedValueOnce({ output: buildOwnerDocument(revision) })
+  fixture.prompt.mockResolvedValueOnce({ output: { changes: [{ section: 'Identity', facts: revision.identity }] } })
     .mockResolvedValueOnce({ output: {
       safe: true, missingFacts: []
     } })
@@ -99,7 +102,7 @@ it('accepts an explicit owner name correction even when the owner shares the ass
 
 it('allows verified curation of existing facts without requiring a fresh owner disclosure', async () => {
   const revision = normalizeOwnerProfile({ owner_first_name: 'Mira', identity: ['Name: Mira.'] })
-  fixture.prompt.mockResolvedValueOnce({ output: buildOwnerDocument(revision) })
+  fixture.prompt.mockResolvedValueOnce({ output: { changes: [{ section: 'Identity', facts: revision.identity }] } })
     .mockResolvedValueOnce({ output: {
       safe: true, missingFacts: []
     } })
@@ -107,4 +110,42 @@ it('allows verified curation of existing facts without requiring a fresh owner d
 
   expect((await syncOwnerProfileFromTurn('Thanks.', 'You are welcome.')).outcome).toBe('completed')
   expect(readOwnerProfileSync().identity).toEqual(['Name: Mira.'])
+})
+
+it('applies a verified removal and replacement together while retaining other sections', async () => {
+  const profile = normalizeOwnerProfile({ ...readOwnerProfileSync(), background: ['Studied art.'] })
+  await fs.writeFile(getOwnerContextPath(), buildOwnerDocument(profile))
+
+  const fields = normalizeOwnerProfile({ preferences: ['Prefers metric units.'] })
+  fixture.prompt.mockResolvedValueOnce({ output: { changes: [
+    { section: 'Identity', facts: [] },
+    { section: 'Preferences', facts: fields.preferences }
+  ] } }).mockResolvedValueOnce({ output: { safe: true, missingFacts: [], fields } })
+
+  await syncOwnerProfileFromTurn('Remove my name and remember that I prefer metric units.')
+
+  expect(readOwnerProfileSync()).toMatchObject({
+    identity: [], owner_first_name: null, preferences: fields.preferences, background: profile.background
+  })
+})
+
+it.each([
+  { section: 'Identity', facts: [] },
+  { section: 'Unknown', facts: ['A fact'] },
+  { section: 'Preferences', facts: ['   '] }
+])('rejects ambiguous or invalid edits without partial writes: %j', async (edit) => {
+  const original = readOwnerProfileSync()
+  fixture.prompt.mockResolvedValueOnce({ output: { changes: [
+    { section: 'Identity', facts: ['First name: Ariel.'] }, edit
+  ] } })
+
+  expect((await syncOwnerProfileFromTurn('My name is Ariel.')).outcome).toBe('failed')
+  expect(readOwnerProfileSync()).toEqual(original)
+})
+
+it('finishes unchanged profile edits without further inference', async () => {
+  fixture.prompt.mockResolvedValueOnce({ output: { changes: [] } })
+
+  expect((await syncOwnerProfileFromTurn('Hello.')).outcome).toBe('skipped')
+  expect(fixture.prompt).toHaveBeenCalledTimes(1)
 })
