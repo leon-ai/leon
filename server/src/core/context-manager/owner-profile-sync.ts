@@ -44,6 +44,7 @@ const OWNER_PROFILE_CURATION_RULES = [
 interface OwnerDocumentVerification {
   safe: boolean
   missingFacts: string[]
+  fields: OwnerStaticFields | null
 }
 
 export interface OwnerProfileSyncResult extends MaintenanceTaskResult {
@@ -72,19 +73,6 @@ type OwnerStaticFields = Pick<
   | 'owner_current_role'
 >
 
-const OWNER_DOCUMENT_VERIFICATION_SCHEMA = {
-  type: 'object',
-  properties: {
-    safe: { type: 'boolean' },
-    missingFacts: {
-      type: 'array',
-      items: { type: 'string' }
-    }
-  },
-  required: ['safe', 'missingFacts'],
-  additionalProperties: false
-} as const
-
 const OWNER_STATIC_FIELDS_SCHEMA = {
   type: 'object',
   properties: {
@@ -109,6 +97,20 @@ const OWNER_STATIC_FIELDS_SCHEMA = {
     'owner_current_company',
     'owner_current_role'
   ],
+  additionalProperties: false
+} as const
+
+const OWNER_DOCUMENT_VERIFICATION_SCHEMA = {
+  type: 'object',
+  properties: {
+    fields: OWNER_STATIC_FIELDS_SCHEMA,
+    safe: { type: 'boolean' },
+    missingFacts: {
+      type: 'array',
+      items: { type: 'string' }
+    }
+  },
+  required: ['safe', 'missingFacts', 'fields'],
   additionalProperties: false
 } as const
 
@@ -474,6 +476,7 @@ async function verifyOwnerDocumentPreservesFacts(
     'A fact is preserved if it is still present explicitly or is clearly merged into an equivalent stronger line.',
     'Set safe=false for unexplained loss of valid facts, missed owner corrections, unsupported additions, or retained/new out-of-scope content. List the issues in missingFacts.',
     `Latest turn: ${JSON.stringify(buildOwnerTurnEvidence(userMessage, assistantMessage))}`,
+    'In fields, extract the stable profile cache from the revised facts alone. Use null for missing, unclear, inferred or superseded fields. Exclude past employment and temporary stays.',
     'JSON only.',
     '',
     'Original owner facts:',
@@ -488,7 +491,7 @@ async function verifyOwnerDocumentPreservesFacts(
       TurnPhase.OwnerVerification,
       prompt,
       'Verify owner profile curation and corrections against the original document and latest owner message.',
-      OWNER_DOCUMENT_VERIFY_MAX_TOKENS,
+      OWNER_DOCUMENT_VERIFY_MAX_TOKENS + OWNER_STATIC_FIELDS_MAX_TOKENS,
       OWNER_DOCUMENT_VERIFY_TIMEOUT_MS,
       OWNER_DOCUMENT_VERIFICATION_SCHEMA
     )
@@ -500,6 +503,7 @@ async function verifyOwnerDocumentPreservesFacts(
         return null
       }
       return {
+        fields: extractOwnerStaticFieldsFromOutput(raw['fields']),
         safe: raw['safe'] === true && raw['missingFacts'].length === 0,
         missingFacts: raw['missingFacts'].map(normalizeText).filter(Boolean)
       }
@@ -544,6 +548,7 @@ async function extractOwnerStaticFields(
 async function writeOwnerArtifacts(
   profile: OwnerProfile,
   expectedDocument: string,
+  verifiedFields: OwnerStaticFields | null,
   signal?: AbortSignal
 ): Promise<OwnerProfileSyncResult> {
   const currentProfile = readOwnerProfileSync()
@@ -555,7 +560,7 @@ async function writeOwnerArtifacts(
     ...normalizedProfile,
     updatedAt
   })
-  const extractedStaticFields = await extractOwnerStaticFields(
+  const extractedStaticFields = verifiedFields ?? await extractOwnerStaticFields(
     nextDocumentDraft
   )
   if (!extractedStaticFields) {
@@ -661,6 +666,9 @@ export async function syncOwnerProfileFromTurn(
     }
   }
 
+  // Use fields from the verifier of the exact document being published.
+  // A rejected draft must never contribute values to the profile cache.
+  let verifiedFields: OwnerStaticFields | null = null
   let finalProfile = updatedProfile
   let finalDocument = buildOwnerDocument({
     ...updatedProfile,
@@ -714,6 +722,8 @@ export async function syncOwnerProfileFromTurn(
         contextChanged: false
       }
     }
+
+    verifiedFields = verification.fields
   }
 
   if (estimateTokenCount(finalDocument) > OWNER_DOCUMENT_TOKEN_BUDGET) {
@@ -746,11 +756,13 @@ export async function syncOwnerProfileFromTurn(
           )
 
           if (verification?.safe) {
+            verifiedFields = verification.fields
             finalProfile = retriedCompaction
             finalDocument = retriedDocument
           }
         }
       } else {
+        verifiedFields = verification.fields
         finalProfile = compactedProfile
         finalDocument = compactedDocument
       }
@@ -769,5 +781,5 @@ export async function syncOwnerProfileFromTurn(
     }
   }
 
-  return writeOwnerArtifacts(finalProfile, currentDocument, signal)
+  return writeOwnerArtifacts(finalProfile, currentDocument, verifiedFields, signal)
 }

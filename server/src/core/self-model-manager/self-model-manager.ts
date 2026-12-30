@@ -267,7 +267,11 @@ export default class SelfModelManager {
     }
   }
 
-  public getSnapshot(): string {
+  /**
+   * Agent turns use service principles only. Private reflections can mention
+   * past circumstances whose validity is governed by the memory store.
+   */
+  public getSnapshot(scope: 'reflection' | 'agent' = 'reflection'): string {
     if (!this.isEnabled()) {
       return ''
     }
@@ -275,12 +279,16 @@ export default class SelfModelManager {
     const state = this.ensureLoaded()
     const lines = ['Leon Self-Model Snapshot:']
 
-    if (state.story) {
+    if (scope === 'reflection' && state.story) {
       lines.push(`- Current story: ${state.story}`)
     }
 
     for (const principle of this.getRuntimeBehavioralPrinciples(state)) {
       lines.push(`- Stable behavior: ${principle.text}`)
+    }
+
+    if (scope === 'agent') {
+      return lines.length > 1 ? lines.join('\n') : ''
     }
 
     for (const focus of state.currentFocus.slice(0, 2)) {

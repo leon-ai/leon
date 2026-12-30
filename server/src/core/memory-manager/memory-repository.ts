@@ -754,6 +754,12 @@ export default class MemoryRepository {
     return rows.map((row) => mapMemoryRow(row as Record<string, unknown>))
   }
 
+  public hasRecallMemory(): boolean {
+    return Boolean(this.ensureDb().prepare(
+      'SELECT 1 FROM active_memory_items WHERE scope != \'temporary\' LIMIT 1'
+    ).get())
+  }
+
   public listRecentPersistentContents(limit = 200): string[] {
     const db = this.ensureDb()
     return db
@@ -779,6 +785,7 @@ export default class MemoryRepository {
     kind: string
     title: string | null
     content: string
+    sourceType: string
     updatedAt: number
   }> {
     const db = this.ensureDb()
@@ -789,7 +796,7 @@ export default class MemoryRepository {
     const placeholders = scopes.map(() => '?').join(',')
     const rows = db
       .prepare(
-        `SELECT id, scope, kind, title, content_text, updated_at
+        `SELECT id, scope, kind, title, content_text, source_type, updated_at
          FROM active_memory_items
          WHERE is_deleted = 0
            AND scope IN (${placeholders})
@@ -804,6 +811,7 @@ export default class MemoryRepository {
       kind: String(row['kind'] || 'note'),
       title: row['title'] ? String(row['title']) : null,
       content: String(row['content_text'] || ''),
+      sourceType: String(row['source_type']),
       updatedAt: Number(row['updated_at'] || Date.now())
     }))
   }

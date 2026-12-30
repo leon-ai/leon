@@ -3,6 +3,8 @@ import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
 const LEXICAL_FALLBACK_QUERY_LIMIT = 2
+const DISTINCTIVE_TERM_LENGTH = 6
+const SHARED_TERM_LENGTH = 4
 const HAN_CHARACTER_PATTERN = /\p{Script=Han}/u
 const LETTER_NUMBER_PATTERN = /\p{L}\p{N}/u
 const HAN_WORD_SEGMENTER = new Intl.Segmenter('zh', { granularity: 'word' })
@@ -637,6 +639,20 @@ export function buildQueryTokenSet(query: string): Set<string> {
       ? informativeQueryTokens
       : rawQueryTokens
   )
+}
+
+/**
+ * Require more than one short word before treating a local match as
+ * sufficient evidence. Han terms are already segmented into words.
+ */
+export function matchingMemoryTerms(query: Set<string>, content: string): string[] {
+  const terms = buildQueryTokenSet(content)
+  const common = [...query].filter((token) => terms.has(token))
+  const minimumLength = common.length > 1 ? SHARED_TERM_LENGTH : DISTINCTIVE_TERM_LENGTH
+
+  return common.some((term) => tokenLength(term) >= minimumLength || containsHan(term))
+    ? common
+    : []
 }
 
 function buildRankingContent<TNamespace extends string>(

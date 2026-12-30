@@ -1,6 +1,6 @@
 > Routing and tool execution, client and profile runtimes, Satellite and computer use, agent loop, context, memory, and reliability. Leon-native skills are layered as Skills -> Actions -> Tools -> Functions (-> Binaries).
 # ARCHITECTURE
-- Generated at: 2026-12-30T10:09:35+08:00
+- Generated at: 2026-12-31T15:54:03+08:00
 - Leon-native layer model: `Skills -> Actions -> Tools -> Functions (-> Binaries)`.
 - Routing model: agent mode is the default and runs the continuous agent loop, optionally following selected agent skills; smart mode auto-selects the best path; controlled mode runs deterministic Leon-native skills/actions.
 - Server runtime: `core/brain/brain.ts`, `llm-duties/react-llm-duty.ts`, `tool-manager/toolkit-registry.ts`, `tool-manager/tool-executor.ts`.
@@ -78,7 +78,7 @@
 - General work triggers answer review after at least 10 tool executions or more than 17 seconds. Completed focused answers, native-only turns, confirmed local file deliveries and complete routine lookups marked optional skip this review. Clarification requests have their own review.
 - Model failures use bounded recovery before reporting an unresolved blocker.
 - Leon has a living personality and a changing mood that influence its tone and behavior.
-- The private self-model records turn summaries and reviews routine tool successes together. Failures and non-answer outcomes trigger earlier reflection. Only a compact snapshot guides the agent.
+- The private self-model records turn summaries and reviews routine tool successes together. Failures and non-answer outcomes trigger earlier reflection. Only stable service principles guide agent turns. Pulse can also use the private reflection snapshot.
 ## Pulse
 - Pulse uses memory, context changes, prior conversations and the private self-model to select at most one lead per tick. Concrete details about an owner's activities, projects or plans can justify a brief public search. Pulse treats inferred interest as tentative and uses available read-only tools to verify a promising match. Broad topic overlap alone ends the check quietly.
 - Research runs through the agent loop. A separate decision determines whether to stay quiet, save the result or deliver it.
@@ -98,7 +98,8 @@
 - Conversation turns feed daily and discussion memory; background extraction reconciles durable corrections against a bounded set of relevant active records, rejecting stale replacements.
 - Pending memory extraction batches up to three turns per conversation; explicit memory writes finish before the reply.
 - Memory content is mirrored into QMD collections for retrieval, and embeddings are refreshed on demand when QMD reports pending vectors.
-- Memory searches can use SQLite directly when every eligible record matches and fits in full. Broader searches use QMD with adaptive retries and coverage signals. The agent can page selected records by ID.
+- Fresh personal conversations can open with a bounded selection of relevant owner and persistent facts. Explicit recall still uses memory.read.
+- Small memory stores can answer strong matches directly from SQLite, with lexical search for requested context files. Broader searches use QMD with adaptive retries and coverage signals. The agent can page selected records by ID.
 - Read priority stays grounded: context for environment/runtime facts, memory for personal history/preferences, raw session search for exact prior evidence, and shell as a last resort.
 - Runtime maintenance keeps memory lean: indexing is throttled, only dirty namespaces are refreshed, and older short-term memory is compacted or pruned.
 ## Learning & Experience

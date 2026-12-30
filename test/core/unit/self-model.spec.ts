@@ -69,6 +69,7 @@ it('replaces contradicted hypotheses while preserving unrelated learning across 
   const manager = new SelfModelManager()
   fixture.infer.mockResolvedValueOnce({ output: {
     current_focus: ['Answer the current question briefly.'],
+    retrospection: 'I checked local services while the owner was visiting a different city.',
     working_theories: ['The owner generally prefers concise answers.', 'The owner enjoys worked examples.'],
     behavioral_principles: [{ text: 'I verify important results.', confidence: 0.9 }]
   } })
@@ -86,6 +87,10 @@ it('replaces contradicted hypotheses while preserving unrelated learning across 
   expect(restarted.getSnapshot()).toContain('generally prefers detailed answers')
   expect(restarted.getSnapshot()).toContain('enjoys worked examples')
   expect(restarted.getSnapshot()).toContain('I verify important results.')
+  const guidance = restarted.getSnapshot('agent')
+  expect(guidance).toContain('I verify important results.')
+  expect(guidance).not.toContain('generally prefers detailed answers')
+  expect(guidance).not.toContain('visiting a different city')
   expect(restarted.getSnapshot()).not.toContain('generally prefers concise answers')
   expect(restarted.getSnapshot()).not.toContain('Answer the current question briefly.')
   const diary = await fs.readFile(restarted.getDiaryPath(), 'utf8')
@@ -100,6 +105,7 @@ it.each([{}, { current_focus: null, working_theories: null }])('preserves hypoth
   fixture.infer.mockResolvedValueOnce({ output: { ...patch, retrospection: 'I retained useful context.' } })
   await manager.observeTurn({ ...OBSERVATION, assistantMessage: 'I will keep this in mind.' })
 
+  expect(manager.getSnapshot('agent')).toBe('')
   expect(manager.getSnapshot()).toContain('Verify sources.')
   expect(manager.getSnapshot()).toContain('Examples are useful.')
 })

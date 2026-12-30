@@ -36,6 +36,7 @@ import {
   extractContent,
   extractOverlapCount,
   extractScore,
+  matchingMemoryTerms,
   normalizeContent,
   normalizeFilename,
   normalizePath,
@@ -300,34 +301,49 @@ export default class MemoryTool extends Tool {
       return rankHitsByQuery(hits)
     }
 
-    // A small store needs no index when every visible record matches and
-    // fits in full. One extra row detects overflow. Daily events are inputs
-    // to summaries, not separate indexed documents.
-    if (!namespaces.includes('context') && queryTokens.size > 0) {
+    // A small requested result count should not force an index search over
+    // a handful of notes. One extra row detects overflow of the scan budget.
+    let databaseHits: RankedMemoryHit[] = []
+    if (queryTokens.size > 0) {
+      const scanLimit = Math.max(topK, DEFAULT_TOP_K)
       const records = this.getDb().prepare(`SELECT id, scope, title, kind, day_key,
           CASE WHEN length(CAST(content_md AS BLOB)) <= ? THEN content_md END AS content_md
         FROM active_memory_items
         WHERE scope != 'temporary' AND (scope != 'daily' OR kind = 'summary')
-        LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, topK + 1)
+        LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, scanLimit + 1)
       const daily = records.filter((record) => record['scope'] === 'daily')
 
       // Short notes can leave room for a longer summary. Round each record
       // separately, just as the final selection charges it to the budget.
-      if (records.length > 0 && records.length <= topK &&
+      if (records.length > 0 && records.length <= scanLimit &&
           new Set(daily.map((record) => record['day_key'])).size === daily.length &&
           records.every((record) => typeof record['content_md'] === 'string')) {
         const rankedHits = rankRecords(records)
 
-        if (rankedHits.length === records.length && rankedHits.reduce((total, { hit }) =>
-          total + Math.ceil(hit.content.length / CHARS_PER_TOKEN), 0) <= tokenBudget) {
-          return {
-            rankedHits,
-            fitsInFull: true,
-            retrievalStages: [`complete:database:${rankedHits.length}`],
-            rewrittenQueries: [],
-            secondPassSupportTokens: [],
-            rescueSupportTokens: []
+        // An unrelated row need not trigger query expansion when a durable
+        // fact matches. Weak discussion-only matches still need semantic recall.
+        const completeScan = rankedHits.length === records.length
+        const strongMatch = rankedHits.some(({ hit }) => hit.scope === 'persistent' &&
+            matchingMemoryTerms(queryTokens, hit.content).length > 0) ||
+          !shouldRunAdaptiveSecondPass(rankedHits)
+        const tokens = rankedHits.reduce((total, { hit }) =>
+          total + Math.ceil(hit.content.length / CHARS_PER_TOKEN), 0)
+
+        // When every document is a candidate, ranking and clipping can
+        // enforce the requested limits without another retrieval pass.
+        const fitsInFull = rankedHits.length <= topK && tokens <= tokenBudget
+        if (completeScan || (strongMatch && fitsInFull)) {
+          if (!namespaces.includes('context')) {
+            return {
+              rankedHits,
+              fitsInFull,
+              retrievalStages: [`database:${rankedHits.length}/${records.length}`],
+              rewrittenQueries: [],
+              secondPassSupportTokens: [],
+              rescueSupportTokens: []
+            }
           }
+          databaseHits = rankedHits
         }
       }
     }
@@ -493,6 +509,28 @@ export default class MemoryTool extends Tool {
           score: extractScore(row) + (usedMode === 'query' ? 0.03 : 0.01),
           namespace
         })
+      }
+    }
+
+    // Use terms confirmed by local evidence to find the corresponding context
+    // document. Keep semantic search available for missing or ambiguous context.
+    if (databaseHits.length) {
+      const terms = matchingMemoryTerms(queryTokens, databaseHits[0]!.hit.content)
+      if (terms.length) {
+        const contextRows = await this.runSearchMode(
+          'search', buildLexicalSearchQuery(terms.join(' ')), [COLLECTIONS.context.name], perNamespaceLimit
+        )
+        appendRows(contextRows, 'search')
+        if (rawHits.length) {
+          const rankedHits = rankHitsByQuery([...rawHits, ...databaseHits.map(({ hit }) => hit)])
+          return {
+            rankedHits,
+            retrievalStages: [`database:${databaseHits.length}`, `context:search:${rawHits.length}`],
+            rewrittenQueries: [],
+            secondPassSupportTokens: [],
+            rescueSupportTokens: []
+          }
+        }
       }
     }
 

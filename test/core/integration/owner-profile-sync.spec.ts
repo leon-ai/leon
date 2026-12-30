@@ -73,8 +73,7 @@ it('publishes a verified home residence correction to the owner document and cac
   fixture.prompt.mockResolvedValueOnce({ output: buildOwnerDocument(rejected) })
     .mockResolvedValueOnce({ output: { safe: false, missingFacts: [issue] } })
     .mockResolvedValueOnce({ output: buildOwnerDocument(corrected) })
-    .mockResolvedValueOnce({ output: { safe: true, missingFacts: [] } })
-    .mockResolvedValueOnce({ output: corrected })
+    .mockResolvedValueOnce({ output: { safe: true, missingFacts: [], fields: corrected } })
 
   const result = await syncOwnerProfileFromTurn('I live in Lyon.', 'Understood.')
 

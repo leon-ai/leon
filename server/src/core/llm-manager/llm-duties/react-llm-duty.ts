@@ -103,6 +103,8 @@ import {
   AGENT_MODEL_RESPONSE_MAX_DURATION_MS,
   AGENT_TIMEOUT_MAX_RETRIES,
   CHARS_PER_TOKEN,
+  MEMORY_TOOL,
+  OWNER_PROFILE_UPDATE,
   AGENT_TOOL_CALL_WAIT_NOTICE_DELAY_MS,
   AGENT_TOOL_CALL_DIAGNOSIS_DELAY_MS,
   AGENT_MAX_ITERATIONS,
@@ -148,13 +150,13 @@ import {
   AGENT_SYSTEM_PROMPT,
   AGENT_INTERACTION_SYSTEM_PROMPT,
   KNOWLEDGE_TOOLKIT,
+  COMPACT_MEMORY_FUNCTIONS,
   MEMORY_FUNCTIONS,
   MEMORY_READ,
-  MEMORY_TOOL,
   LOCAL_FILE_SYSTEM_PROMPT,
   RECENT_FILES,
   FILE_TOOLKIT,
-  hasOnlyFileTools,
+  hasOnlyCompactTools,
   localFileLoader,
   localToolParameters,
   preloadLocalFileTools,
@@ -824,7 +826,7 @@ export class ReActLLMDuty extends LLMDuty {
       // A clarification resumes the same operation. Restore its compact contracts
       // only while the catalog and permissions still allow the original scope.
       const followUp = (continuation ? continuation.compactFileTools : conversationState?.localFileTurn) &&
-        hasOnlyFileTools(catalog)
+        hasOnlyCompactTools(catalog)
       const namedFile = fresh && (unbound || matchedSelection) &&
         mentionsWorkspacePath(originalInput, process.cwd())
       const fileLoader = canOfferTools && allowsFileTools && localDevice && !lookupToolName &&
@@ -859,11 +861,13 @@ export class ReActLLMDuty extends LLMDuty {
         matchedSelection.toolIds?.length === 1 && matchedSelection.toolIds[0] === MEMORY_TOOL
       // Providers that can append tools can start with a read and discover
       // mutations later without changing the opening schemas.
-      const directRead = canAppendTools && unbound && namedMemory
+      const implicitRecall = fileLoader && canChooseDefaults && !hasWorkspace &&
+        !namedFile && !matchedSelection && await MEMORY_MANAGER.hasRecallMemory()
+      const directRead = canAppendTools && unbound && (namedMemory || implicitRecall)
       const preloadReferences = loading === DeferredToolLoading.ToolReferences &&
         (lookupToolName || (unbound && (namedMemory || !matchedSelection)))
-      if (!fileLoader && canOfferTools && fresh && !selectedDevice && !target.isLocal &&
-          (directRead || preloadReferences) &&
+      if (canOfferTools && fresh && !selectedDevice && !target.isLocal &&
+          (directRead || (!fileLoader && preloadReferences)) &&
           catalog.availableToolkitsById.get(KNOWLEDGE_TOOLKIT)?.tools.some(({ id }) => id === MEMORY_TOOL) &&
           !TOOLKIT_REGISTRY.getToolSatelliteDevice(KNOWLEDGE_TOOLKIT, MEMORY_TOOL)) {
         const memory = buildAgentToolkitPreload(
@@ -891,6 +895,10 @@ export class ReActLLMDuty extends LLMDuty {
         unbound || (followUp && loadedState?.compactFileTools === true)
       )
       const openingTools = new Map<string, OpenAITool>()
+      let openingFacts = implicitRecall && [...catalog.functionsByToolName.values()]
+        .some((fn) => fn.qualifiedName === MEMORY_READ)
+        ? await MEMORY_MANAGER.getOpeningFacts(ownerInput)
+        : []
       if (fileLoader) {
         openingTools.set(AGENT_TOOLKIT_LOADER_NAME, fileLoader)
         for (const tool of catalog.tools) {
@@ -1028,10 +1036,12 @@ export class ReActLLMDuty extends LLMDuty {
             temporaryContext.hasMore || catalog.assistedProvider || catalog.auroraMode ||
             options.isRecoveryAttempt || options.isOutputRecoveryAttempt ||
             options.isContextRecoveryAttempt || options.isFinalizationAttempt ||
-            !hasOnlyFileTools(catalog) ||
+            !hasOnlyCompactTools(catalog) ||
             messages.some((message) =>
               message.role === 'tool' && (
-                message.toolName === CATALOG_SEARCH_TOOL_NAME || message.toolName === AGENT_TOOLKIT_LOADER_NAME
+                message.toolName === CATALOG_SEARCH_TOOL_NAME ||
+                (message.toolName === AGENT_TOOLKIT_LOADER_NAME && !message.addedToolNames?.some((name) =>
+                  COMPACT_MEMORY_FUNCTIONS.has(catalog.functionsByToolName.get(name)?.qualifiedName ?? '')))
               )
             )
           )) {
@@ -1077,6 +1087,9 @@ export class ReActLLMDuty extends LLMDuty {
           } : grounding
           appendAgentRuntimeContext(messages, {
             ...context,
+            ...(openingFacts.length || messages.some((message) =>
+              message.role === 'user' && message.runtimeContext?.['relevant_facts'])
+              ? { relevant_facts: openingFacts } : {}),
             temporary_context: temporaryContext.entries,
             temporary_context_has_more: temporaryContext.hasMore,
             temporary_context_guidance: temporaryContext.hasMore
@@ -1173,7 +1186,15 @@ export class ReActLLMDuty extends LLMDuty {
             this.getExecutionSignal(false)
           )
 
-          if (callable.qualifiedName === 'structured_knowledge.context.updateOwnerProfile' &&
+          // A successful edit can supersede evidence supplied at the start of the turn.
+          if (openingFacts.length && toolResult.execution.status === 'success' &&
+              (callable.qualifiedName === OWNER_PROFILE_UPDATE ||
+                (callable.toolkitId === KNOWLEDGE_TOOLKIT && callable.toolId === MEMORY_TOOL &&
+                  callable.qualifiedName !== MEMORY_READ))) {
+            openingFacts = []
+          }
+
+          if (callable.qualifiedName === OWNER_PROFILE_UPDATE &&
               toolResult.execution.status === 'success') {
             grounding['context_manifest'] = this.getAgentContextManifest(caller)
           }
@@ -1569,8 +1590,7 @@ export class ReActLLMDuty extends LLMDuty {
         CONTEXT_MANAGER
       ),
       getContextManifest: CONTEXT_MANAGER.getManifest.bind(CONTEXT_MANAGER),
-      getSelfModelSnapshot:
-        SELF_MODEL_MANAGER.getSnapshot.bind(SELF_MODEL_MANAGER),
+      getSelfModelSnapshot: () => SELF_MODEL_MANAGER.getSnapshot('agent'),
       getPreviousToolArtifacts:
         TOOL_CALL_LOGGER.getRecentArtifactManifest.bind(TOOL_CALL_LOGGER)
     }

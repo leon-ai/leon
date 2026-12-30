@@ -106,6 +106,23 @@ describe('memory lifecycle', () => {
     })
   }
 
+  it('grounds fresh requests in relevant current facts without indexing or exposing unrelated notes', async () => {
+    const original = await remember('The workshop entrance is on Mill Road.')
+    const current = await remember('The workshop entrance is on Lake Street.', {
+      supersedesItemId: original.id
+    })
+    await remember('The library is on the way to the office.')
+    await remember('The workshop entrance was closed last year.', { scope: 'discussion' })
+
+    expect(await manager.getOpeningFacts('Where is the workshop entrance?')).toEqual([
+      { content: current.content, source: 'explicit_user' }
+    ])
+    expect(await manager.getOpeningFacts('Is the shop on the way?')).toEqual([])
+    repository.softDeleteById(current.id)
+    expect(await manager.getOpeningFacts('Where is the workshop entrance?')).toEqual([])
+    expect(state.prompt).not.toHaveBeenCalled()
+  })
+
   function queueLocationBackfill(...records: MemoryRecord[]): void {
     const { db } = repository as unknown as { db: Database }
     const insert = db.prepare('INSERT INTO temporary_location_backfill (item_id, expected_updated_at) VALUES (?, ?)')

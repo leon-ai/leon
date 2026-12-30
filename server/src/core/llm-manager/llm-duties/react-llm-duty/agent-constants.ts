@@ -1,4 +1,7 @@
 export const FILE_TOOLKIT = 'file_system'
+export const KNOWLEDGE_TOOLKIT = 'structured_knowledge'
+export const MEMORY_TOOL = 'memory'
+export const OWNER_PROFILE_UPDATE = `${KNOWLEDGE_TOOLKIT}.context.updateOwnerProfile`
 export const FILE_INVENTORY = `${FILE_TOOLKIT}.ripgrep.listFiles`
 export const SHELL_TOOLKIT = 'operating_system_control'
 export const SHELL_TOOL = 'shell'

@@ -11,7 +11,7 @@ import { LogHelper } from '@/helpers/log-helper'
 import { MEMORY_EXTRACTION_MAX_BATCH_TURNS } from '@/constants'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import { buildOwnerTurnEvidence, EvidenceSubject, hasOwnerFactAttribution } from '@/core/context-manager/owner-evidence'
-import { readOwnerProfileSync } from '@/core/context-manager/owner-profile'
+import { OWNER_PROFILE_SECTIONS, readOwnerProfileSync } from '@/core/context-manager/owner-profile'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { ToolSettings } from '@/core/tool-manager/tool-settings'
 import { DEFAULT_TEMPORARY_MEMORY_POLICY, getTemporaryContextSize, normalizeTemporaryLocation, resolveTemporaryExpiration, resolveTemporaryMemoryPolicy, type TemporaryLocation } from '@@/bridges/runtime/nodejs/temporary-memory'
@@ -20,7 +20,7 @@ import MemoryRepository from './memory-repository'
 import QMDBackend from './qmd-backend'
 import { buildDailyMarkdownSummary } from './summarizer'
 import {
-  buildQueryTokenSet, containsHan, extractOverlapCount, rankRetrievedHits,
+  buildQueryTokenSet, containsHan, extractOverlapCount, matchingMemoryTerms, rankRetrievedHits,
   tokenizeQuery, tokenLength
 } from './qmd/qmd-retrieval'
 import type {
@@ -48,6 +48,8 @@ const TEMPORARY_LOCATION_BACKFILL_BATCH_SIZE = 6
 const TEMPORARY_LOCATION_BACKFILL_RETRY_DELAY_MS = 5 * 60 * 1_000
 const MEMORY_CORRECTION_CANDIDATE_LIMIT = 6
 const MEMORY_CORRECTION_CANDIDATE_MAX_CHARS = 800
+const OPENING_MEMORY_CANDIDATES = 32
+const OPENING_MEMORY_BYTES = 1_200
 const MEMORY_EXTRACTION_MAX_USER_CHARS = 1_600
 const MEMORY_EXTRACTION_MAX_ASSISTANT_CHARS = 1_200
 const STORAGE_MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1_000
@@ -804,6 +806,54 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
       throw new Error('Temporary location backfill did not retain valid owner evidence.')
     }
     this.repository.completeTemporaryLocationBackfill(records, selected, location)
+  }
+
+  /**
+   * Avoid opening a search index just to decide whether recall is available.
+   */
+  public async hasRecallMemory(): Promise<boolean> {
+    await this.repository.load(this.memoryDbPath)
+    return this.repository.hasRecallMemory()
+  }
+
+  /**
+   * Supply whole, relevant durable facts for a fresh conversation. Historical
+   * discussion and daily summaries can describe expired circumstances.
+   */
+  public async getOpeningFacts(query: string): Promise<Array<{ content: string, source: string }>> {
+    const tokens = buildQueryTokenSet(query)
+    if (!this.shouldRecallForQuery(query) || tokens.size === 0) {
+      return []
+    }
+
+    await this.repository.load(this.memoryDbPath)
+    const profile = readOwnerProfileSync()
+    const candidates = [
+      ...OWNER_PROFILE_SECTIONS.flatMap(({ key }) =>
+        profile[key].map((content) => ({ content, source: 'OWNER.md' }))),
+      ...this.repository.listMemoryItemsForRecall(['persistent'], OPENING_MEMORY_CANDIDATES)
+        .filter(({ sourceType }) => sourceType === 'explicit_user' || sourceType === 'inferred')
+        .map(({ content, sourceType }) => ({ content, source: sourceType }))
+    ]
+    const ranked = candidates.flatMap((fact) => {
+      if (fact.content.length > OPENING_MEMORY_BYTES) {
+        return []
+      }
+      const common = matchingMemoryTerms(tokens, fact.content)
+      if (!common.length) {
+        return []
+      }
+      return [{ fact, score: common.length }]
+    }).sort((a, b) => b.score - a.score)
+
+    const selected: typeof candidates = []
+    for (const { fact } of ranked) {
+      if (!selected.some(({ content }) => content === fact.content) &&
+          Buffer.byteLength(JSON.stringify([...selected, fact])) <= OPENING_MEMORY_BYTES) {
+        selected.push(fact)
+      }
+    }
+    return selected
   }
 
   /**

@@ -57,7 +57,7 @@ import {
   buildAgentToolkitPreload,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
-  hasOnlyFileTools,
+  hasOnlyCompactTools,
   localFileLoader,
   preloadLocalFileTools,
   mentionsWorkspacePath,
@@ -149,7 +149,10 @@ vi.mock('@/core', () => ({
   },
   CONVERSATION_LOGGER: { loadContextWindow: coreMocks.loadConversationLogs, upsert: vi.fn() },
   POST_TURN_MAINTENANCE_QUEUE: { enqueueIfNeeded: vi.fn() },
-  MEMORY_MANAGER: { getTemporaryContextSnapshot: vi.fn().mockResolvedValue({ entries: [], hasMore: false }) },
+  MEMORY_MANAGER: {
+    hasRecallMemory: vi.fn().mockResolvedValue(false),
+    getTemporaryContextSnapshot: vi.fn().mockResolvedValue({ entries: [], hasMore: false })
+  },
   PERSONA: {
     getDutyRuntimeContextFields: (): object => ({}),
     getCompactDutySystemPrompt: (prompt: string): string => prompt
@@ -3928,6 +3931,34 @@ describe('continuous agent loop', () => {
     expect(callModel.mock.calls[5]?.[2]).toMatchObject({ isFinalizationAttempt: true })
   })
 
+  it.each(['error', 'success'])('renews operational review only after a useful result (%s)', async (status) => {
+    const review = { textContent: JSON.stringify({ status: 'continue', reason: 'Check the remaining records.' }) }
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: 'The records are incomplete.' })
+      .mockResolvedValueOnce(review)
+      .mockResolvedValueOnce({ toolCalls: [toolCall('retry', CALLABLE_TOOL_NAME, { query: 'archive' })] })
+      .mockResolvedValueOnce({ textContent: 'The remaining records are still incomplete.' })
+      .mockResolvedValueOnce(review)
+      .mockResolvedValueOnce({ textContent: 'I could verify only part of the archive.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+    const result = await runLongAgentTurn({
+      transcript: [{ role: 'user', content: 'Verify the archive.' }],
+      catalog: createCatalog(),
+      executeFunction: async () => ({
+        execution: {
+          function: callable.qualifiedName, status,
+          observation: status === 'success' ? 'First batch verified.' : 'Service unavailable.'
+        }
+      }),
+      callModel,
+      loadAgentSkill: async () => null
+    })
+
+    expect(result.intent).toBe(status === 'success' ? 'answer' : 'blocked')
+    expect(callModel.mock.calls[5]?.[1].length > 0).toBe(status === 'success')
+  })
+
   it('returns a genuine blocker without replaying input', async () => {
     const executeFunction = vi.fn()
     const result = await runLongAgentTurn({
@@ -6763,12 +6794,33 @@ describe('continuous agent loop', () => {
     ])
     expect(catalog.functionsByToolName.size).toBe(0)
     local.loadedToolNames.add('system_utilities.tool_executions')
-    expect(hasOnlyFileTools(local)).toBe(true)
+    expect(hasOnlyCompactTools(local)).toBe(true)
     local.loadedToolNames.add('system_utilities.network')
-    expect(hasOnlyFileTools(local)).toBe(false)
+    expect(hasOnlyCompactTools(local)).toBe(false)
 
     coreMocks.getToolSatelliteDevice.mockReturnValue('paired')
     expect(localFileLoader(catalog)).toBeUndefined()
+  })
+
+  it('keeps local memory updates compact and restores general guidance for wider profile access', () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'structured_knowledge', toolkitName: 'Knowledge', toolId: 'memory', toolName: 'Memory' },
+      { toolkitId: 'structured_knowledge', toolkitName: 'Knowledge', toolId: 'context', toolName: 'Context' }
+    ])
+    const config = { description: 'Access facts.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((_id: string, tool: string) =>
+      tool === 'memory' ? { read: config, write: config } : { updateOwnerProfile: config, readContextFile: config }
+    )
+    coreMocks.getToolSatelliteDevice.mockReturnValue(null)
+    const local = buildAgentToolkitPreload(buildAgentToolCatalog(), 'structured_knowledge', [
+      'structured_knowledge.memory.write', 'structured_knowledge.context.updateOwnerProfile'
+    ])
+    expect(local.functionsByToolName.size).toBe(2)
+    expect(hasOnlyCompactTools(local)).toBe(true)
+    const broader = buildAgentToolkitPreload(local, 'structured_knowledge', [
+      'structured_knowledge.context.readContextFile'
+    ])
+    expect(hasOnlyCompactTools(broader)).toBe(false)
   })
 
   it('retains local guidance for finite commands but excludes remote shells and persistent sessions', () => {
@@ -6792,21 +6844,21 @@ describe('continuous agent loop', () => {
     expect([...local.functionsByToolName.keys()]).toEqual([
       'file_system__file__read', 'operating_system_control__shell__executeCommand'
     ])
-    expect(hasOnlyFileTools(local)).toBe(true)
+    expect(hasOnlyCompactTools(local)).toBe(true)
     const workspace = preloadLocalFileTools(catalog, (value) => value.length, true)
     expect(workspace.functionsByToolName.has('structured_knowledge__sessions__findFiles')).toBe(true)
     expect(workspace.functionsByToolName.has('structured_knowledge__sessions__readSession')).toBe(false)
-    expect(hasOnlyFileTools(workspace)).toBe(true)
+    expect(hasOnlyCompactTools(workspace)).toBe(true)
 
     const session = buildAgentToolkitPreload(local, 'operating_system_control', [
       'operating_system_control.shell.startSession'
     ])
-    expect(hasOnlyFileTools(session)).toBe(false)
+    expect(hasOnlyCompactTools(session)).toBe(false)
 
     coreMocks.getToolSatelliteDevice.mockImplementation((id: string) => {
       return id === 'operating_system_control' ? 'paired' : null
     })
-    expect(hasOnlyFileTools(local)).toBe(false)
+    expect(hasOnlyCompactTools(local)).toBe(false)
     const remote = preloadLocalFileTools(catalog, (value) => value.length)
     expect([...remote.functionsByToolName.keys()]).toEqual(['file_system__file__read'])
   })

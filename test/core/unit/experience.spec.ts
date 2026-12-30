@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import ExperienceManager, { ExperienceLoadLimit } from '@/core/experience-manager/experience-manager'
+import ExperienceManager, { ExperienceLoadLimit, hasExperienceLearningEvidence } from '@/core/experience-manager/experience-manager'
 import { runInference } from '@/core/llm-manager/inference'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
 
@@ -163,6 +163,22 @@ describe('experience retention and adoption', () => {
     expect(manager.getContext(workspace, 'Recover the report exporter.').map((card) => card.id))
       .toContain(record.id)
     expect(manager.load(record.id, 'task', workspace)).not.toBeNull()
+  })
+
+  it('skips procedure extraction for personal updates but retains workflows involving other tools', async () => {
+    const executions = ['structured_knowledge.memory.write', 'structured_knowledge.context.updateOwnerProfile']
+      .map((name) => ({
+        function: name, status: 'success' as const, observation: 'Saved.'
+      }))
+    const outcome = await manager.observeTurn({
+      query: 'Remember my new mailing address.', output: 'Saved.', sourceRef: 'session:first',
+      executions
+    })
+    expect(outcome.outcome).toBe('skipped')
+    expect(runInference).not.toHaveBeenCalled()
+    expect(hasExperienceLearningEvidence([
+      ...executions, { function: 'structured_knowledge.duckdb.query', status: 'success', observation: 'Verified.' }
+    ])).toBe(true)
   })
 
   it.each(['computer_use.cua', 'browser_use.browser-use'])('simplifies a %s note in place', async (tool) => {
