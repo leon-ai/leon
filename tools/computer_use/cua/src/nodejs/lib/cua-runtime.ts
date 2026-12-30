@@ -30,6 +30,7 @@ import {
   resolveComputerUseSetOfMarkMode,
   resolvePreferredApplications
 } from './computer-use-settings'
+import { MacPermissions } from './cua/macos/permissions'
 import { createCuaDriverAdapter } from './cua/cua-driver-adapter'
 import { asRecord, isWindowId } from './utils'
 import type { ActionObservationOptions, RuntimeContext } from './runtime/cua-runtime-context'
@@ -56,6 +57,7 @@ export type {
  * Executes Cua actions in persistent profile runtimes and retains visual artifacts.
  */
 export class CuaRuntime {
+  private readonly permissions = process.platform === 'darwin' ? new MacPermissions() : undefined
   private readonly context: RuntimeContext
   private executionTail: Promise<void> = Promise.resolve()
 
@@ -96,6 +98,7 @@ export class CuaRuntime {
     // state must still execute serially on a shared physical computer.
     const execution = this.executionTail.then(async () => {
       try {
+        await this.permissions?.ensure(input)
         const target = asRecord(input.parameters['target'])
         // Dropping live_view must not turn a guarded edit into native input.
         if (target && (target['live_view'] !== undefined ||

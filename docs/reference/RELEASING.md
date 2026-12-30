@@ -4,6 +4,8 @@ The Leon server, web app and Desktop share one version and one set of release no
 
 ## Release checklist
 
+If the candidate changes the agent loop, we recommend running [Mini Evals](MINI_EVALS.md) locally against a compatible baseline before pushing the release branch. Check for lost task completions first, then compare latency, model calls and token use. This optional check complements Quick Evals in CI.
+
 1. Push the reviewed batch directly to `develop` without a release PR. Bump [package.json](../../package.json) once, match the version in [release.json](../../release.json) and include the reviewed notes.
 2. Set the Desktop and Windows options below **before pushing the candidate**. Keep them unchanged through publication.
 3. Fetch `origin/develop`, create `release/<version>` from the reviewed commit and push that branch. [Candidate CI](../../.github/workflows/release-candidate.yml) starts on each push. Development can continue independently.

@@ -600,6 +600,11 @@ async function main(): Promise<void> {
     )
     await generateProfileToken()
 
+    if (realScenario && process.argv.includes('--mini-eval')) {
+      const { connectMiniEval } = await import('./mini-transport')
+      await connectMiniEval()
+    }
+
     // Retained executions and provider-backed tools use the profile's own API.
     const listening = once(HTTP_SERVER.httpServer, 'listening')
     await HTTP_SERVER.init()
@@ -684,7 +689,11 @@ async function main(): Promise<void> {
               ...(turn.responseTrace.id ? { messageId: turn.responseTrace.id } : {}),
               agentResponseTrace: turn.responseTrace
             })
-            printProgress({ provider, stage: 'turn_result', turn: currentTurn, message: scenario.id, data: { output, finalIntent: turn.finalIntent } })
+            printProgress({ provider, stage: 'turn_result', turn: currentTurn, message: scenario.id, data: {
+              output, finalIntent: turn.finalIntent, durationMs: turn.responseTrace.metrics?.['durationMs'],
+              toolCalls: turn.responseTrace.toolCalls?.length,
+              firstToolInputMs: turn.responseTrace.inferences?.find((entry) => entry.firstToolInputMs !== undefined)?.firstToolInputMs
+            } })
             return turn
           })
         }

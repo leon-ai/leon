@@ -1,6 +1,5 @@
 import type { CuaExecutionContext } from '../types'
 import { CuaDesktopSetupState, LinuxDesktopSetup } from './linux/desktop-setup'
-import { MacPermissions } from './macos/permissions'
 
 export { CuaDesktopSetupState, CuaDesktopSetupPendingError, CuaWindowAccessError,
   isCuaWaylandSession, WAYLAND_ENV } from './linux/desktop-setup'
@@ -11,7 +10,6 @@ export { CuaDesktopSetupState, CuaDesktopSetupPendingError, CuaWindowAccessError
  */
 export class CuaDesktopSetup {
   private readonly linux?: LinuxDesktopSetup
-  private readonly mac?: MacPermissions
 
   public constructor(
     getResources?: () => Promise<string>,
@@ -21,19 +19,7 @@ export class CuaDesktopSetup {
   ) {
     if (platform === 'linux') {
       this.linux = new LinuxDesktopSetup(getResources, platform, environment, dataHome)
-    } else if (platform === 'darwin') {
-      this.mac = new MacPermissions()
     }
-  }
-
-  /**
-   * Check the signed permission host only when starting a macOS Live view.
-   */
-  public async ensureLive(
-    binary: string,
-    input: Pick<CuaExecutionContext, 'onProgress' | 'signal'>
-  ): Promise<void> {
-    await this.mac?.ensureLive(binary, input)
   }
 
   /**

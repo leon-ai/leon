@@ -4,12 +4,14 @@ import type {
 } from '../types'
 import { NativePointerMode } from '../types'
 import { installCursorTheme } from './cua-cursor-theme'
+import { startMacWorker } from './macos/worker'
 import { attachMacActions } from './macos/applications'
 import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua-desktop-setup'
 import { CuaWaylandCaptureAdapter } from './linux/wayland-capture'
 
 import {
   CUA_DISABLE_A11Y_ADVERTISE_ENV,
+  CUA_TELEMETRY_DEFAULT,
   CUA_TELEMETRY_ENABLED_ENV,
   CUA_X11_UINPUT_SAFETY_ENV,
   CUA_WINDOW_CHANGE_TIMEOUT_ENV,
@@ -35,7 +37,7 @@ export async function createCuaDriverAdapter(
   if (setup === CuaDesktopSetupState.ActivationPending) {
     throw new CuaDesktopSetupPendingError()
   }
-  process.env[CUA_TELEMETRY_ENABLED_ENV] ??= 'false'
+  process.env[CUA_TELEMETRY_ENABLED_ENV] ??= CUA_TELEMETRY_DEFAULT
   if (process.platform === 'linux') {
     // Keep the owner's accessibility settings intact when Cua starts observing.
     process.env[CUA_DISABLE_A11Y_ADVERTISE_ENV] = '1'
@@ -73,10 +75,13 @@ export async function createCuaDriverAdapter(
   const desktop = overlay && safeX11
     ? await connectDesktopPointer(input) : undefined
   desktop?.close()
-  if (input.getDriverPath && overlay && !desktop) {
+  const mac = process.platform === 'darwin'
+  if (input.getDriverPath && (mac || overlay) && !desktop) {
     try {
-      const binaryPath = await input.getDriverPath('overlay')
-      await installCursorTheme(binaryPath, input)
+      const binary = await input.getDriverPath()
+      if (overlay) {
+        await installCursorTheme(binary, input)
+      }
       input.signal?.throwIfAborted()
 
       const environment = [CUA_TELEMETRY_ENABLED_ENV, CUA_WINDOW_CHANGE_TIMEOUT_ENV].map((name) => ({
@@ -88,17 +93,22 @@ export async function createCuaDriverAdapter(
         const desktop = process.env['DESKTOP_SESSION']
         environment.push({ name: 'DESKTOP_SESSION', value: desktop ? `${desktop}:KDE` : 'KDE' })
       }
-      driver = CuaDriver.createPrivateWorker({
+      const start = (binaryPath: string): ComputerUseDriver => CuaDriver.createPrivateWorker({
         binaryPath,
         hostBundleId: CUA_HOST_BUNDLE_ID,
         configuredDriver: options,
         environment,
         inheritStderr: false
       }) as unknown as ComputerUseDriver
+      driver = mac ? startMacWorker(binary, start) : start(binary)
       // Keep an existing X11 worker on its native path if Desktop opens
       // halfway through the session. Input would reveal both cursors.
       driver.nativePointer = safeX11 ? NativePointerMode.Exclusive : NativePointerMode.Fallback
-    } catch {
+    } catch (error) {
+      // An in-process macOS driver would use the Node host's permissions.
+      if (mac) {
+        throw error
+      }
       input.signal?.throwIfAborted()
       input.onProgress?.({
         source: 'log', message: 'I could not start the cursor host. I will continue without the overlay.'

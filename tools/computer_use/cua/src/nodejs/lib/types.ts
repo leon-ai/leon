@@ -12,7 +12,7 @@ import type {
  * Supplies live owner settings from the tool instance to retained native sessions.
  */
 export interface CuaExecutionContext extends ToolExecutionContext {
-  getDriverPath?: (purpose: 'live' | 'overlay') => Promise<string>
+  getDriverPath?: () => Promise<string>
   getSettings?: () => Record<string, unknown>
   getPointerHost?: () => Promise<string | undefined>
 }

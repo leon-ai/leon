@@ -7,7 +7,7 @@ import { FileHelper } from '@/helpers/file-helper'
 import { createSetupStatus } from './setup-status'
 
 const MOVE_FALLBACK_ERROR_CODES = new Set(['EXDEV', 'EPERM', 'EBUSY', 'EACCES'])
-const QMD_MODELS_DIR_PATH = path.join(homedir(), '.cache', 'qmd', 'models')
+export const QMD_MODELS_DIR_PATH = path.join(homedir(), '.cache', 'qmd', 'models')
 const QMD_DOWNLOAD_RETRY_OPTIONS = {
   retries: 5,
   factor: 1.5,
@@ -21,7 +21,7 @@ const QMD_DOWNLOAD_INFO_RETRY_OPTIONS = {
   maxTimeout: 5_000
 }
 
-const QMD_MODELS = [
+export const QMD_MODELS = [
   {
     /**
      * We do not use it yet, but better to get it now,

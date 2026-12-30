@@ -272,7 +272,7 @@ export interface TelemetrySetting {
 }
 
 export const EVALUATION_STATUSES = ['Passed', 'Warning', 'Failed'] as const
-export const EVALUATION_SOURCES = ['development', 'release', 'local'] as const
+export const EVALUATION_SOURCES = ['development', 'release', 'maintainer', 'local'] as const
 export const EVALUATION_UNKNOWN_SUITE = 'unrecorded'
 export type EvaluationStatus = typeof EVALUATION_STATUSES[number]
 export type EvaluationSource = Exclude<typeof EVALUATION_SOURCES[number], 'local'>
@@ -290,7 +290,21 @@ export interface EvaluationMetrics {
   turnLatencyMs: number
 }
 
+export interface MiniObservation {
+  passed: boolean
+  wallMs: number
+  toolCalls: number
+  firstToolMs: number | null
+  costUSD: number | null
+}
+
 export interface EvaluationRun {
+  benchmark?: 'mini'
+  speed?: string
+  baselineSha?: string
+  tiers?: string[]
+  served?: string[]
+  environment?: string
   id: string
   recordedAt: number
   committedAt?: number
@@ -311,10 +325,13 @@ export interface EvaluationRun {
     measured: EvaluationMetrics | null
     samples: number
     observations?: EvaluationMetrics[]
+    details?: MiniObservation[]
   }[]
 }
 
 export interface EvaluationQuery {
+  benchmark?: 'quick' | 'mini' | undefined
+  speed?: string | undefined
   source?: typeof EVALUATION_SOURCES[number] | undefined
   model?: string | undefined
   reasoning?: string | undefined
@@ -325,6 +342,8 @@ export interface EvaluationQuery {
 }
 
 export interface EvaluationHistoryView {
+  speeds: string[]
+  speed: string
   models: string[]
   reasons: string[]
   suites: string[]
@@ -347,9 +366,10 @@ export interface EvaluationHistoryView {
     measured: EvaluationMetrics | null
     range?: { min: EvaluationMetrics, max: EvaluationMetrics }
     outcomes: Record<EvaluationStatus, number>
+    quality?: { cachePercent: number | null, passed: number, samples: number, wallMs: number, toolCalls: number, costUSD: number | null, firstToolMs: number | null }
   }[]
   rows: (Pick<EvaluationRun,
-    'id' | 'sha' | 'recordedAt' | 'committedAt' | 'source' | 'version' | 'runId' | 'runUrl' | 'suiteRevision'
+    'id' | 'sha' | 'recordedAt' | 'committedAt' | 'source' | 'version' | 'runId' | 'runUrl' | 'suiteRevision' | 'baselineSha' | 'tiers' | 'served' | 'speed'
   > & {
     outcomes: Record<EvaluationStatus, number>
     samples: number

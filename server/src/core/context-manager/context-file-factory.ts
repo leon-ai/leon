@@ -38,7 +38,7 @@ export function createContextFiles(
     new ActivityContextFile(probeHelper, ttlMs),
     new HabitsContextFile(probeHelper, ttlMs),
     new MediaProfileContextFile(probeHelper, ttlMs),
-    new BrowserHistoryContextFile(probeHelper, ttlMs),
+    new BrowserHistoryContextFile(ttlMs),
     new LocalInventoryContextFile(probeHelper, ttlMs),
     new NetworkEcosystemContextFile(probeHelper, ttlMs),
     new StorageContextFile(probeHelper, ttlMs),

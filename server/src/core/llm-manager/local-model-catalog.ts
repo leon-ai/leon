@@ -23,11 +23,9 @@ const GLIMMER_PRECISIONS = [
 // and the actual tensor types for every candidate.
 const QWEN4_PRECISIONS = [
   { name: 'UD-Q8_K_XL', llmfitQuantization: 'Q8_0', qualityPenalty: 0 },
-  { name: 'UD-Q6_K_XL', llmfitQuantization: 'Q6_K', qualityPenalty: 1 },
-  { name: 'UD-Q5_K_M', llmfitQuantization: 'Q5_K_M', qualityPenalty: 2 },
+  { name: 'UD-Q6_K', llmfitQuantization: 'Q6_K', qualityPenalty: 1 },
   { name: 'UD-Q4_K_XL', llmfitQuantization: 'Q4_K_M', qualityPenalty: 4 },
-  { name: 'UD-Q4_K_M', llmfitQuantization: 'Q4_K_M', qualityPenalty: 5 },
-  { name: 'UD-IQ4_XS', llmfitQuantization: 'Q4_K_M', qualityPenalty: 6 }
+  { name: 'UD-Q3_K_XL', llmfitQuantization: 'Q3_K_M', qualityPenalty: 8 }
 ] as const
 
 export const LOCAL_LLM_PRECISIONS = [...ORNITH_PRECISIONS, ...GLIMMER_PRECISIONS, ...QWEN4_PRECISIONS] as const
@@ -46,6 +44,7 @@ interface LocalLLMModel {
   id: string
   name: string
   repository: string
+  revision?: string
   projectorFileName: string
   draftFileName?: string
   precisions: readonly (typeof LOCAL_LLM_PRECISIONS)[number][]
@@ -77,6 +76,8 @@ export const LOCAL_LLM_MODELS: readonly LocalLLMModel[] = [
     id: QWEN4_LOCAL_MODEL_ID,
     name: 'Qwen4-35B-A3B',
     repository: 'unsloth/Qwen4-35B-A3B-GGUF',
+    // Dynamic v3.5 reuses earlier filenames. Mirrors may still serve older weights.
+    revision: 'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda',
     projectorFileName: 'mmproj-BF16.gguf',
     precisions: QWEN4_PRECISIONS,
     referenceQuality: 95,

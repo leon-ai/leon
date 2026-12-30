@@ -6,6 +6,7 @@ import { once } from 'node:events'
 
 import { chromium } from '@playwright/test'
 
+import { CORE_DEVICE_SELECTION } from '@@/bridges/runtime/contracts/device-execution'
 import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario'
 
 const scenario: RealAgentScenario = {
@@ -44,7 +45,11 @@ const scenario: RealAgentScenario = {
       browser = await chromium.launchPersistentContext(path.join(context.profilePath, 'browser-fixture'), {
         headless: true, args: ['--remote-debugging-port=0']
       })
-      const turn = await context.runTurn(`Use the browser tool in a new tab to open http://127.0.0.1:${address.port}/. Inspect the form, enter Nora as owner name and click Save handoff once. Verify the resulting page and tell me the confirmation code. Use observed controls and browser actions; do not submit through fetch, direct HTTP or shell. Close only this fixture tab after verification.`)
+      // Select the disposable local browser for this turn only. A browser
+      // profile alone does not select a device for the conversation.
+      const { runWithSelectedDevice } = await import('@/core/satellite/device-context')
+      const turn = await runWithSelectedDevice(CORE_DEVICE_SELECTION, () =>
+        context.runTurn(`Use the browser tool in a new tab to open http://127.0.0.1:${address.port}/. Inspect the form, enter Nora as owner name and click Save handoff once. Verify the resulting page and tell me the confirmation code. Use observed controls and browser actions; do not submit through fetch, direct HTTP or shell. Close only this fixture tab after verification.`))
       assert.equal(turn.finalIntent, 'answer', turn.output)
       assert.equal(submissions, 1)
       assert.equal(submittedName, 'Nora')

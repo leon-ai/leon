@@ -25,12 +25,8 @@ const THREADS = 2
 // build, dist and tmp alone outside known system locations.
 const GENERATED_DIRECTORIES = ['node_modules', 'bower_components', 'venv', '__pycache__']
 const HOME_EXCLUSIONS: Partial<Record<NodeJS.Platform, string[]>> = {
-  darwin: [
-    'Library/Caches', 'Library/Logs', 'Library/Developer', 'Library/Containers',
-    'Library/Group Containers', 'Library/pnpm/store', 'Library/pnpm/package-manager-store',
-    'Library/Application Support/**/Cache', 'Library/Application Support/**/Code Cache',
-    'Library/Application Support/**/GPUCache', 'Library/Application Support/**/Service Worker/CacheStorage'
-  ],
+  // A home search must not descend into other apps' private data.
+  darwin: ['Library'],
   win32: [
     'AppData/Local/Temp', 'AppData/Local/Packages', 'AppData/Local/CrashDumps',
     'AppData/Local/pnpm/store', 'AppData/Local/npm-cache'

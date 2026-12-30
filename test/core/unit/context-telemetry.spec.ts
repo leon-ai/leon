@@ -2,9 +2,11 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import SQLite from 'better-sqlite3'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ContextProbeHelper } from '@/core/context-manager/context-probe-helper'
+import { BrowserHistoryContextFile } from '@/core/context-manager/context-files/browser-history-context-file'
 import { HabitsContextFile } from '@/core/context-manager/context-files/habits-context-file'
 import { LocalInventoryContextFile } from '@/core/context-manager/context-files/local-inventory-context-file'
 import { MediaProfileContextFile } from '@/core/context-manager/context-files/media-profile-context-file'
@@ -51,6 +53,47 @@ function stubRunningApps(helper: ContextProbeHelper, names: string[]): void {
     }))
   }))
 }
+
+it.each(['NORMAL', 'EXCLUSIVE'])('keeps full URLs out of topic summaries with %s browser locks', async (mode) => {
+  vi.spyOn(os, 'homedir').mockReturnValue(fixture.root)
+  vi.spyOn(SystemHelper, 'isWindows').mockReturnValue(false)
+  vi.spyOn(SystemHelper, 'isMacOS').mockReturnValue(true)
+  const folder = path.join(fixture.root, 'Library', 'Application Support', 'Firefox', 'Profiles', 'example')
+  await fs.mkdir(folder, { recursive: true })
+
+  const db = new SQLite(path.join(folder, 'places.sqlite'))
+  try {
+    db.pragma(`locking_mode = ${mode}`)
+    db.pragma('journal_mode = WAL')
+    db.exec('CREATE TABLE moz_places(url TEXT, title TEXT, last_visit_date INTEGER)')
+    const visit = db.prepare('INSERT INTO moz_places VALUES (?, ?, ?)')
+    const now = Date.now() * 1_000
+    const address = `https://first.test:8443/route/detail?from=Paris&via=${'station'.repeat(20)}#timetable`
+    visit.run(address, 'Night trains from Paris', now)
+    visit.run('https://owner:password@account.test/', 'Night trains', now)
+    visit.run('https://expired.test/', 'Night trains from Lyon', 1)
+    const history = new BrowserHistoryContextFile(SAMPLE_INTERVAL_MS)
+    const initial = history.generate()
+    expect(initial).toContain('no repeated topics')
+    expect(initial).toContain(address)
+    expect(initial).not.toMatch(/from Paris|account|expired/)
+    await fs.writeFile(path.join(fixture.root, history.filename), initial)
+    expect(history.generate()).toBe(initial)
+
+    // A live browser can keep the latest changes in the WAL until it closes.
+    visit.run('https://second.test/booking', 'Night trains to Berlin', now - 24 * SAMPLE_INTERVAL_MS * 1_000)
+    const updated = history.generate()
+    expect(updated.split('\n')[0]).toContain('“night trains” on 2 days')
+    expect(updated).toContain(address)
+    expect(updated).toContain('https://second.test/booking')
+    expect(updated.split('\n')[0]).not.toMatch(/booking|Berlin|timetable|https:/)
+    await fs.writeFile(path.join(fixture.root, history.filename), updated)
+    vi.setSystemTime(new Date('2026-05-10T10:00:00Z'))
+    expect(history.generate()).not.toContain('night trains')
+  } finally {
+    db.close()
+  }
+})
 
 it('retains only host-level visit signals in the derived media profile', async () => {
   const helper = new ContextProbeHelper()

@@ -135,6 +135,8 @@ export const insightsPlugin: FastifyPluginAsync<APIOptions> = async (fastify, op
       querystring: {
         type: 'object', additionalProperties: false,
         properties: {
+          benchmark: { type: 'string', enum: ['quick', 'mini'] },
+          speed: { type: 'string', enum: ['fast', 'standard'] },
           source: { type: 'string', enum: EVALUATION_SOURCES },
           model: { type: 'string', maxLength: 256 },
           reasoning: { type: 'string', maxLength: 80 },
@@ -148,9 +150,9 @@ export const insightsPlugin: FastifyPluginAsync<APIOptions> = async (fastify, op
   }, async (request, reply) => {
     reply.header('cache-control', 'no-store')
     try {
-      return projectEvaluationHistory(await readEvaluationHistory(true), request.query)
+      return projectEvaluationHistory(await readEvaluationHistory(true, request.query.benchmark), request.query)
     } catch {
-      return projectEvaluationHistory(await readEvaluationHistory(false), request.query, true)
+      return projectEvaluationHistory(await readEvaluationHistory(false, request.query.benchmark), request.query, true)
     }
   })
 }

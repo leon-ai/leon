@@ -363,7 +363,7 @@ export async function observeExactWindow(
     try {
       // Load MCP only for an eligible foreground window on the executing device.
       const { CuaLive } = await import('../cua/cua-live')
-      const binary = await input.getDriverPath('live')
+      const binary = await input.getDriverPath()
       await checkSequenceWindow(context, input, parameters, expectedTitle, false)
       context.state.forgetVisualState(input, parameters)
       context.state.live = new CuaLive(

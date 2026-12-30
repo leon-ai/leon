@@ -1,4 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { MacPermissionStatus } from '@/components/desktop-setup/computer-use-permission'
+import { MacComputerPermission } from '../../../../bridges/runtime/contracts/device-execution'
 import { Button } from '../../../../aurora/src/v2'
 import { BATCH_GLIDE_MS, createComputerUsePointer } from '../../../../aurora/src/v2/components/computer-use-pointer/computer-use-pointer'
 
@@ -19,6 +22,7 @@ const ROUTE = [
 
 /** Simulates Leon's computer-use pointer inside the Aurora gallery. */
 export default function ComputerUsePreview() {
+  const [queryClient] = useState(() => new QueryClient())
   const stageRef = useRef<HTMLButtonElement>(null)
   const replayRef = useRef<(() => void) | null>(null)
 
@@ -119,5 +123,9 @@ export default function ComputerUsePreview() {
     <div className="aurora-actions">
       <Button variant="secondary" onClick={() => replayRef.current?.()}>Play route</Button>
     </div>
+    <QueryClientProvider client={queryClient}>
+      {Object.values(MacComputerPermission).map((permission) =>
+        <MacPermissionStatus key={permission} permission={permission} />)}
+    </QueryClientProvider>
   </section>
 }

@@ -13,6 +13,7 @@ import {
 } from '@/constants'
 import { TOOLKIT_REGISTRY } from '@/core'
 import { LogHelper } from '@/helpers/log-helper'
+import { BrowserHistoryContextFile } from './context-files/browser-history-context-file'
 import { LeonRuntimeContextFile } from '@/core/context-manager/context-files/leon-runtime-context-file'
 import { LOCAL_INVENTORY_FILE, observedApplications } from './context-files/local-inventory-context-file'
 import { ContextFile } from '@/core/context-manager/context-file'
@@ -633,6 +634,13 @@ export default class ContextManager {
 
       const filePath = this.getContextFilePath(definition.filename)
       const content = this.ensureTrailingNewline(parsed.content)
+      // Pulse uses file modification times to find new activity. A successful
+      // refresh with the same browsing evidence must not create a fresh lead.
+      if (definition instanceof BrowserHistoryContextFile && fs.existsSync(filePath) &&
+          fs.readFileSync(filePath, 'utf8') === content) {
+        this.metadata.set(definition.filename, { lastGeneratedAt: Date.now() })
+        return false
+      }
       if (CODEBASE_CONTEXT_FILES.has(definition.filename) && fs.existsSync(filePath)) {
         const currentContent = fs.readFileSync(filePath, 'utf-8')
         const currentGeneratedAt = currentContent

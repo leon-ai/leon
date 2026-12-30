@@ -4,7 +4,7 @@ import { EVALUATION_UNKNOWN_SUITE, type EvaluationRun, type EvaluationHistoryVie
 const RUNS_PER_PAGE = 25
 const DAY_MS = 86_400_000
 type Case = EvaluationRun['cases'][number]
-type CaseSummary = Pick<EvaluationHistoryView['points'][number], 'outcomes' | 'baseline' | 'measured' | 'range'> & { samples: number }
+type CaseSummary = Pick<EvaluationHistoryView['points'][number], 'outcomes' | 'baseline' | 'measured' | 'range' | 'quality'> & { samples: number }
 
 /**
  * Summarizes each metric independently so a high-input run cannot select the latency or cache values.
@@ -29,6 +29,11 @@ export function summarizeEvaluationBatch(rounds: EvaluationMetrics[]): {
   return { measured, range: { min, max } }
 }
 
+function median(values: number[]): number {
+  values.sort((left, right) => left - right)
+  return (values[Math.floor((values.length - 1) / 2)]! + values[Math.floor(values.length / 2)]!) / 2
+}
+
 function aggregateMetrics(round: (EvaluationMetrics | null)[]): EvaluationMetrics | null {
   const first = round[0]
   if (!first || round.includes(null)) {
@@ -48,9 +53,8 @@ function aggregateMetrics(round: (EvaluationMetrics | null)[]): EvaluationMetric
     durations.push(metrics.turnLatencyMs)
   }
 
-  durations.sort((left, right) => left - right)
   totals.peakInputTokens = peakInput
-  totals.turnLatencyMs = (durations[Math.floor((durations.length - 1) / 2)]! + durations[Math.floor(durations.length / 2)]!) / 2
+  totals.turnLatencyMs = median(durations)
   return totals
 }
 
@@ -62,6 +66,20 @@ function summarize(cases: Case[]): CaseSummary {
     samples += entry.samples
   }
 
+  const details = cases.flatMap((entry) => entry.details ?? [])
+  const firstTool = details.flatMap((entry) => entry.firstToolMs === null ? [] : [entry.firstToolMs])
+  const inputs = cases.flatMap((entry) => entry.observations ?? [])
+  const total = inputs.reduce((sum, entry) => sum + entry.inputTokens, 0)
+  const cached = inputs.reduce((sum, entry) => sum + entry.cachedInputTokens, 0)
+  const quality = details.length ? { quality: {
+    cachePercent: total ? 100 * cached / total : null,
+    passed: details.filter((entry) => entry.passed).length, samples: details.length,
+    wallMs: details.reduce((sum, entry) => sum + entry.wallMs, 0),
+    toolCalls: details.reduce((sum, entry) => sum + entry.toolCalls, 0),
+    costUSD: details.some((entry) => entry.costUSD === null) ? null :
+      details.reduce((sum, entry) => sum + entry.costUSD!, 0),
+    firstToolMs: firstTool.length ? median(firstTool) : null
+  } } : {}
   const baseline = aggregateMetrics(cases.map((entry) => entry.baseline))
   const observations = cases[0]?.observations
 
@@ -72,10 +90,10 @@ function summarize(cases: Case[]): CaseSummary {
       aggregateMetrics(cases.map((entry) => entry.observations![index]!))!
     )
 
-    return { outcomes, samples, baseline, ...summarizeEvaluationBatch(rounds) }
+    return { ...quality, outcomes, samples, baseline, ...summarizeEvaluationBatch(rounds) }
   }
 
-  return { outcomes, samples, baseline, measured: aggregateMetrics(cases.map((entry) => entry.measured)) }
+  return { ...quality, outcomes, samples, baseline, measured: aggregateMetrics(cases.map((entry) => entry.measured)) }
 }
 
 // Public runs reuse the case arrays in the shared index until its ETag changes.
@@ -91,18 +109,25 @@ function option(values: string[], selected?: string): string {
 export function projectEvaluationHistory(
   history: EvaluationRun[], query: EvaluationQuery, refreshFailed = false
 ): EvaluationHistoryView {
-  const runs = query.source ? history.filter((run) => (run.source ?? 'local') === query.source) : history
+  const selectedSeries = history.filter((run) => (run.benchmark ?? 'quick') === (query.benchmark ?? 'quick'))
+  const runs = query.source ? selectedSeries.filter((run) => (run.source ?? 'local') === query.source) : selectedSeries
+  // A changed model, speed or panel starts a new series for local comparisons.
+  const select = (options: string[], requested?: string): string =>
+    option(options, requested) || (query.benchmark === 'mini' ? options[0] ?? '' : '')
   const models = [...new Set(runs.map((run) => run.model))]
-  const model = option(models, query.model)
+  const model = select(models, query.model)
   const matchedModel = model ? runs.filter((run) => run.model === model) : runs
   const reasons = [...new Set(matchedModel.map((run) => run.reasoning))]
-  const reasoning = option(reasons, query.reasoning)
+  const reasoning = select(reasons, query.reasoning)
   const matchedReasoning = reasoning ? matchedModel.filter((run) => run.reasoning === reasoning) : matchedModel
-  const suites = [...new Set(matchedReasoning.map((run) => run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE))]
-  const suite = option(suites, query.suite)
+  const speeds = [...new Set(matchedReasoning.flatMap((run) => run.speed ? [run.speed] : []))]
+  const speed = select(speeds, query.speed)
+  const matchedSpeed = speed ? matchedReasoning.filter((run) => run.speed === speed) : matchedReasoning
+  const suites = [...new Set(matchedSpeed.map((run) => run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE))]
+  const suite = select(suites, query.suite)
   const matchedSuite = suite
-    ? matchedReasoning.filter((run) => (run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE) === suite)
-    : matchedReasoning
+    ? matchedSpeed.filter((run) => (run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE) === suite)
+    : matchedSpeed
   const scenarios = [...new Set(matchedSuite.flatMap((run) => run.cases.map((entry) => entry.scenario)))]
   const scenario = query.scenario && scenarios.includes(query.scenario) ? query.scenario : ''
   const cutoff = query.days === undefined ? 0 : Date.now() - query.days * DAY_MS
@@ -126,14 +151,16 @@ export function projectEvaluationHistory(
 
   const pages = Math.max(1, Math.ceil(selected.length / RUNS_PER_PAGE))
   const page = Math.min(query.page ?? 0, pages - 1)
-  const points = selected.toReversed().map(({ run, date, summary: { baseline, measured, range, outcomes } }) => ({
+  const points = selected.toReversed().map(({ run, date, summary: { baseline, measured, range, outcomes, quality } }) => ({
     id: run.id, sha: run.sha, date, model: run.model, reasoning: run.reasoning,
-    suite: run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE, baseline, measured, outcomes, ...(range ? { range } : {})
+    suite: run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE, baseline, measured, outcomes, ...(range ? { range } : {}), ...(quality ? { quality } : {})
   }))
   const rows = selected.slice(page * RUNS_PER_PAGE, (page + 1) * RUNS_PER_PAGE).map(({
-    run: { id, sha, recordedAt, committedAt, source, version, runId, runUrl, suiteRevision }, summary: { outcomes, samples }
+    run: { id, sha, recordedAt, committedAt, source, version, runId, runUrl, suiteRevision, baselineSha, tiers, served, speed: runSpeed }, summary: { outcomes, samples }
   }) => ({
     id, sha, recordedAt, outcomes, samples,
+    ...(baselineSha ? { baselineSha } : {}), ...(tiers ? { tiers } : {}),
+    ...(served ? { served } : {}), ...(runSpeed ? { speed: runSpeed } : {}),
     ...(committedAt !== undefined ? { committedAt } : {}),
     ...(source !== undefined ? { source } : {}),
     ...(version !== undefined ? { version } : {}),
@@ -142,5 +169,5 @@ export function projectEvaluationHistory(
     ...(suiteRevision !== undefined ? { suiteRevision } : {})
   }))
 
-  return { models, reasons, suites, scenarios, model, reasoning, suite, scenario, page, pages, refreshFailed, points, rows }
+  return { models, reasons, speeds, speed, suites, scenarios, model, reasoning, suite, scenario, page, pages, refreshFailed, points, rows }
 }

@@ -36,9 +36,14 @@ export default class CuaTool extends Tool {
   private async invoke(action: string, parameters: Record<string, unknown>): Promise<Record<string, unknown>> {
     const context = this.executionContext
     const profileName = context?.profileName ?? LEON_PROFILE_NAME
+    let binary: Promise<string> | undefined
     const activity = {
       ...(context?.signal ? { signal: context.signal } : {}),
       onProgress: (progress: ToolRuntimeProgress): void => {
+        if (context?.onProgress && progress.data && 'macPermission' in progress.data) {
+          context.onProgress(progress)
+          return
+        }
         this.log(progress.message)
       }
     }
@@ -51,14 +56,8 @@ export default class CuaTool extends Tool {
       getPointerHost: () => this.pointerHost.start(profileName),
       conversationSessionId: context?.conversationSessionId ?? process.env['LEON_SESSION_ID'] ?? null,
       ...activity,
-      getDriverPath: async (purpose) => {
-        const binary = await this.getBinaryPath('cua-driver')
-        if (purpose === 'live') {
-          await this.desktopSetup.ensureLive(binary, {
-            ...activity,
-            onProgress: context?.onProgress ?? activity.onProgress
-          })
-        }
+      getDriverPath: () => {
+        binary ??= this.getBinaryPath('cua-driver')
         return binary
       },
       retainWorker: () => this.retainWorker(),
