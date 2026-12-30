@@ -134,6 +134,7 @@ interface RankedMemoryHit { hit: QMDHit, rankingScore: number, overlapCount: num
 
 interface MemoryRetrieval {
   rankedHits: RankedMemoryHit[]
+  fitsInFull?: boolean
   retrievalStages: string[]
   rewrittenQueries: string[]
   secondPassSupportTokens: string[]
@@ -309,18 +310,19 @@ export default class MemoryTool extends Tool {
         WHERE scope != 'temporary' AND (scope != 'daily' OR kind = 'summary')
         LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, topK + 1)
       const daily = records.filter((record) => record['scope'] === 'daily')
-      const perItem = Math.floor(tokenBudget / Math.max(1, records.length))
 
-      // Multiple summaries for one day require normal mirror resolution.
+      // Short notes can leave room for a longer summary. Round each record
+      // separately, just as the final selection charges it to the budget.
       if (records.length > 0 && records.length <= topK &&
           new Set(daily.map((record) => record['day_key'])).size === daily.length &&
-          records.every((record) => typeof record['content_md'] === 'string' &&
-            record['content_md'].length <= perItem * CHARS_PER_TOKEN)) {
+          records.every((record) => typeof record['content_md'] === 'string')) {
         const rankedHits = rankRecords(records)
 
-        if (rankedHits.length === records.length) {
+        if (rankedHits.length === records.length && rankedHits.reduce((total, { hit }) =>
+          total + Math.ceil(hit.content.length / CHARS_PER_TOKEN), 0) <= tokenBudget) {
           return {
             rankedHits,
+            fitsInFull: true,
             retrievalStages: [`complete:database:${rankedHits.length}`],
             rewrittenQueries: [],
             secondPassSupportTokens: [],
@@ -725,7 +727,7 @@ export default class MemoryTool extends Tool {
     }
 
     const queryTokens = buildQueryTokenSet(normalizedQuery)
-    const { rankedHits, retrievalStages, rewrittenQueries, secondPassSupportTokens, rescueSupportTokens } =
+    const { rankedHits, fitsInFull, retrievalStages, rewrittenQueries, secondPassSupportTokens, rescueSupportTokens } =
       await this.retrieveHits(normalizedQuery, queryTokens, namespaces, options, topK, tokenBudget)
 
     const excerptQueryTokens = buildAdaptiveQueryTokenSet(
@@ -797,7 +799,7 @@ export default class MemoryTool extends Tool {
         break
       }
 
-      const remainingSlots = Math.min(topK, candidates.length) - selected.length
+      const remainingSlots = fitsInFull ? 1 : Math.min(topK, candidates.length) - selected.length
       const budget = Math.min(tokenBudget - usedTokenEstimate, Math.max(
         MIN_HIT_TOKEN_BUDGET,
         Math.floor((tokenBudget - usedTokenEstimate) / remainingSlots)

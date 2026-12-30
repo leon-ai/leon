@@ -35,6 +35,7 @@ interface ReadOptions {
 }
 
 interface WriteOptions {
+  attachMimeType?: string
   overwrite?: boolean
   createParents?: boolean
 }
@@ -446,6 +447,7 @@ export default class FileTool extends Tool {
     content: string,
     options: WriteOptions = {}
   ): Promise<{
+    artifacts?: Awaited<ReturnType<FileTool['createArtifact']>>[]
     success: boolean
     data?: {
       path: string
@@ -457,6 +459,12 @@ export default class FileTool extends Tool {
   }> {
     const resolvedPath = this.resolvePath(targetPath)
 
+    if (options.attachMimeType !== undefined && (
+      !options.attachMimeType.trim() || options.overwrite
+    )) {
+      return { success: false, error: 'Attaching requires a MIME type and exclusive creation.' }
+    }
+
     if (options.createParents) {
       await fs.promises.mkdir(path.dirname(resolvedPath), { recursive: true })
     }
@@ -465,12 +473,26 @@ export default class FileTool extends Tool {
     try {
       await fs.promises.writeFile(resolvedPath, content, { encoding: 'utf8', flag: 'wx' })
 
-      return {
-        success: true,
-        data: {
-          path: resolvedPath,
-          bytesWritten: Buffer.byteLength(content, 'utf8')
+      const data = { path: resolvedPath, bytesWritten: Buffer.byteLength(content, 'utf8') }
+      if (!options.attachMimeType) {
+        return { success: true, data }
+      }
+
+      // The write has committed. Report a separate delivery failure so a
+      // retry can attach the saved file without replacing it.
+      try {
+        const artifact = await this.createArtifact(resolvedPath, options.attachMimeType)
+        // Another process could replace the destination between creation
+        // and the snapshot. Only publish the bytes supplied by the caller.
+        const snapshot = await fs.promises.readFile(artifact.path)
+        if (!snapshot.equals(Buffer.from(content, 'utf8'))) {
+          await fs.promises.unlink(artifact.path)
+          return { success: false, data, error: 'File changed before attachment. Check the saved file.' }
         }
+
+        return { success: true, data, artifacts: [artifact] }
+      } catch (error) {
+        return { success: false, data, error: `File saved but attachment failed: ${String(error)}` }
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {

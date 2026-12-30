@@ -877,6 +877,7 @@ export class ReActLLMDuty extends LLMDuty {
 
       // Preserve the first tool contracts across discovery. The provider
       // can then attach newly loaded capabilities to their own results.
+      const compactOpening = unbound && !hasWorkspace
       const openingTools = new Map<string, OpenAITool>()
       if (fileLoader) {
         openingTools.set(AGENT_TOOLKIT_LOADER_NAME, fileLoader)
@@ -885,7 +886,11 @@ export class ReActLLMDuty extends LLMDuty {
           if (callable) {
             openingTools.set(tool.function.name, {
               ...tool,
-              function: { ...tool.function, parameters: localToolParameters(callable) }
+              function: {
+                ...tool.function,
+                ...(compactOpening ? { description: callable.functionConfig.description } : {}),
+                parameters: localToolParameters(callable)
+              }
             })
           }
         }
@@ -1042,8 +1047,8 @@ export class ReActLLMDuty extends LLMDuty {
               tool.function.name === AGENT_CLARIFICATION_TOOL_NAME || tool.function.name === AGENT_CANCELLATION_TOOL_NAME
             ), options, undefined, catalog.functionsByToolName)
           }
-          // On expansion, the runtime delta appends the remaining grounding
-          // without rewriting the tools or evidence from earlier requests.
+          // Keep speculative file actions compact. After discovery the
+          // runtime delta supplies the broader toolkit instructions.
           const context = localFileTurn ? {
             workspace_context: grounding['workspace_context'],
             local_workspace: grounding['local_workspace'],
@@ -1063,7 +1068,7 @@ export class ReActLLMDuty extends LLMDuty {
               id: experience.id, instructions: experience.instructions
             })),
             persona: PERSONA.getDutyRuntimeContextFields({ includeMood: true }),
-            tool_guidance: progressiveGuidance,
+            tool_guidance: localFileTurn && compactOpening ? {} : progressiveGuidance,
             connection_guidance: buildAgentConnectionGuidance(tools),
             elapsed_ms: options.elapsedMs,
             remaining_operational_iterations: options.remainingIterations,

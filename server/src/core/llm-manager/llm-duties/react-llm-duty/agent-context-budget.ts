@@ -951,15 +951,36 @@ export function completeCommandOutput(
   observation: Record<string, unknown> | null
 ): string | null {
   const output = readRecord(readRecord(observation?.['data'])?.['output'])
-  const command = readRecord(output?.['result'])
-
-  if (observation?.['status'] !== 'success' || observation['execution'] ||
-      observation['observed_tool_failure'] || observation['observation_compacted'] ||
-      output?.['execution']) {
+  if (observation?.['execution'] || output?.['execution']) {
     return null
   }
 
-  return isSuccessfulCommand(command) && command['stderr'] === '' ? command.stdout : null
+  const command = completeCommandEvidence(observation)
+  return command?.stderr === '' ? command.stdout : null
+}
+
+/**
+ * A retained command may still expose both final streams in the transcript.
+ * Keep warnings and the retrieval handle visible when assessing delivery.
+ */
+export function completeCommandEvidence(
+  observation: Record<string, unknown> | null
+): { stdout: string, stderr: string } | null {
+  const output = readRecord(readRecord(observation?.['data'])?.['output'])
+  const command = readRecord(output?.['result'])
+
+  if (observation?.['status'] !== 'success' || observation['observed_tool_failure'] ||
+      observation['observation_compacted'] || !isSuccessfulCommand(command)) {
+    return null
+  }
+
+  for (const handle of [observation['execution'], output?.['execution']]) {
+    if (handle && readRecord(handle)?.['state'] !== ToolExecutionState.Completed) {
+      return null
+    }
+  }
+
+  return command
 }
 
 /**
@@ -968,7 +989,7 @@ export function completeCommandOutput(
  */
 function isSuccessfulCommand(
   command: Record<string, unknown> | null
-): command is Record<string, unknown> & { stdout: string } {
+): command is Record<string, unknown> & { stdout: string, stderr: string } {
   return command?.['commandSucceeded'] === true &&
     command['returncode'] === 0 && command['success'] === true &&
     !command['output_truncated'] && typeof command['stderr'] === 'string' &&

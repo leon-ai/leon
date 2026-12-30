@@ -377,14 +377,33 @@ export default class RipgrepTool extends Tool {
     const canExcludeDescendants = !options.globs?.some((glob) => glob.includes('/') || glob.includes('\\'))
     const initialScope = localSearchScope(resolved, remoteRoots, canExcludeDescendants)
     // On macOS even a metadata lookup can materialize intermediate folders.
-    const canonical = process.platform === 'darwin' ? initialScope.paths : await Promise.all(initialScope.paths.map(async (source) => {
-      const actual = remoteRoots.length ? await fs.realpath(source) : source
-      const stat = await fs.stat(actual)
-      if (!stat.isDirectory() && !stat.isFile()) {
-        throw new Error(`Not a regular file or directory: ${source}`)
+    let canonical = initialScope.paths
+    if (process.platform !== 'darwin') {
+      const roots = await Promise.all(canonical.map(async (source) => {
+        const actual = remoteRoots.length ? await fs.realpath(source) : source
+        const stat = await fs.stat(actual, { bigint: true })
+        if (!stat.isDirectory() && !stat.isFile()) {
+          throw new Error(`Not a regular file or directory: ${source}`)
+        }
+
+        return { actual, stat }
+      }))
+
+      // A workspace can also be the profile's save directory through a
+      // symlink. Preserve the first spelling and any path-specific filters.
+      const directories = new Set<string>()
+      canonical = []
+      for (const { actual, stat } of roots) {
+        if (canExcludeDescendants && stat.isDirectory() && stat.ino !== 0n) {
+          const identity = `${stat.dev}:${stat.ino}`
+          if (directories.has(identity)) {
+            continue
+          }
+          directories.add(identity)
+        }
+        canonical.push(actual)
       }
-      return actual
-    }))
+    }
     const scope = localSearchScope(canonical, remoteRoots, canExcludeDescendants)
     for (const glob of scope.globs) {
       args.push(insensitiveGlobs || process.platform === 'win32' ? '--iglob' : '--glob', glob)

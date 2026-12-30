@@ -59,9 +59,11 @@ function applyConfiguredModelSettings(
     ? INFERENCE_REASONING_EFFORTS[completionParams.usagePurpose]
     : undefined
   const supported = internalReasoningEffort && getLLMModelCatalogEntry(target.provider, target.model)?.reasoning
-  // Keep the limited output budget for the structured procedure itself.
-  if (completionParams.usagePurpose === InferencePurpose.Experience && completionParams.data &&
-      supported?.includes('none')) {
+
+  // Reasoning can consume the entire output budget before a record is emitted.
+  const extraction = completionParams.usagePurpose === InferencePurpose.Experience ||
+    completionParams.usagePurpose === InferencePurpose.Memory
+  if (extraction && completionParams.data && supported?.includes('none')) {
     completionParams.disableThinking = true
     completionParams.reasoningMode = 'off'
     completionParams.reasoningEffort = 'none'

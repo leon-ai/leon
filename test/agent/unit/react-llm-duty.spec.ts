@@ -1907,7 +1907,8 @@ describe('continuous agent loop', () => {
   })
 
   it.each([
-    'confirmed', 'draft', 'batch', 'rejected', 'ambiguous', 'empty', 'retained', 'expanded', 'replacement', 'steered'
+    'confirmed', 'draft', 'batch', 'rejected', 'ambiguous', 'empty', 'retained', 'expanded', 'replacement', 'steered',
+    'attached', 'unregistered', 'wrong-size'
   ])(
     'only releases a prepared reply after every requested file is created (%s)',
     async (outcome) => {
@@ -1930,9 +1931,11 @@ describe('continuous agent loop', () => {
       catalog.tools.push({ type: 'function', function: { name, description: 'Write a file.', parameters } })
 
       const answerOnSuccess = 'I saved the requested files.'
+      const attach = ['attached', 'unregistered', 'wrong-size'].includes(outcome)
       const calls = [toolCall('create', name, {
         path: destination,
         content,
+        ...(attach ? { options: { attachMimeType: 'text/markdown' } } : {}),
         ...(!['confirmed', 'batch'].includes(outcome) ? { answerOnSuccess } : {}),
         ...(['batch', 'ambiguous'].includes(outcome) ? { options: { answerOnSuccess } } : {})
       })]
@@ -1972,16 +1975,22 @@ describe('continuous agent loop', () => {
           return {
             execution: {
               function: 'file_system.file.write',
+              requestedToolInput: input,
               status: 'success',
               observation: JSON.stringify({
                 status: 'success',
                 ...(outcome === 'retained' ? { execution: { id: 'pending' } } : {}),
                 data: {
                   toolkit_id: 'file_system', tool_id: 'file', function_name: 'write',
-                  output: { result: { success: true, data: {
-                    path: request.path, bytesWritten: outcome === 'empty' ? 0 : request.content.length,
-                    ...(outcome === 'replacement' ? { backupPath: '/workspace/report.bak' } : {})
-                  } } }
+                  output: {
+                    ...(attach && outcome !== 'unregistered' ? {
+                      artifacts: [{ id: 'report', size_bytes: outcome === 'wrong-size' ? 1 : content.length }]
+                    } : {}),
+                    result: { success: true, data: {
+                      path: request.path, bytesWritten: outcome === 'empty' ? 0 : request.content.length,
+                      ...(outcome === 'replacement' ? { backupPath: '/workspace/report.bak' } : {})
+                    } }
+                  }
                 }
               })
             }
@@ -1991,7 +2000,7 @@ describe('continuous agent loop', () => {
       })
 
       expect(result.intent).toBe('answer')
-      const released = outcome === 'draft' || outcome === 'batch'
+      const released = ['draft', 'batch', 'attached'].includes(outcome)
       expect(result.answer).toBe(released ? answerOnSuccess : 'I saved the report.')
       expect(callModel.mock.calls.filter(([, , options]) => !options.isCompletionReview))
         .toHaveLength(released ? 1 : 2)

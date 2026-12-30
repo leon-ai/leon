@@ -4,7 +4,7 @@
   "toolkit_id": "file_system",
   "concurrency": "serial",
   "name": "File",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Download files with measured progress, read PDF text and visuals, prepare searchable document batches, OCR images, and read, write, append or patch local text files.",
   "icon_name": "file-text-line",
   "distribution": "built-in",
@@ -326,6 +326,11 @@
               "overwrite": {
                 "type": "boolean",
                 "description": "Enable automatic backup and full replacement; default false."
+              },
+              "attachMimeType": {
+                "type": "string",
+                "minLength": 1,
+                "description": "For a new chat download, attach the created file with this MIME type. Omit for workspace-only saves. Cannot combine with overwrite."
               },
               "createParents": {
                 "type": "boolean"

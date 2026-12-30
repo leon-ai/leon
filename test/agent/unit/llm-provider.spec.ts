@@ -386,16 +386,19 @@ describe('LLMProvider', () => {
     expect(cancelled).not.toHaveProperty('failureSummary')
   })
 
-  it('reserves the output budget for structured experience extraction on supported models', () => {
-    const params: CompletionParams = {
-      dutyType: LLMDuties.Inference, usagePurpose: InferencePurpose.Experience,
-      systemPrompt: '', data: { type: 'object' }
+  it.each([InferencePurpose.Experience, InferencePurpose.Memory])(
+    'reserves the output budget for structured %s extraction on supported models',
+    (usagePurpose) => {
+      const params: CompletionParams = {
+        dutyType: LLMDuties.Inference, usagePurpose,
+        systemPrompt: '', data: { type: 'object' }
+      }
+      prepareCompletionRequest(params, LLMProviders.DeepSeek, {
+        ...celerisTarget, provider: LLMProviders.DeepSeek, model: 'deepseek-flash'
+      })
+      expect(params).toMatchObject({ reasoningMode: 'off', reasoningEffort: 'none', disableThinking: true })
     }
-    prepareCompletionRequest(params, LLMProviders.DeepSeek, {
-      ...celerisTarget, provider: LLMProviders.DeepSeek, model: 'deepseek-flash'
-    })
-    expect(params).toMatchObject({ reasoningMode: 'off', reasoningEffort: 'none', disableThinking: true })
-  })
+  )
 
   it.each([InferencePurpose.Memory, InferencePurpose.SelfModel, InferencePurpose.Experience])('uses supported low reasoning for %s maintenance despite owner high reasoning', (usagePurpose) => {
     vi.spyOn(CONFIG_STATE, 'getModelSettingsState').mockReturnValueOnce({

@@ -274,7 +274,11 @@ export class OpenAIResponsesTransport {
     const { sessionId, observation } = this.promptCache.prepare(
       body,
       String(this.accountId),
-      { phase: cachePhase }
+      {
+        phase: cachePhase,
+        // Reuse the profile's agent instructions without sharing conversation IDs.
+        shareAcrossSessions: body['prompt_cache_key'] === AGENT_PROMPT_CACHE_KEY
+      }
     )
 
     let result: TransportResponse | undefined

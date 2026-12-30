@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildBoundedToolObservation,
+  completeCommandEvidence,
   isCompleteFileInventory,
   prepareAgentModelContext,
   projectCommandSession,
@@ -1418,7 +1419,9 @@ describe('agent context budget', () => {
 
     expect(full.execution).toEqual(execution)
     expect(full.data.output.result).toEqual(result)
+    expect(completeCommandEvidence(full)).toMatchObject({ stdout, stderr })
     expect(replay.observation_compacted).toBe(true)
+    expect(completeCommandEvidence(replay)).toBeNull()
     expect(replay.data.output.result.stdout.length).toBeLessThan(stdout.length)
   })
 
@@ -1469,6 +1472,9 @@ describe('agent context budget', () => {
     const groups: Array<{ text: string, count: number }> = JSON.parse(log!.content).stdout_lines
     expect(groups.flatMap(({ text, count }) => Array<string>(count).fill(text))).toEqual(lines)
     expect(diagnostics).toEqual(original.slice(2))
+    for (const message of diagnostics.slice(1)) {
+      expect(completeCommandEvidence(JSON.parse(message.content))).toBeNull()
+    }
     expect(calls).toEqual(original)
   })
 
