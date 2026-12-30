@@ -22,7 +22,7 @@ import { PreparationStatus, type ToolPreparationSnapshot } from '@@/aurora/src/v
 import type { ToolExecutionInput } from '@/core/tool-manager/tool-executor'
 
 import { DUTY_NAME } from './agent-constants'
-import { buildBoundedToolObservation, projectCommandOutput, projectImplicitSourcePage } from './agent-context-budget'
+import { buildBoundedToolObservation, projectCommandSession, projectImplicitSourcePage } from './agent-context-budget'
 import type { AgentRunProgressEvent, ToolExecutionResult } from './agent-types'
 import {
   extractFinalAnswerFromToolResult,
@@ -792,7 +792,7 @@ export async function runToolExecution(
   if (outputLogPath && !modelFiles?.length) {
     const hasRequestedRange = requestedOptions?.['maxChars'] !== undefined ||
       requestedOptions?.['offsetChars'] !== undefined
-    observationData.output = projectCommandOutput(toolOutput, hasRequestedRange)
+    observationData.output = projectCommandSession(toolOutput, hasRequestedRange)
     if (effectiveStatus === 'success') {
       observationData.output = projectImplicitSourcePage(observationData.output, requestedOptions)
     }

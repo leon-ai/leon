@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildBoundedToolObservation,
+  isCompleteFileInventory,
   prepareAgentModelContext,
-  projectCommandOutput,
+  projectCommandSession,
   projectImplicitSourcePage,
   projectSettledAgentEvidence,
   resolveAgentContextRecoveryTriggerTokens,
@@ -24,7 +25,7 @@ import type {
   OpenAIToolCall
 } from '@/core/llm-manager/types'
 import { LLMProviders } from '@/core/llm-manager/types'
-import { AGENT_IMAGE_BATCH_MAX_BYTES } from '@/constants'
+import { AGENT_IMAGE_BATCH_MAX_BYTES, TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
 import {
   completeAgentImageBatch,
   prepareAgentImageBatch,
@@ -1367,19 +1368,123 @@ describe('agent context budget', () => {
     expect(projectDesktopAgentContext(transcript)).toBeNull()
   })
 
-  it('keeps the exit status and diagnostic tail of a noisy command with its original result available', () => {
-    const stdout = `${'Progress update\n'.repeat(2_500)}Last check: 37 assets\n`
-    const stderr = 'Permission denied for snapshot.json'
-    const original = { execution: { id: 'saved-command' }, result: {
-      stdout, stderr, returncode: 2, success: false
-    } }
-    const { result, execution } = projectCommandOutput(original, false) as typeof original
+  it.each([
+    { returncode: 0, lines: 600, complete: true },
+    { returncode: 0, lines: 2_500, complete: false },
+    { returncode: 2, lines: 600, complete: true },
+    { returncode: 2, lines: 2_500, complete: false }
+  ])('preserves complete command evidence or a diagnostic tail ($returncode, $lines lines)', ({
+    returncode, lines, complete
+  }) => {
+    const stdout = `${'Progress update\n'.repeat(lines)}Last check: 37 assets\n`
+    const stderr = returncode ? 'Permission denied for snapshot.json' : ''
+    const original = {
+      execution: { id: 'saved-command' },
+      result: { stdout, stderr, returncode, success: returncode === 0 }
+    }
+
+    const observation = JSON.parse(buildBoundedToolObservation({
+      status: returncode ? 'observed' : 'success',
+      output_log_path: '/logs/command.json',
+      data: { output: original }
+    }))
+    const { result, execution } = observation.data.output
 
     expect(execution).toEqual(original.execution)
-    expect(result).toMatchObject({ returncode: 2, success: false, stderr, output_truncated: true })
-    expect(result.stdout.length).toBeLessThan(stdout.length)
-    expect(result.stdout).toBe(stdout.slice(-result.stdout.length))
+    expect(result).toMatchObject({ returncode, success: returncode === 0, stderr })
+    if (complete) {
+      expect(result).toEqual(original.result)
+    } else {
+      expect(observation.observation_compacted).toBe(true)
+      expect(result.output_truncated).toBe(true)
+      expect(result.stdout.length).toBeLessThan(stdout.length)
+      expect(result.stdout).toBe(stdout.slice(-result.stdout.length))
+    }
     expect(original.result.stdout).toBe(stdout)
+  })
+
+  it.each(['', 'Warning: source metadata missing'])('keeps both completed command streams within the replay budget (%s)', (stderr) => {
+    const execution = { id: 'source', state: 'completed' }
+    const line = 'Records\n'
+    const stdout = line.repeat(Math.ceil(TOOL_RESULT_INLINE_MAX_CHARS / line.length))
+    const result = { stdout, stderr, returncode: 0, commandSucceeded: true, success: true }
+    const observation = {
+      status: 'success', execution, output_log_path: 'result.log',
+      data: { output: { execution, result } }
+    }
+
+    const full = JSON.parse(buildBoundedToolObservation(observation))
+    const replay = JSON.parse(buildBoundedToolObservation(observation, TOOL_RESULT_INLINE_MAX_CHARS))
+
+    expect(full.execution).toEqual(execution)
+    expect(full.data.output.result).toEqual(result)
+    expect(replay.observation_compacted).toBe(true)
+    expect(replay.data.output.result.stdout.length).toBeLessThan(stdout.length)
+  })
+
+  it('keeps live progress until the retained command supplies its final output', () => {
+    const progress = { message: 'Scanning the source' }
+    const result = { stdout: 'All records checked', stderr: '', returncode: 0 }
+
+    for (const state of ['running', 'completed']) {
+      const execution = { id: 'scan', state, progress }
+      const observation = JSON.parse(buildBoundedToolObservation({
+        status: 'success', execution, data: { output: { execution, result } }
+      }))
+
+      const expected = state === 'running' ? execution : { id: 'scan', state }
+      expect(observation.execution).toEqual(expected)
+      expect(observation.data.output).toEqual({ execution: expected, result })
+      expect(execution.progress).toBe(progress)
+    }
+  })
+
+  it('shows clean command output directly and preserves diagnostics and retained handles', () => {
+    const result = {
+      success: true, commandSucceeded: true, returncode: 0, stdout: 'Source text', stderr: ''
+    }
+    const view = (extra: Record<string, unknown>, execution?: { id: string }): AgentToolTranscriptMessage => ({
+      role: 'tool', toolName: 'operating_system_control__shell__executeCommand', toolCallId: 'inspect',
+      content: JSON.stringify({
+        status: 'success', execution,
+        data: {
+          toolkit_id: 'operating_system_control', tool_id: 'shell', function_name: 'executeCommand',
+          output: { result: { ...result, ...extra } }
+        }
+      })
+    })
+    const lines = ['Start', ...Array<string>(600).fill('Checking sources'), 'Complete']
+    const calls = [
+      view({}),
+      view({ stdout: lines.join('\n') }),
+      view({ stderr: 'Incomplete coverage' }),
+      view({ output_truncated: true }),
+      view({ returncode: 1 }),
+      view({}, { id: 'ongoing' })
+    ]
+    const original = structuredClone(calls)
+    const [clean, log, ...diagnostics] = reuseToolContext(calls)
+
+    expect(clean?.content).toBe(result.stdout)
+    const groups: Array<{ text: string, count: number }> = JSON.parse(log!.content).stdout_lines
+    expect(groups.flatMap(({ text, count }) => Array<string>(count).fill(text))).toEqual(lines)
+    expect(diagnostics).toEqual(original.slice(2))
+    expect(calls).toEqual(original)
+  })
+
+  it('requires the complete visible inventory even when a retained search finished', () => {
+    const result = {
+      summary: { complete: true, returnedRecords: 2 },
+      preview: { truncated: false }, truncated: false,
+      files: [{ text: 'report.txt' }, { text: 'sources.csv' }]
+    }
+    const observation = {
+      status: 'success', execution: { state: 'completed' }, data: { output: { result } }
+    }
+
+    expect(isCompleteFileInventory(observation)).toBe(true)
+    result.files.pop()
+    expect(isCompleteFileInventory(observation)).toBe(false)
   })
 
   it('shares repeated file prefixes without changing order, path spelling or retained records', () => {
@@ -1389,8 +1494,17 @@ describe('agent context budget', () => {
     const inventory = (entries: unknown[]): AgentToolTranscriptMessage => ({
       role: 'tool', toolName: 'file_system__ripgrep__listFiles', toolCallId: 'inventory',
       content: JSON.stringify({
-        status: 'success', execution: { id: 'original' },
-        data: { output: { result: { files: entries, truncated: false, summary: { complete: true } } } }
+        status: 'success',
+        execution: { id: 'original', state: 'completed', progress: { message: 'Done' } },
+        data: {
+          output: {
+            result: {
+              files: entries, truncated: false,
+              summary: { complete: true, returnedRecords: entries.length },
+              preview: { truncated: false }
+            }
+          }
+        }
       })
     })
     const original = inventory(files)
@@ -1399,7 +1513,7 @@ describe('agent context budget', () => {
     const groups: { directory: string, names: string[] }[] = projected.data.output.result.filesByDirectory
 
     expect(groups.flatMap(({ directory, names }) => names.map((name) => directory + name))).toEqual(paths)
-    expect(projected.execution.id).toBe('original')
+    expect(projected.execution).toEqual({ id: 'original', state: 'completed' })
     expect(original).toEqual(inventory(files))
 
     const encoded = inventory([...files, { bytes: '/w==' }])
@@ -1413,20 +1527,20 @@ describe('agent context budget', () => {
       sessionId: 'command-session', output, offsetChars, nextOffsetChars: offsetChars + output.length,
       hasMore: false, outputLost: true
     } } }
-    const { data } = (projectCommandOutput(original, false) as typeof original).result
+    const { data } = (projectCommandSession(original, false) as typeof original).result
 
     expect(data.output.length).toBeLessThan(output.length)
     expect(data.output).toBe(output.slice(0, data.output.length))
     expect(data.nextOffsetChars).toBe(offsetChars + data.output.length)
     expect(data).toMatchObject({ hasMore: true, outputLost: true })
-    expect(projectCommandOutput(original, true)).toBe(original)
+    expect(projectCommandSession(original, true)).toBe(original)
   })
 
   it('keeps short sources whole and previews long ones with a precise continuation and repository instructions', () => {
     const content = 'Source evidence. '.repeat(1_400)
     const original = { result: { success: true, data: {
       content, offsetChars: 0, totalChars: content.length, nextOffsetChars: null,
-      returnedChars: content.length, modelContextId: 'complete range',
+      returnedChars: content.length, truncated: false, modelContextId: 'complete range',
       repositoryInstructions: [{ content: 'Use pnpm.' }]
     } } }
     const output = projectImplicitSourcePage(original) as typeof original
@@ -1438,6 +1552,7 @@ describe('agent context budget', () => {
 
     expect(projectImplicitSourcePage(shortSource)).toBe(shortSource)
     expect(page.content.length).toBeLessThan(shortContent.length)
+    expect(page).toHaveProperty('preview', expect.any(String))
     expect(page).toMatchObject({ truncated: true })
     expect(page.content).toBe(content.slice(0, page.nextOffsetChars!))
     expect(page.returnedChars).toBe(page.content.length)

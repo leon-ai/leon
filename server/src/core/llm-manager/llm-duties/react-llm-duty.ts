@@ -60,6 +60,7 @@ import {
 } from '@/core/llm-manager/types'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import {
+  DeferredToolLoading,
   getLLMModelCatalogEntry,
   getLLMModelDefaultReasoning,
   getLowestEnabledReasoning,
@@ -129,7 +130,7 @@ import {
   formatAgentInferencePolicyForLog,
   type AgentInferencePolicy
 } from './react-llm-duty/agent-policy'
-import { parseToolCallArguments } from './react-llm-duty/agent-utils'
+import { asRecord, parseToolCallArguments } from './react-llm-duty/agent-utils'
 import {
   runToolExecution,
   getToolDisplayContext,
@@ -147,9 +148,11 @@ import {
   AGENT_SYSTEM_PROMPT,
   AGENT_INTERACTION_SYSTEM_PROMPT,
   LOCAL_FILE_SYSTEM_PROMPT,
+  RECENT_FILES,
   FILE_TOOLKIT,
   hasOnlyFileTools,
   localFileLoader,
+  localToolParameters,
   preloadLocalFileTools,
   mentionsWorkspacePath,
   AgentModelProviderError,
@@ -798,17 +801,57 @@ export class ReActLLMDuty extends LLMDuty {
       this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
       const selectedDevice = getSelectedDevice()
-      let fileLoader = canPreload && !loadedState && transcript.length === 1 &&
+      // Only speculate on an unbound request when the provider can append
+      // specialist schemas without resending a different opening catalog.
+      const loading = getLLMModelCatalogEntry(target.provider, target.model)?.deferredToolLoading
+      const canAppendTools = loading === DeferredToolLoading.AdditionalTools ||
+        loading === DeferredToolLoading.InlineTools
+      // A label can match several functions and fail admission. Only a
+      // toolkit actually loaded for this turn owns the opening decision.
+      const unbound = catalog.loadedToolkitIds.size === 0
+      const fileLoader = canPreload && !loadedState && transcript.length === 1 &&
         !this.files?.length && !this.additionalInstructions && !lookupToolName &&
         (!selectedDevice || selectedDevice === CORE_DEVICE_SELECTION) &&
-        (!matchedSelection || matchedSelection.toolkitId === FILE_TOOLKIT) &&
-        mentionsWorkspacePath(originalInput, process.cwd())
+        (unbound || matchedSelection?.toolkitId === FILE_TOOLKIT) &&
+        (mentionsWorkspacePath(originalInput, process.cwd()) ||
+          (canAppendTools && !target.isLocal && !selectedDevice && unbound))
         ? localFileLoader(catalog)
         : undefined
-      const fileSystemPrompt = fileLoader ? withPersona(LOCAL_FILE_SYSTEM_PROMPT) : undefined
+      const hasWorkspace = Boolean(asRecord(grounding['workspace_context'])?.['id'])
+      const localInstructions = hasWorkspace
+        ? `${RECENT_FILES}\n${LOCAL_FILE_SYSTEM_PROMPT}`
+        : LOCAL_FILE_SYSTEM_PROMPT
+      const fileSystemPrompt = fileLoader
+        ? PERSONA.getCompactDutySystemPrompt(localInstructions, {
+            profile: 'lean',
+            cacheFriendly: true,
+            includeRuntimeContext: false
+          })
+        : undefined
+      let localFileTurn = Boolean(fileLoader)
 
       if (fileLoader && !catalog.loadedToolkitIds.size) {
-        catalog = preloadLocalFileTools(catalog, this.estimateTokensFromText.bind(this))
+        catalog = preloadLocalFileTools(
+          catalog,
+          this.estimateTokensFromText.bind(this),
+          hasWorkspace
+        )
+      }
+
+      // Preserve the first tool contracts across discovery. The provider
+      // can then attach newly loaded capabilities to their own results.
+      const openingTools = new Map<string, OpenAITool>()
+      if (fileLoader) {
+        openingTools.set(AGENT_TOOLKIT_LOADER_NAME, fileLoader)
+        for (const tool of catalog.tools) {
+          const callable = catalog.functionsByToolName.get(tool.function.name)
+          if (callable) {
+            openingTools.set(tool.function.name, {
+              ...tool,
+              function: { ...tool.function, parameters: localToolParameters(callable) }
+            })
+          }
+        }
       }
 
       // Only an explicit Browser Use command on the owner's selected device
@@ -826,7 +869,7 @@ export class ReActLLMDuty extends LLMDuty {
       const result = await runAgentLoop({
         ...(native?.videoInspectionTool ? { videoInspectionTool: native.videoInspectionTool } : {}),
         turnStartedAt: this.executionStartedAt,
-        isLocalFileTurn: () => Boolean(fileLoader),
+        ...(fileLoader ? { isLocalFileTurn: (): boolean => localFileTurn } : {}),
         onPresentUI: isVisible ? async (spec, purpose, surfaceId): Promise<string> => {
           const surface = await presentAurora(sessionId, traceId, spec, purpose, surfaceId)
           hasAurora = true
@@ -916,7 +959,7 @@ export class ReActLLMDuty extends LLMDuty {
           }
           // Local tool errors can be corrected in place. Keep the same
           // instructions for corrections until the scope or recovery mode changes.
-          if (fileLoader && (
+          if (localFileTurn && (
             activeSkill || this.activeExperiences.size || this.hasOwnerMessages ||
             temporaryContext.hasMore || catalog.assistedProvider || catalog.auroraMode ||
             options.isRecoveryAttempt || options.isOutputRecoveryAttempt ||
@@ -928,15 +971,13 @@ export class ReActLLMDuty extends LLMDuty {
               )
             )
           )) {
-            fileLoader = undefined
+            localFileTurn = false
           }
-          if (fileLoader) {
-            const loader = fileLoader
-            // Restore the full catalog after discovery. Leave the underlying
-            // registry and the tool order saved for continuations intact.
+
+          if (openingTools.size) {
             tools = tools
-              .filter((tool) => tool.function.name !== AGENT_PLAN_TOOL_NAME)
-              .map((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME ? loader : tool)
+              .filter((tool) => !localFileTurn || tool.function.name !== AGENT_PLAN_TOOL_NAME)
+              .map((tool) => openingTools.get(tool.function.name) ?? tool)
           }
 
           if (lookupToolName && (
@@ -964,8 +1005,18 @@ export class ReActLLMDuty extends LLMDuty {
               tool.function.name === AGENT_CLARIFICATION_TOOL_NAME || tool.function.name === AGENT_CANCELLATION_TOOL_NAME
             ), options, undefined, catalog.functionsByToolName)
           }
+          // On expansion, the runtime delta appends the remaining grounding
+          // without rewriting the tools or evidence from earlier requests.
+          const context = localFileTurn ? {
+            workspace_context: grounding['workspace_context'],
+            local_workspace: grounding['local_workspace'],
+            saved_files_path: grounding['saved_files_path'],
+            experience_context: grounding['experience_context'],
+            available_agent_skills: grounding['available_agent_skills'],
+            previous_tool_artifacts: grounding['previous_tool_artifacts']
+          } : grounding
           appendAgentRuntimeContext(messages, {
-            ...grounding,
+            ...context,
             temporary_context: temporaryContext.entries,
             temporary_context_has_more: temporaryContext.hasMore,
             active_experiences: [...this.activeExperiences.values()].map((experience) => ({
@@ -1016,7 +1067,7 @@ export class ReActLLMDuty extends LLMDuty {
               transcript,
               requestOptions.interactionFocus
                 ? interactionSystemPrompt ??= withPersona(AGENT_INTERACTION_SYSTEM_PROMPT)
-                : fileLoader && fileSystemPrompt ? fileSystemPrompt : agentSystemPrompt,
+                : localFileTurn && fileSystemPrompt ? fileSystemPrompt : agentSystemPrompt,
               availableTools, requestOptions, checkpoint, catalog.functionsByToolName
             ),
             (id, message) => this.closeStreamedToolCall(id, message),

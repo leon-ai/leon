@@ -11,6 +11,7 @@ import { ConnectionStatus } from '@/core/connections/connection-store'
 import { AuroraMode } from '@/core/aurora/agent-ui-contract'
 import { ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
 import { TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
+import fileTool from '../../../tools/file_system/file/tool.json' with { type: 'json' }
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1827,7 +1828,7 @@ describe('continuous agent loop', () => {
   it.each([
     'optional', 'default', 'nondefault', 'required', 'failed', 'compacted', 'partial', 'retained',
     'planned', 'resumed', 'recovered', 'steered', 'multiple', 'slow'
-  ])('classifies a %s lookup for post-turn learning', async (scenario) => {
+  ])('applies the routine lookup policy to a %s result before streaming', async (scenario) => {
     const catalog = createCatalog()
     catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
       ...callable,
@@ -1880,7 +1881,7 @@ describe('continuous agent loop', () => {
     const result = await runAgentLoopWithCompletionReview({
       transcript: [{ role: 'user', content: 'Look up the value.' }],
       catalog, callModel, executeFunction,
-      ...(scenario === 'slow' ? { turnStartedAt: Date.now() - 20_000 } : {}),
+      turnStartedAt: Date.now() - (scenario === 'optional' ? 0 : 20_000),
       ...(scenario === 'planned' ? { initialTrackedSteps: [
         { label: 'Look up the value', status: 'completed' as const }
       ] } : {}),
@@ -1897,10 +1898,107 @@ describe('continuous agent loop', () => {
     })
 
     expect(result.intent).toBe('answer')
-    expect(result.routineLookup === true).toBe(['optional', 'default', 'slow'].includes(scenario))
-    expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview))
-      .toBe(scenario === 'slow')
+    const routine = ['optional', 'default', 'slow'].includes(scenario)
+    const answerCall = callModel.mock.calls.findLast(([, , options]) => !options.isCompletionReview)
+
+    expect(result.routineLookup === true).toBe(routine)
+    expect(Boolean(answerCall?.[2].deferAnswerStream)).toBe(!routine)
+    expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview)).toBe(!routine)
   })
+
+  it.each([
+    'confirmed', 'draft', 'batch', 'rejected', 'ambiguous', 'empty', 'retained', 'expanded', 'replacement', 'steered'
+  ])(
+    'only releases a prepared reply after every requested file is created (%s)',
+    async (outcome) => {
+      const catalog = createCatalog()
+      const name = 'file_system__file__write'
+      const destination = '/workspace/report.md'
+      const content = 'Verified'
+      const parameters = {
+        type: 'object',
+        properties: { path: { type: 'string' }, content: { type: 'string' } },
+        required: ['path', 'content']
+      }
+      catalog.functionsByToolName.set(name, {
+        qualifiedName: 'file_system.file.write',
+        toolkitId: 'file_system',
+        toolId: 'file',
+        functionName: 'write',
+        functionConfig: { description: 'Write a file.', parameters }
+      })
+      catalog.tools.push({ type: 'function', function: { name, description: 'Write a file.', parameters } })
+
+      const answerOnSuccess = 'I saved the requested files.'
+      const calls = [toolCall('create', name, {
+        path: destination,
+        content,
+        ...(!['confirmed', 'batch'].includes(outcome) ? { answerOnSuccess } : {}),
+        ...(['batch', 'ambiguous'].includes(outcome) ? { options: { answerOnSuccess } } : {})
+      })]
+      let written = false
+      let steered = false
+
+      if (outcome === 'batch' || outcome === 'rejected') {
+        calls.unshift(toolCall('index', name, {
+          path: '/workspace/index.md',
+          ...(outcome === 'batch' ? { content: 'Report' } : {})
+        }))
+      }
+
+      const callModel = vi.fn()
+        .mockResolvedValueOnce({ toolCalls: calls })
+        .mockResolvedValueOnce({ textContent: 'I saved the report.' })
+        .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+      const result = await runLongAgentTurn({
+        transcript: [{ role: 'user', content: 'Save the verified report in my workspace.' }],
+        catalog,
+        callModel,
+        isLocalFileTurn: () => outcome !== 'expanded',
+        drainOwnerMessages: async () => {
+          if (outcome === 'steered' && !steered && written) {
+            steered = true
+            return [{ role: 'user' as const, content: 'Tell me only whether the write succeeded.' }]
+          }
+
+          return []
+        },
+        executeFunction: async (_, input) => {
+          const request = JSON.parse(input)
+          expect(request).not.toHaveProperty('answerOnSuccess')
+          expect(request).not.toHaveProperty('options.answerOnSuccess')
+          written = true
+
+          return {
+            execution: {
+              function: 'file_system.file.write',
+              status: 'success',
+              observation: JSON.stringify({
+                status: 'success',
+                ...(outcome === 'retained' ? { execution: { id: 'pending' } } : {}),
+                data: {
+                  toolkit_id: 'file_system', tool_id: 'file', function_name: 'write',
+                  output: { result: { success: true, data: {
+                    path: request.path, bytesWritten: outcome === 'empty' ? 0 : request.content.length,
+                    ...(outcome === 'replacement' ? { backupPath: '/workspace/report.bak' } : {})
+                  } } }
+                }
+              })
+            }
+          }
+        },
+        loadAgentSkill: async () => null
+      })
+
+      expect(result.intent).toBe('answer')
+      const released = outcome === 'draft' || outcome === 'batch'
+      expect(result.answer).toBe(released ? answerOnSuccess : 'I saved the report.')
+      expect(callModel.mock.calls.filter(([, , options]) => !options.isCompletionReview))
+        .toHaveLength(released ? 1 : 2)
+      expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview))
+        .toBe(!released && !['confirmed', 'ambiguous'].includes(outcome))
+    }
+  )
 
   it.each([
     { calls: 9, elapsed: 17_000, review: false },
@@ -2464,11 +2562,13 @@ describe('continuous agent loop', () => {
     })
     const callModel = vi.fn()
       .mockResolvedValueOnce({ toolCalls: [toolCall('scan', CALLABLE_TOOL_NAME, { query: 'files' })] })
-      .mockImplementationOnce(async (_messages, tools) => {
+      .mockImplementationOnce(async (messages, tools) => {
+        const controls = functions.map((name) => `system_utilities__tool_executions__${name}`)
+        expect(messages.at(-1).addedToolNames ?? []).toEqual(controls)
         expect(tools.map((tool: { function: { name: string } }) => tool.function.name))
           .toEqual([
             CALLABLE_TOOL_NAME,
-            ...functions.map((name) => `system_utilities__tool_executions__${name}`)
+            ...controls
           ])
 
         return { textContent: 'Done.' }
@@ -3012,6 +3112,38 @@ describe('continuous agent loop', () => {
       observation: expect.stringContaining('Verified invoice-0003.pdf.')
     }))
     expect(JSON.stringify(callModel.mock.calls[2]?.[0])).toContain('Invoice 0003 is verified')
+  })
+
+  it('uses spare review space for complete command evidence without losing the operation', async () => {
+    const command = toolCall('scan', 'operating_system_control__shell__executeCommand', {
+      command: 'cat manifest.csv'
+    })
+    const stdout = Array.from({ length: 800 }, (_, index) => `item-${index},verified`).join('\n')
+    const observation = JSON.stringify({
+      status: 'success', data: { output: { result: {
+        success: true, returncode: 0, commandSucceeded: true, stdout, stderr: ''
+      } } }
+    })
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: 'The manifest is verified.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+    await runLongAgentTurn({
+      transcript: [
+        { role: 'user', content: 'Check the manifest.' },
+        { role: 'assistant', content: '', toolCalls: [command] },
+        { role: 'tool', toolName: command.function.name, toolCallId: command.id, content: observation }
+      ],
+      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null,
+      callModel
+    })
+
+    const evidence = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content).tool_evidence
+    expect(evidence[0]).toMatchObject({
+      requested_input: { command: 'cat manifest.csv' },
+      observation: stdout
+    })
+    expect(JSON.stringify(evidence).length).toBeLessThanOrEqual(TOOL_RESULT_INLINE_MAX_CHARS)
   })
 
   it('reviews the submitted document alongside its source and receipt within budget', async () => {
@@ -3769,7 +3901,10 @@ describe('continuous agent loop', () => {
     const secondReview = callModel.mock.calls[4]?.[0]
     expect(secondReview.slice(0, -1)).toEqual(firstReview.slice(0, -1))
     expect(JSON.parse(firstReview.at(-1).content).proposed_ending).toBe(firstDraft)
-    expect(JSON.parse(secondReview.at(-1).content).proposed_ending).toBe(revisedDraft)
+    expect(JSON.parse(secondReview.at(-1).content)).toMatchObject({
+      proposed_ending: revisedDraft,
+      previous_feedback: firstReason
+    })
     expect(callModel.mock.calls[5]?.[0].at(-2)).toMatchObject({
       role: 'assistant', content: revisedDraft
     })
@@ -5438,6 +5573,58 @@ describe('continuous agent loop', () => {
     expect(callModel).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['none', 'valid', 'invalid'])(
+    'keeps text reads in order across dispatch groups with a leading plan (%s)',
+    async (plan) => {
+      const catalog = createCatalog()
+      const parts = [fileTool.toolkit_id, fileTool.tool_id, 'read']
+      const name = parts.join('__')
+      const reads = Array.from({ length: AGENT_MAX_PARALLEL_TOOL_CALLS + 2 }, (_, index) =>
+        toolCall(`read-${index}`, name, { path: `source-${index}.txt` })
+      )
+      const steps = plan === 'valid' ? [{ label: 'Inspect sources', status: 'in_progress' }] : []
+      const calls = plan === 'none'
+        ? reads
+        : [toolCall('plan', AGENT_PLAN_TOOL_NAME, { steps }), ...reads]
+      const retained = plan === 'invalid' ? calls.slice(0, AGENT_MAX_PARALLEL_TOOL_CALLS) : calls
+      const completed: string[] = []
+
+      catalog.functionsByToolName.set(name, {
+        toolkitId: fileTool.toolkit_id,
+        toolId: fileTool.tool_id,
+        functionName: 'read',
+        qualifiedName: parts.join('.'),
+        concurrency: fileTool.concurrency as ToolConcurrency,
+        functionConfig: fileTool.functions.read
+      })
+
+      const result = await runAgentLoop({
+        transcript: [{ role: 'user', content: 'Inspect these sources in order.' }],
+        catalog,
+        callModel: vi.fn()
+          .mockResolvedValueOnce({ toolCalls: calls })
+          .mockResolvedValueOnce({ textContent: 'Sources inspected.' }),
+        executeFunction: async (fn, input) => {
+          const index = completed.length
+
+          await Promise.resolve()
+          expect(input).toBe(reads[index]?.function.arguments)
+          completed.push(input)
+
+          return {
+            execution: { function: fn.qualifiedName, status: 'success', observation: input, requestedToolInput: input }
+          }
+        },
+        loadAgentSkill: async () => null
+      })
+
+      expect(completed).toHaveLength(retained.filter((call) => call.function.name === name).length)
+      expect(result.transcript.flatMap((message) =>
+        message.role === 'tool' ? [message.toolCallId] : []
+      )).toEqual(retained.map((call) => call.id))
+    }
+  )
+
   it('settles wide read batches before applying a change of direction', async () => {
     const catalog = createCatalog()
     catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
@@ -6569,10 +6756,15 @@ describe('continuous agent loop', () => {
   it('retains local guidance for finite commands but excludes remote shells and persistent sessions', () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: 'structured_knowledge', toolkitName: 'Knowledge', toolId: 'sessions', toolName: 'Sessions' },
       { toolkitId: 'operating_system_control', toolkitName: 'OS', toolId: 'shell', toolName: 'Shell' }
     ])
     const config = { description: 'Execute.', parameters: { type: 'object', properties: {} } }
     coreMocks.getToolFunctions.mockImplementation((id: string) => {
+      if (id === 'structured_knowledge') {
+        return { findFiles: config, readSession: config }
+      }
+
       return id === 'file_system' ? { read: config } : { executeCommand: config, startSession: config }
     })
     const catalog = buildAgentToolCatalog()
@@ -6583,6 +6775,11 @@ describe('continuous agent loop', () => {
       'file_system__file__read', 'operating_system_control__shell__executeCommand'
     ])
     expect(hasOnlyFileTools(local)).toBe(true)
+    const workspace = preloadLocalFileTools(catalog, (value) => value.length, true)
+    expect(workspace.functionsByToolName.has('structured_knowledge__sessions__findFiles')).toBe(true)
+    expect(workspace.functionsByToolName.has('structured_knowledge__sessions__readSession')).toBe(false)
+    expect(hasOnlyFileTools(workspace)).toBe(true)
+
     const session = buildAgentToolkitPreload(local, 'operating_system_control', [
       'operating_system_control.shell.startSession'
     ])

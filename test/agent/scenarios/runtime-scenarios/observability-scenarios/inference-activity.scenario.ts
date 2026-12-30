@@ -29,7 +29,7 @@ const scenario: RealAgentScenario = {
       const result = await runAgent({
         session_id: sessionId,
         request_id: requestId,
-        query: 'Check the current weather in Haarlem, Netherlands. Give me the temperature and conditions in one short sentence.'
+        query: 'Check the current weather in Haarlem and Delft, Netherlands. Give me the temperature and conditions for each.'
       })
       await POST_TURN_MAINTENANCE_QUEUE.whenIdle()
       assert.equal(result.final_intent, 'answer')
@@ -43,6 +43,7 @@ const scenario: RealAgentScenario = {
       for (const { event, activity } of activities) {
         assert.equal(event.turn_id, requestId)
         assert.deepEqual(Object.keys(activity).sort(), [
+          ...(activity.connectingProvider ? ['connectingProvider'] : []),
           'durationMs', 'goal', 'id', 'kind', 'outcome', 'startedAt',
           ...(activity.planStepId !== undefined ? ['planStepId'] : [])
         ].sort())

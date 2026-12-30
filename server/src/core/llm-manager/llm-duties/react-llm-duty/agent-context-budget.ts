@@ -3,6 +3,7 @@ import type {
   OpenAITool,
   OpenAIToolCall
 } from '@/core/llm-manager/types'
+import { ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
 import { LLMProviders } from '@/core/llm-manager/types'
 import { BROWSER_USE_TOOLKIT_ID, COMPUTER_USE_TOOLKIT_ID } from '@@/bridges/runtime/contracts/device-execution'
 import type { ContextTokenBreakdown } from '../../llm-usage/context-usage'
@@ -22,16 +23,20 @@ import {
   AGENT_TOOLKIT_LOADER_NAME,
   AGENT_TOOL_IMAGE_REMOVAL_BATCH_SIZE,
   AGENT_MODEL_IMAGE_ESTIMATED_TOKENS,
+  FILE_INVENTORY,
+  SHELL_COMMAND,
   CHARS_PER_TOKEN
 } from './agent-constants'
 
 const TOOL_NAME_SEPARATOR = '__'
-const FILE_INVENTORY_TOOL_NAME = ['file_system', 'ripgrep', 'listFiles'].join(TOOL_NAME_SEPARATOR)
+const COMMAND_TOOL_NAME = SHELL_COMMAND.replaceAll('.', TOOL_NAME_SEPARATOR)
+const FILE_INVENTORY_TOOL_NAME = FILE_INVENTORY.replaceAll('.', TOOL_NAME_SEPARATOR)
 export const UI_TOOLKIT_IDS = [COMPUTER_USE_TOOLKIT_ID, BROWSER_USE_TOOLKIT_ID] as const
 const SUMMARY_RECENT_EXCHANGES = 8
 const RETAINED_RESULT_PREVIEW_MAX_CHARS = 4_096
 const ARCHIVED_RESULT_REPLAY_MAX_CHARS = TOOL_RESULT_INLINE_MAX_CHARS
 const IMPLICIT_SOURCE_INLINE_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 3)
+const COMPLETED_COMMAND_INLINE_MAX_BYTES = 64 * 1_024
 const COMMAND_OUTPUT_PREVIEW_MAX_CHARS = RETAINED_RESULT_PREVIEW_MAX_CHARS
 const MAX_RETAINED_TOOL_IMAGE_BYTES = 1_024 * 1_024
 
@@ -371,6 +376,11 @@ export function projectImplicitSourcePage(
   const projected: Record<string, unknown> = {
     ...data,
     [field]: preview,
+    // Distinguish a shortened display from a tool that failed to read
+    // the requested range. The cursor still describes only visible text.
+    ...(data['truncated'] === false && total === text.length && !('preview' in data)
+      ? { preview: 'First page of a successful read. Continue only for missing evidence or full coverage.' }
+      : {}),
     ...(typeof data['returnedChars'] === 'number' ? { returnedChars: preview.length } : {}),
     truncated: true,
     nextOffsetChars: preview.length
@@ -382,19 +392,13 @@ export function projectImplicitSourcePage(
 }
 
 /**
- * Prioritizes the end of an archived command's output where status and
- * diagnostics usually appear. Explicit session pages keep their requested range.
+ * A command that fits can supply a complete collection in one pass. Keep
+ * diagnostic tails for outputs that exceed the observation budget.
  */
-export function projectCommandOutput(
+function projectCommandTail(
   output: Record<string, unknown>,
-  hasRequestedRange: boolean
+  result: Record<string, unknown>
 ): Record<string, unknown> {
-  const result = readRecord(output['result'])
-  const data = readRecord(result?.['data'])
-  if (!result) {
-    return output
-  }
-
   const { stdout, stderr, returncode } = result
   if (typeof stdout === 'string' && typeof stderr === 'string' && typeof returncode === 'number' &&
       stdout.length + stderr.length > COMMAND_OUTPUT_PREVIEW_MAX_CHARS) {
@@ -414,6 +418,19 @@ export function projectCommandOutput(
         : 'Output shows the tail of each stream. If omitted lines are needed, read the original at output_log_path.'
     } }
   }
+
+  return output
+}
+
+/**
+ * Keep explicit pages intact so callers can advance the original session cursor.
+ */
+export function projectCommandSession(
+  output: Record<string, unknown>,
+  hasRequestedRange: boolean
+): Record<string, unknown> {
+  const result = readRecord(output['result'])
+  const data = readRecord(result?.['data'])
 
   if (!hasRequestedRange && data && typeof data['sessionId'] === 'string' &&
       typeof data['offsetChars'] === 'number' && typeof data['nextOffsetChars'] === 'number' &&
@@ -436,11 +453,27 @@ export function projectCommandOutput(
  */
 export function buildBoundedToolObservation(
   observation: Record<string, unknown>,
-  maxChars = TOOL_RESULT_INLINE_MAX_CHARS
+  requestedMaxChars?: number
 ): string {
   const data = readRecord(observation['data'])
-  const output = readRecord(data?.['output'])
+  let output = readRecord(data?.['output'])
   const page = readRecord(output?.['result'])
+  const execution = readRecord(output?.['execution'])
+
+  // A completed command's final streams supersede its last progress chunk.
+  // Keep the live handle and archived output intact for explicit retrieval.
+  if (data && output && execution?.['state'] === ToolExecutionState.Completed &&
+      typeof execution['id'] === 'string' && typeof page?.['stdout'] === 'string' &&
+      typeof page['returncode'] === 'number' && execution['progress']) {
+    const handle = { ...execution }
+    delete handle['progress']
+    output = { ...output, execution: handle }
+    observation = {
+      ...observation,
+      ...(readRecord(observation['execution'])?.['id'] === handle['id'] ? { execution: handle } : {}),
+      data: { ...data, output }
+    }
+  }
 
   // Complete projections need one lossless representation in the model context.
   // Keep both forms when serialization differs, including unsafe JSON numbers.
@@ -458,7 +491,28 @@ export function buildBoundedToolObservation(
     }
   }
 
-  const serialized = JSON.stringify(observation)
+  const maxChars = requestedMaxChars ?? TOOL_RESULT_INLINE_MAX_CHARS
+  let serialized = JSON.stringify(observation)
+  if (serialized.length > maxChars && data && output && page && observation['output_log_path']) {
+    // Keep both streams when a completed result fits a single bounded payload.
+    // Count the serialized receipts and escaping, and respect explicit replay caps.
+    if (requestedMaxChars === undefined && execution?.['state'] === ToolExecutionState.Completed &&
+        typeof execution['id'] === 'string' && isSuccessfulCommand(page) &&
+        Buffer.byteLength(serialized) <= COMPLETED_COMMAND_INLINE_MAX_BYTES) {
+      return serialized
+    }
+
+    const preview = projectCommandTail(output, page)
+    if (preview !== output) {
+      observation = {
+        ...observation,
+        observation_compacted: true,
+        data: { ...data, output: preview }
+      }
+      serialized = JSON.stringify(observation)
+    }
+  }
+
   if (serialized.length <= maxChars) {
     return serialized
   }
@@ -813,6 +867,23 @@ export function completeFileEvidence(
 }
 
 /**
+ * A retained search may be complete on disk while only its first page is
+ * visible to the agent. Require the full inventory for local delivery.
+ */
+export function isCompleteFileInventory(observation: Record<string, unknown> | null): boolean {
+  const output = readRecord(readRecord(observation?.['data'])?.['output'])
+  const result = readRecord(output?.['result'])
+  const summary = readRecord(result?.['summary'])
+  const execution = readRecord(observation?.['execution']) ?? readRecord(output?.['execution'])
+
+  return observation?.['status'] === 'success' && !observation['observed_tool_failure'] &&
+    !observation['observation_compacted'] && (!execution || execution['state'] === ToolExecutionState.Completed) &&
+    result?.['truncated'] === false && summary?.['complete'] === true && !result['skippedPaths'] &&
+    readRecord(result['preview'])?.['truncated'] === false &&
+    Array.isArray(result['files']) && result['files'].length === summary['returnedRecords']
+}
+
+/**
  * Share directory prefixes across adjacent paths in complete inventories.
  * Keep the original order and literal separators, including on Satellites.
  * Retained queries and the saved transcript still use the raw file records.
@@ -850,12 +921,75 @@ function projectFileInventory(
     }
   }
 
-  // Only the freshly parsed model view is changed.
+  // Completed listings carry the same progress receipt twice. Keep the
+  // handle for follow-up queries and preserve all paths and coverage details.
+  const complete = isCompleteFileInventory(observation)
+  const execution = readRecord(observation['execution']) ?? readRecord(output['execution'])
   delete result['files']
   result['filesByDirectory'] = groups
-  const content = JSON.stringify(observation)
+  const content = JSON.stringify(complete ? {
+    status: observation['status'],
+    execution: execution ? { id: execution['id'], state: execution['state'] } : undefined,
+    data: { output: { result } }
+  } : observation)
 
   return content.length < message.content.length ? { ...message, content } : message
+}
+
+/**
+ * A finite command can replace its receipt with stdout only if no warnings,
+ * failures, omitted output or retained work require the model's attention.
+ */
+export function completeCommandOutput(
+  observation: Record<string, unknown> | null
+): string | null {
+  const output = readRecord(readRecord(observation?.['data'])?.['output'])
+  const command = readRecord(output?.['result'])
+
+  if (observation?.['status'] !== 'success' || observation['execution'] ||
+      observation['observed_tool_failure'] || observation['observation_compacted'] ||
+      output?.['execution']) {
+    return null
+  }
+
+  return isSuccessfulCommand(command) && command['stderr'] === '' ? command.stdout : null
+}
+
+/**
+ * A successful command can still have warnings. Keep both streams together
+ * for the model and require a clean stderr before using stdout on its own.
+ */
+function isSuccessfulCommand(
+  command: Record<string, unknown> | null
+): command is Record<string, unknown> & { stdout: string } {
+  return command?.['commandSucceeded'] === true &&
+    command['returncode'] === 0 && command['success'] === true &&
+    !command['output_truncated'] && typeof command['stderr'] === 'string' &&
+    typeof command['stdout'] === 'string'
+}
+
+/**
+ * Retain the order and multiplicity of repeated log lines without replaying
+ * every progress tick. Leave ordinary source text byte-for-byte intact.
+ */
+function commandText(stdout: string): string {
+  if (stdout.length <= COMMAND_OUTPUT_PREVIEW_MAX_CHARS) {
+    return stdout
+  }
+
+  const lines: Array<{ text: string, count: number }> = []
+  for (const text of stdout.split('\n')) {
+    const previous = lines.at(-1)
+    if (previous?.text === text) {
+      previous.count += 1
+    } else {
+      lines.push({ text, count: 1 })
+    }
+  }
+
+  const grouped = JSON.stringify({ stdout_lines: lines })
+
+  return grouped.length < stdout.length ? grouped : stdout
 }
 
 /**
@@ -870,7 +1004,8 @@ export function reuseToolContext(
 
   return transcript.map((message) => {
     if (message.role !== 'tool' ||
-        (message.toolName !== FILE_INVENTORY_TOOL_NAME && !message.content.includes('"modelContextId"'))) {
+        (message.toolName !== FILE_INVENTORY_TOOL_NAME && message.toolName !== COMMAND_TOOL_NAME &&
+          !message.content.includes('"modelContextId"'))) {
       return message
     }
 
@@ -925,6 +1060,15 @@ export function reuseToolContext(
 
       if (message.toolName === FILE_INVENTORY_TOOL_NAME) {
         return projectFileInventory(message, observation, output)
+      }
+
+      // Keep the receipt in history for review. In the active conversation
+      // the call identifies its command, and stdout already contains the result.
+      if (message.toolName === COMMAND_TOOL_NAME) {
+        const stdout = completeCommandOutput(observation)
+        if (stdout?.trim()) {
+          return { ...message, content: commandText(stdout) }
+        }
       }
 
       // Only tool-owned output opts in. Echoed model arguments are not context.

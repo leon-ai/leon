@@ -1,3 +1,8 @@
+export const FILE_TOOLKIT = 'file_system'
+export const FILE_INVENTORY = `${FILE_TOOLKIT}.ripgrep.listFiles`
+export const SHELL_TOOLKIT = 'operating_system_control'
+export const SHELL_TOOL = 'shell'
+export const SHELL_COMMAND = `${SHELL_TOOLKIT}.${SHELL_TOOL}.executeCommand`
 export const CHARS_PER_TOKEN = 4
 export const DUTY_NAME = 'Agent LLM Duty'
 export const AGENT_PROMPT_CACHE_KEY = 'leon-ai-assistant'
