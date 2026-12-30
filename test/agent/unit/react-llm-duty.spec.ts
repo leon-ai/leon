@@ -7837,16 +7837,21 @@ describe('agent automatic compaction', () => {
     const transcript: AgentToolTranscriptMessage[] = [
       { role: 'user', content: 'Review the sources.' }
     ]
-    const state = { guidance: { first: 'Inspect authoritative sources.' }, plan: ['Inspect'], elapsedMs: 0 }
+    const state = { guidance: { first: 'Inspect authoritative sources.' }, plan: ['Inspect'], elapsed_ms: 0 }
     appendAgentRuntimeContext(transcript, state)
     const prefix = structuredClone(transcript)
     appendAgentRuntimeContext(transcript, state)
     expect(transcript).toEqual(prefix)
 
-    appendAgentRuntimeContext(transcript, { ...state, plan: ['Verify'], elapsedMs: 100 })
+    const followUp = { role: 'user' as const, content: 'What did you find?' }
+    transcript.push(followUp)
+    appendAgentRuntimeContext(transcript, { ...state, elapsed_ms: 50 })
+    expect(transcript).toEqual([...prefix, followUp])
+
+    appendAgentRuntimeContext(transcript, { ...state, plan: ['Verify'], elapsed_ms: 100 })
     expect(transcript.slice(0, prefix.length)).toEqual(prefix)
     expect(transcript.at(-1)).toMatchObject({
-      runtimeContext: { plan: ['Verify'], elapsedMs: 100 }
+      runtimeContext: { plan: ['Verify'], elapsed_ms: 100 }
     })
     expect(transcript.at(-1)?.content).not.toContain(state.guidance.first)
 

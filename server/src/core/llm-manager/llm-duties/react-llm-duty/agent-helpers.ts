@@ -93,7 +93,19 @@ export function appendAgentRuntimeContext(
     }
   }
 
-  if (Object.keys(changes).length > 0) {
+  const changedKeys = Object.keys(changes)
+  const last = transcript.at(-1)
+
+  // Keep a follow-up as the last message when only the turn timer changed.
+  // Real budget or context changes still carry the current timing.
+  if (
+    last?.role === 'user' && !last.runtimeContext &&
+    changedKeys.length === 1 && changedKeys[0] === 'elapsed_ms' && 'elapsed_ms' in previous
+  ) {
+    return
+  }
+
+  if (changedKeys.length > 0) {
     transcript.push(agentRuntimeMessage(structuredClone(changes)))
   }
 }
