@@ -305,7 +305,9 @@ export default class MemoryTool extends Tool {
     // a handful of notes. One extra row detects overflow of the scan budget.
     let databaseHits: RankedMemoryHit[] = []
     if (queryTokens.size > 0) {
-      const scanLimit = Math.max(topK, DEFAULT_TOP_K)
+      const smallStoreLimit = Math.max(topK, DEFAULT_TOP_K)
+      const canMatchNote = namespaces.includes('memory_persistent') && !namespaces.includes('context')
+      const scanLimit = canMatchNote ? MAX_DATABASE_RESCUE_ITEMS : smallStoreLimit
       const records = this.getDb().prepare(`SELECT id, scope, title, kind, day_key,
           CASE WHEN length(CAST(content_md AS BLOB)) <= ? THEN content_md END AS content_md
         FROM active_memory_items
@@ -313,9 +315,16 @@ export default class MemoryTool extends Tool {
         LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, scanLimit + 1)
       const daily = records.filter((record) => record['scope'] === 'daily')
 
+      // A quoted record can be resolved locally when every eligible row
+      // was scanned. Keep broader searches on the indexed retrieval path.
+      const smallStore = records.length <= smallStoreLimit
+      const exactNote = canMatchNote && records.some((record) =>
+        record['scope'] === 'persistent' && record['content_md'] === normalizedQuery
+      )
+
       // Short notes can leave room for a longer summary. Round each record
       // separately, just as the final selection charges it to the budget.
-      if (records.length > 0 && records.length <= scanLimit &&
+      if (records.length > 0 && records.length <= scanLimit && (smallStore || exactNote) &&
           new Set(daily.map((record) => record['day_key'])).size === daily.length &&
           records.every((record) => typeof record['content_md'] === 'string')) {
         const rankedHits = rankRecords(records)
@@ -332,7 +341,10 @@ export default class MemoryTool extends Tool {
         // When every document is a candidate, ranking and clipping can
         // enforce the requested limits without another retrieval pass.
         const fitsInFull = rankedHits.length <= topK && tokens <= tokenBudget
-        if (completeScan || (strongMatch && fitsInFull)) {
+        const resolvedNote = fitsInFull && rankedHits.some(({ hit }) =>
+          hit.scope === 'persistent' && hit.content === normalizedQuery
+        )
+        if (smallStore ? completeScan || (strongMatch && fitsInFull) : resolvedNote) {
           if (!namespaces.includes('context')) {
             return {
               rankedHits,
