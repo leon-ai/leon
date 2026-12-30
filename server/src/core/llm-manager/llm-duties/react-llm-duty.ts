@@ -856,15 +856,19 @@ export class ReActLLMDuty extends LLMDuty {
       // only their selected tool. Reserve writes for named memory requests.
       const namedMemory = matchedSelection?.toolkitId === KNOWLEDGE_TOOLKIT &&
         matchedSelection.toolIds?.length === 1 && matchedSelection.toolIds[0] === MEMORY_TOOL
+      // Providers that can append tools can start with a read and discover
+      // mutations later without changing the opening schemas.
+      const directRead = canAppendTools && unbound && namedMemory
+      const preloadReferences = loading === DeferredToolLoading.ToolReferences &&
+        (lookupToolName || (unbound && (namedMemory || !matchedSelection)))
       if (!fileLoader && canOfferTools && fresh && !selectedDevice && !target.isLocal &&
-          loading === DeferredToolLoading.ToolReferences &&
-          (lookupToolName || (unbound && (namedMemory || !matchedSelection))) &&
+          (directRead || preloadReferences) &&
           catalog.availableToolkitsById.get(KNOWLEDGE_TOOLKIT)?.tools.some(({ id }) => id === MEMORY_TOOL) &&
           !TOOLKIT_REGISTRY.getToolSatelliteDevice(KNOWLEDGE_TOOLKIT, MEMORY_TOOL)) {
         const memory = buildAgentToolkitPreload(
           catalog,
           KNOWLEDGE_TOOLKIT,
-          namedMemory ? MEMORY_FUNCTIONS : [MEMORY_READ]
+          namedMemory && !directRead ? MEMORY_FUNCTIONS : [MEMORY_READ]
         )
         const cost = evaluateAgentToolkitPreloadCost(
           catalog,

@@ -12,6 +12,7 @@ import { AuroraMode } from '@/core/aurora/agent-ui-contract'
 import { ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
 import { TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
 import fileTool from '../../../tools/file_system/file/tool.json' with { type: 'json' }
+import memoryTool from '../../../tools/structured_knowledge/memory/tool.json' with { type: 'json' }
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7605,6 +7606,51 @@ describe('conversation protocol history', () => {
       function: expect.objectContaining({ name: 'file_system__file__read' })
     }))
     expect(next?.[1].tools).toEqual(initial?.[1].tools)
+  })
+
+  it('offers a named memory read immediately and leaves writes available through discovery', async () => {
+    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
+      provider: LLMProviders.OpenAI, model: 'gpt-6-sol'
+    })
+    coreMocks.getFlattenedTools.mockReturnValue([{
+      toolkitId: memoryTool.toolkit_id,
+      toolkitName: 'Knowledge',
+      toolId: memoryTool.tool_id,
+      toolName: memoryTool.name
+    }])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    coreMocks.getToolFunctions.mockReturnValue(memoryTool.functions)
+    let opening: string[] = []
+    coreMocks.prompt.mockReset()
+      .mockImplementationOnce(async (_, options) => {
+        opening = options.tools.map((tool: OpenAITool) => tool.function.name)
+        return {
+          output: '',
+          toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
+            toolkit_id: memoryTool.toolkit_id, functions: ['memory.write']
+          })]
+        }
+      })
+      .mockResolvedValue({ output: answer.message })
+
+    const input = 'Update my preferred editor in saved memory.'
+    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
+    const duty = new ReActLLMDuty({ input })
+    Object.assign(duty, {
+      createLLMCaller: () => ({}),
+      buildAgentGrounding: async () => ({}),
+      writeAgentPromptLog: vi.fn()
+    })
+
+    await duty.execute()
+
+    const [initial, next] = coreMocks.prompt.mock.calls
+    expect(opening).toContain('structured_knowledge__memory__read')
+    expect(opening).not.toContain('structured_knowledge__memory__write')
+    expect(next?.[1].tools).toContainEqual(expect.objectContaining({
+      function: expect.objectContaining({ name: 'structured_knowledge__memory__write' })
+    }))
+    expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
   })
 
   it('keeps a named specialist on the discovery prompt when several operations are available', async () => {
