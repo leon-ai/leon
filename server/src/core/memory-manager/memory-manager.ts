@@ -49,6 +49,7 @@ const TEMPORARY_LOCATION_BACKFILL_RETRY_DELAY_MS = 5 * 60 * 1_000
 const MEMORY_CORRECTION_CANDIDATE_LIMIT = 6
 const MEMORY_CORRECTION_CANDIDATE_MAX_CHARS = 800
 const OPENING_MEMORY_CANDIDATES = 32
+const OLDER_FACT_MIN_MATCHES = 2
 const OPENING_MEMORY_BYTES = 1_200
 const MEMORY_EXTRACTION_MAX_USER_CHARS = 1_600
 const MEMORY_EXTRACTION_MAX_ASSISTANT_CHARS = 1_200
@@ -157,6 +158,11 @@ interface StorageSnapshot {
 
 interface MemoryRecoveryState {
   completedMigrations: string[]
+}
+
+interface OpeningFact {
+  content: string
+  source: string
 }
 
 function renderRecallPrompt(result: RecallResult): string {
@@ -803,7 +809,7 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
    * Supply whole, relevant durable facts for a fresh conversation. Historical
    * discussion and daily summaries can describe expired circumstances.
    */
-  public async getOpeningFacts(query: string): Promise<Array<{ content: string, source: string }>> {
+  public async getOpeningFacts(query: string): Promise<OpeningFact[]> {
     const tokens = buildQueryTokenSet(query)
     if (!this.shouldRecallForQuery(query) || tokens.size === 0) {
       return []
@@ -811,25 +817,36 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
 
     await this.repository.load(this.memoryDbPath)
     const profile = readOwnerProfileSync()
-    const candidates = [
-      ...OWNER_PROFILE_SECTIONS.flatMap(({ key }) =>
-        profile[key].map((content) => ({ content, source: 'OWNER.md' }))),
-      ...this.repository.listMemoryItemsForRecall(['persistent'], OPENING_MEMORY_CANDIDATES)
-        .filter(({ sourceType }) => sourceType === 'explicit_user' || sourceType === 'inferred')
-        .map(({ content, sourceType }) => ({ content, source: sourceType }))
-    ]
-    const ranked = candidates.flatMap((fact) => {
+    const recent = this.repository.listMemoryItemsForRecall(['persistent'], OPENING_MEMORY_CANDIDATES)
+    const persistentFacts = (records: typeof recent): OpeningFact[] => records
+      .filter(({ sourceType }) => sourceType === 'explicit_user' || sourceType === 'inferred')
+      .map(({ content, sourceType }) => ({ content, source: sourceType }))
+    const rank = (facts: OpeningFact[]): Array<{ fact: OpeningFact, score: number }> => facts.flatMap((fact) => {
       if (fact.content.length > OPENING_MEMORY_BYTES) {
         return []
       }
-      const common = matchingMemoryTerms(tokens, fact.content)
-      if (!common.length) {
-        return []
-      }
-      return [{ fact, score: common.length }]
+      const score = matchingMemoryTerms(tokens, fact.content).length
+      return score ? [{ fact, score }] : []
     }).sort((a, b) => b.score - a.score)
+    const ranked = rank([
+      ...OWNER_PROFILE_SECTIONS.flatMap(({ key }) =>
+        profile[key].map((content) => ({ content, source: 'OWNER.md' }))),
+      ...persistentFacts(recent)
+    ])
 
-    const selected: typeof candidates = []
+    // Older notes must never displace current evidence. Leave weak or
+    // ambiguous matches to explicit retrieval with its broader context.
+    if (!ranked.length && recent.length === OPENING_MEMORY_CANDIDATES &&
+        tokens.size >= OLDER_FACT_MIN_MATCHES) {
+      const records = this.repository.listMemoryItemsForRecall(['persistent'])
+      const [best, next] = rank(persistentFacts(records.slice(OPENING_MEMORY_CANDIDATES)))
+
+      if (best && best.score >= OLDER_FACT_MIN_MATCHES && best.score !== next?.score) {
+        ranked.push(best)
+      }
+    }
+
+    const selected: OpeningFact[] = []
     for (const { fact } of ranked) {
       if (!selected.some(({ content }) => content === fact.content) &&
           Buffer.byteLength(JSON.stringify([...selected, fact])) <= OPENING_MEMORY_BYTES) {

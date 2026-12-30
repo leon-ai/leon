@@ -111,6 +111,7 @@ describe('memory lifecycle', () => {
     const current = await remember('The workshop entrance is on Lake Street.', {
       supersedesItemId: original.id
     })
+
     await remember('The library is on the way to the office.')
     await remember('The workshop entrance was closed last year.', { scope: 'discussion' })
 
@@ -121,6 +122,30 @@ describe('memory lifecycle', () => {
     repository.softDeleteById(current.id)
     expect(await manager.getOpeningFacts('Where is the workshop entrance?')).toEqual([])
     expect(state.prompt).not.toHaveBeenCalled()
+  })
+
+  it('uses older notes only for an unambiguous match missing from recent context', async () => {
+    const location = await remember('My ceramics workshop meets at Linden Hall.')
+    await remember('The visiting ceramics workshop meets at River Hall.')
+    await remember('The choir rehearsal is at Cedar Lodge.')
+
+    for (let i = 0; i < 50; i++) {
+      await remember(`Archive box ${i} contains my project receipts.`)
+    }
+
+    expect(await manager.getOpeningFacts('Where is choir rehearsal?')).toEqual([
+      { content: 'The choir rehearsal is at Cedar Lodge.', source: 'explicit_user' }
+    ])
+    expect(await manager.getOpeningFacts('What is my rehearsal budget?')).toEqual([])
+    expect(await manager.getOpeningFacts('Where does my ceramics workshop meet?')).toEqual([])
+
+    const current = await remember('My ceramics class moved to Oak Street.', {
+      supersedesItemId: location.id
+    })
+
+    expect(await manager.getOpeningFacts('Where does my ceramics workshop meet?')).toEqual([
+      { content: current.content, source: 'explicit_user' }
+    ])
   })
 
   function queueLocationBackfill(...records: MemoryRecord[]): void {
