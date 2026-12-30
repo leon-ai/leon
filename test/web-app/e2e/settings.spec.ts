@@ -397,7 +397,16 @@ test('shows evaluation medians and observed ranges alongside historical measurem
 
   await page.route('**/api/v1/insights/evaluations**', async (route) => {
     expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
-    await route.fulfill({ json: projectEvaluationHistory([current, previous], {}) })
+    const mini: EvaluationRun = {
+      ...current, benchmark: 'mini', id: 'mini', source: 'maintainer', model: 'openai/fixture', reasoning: 'medium',
+      speed: 'fast', tiers: ['priority'], served: ['fixture'], baselineSha: previous.sha,
+      cases: [{ ...lookup, status: 'Failed', samples: observations.length, observations,
+        details: observations.map((_, index) => ({
+          passed: index !== 0, wallMs: 1_200, toolCalls: 2, firstToolMs: 25, costUSD: null
+        })) }]
+    }
+    const benchmark = new URL(route.request().url()).searchParams.get('benchmark') === 'mini' ? 'mini' : 'quick'
+    await route.fulfill({ json: projectEvaluationHistory([mini, current, previous], { benchmark }) })
   })
   await page.goto('insights/evaluations')
 
@@ -409,6 +418,16 @@ test('shows evaluation medians and observed ranges alongside historical measurem
   await chart.getByText('View data').click()
   await expect(chart.getByRole('cell', { name: '2,000 (1,800–2,200)' })).toBeVisible()
   await expect(chart.getByRole('cell', { name: '2,000', exact: true })).toHaveCount(3)
+  await page.getByRole('button', { name: 'Benchmark · Quick Evals' }).click()
+  await page.getByText('Mini Evals', { exact: true }).click()
+  await expect(runs).toContainText('2/3 passed')
+  await expect(runs).toContainText('Baseline ' + previous.sha)
+  await expect(runs).toContainText('fixture · priority')
+  await expect(runs.getByRole('row')).toHaveCount(2)
+  await expect(page.getByRole('figure', { name: 'Task success', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Benchmark · Mini Evals' }).click()
+  await page.getByText('Quick Evals', { exact: true }).click()
+  await expect(runs.getByRole('row')).toHaveCount(3)
 })
 
 test('compares measured turns and controlled evaluations while sharing is off', async ({ page, ui }) => {

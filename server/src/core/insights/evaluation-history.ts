@@ -4,6 +4,7 @@ import path from 'node:path'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 
 import type { EvaluationRun } from './insights-contract'
+import { isMiniReport } from './mini-evaluation'
 
 const REPORT_FILE_PATTERN = /^[a-f0-9]{64}\.json$/
 
@@ -27,7 +28,10 @@ export async function readLocalEvaluations(): Promise<EvaluationRun[]> {
   for (const name of names) {
     if (REPORT_FILE_PATTERN.test(name)) {
       const content = await fs.readFile(path.join(root, name), 'utf8')
-      reports.push(JSON.parse(content) as EvaluationRun)
+      const run = JSON.parse(content) as EvaluationRun
+      if (run.benchmark !== 'mini' || (isMiniReport(run) && name === run.id + '.json')) {
+        reports.push(run)
+      }
     }
   }
 

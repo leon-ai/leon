@@ -10,7 +10,10 @@ export const QUICK_EVAL_RUN_ID = /^[1-9][0-9]{0,15}$/
 export const QUICK_EVAL_ARCHIVE_PATH = /^quick-evals\/([a-f0-9]{40})\/([1-9][0-9]{0,15})-([1-9][0-9]{0,15})\.json$/
 export const QUICK_EVAL_INDEX = 'quick-evals/index.json'
 export const QUICK_EVAL_INDEX_LIMIT = 8 * 1_024 * 1_024
-export const QUICK_EVAL_INDEX_URL = `https://raw.githubusercontent.com/leon-ai/leon/refs/heads/${QUICK_EVAL_BRANCH}/${QUICK_EVAL_INDEX}`
+export const MINI_EVAL_INDEX = 'mini-evals/index.json'
+const HISTORY_ROOT = `https://raw.githubusercontent.com/leon-ai/leon/refs/heads/${QUICK_EVAL_BRANCH}`
+export const QUICK_EVAL_INDEX_URL = `${HISTORY_ROOT}/${QUICK_EVAL_INDEX}`
+export const MINI_EVAL_INDEX_URL = `${HISTORY_ROOT}/${MINI_EVAL_INDEX}`
 
 const METRICS = [
   'inputTokens', 'outputTokens', 'cachedInputTokens', 'uncachedInputTokens', 'peakInputTokens',

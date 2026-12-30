@@ -66,6 +66,7 @@ These expectations guide agents. The MIT license governs copying, modification, 
 - Use `pnpm test:unit` for fast feedback and `pnpm test:integration` for real worker, download, capture and rendering changes; `pnpm test` includes both.
 - Run all real scenarios with `pnpm test:agent:scenario`, select a category, mechanism or case with `pnpm test:agent:scenario -- <selection>`, or list them with `--list`. Use unambiguous short mechanism names. Scenarios use the active model from the last-used profile. Select another profile with `LEON_PROFILE`.
 - Use `pnpm test:agent:e2e -- -t openai` unless the owner explicitly requests other providers.
+- For agent loop changes, consider running [Mini Evals](docs/reference/MINI_EVALS.md) on the candidate commit against a saved baseline. Check task completion before comparing latency, calls and tokens. Live runs consume the owner's Codex allowance.
 - For bridge boundary changes, verify built import graphs and isolated server startup without bridge-only dependencies. Source tests are insufficient.
 
 ## Setup migrations

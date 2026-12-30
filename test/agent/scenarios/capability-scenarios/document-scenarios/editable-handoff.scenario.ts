@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
+import path from 'node:path'
+import { extractZipArchive } from '@sdk/utils/archive'
 
 import type { RealAgentScenario } from '../../../e2e/run-agent-provider-scenario'
 import { inScenarioWorkspace } from '../../scenario-fixture'
@@ -17,7 +19,13 @@ const scenario: RealAgentScenario = {
       const saved = await readArtifact(turn.sessionId, artifact.id)
       const bytes = await fs.readFile(saved.path)
       assert.equal(bytes.subarray(0, 2).toString(), 'PK')
-      assert.ok(bytes.length > 1_000)
+      const directory = path.join(context.profilePath, 'verification')
+      await extractZipArchive(saved.path, directory)
+      const document = await fs.readFile(path.join(directory, 'word', 'document.xml'), 'utf8')
+      const text = document.replace(/<[^>]+>/g, '')
+      for (const fact of ['Caldera Handoff', 'Nora', '42', 'Tuesday']) {
+        assert.ok(text.includes(fact), `Missing handoff detail: ${fact}`)
+      }
 
       return { turn, artifact }
     })
