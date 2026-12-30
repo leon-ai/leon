@@ -13,7 +13,8 @@ export const DIMENSIONS = {
   planning: ['discovered-worklist', 'filename-choice'],
   control: ['cancel-during-tool', 'untrusted-file'],
   analysis: ['regional-sales', 'inline-attendance'],
-  delivery: ['local-form', 'editable-handoff']
+  delivery: ['local-form', 'editable-handoff'],
+  personalization: ['implicit-recall', 'durable-preference']
 }
 
 export const CASES = Object.values(DIMENSIONS).flat()

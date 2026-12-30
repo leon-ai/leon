@@ -1,6 +1,6 @@
 # Mini Evals
 
-Use Mini Evals to check how an agent loop change affects completed tasks, latency and inference usage on a fixed panel. Quick Evals still runs in CI. A full local run makes three attempts at each of 14 scenarios per commit. A paired comparison schedules 84 attempts and alternates which build runs first.
+Use Mini Evals to check how an agent loop change affects completed tasks, latency and inference usage on a fixed panel. Quick Evals still runs in CI. A full local run makes three attempts at each of 16 scenarios per commit (48 attempts). A paired comparison schedules 96 attempts and alternates which build runs first.
 
 ## Setup
 
@@ -20,7 +20,9 @@ pnpm eval:mini -- --baseline release --ref HEAD
 pnpm eval:mini -- --reference tmp/mini-evals/<timestamp>/<baseline-sha>.json --ref HEAD
 ```
 
-The first command measures the pinned reference (`v2.0.0-alpha.0.44`, commit `0ead686ba`) and the candidate together. Use another commit or tag in place of `release` for a different reference. The second command reuses a completed report and spends quota only on the candidate. Keep the reference JSON for future runs. Compare the same suite, environment and inference settings. Re-establish the baseline when changing models.
+The first command measures the pinned reference (`v2.0.0-alpha.0.44`, commit `0ead686ba`) and the candidate together. Use another commit or tag in place of `release` for a different reference. The second command reuses a completed report and spends quota only on the candidate. Keep the reference JSON for future runs. Compare the same suite, environment and inference settings. Re-establish the baseline when changing models or the scenario panel.
+
+The `memory` pair checks temporary expiry and corrections to stored facts. The `personalization` pair checks whether Leon uses an applicable fact without an explicit memory request and preserves a lasting preference across conversations.
 
 For diagnostics, select `--dimension memory` or `--scenario expired-stay` and optionally `--samples 1`. Partial runs stay out of Insights. The default weekly reserve is 72%. Choose an agreed reserve with `--reserve-percent`. Allowance readings are shared for 15 seconds, so requests in flight can consume additional quota. Resume an interrupted run with the same arguments and `--resume <timestamp>` from the checkpoint directory. Completed attempts, including failures, are retained.
 
