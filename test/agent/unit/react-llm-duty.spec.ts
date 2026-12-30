@@ -73,6 +73,7 @@ import { appendAgentRuntimeContext, findDuplicateToolInputMatch } from '@/core/l
 import { runToolExecution } from '@/core/llm-manager/llm-duties/react-llm-duty/tool-execution'
 import { emitPlanWidget } from '@/core/llm-manager/llm-duties/react-llm-duty/plan-widget'
 import {
+  type AgentLoopContinuationState,
   createAgentLoopContinuationState,
   isAgentLoopContinuationStateValid
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-loop-continuation'
@@ -184,6 +185,7 @@ vi.mock('@/core', () => ({
     needsToolConnection: coreMocks.needsToolConnection,
     getFlattenedTools: coreMocks.getFlattenedTools,
     getToolFunctions: coreMocks.getToolFunctions,
+    getToolkitContextFiles: (): string[] => [],
     getToolTelemetryLabel: (
       _toolkit: string, _tool: string, _function: string,
       counts: { calls: number, failed: number, durationMs?: number }
@@ -7553,7 +7555,11 @@ describe('conversation protocol history', () => {
     expect(withInstructions).toBeGreaterThan(second!)
   })
 
-  it('keeps the same local tool contracts across follow-ups without new capabilities', async () => {
+  it.each(['answer', 'clarification'])('reuses the local prompt and tools after a file %s', async (intent) => {
+    const checkpoint = new ContextStateStore<AgentLoopContinuationState | null>(
+      'checkpoint.json', null, directory
+    )
+    vi.spyOn(AgentSessionState.prototype, 'getContinuationStore').mockReturnValue(checkpoint)
     vi.spyOn(AgentSessionState.prototype, 'getConversationStore').mockReturnValue(store)
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
       provider: LLMProviders.OpenAI, model: 'gpt-6-sol'
@@ -7565,8 +7571,19 @@ describe('conversation protocol history', () => {
     coreMocks.getToolFunctions.mockReturnValue({ read: fileTool.functions.read })
     coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
 
-    const followUp = { ...owner, message: 'Explain the result.', sentAt: 3 }
-    for (const logs of [[owner], [owner, answer, followUp]]) {
+    const paused = intent === 'clarification'
+    const request = paused ? { ...owner, message: 'Ask which file to inspect.' } : owner
+    const reply = paused ? { ...answer, message: 'Which file?' } : answer
+    const followUp = { ...owner, message: paused ? 'Read notes.txt.' : 'Explain the result.', sentAt: 3 }
+    if (paused) {
+      coreMocks.prompt.mockResolvedValueOnce({
+        output: '', toolCalls: [toolCall('ask', AGENT_CLARIFICATION_TOOL_NAME, { question: reply.message })]
+      }).mockResolvedValueOnce({
+        output: JSON.stringify({ status: 'complete', reason: 'Missing filename.', out_of_scope_steps: [] })
+      })
+    }
+
+    for (const logs of [[request], [request, reply, followUp]]) {
       coreMocks.loadConversationLogs.mockResolvedValue(logs)
       const duty = new ReActLLMDuty({ input: logs.at(-1)!.message })
       Object.assign(duty, {
@@ -7577,14 +7594,57 @@ describe('conversation protocol history', () => {
 
       const result = await duty.execute()
 
-      expect(result?.output).toBe(answer.message)
+      expect(result?.output).toBe(logs.length === 1 ? reply.message : answer.message)
     }
 
-    const [initial, next] = coreMocks.prompt.mock.calls
+    const initial = coreMocks.prompt.mock.calls[0]
+    const next = coreMocks.prompt.mock.calls.at(-1)
+    expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
+    expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
     expect(initial?.[1].tools).toContainEqual(expect.objectContaining({
       function: expect.objectContaining({ name: 'file_system__file__read' })
     }))
     expect(next?.[1].tools).toEqual(initial?.[1].tools)
+  })
+
+  it('keeps a named specialist on the discovery prompt when several operations are available', async () => {
+    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
+      provider: LLMProviders.OpenAI, model: 'gpt-6-sol'
+    })
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: 'calendar', toolkitName: 'Calendar', toolId: 'events', toolName: 'Events' }
+    ])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    const operation = { description: 'Calendar operation.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((toolkit: string) => toolkit === 'calendar'
+      ? { list: operation, add: operation }
+      : { read: fileTool.functions.read })
+    coreMocks.prompt.mockReset()
+      .mockResolvedValueOnce({ output: '', toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
+        toolkit_id: 'calendar', functions: ['events.list']
+      })] })
+      .mockResolvedValue({ output: answer.message })
+    const input = 'Check the calendar.'
+    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
+    const duty = new ReActLLMDuty({ input })
+    Object.assign(duty, {
+      createLLMCaller: () => ({}),
+      buildAgentGrounding: async () => ({}),
+      writeAgentPromptLog: vi.fn()
+    })
+
+    await duty.execute()
+
+    const [initial, next] = coreMocks.prompt.mock.calls
+    expect(initial?.[1].tools).not.toContainEqual(expect.objectContaining({
+      function: expect.objectContaining({ name: 'file_system__file__read' })
+    }))
+    expect(next?.[1].tools).toContainEqual(expect.objectContaining({
+      function: expect.objectContaining({ name: 'calendar__events__list' })
+    }))
+    expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
+    expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
   })
 
   it('reuses completed tool exchanges and catalog order while appending unseen chat', async () => {

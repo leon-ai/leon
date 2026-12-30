@@ -594,12 +594,12 @@ export class ReActLLMDuty extends LLMDuty {
           this.prepareInteractionWorker(toolkitId)
         }
       }
-      const canPreload =
+      const canRouteTools =
         !this.backgroundTools &&
-        !continuation &&
         !this.activeForcedToolName &&
         !caller.agentSkillContext &&
         progressiveToolkitLoading
+      const canPreload = canRouteTools && !continuation
       const matchedSelection = canPreload
         ? findHighConfidenceAgentToolSelection(originalInput, catalog.availableToolkitsById)
         : null
@@ -792,6 +792,7 @@ export class ReActLLMDuty extends LLMDuty {
           loadedFunctionNames: [...catalog.functionsByToolName.values()].map((fn) => fn.qualifiedName),
           toolOrder: catalog.tools.map((tool) => tool.function.name),
           planTracking: catalog.planTracking === true,
+          ...(localFileTurn && compactOpening ? { compactFileTools: true } : {}),
           ...(catalog.auroraMode ? { auroraMode: catalog.auroraMode } : {}),
           activeSkillId: caller.agentSkillContext?.id ?? null
         })
@@ -810,20 +811,22 @@ export class ReActLLMDuty extends LLMDuty {
       const loading = getLLMModelCatalogEntry(target.provider, target.model)?.deferredToolLoading
       const canAppendTools = loading === DeferredToolLoading.AdditionalTools ||
         loading === DeferredToolLoading.InlineTools
-      // A label can match several functions and fail admission. Only a
-      // toolkit actually loaded for this turn owns the opening decision.
+      // A named specialist can be too large to preload. Keep its normal
+      // discovery prefix instead of opening with unrelated file contracts.
       const unbound = catalog.loadedToolkitIds.size === 0
       const fresh = !loadedState && transcript.length === 1
-      const canOfferTools = canPreload && !this.files?.length && !this.additionalInstructions &&
+      const canOfferTools = canRouteTools && !this.files?.length && !this.additionalInstructions &&
         !catalog.restricted
       const localDevice = !selectedDevice || selectedDevice === CORE_DEVICE_SELECTION
+      const allowsFileTools = !matchedSelection || matchedSelection.toolkitId === FILE_TOOLKIT
       const canChooseDefaults = fresh && unbound && !selectedDevice && !target.isLocal
-      // Keep the file prefix on follow-ups until another capability is selected.
-      const followUp = conversationState?.localFileTurn === true &&
-        !matchedSelection && hasOnlyFileTools(catalog)
-      const namedFile = fresh && (unbound || matchedSelection?.toolkitId === FILE_TOOLKIT) &&
+      // A clarification resumes the same operation. Restore its compact contracts
+      // only while the catalog and permissions still allow the original scope.
+      const followUp = (continuation ? continuation.compactFileTools : conversationState?.localFileTurn) &&
+        hasOnlyFileTools(catalog)
+      const namedFile = fresh && (unbound || matchedSelection) &&
         mentionsWorkspacePath(originalInput, process.cwd())
-      const fileLoader = canOfferTools && localDevice && !lookupToolName &&
+      const fileLoader = canOfferTools && allowsFileTools && localDevice && !lookupToolName &&
         (followUp || namedFile || (canChooseDefaults && canAppendTools))
         ? localFileLoader(catalog)
         : undefined
@@ -880,7 +883,7 @@ export class ReActLLMDuty extends LLMDuty {
       // A restored catalog already contains the default tools. Keep their
       // opening descriptions until the owner or agent changes scope.
       const compactOpening = !hasWorkspace && (
-        unbound || (followUp && conversationState?.compactFileTools === true)
+        unbound || (followUp && loadedState?.compactFileTools === true)
       )
       const openingTools = new Map<string, OpenAITool>()
       if (fileLoader) {

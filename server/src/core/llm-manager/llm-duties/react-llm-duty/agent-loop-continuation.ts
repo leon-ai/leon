@@ -34,6 +34,7 @@ export interface AgentLoopContinuationState {
   loadedToolNames?: string[]
   toolOrder?: string[]
   planTracking?: boolean
+  compactFileTools?: boolean
   auroraMode?: AuroraMode
   transcript: AgentToolTranscriptMessage[]
   activeSkillId: string | null
@@ -313,6 +314,7 @@ export function createAgentLoopContinuationState(
     assistedProvider?: string
     toolOrder?: string[]
     planTracking?: boolean
+    compactFileTools?: boolean
     auroraMode?: AuroraMode
   }
 ): AgentLoopContinuationState {
@@ -331,6 +333,7 @@ export function createAgentLoopContinuationState(
     ...(params.planTracking !== undefined
       ? { planTracking: params.planTracking }
       : {}),
+    ...(params.compactFileTools ? { compactFileTools: true } : {}),
     ...(params.auroraMode ? { auroraMode: params.auroraMode } : {}),
     ...(params.loadedToolNames ? { loadedToolNames: [...params.loadedToolNames] } : {}),
     ...(params.loadedFunctionNames
@@ -363,6 +366,7 @@ export function isAgentLoopContinuationStateValid(
       (Array.isArray(state.toolOrder) &&
         state.toolOrder.every((name) => typeof name === 'string'))) &&
     (state.planTracking === undefined || typeof state.planTracking === 'boolean') &&
+    (state.compactFileTools === undefined || typeof state.compactFileTools === 'boolean') &&
     (state.auroraMode === undefined || isAuroraMode(state.auroraMode)) &&
     (state.loadedToolNames === undefined ||
       (Array.isArray(state.loadedToolNames) &&
