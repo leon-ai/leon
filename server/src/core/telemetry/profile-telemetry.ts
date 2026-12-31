@@ -663,6 +663,13 @@ export function startProfileTelemetry(): (() => void) | undefined {
             announced.delete(profile.name)
             takePulseMeasurements(profile.name)
             maintenanceBatches.delete(profile.name)
+            // A YAML opt-out bypasses the settings API. Close the previous sharing
+            // window so a later restart cannot count turns from the disabled period.
+            await updateDeliveryState(profile.name, async () => {
+              if (!getTelemetrySetting(profile.name).enabled) {
+                await syncDeliveryState(profile.name, false, Date.now())
+              }
+            })
           }
         } catch {
           continue

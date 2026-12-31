@@ -33,6 +33,7 @@ it.each([
       import fs from 'node:fs/promises'
       import path from 'node:path'
       import SQLite from 'better-sqlite3'
+      import { CONFIG_MANAGER } from './server/src/config.ts'
       import { recordActivation, recordOnboarding, startProfileTelemetry } from './server/src/core/telemetry/profile-telemetry.ts'
       import { measurePulse, withPulseStage } from './server/src/core/telemetry/pulse-measurements.ts'
       import {
@@ -123,6 +124,9 @@ it.each([
         reports.add(pathname)
         if (pathname === '/v2/event') {
           const event = JSON.parse(options.body)
+          if (!${enabled} && event.kind === 'session_activity') {
+            delivery.resolve(event.activity)
+          }
           if (${legacy} && (event.counters?.tick_finished !== undefined ||
             event.turnDiagnostics?.some(({ diagnosticId }) => diagnosticId))) {
             rejected.add(event.id)
@@ -297,6 +301,21 @@ it.each([
         }
       } finally {
         stop?.()
+      }
+
+      if (!${enabled}) {
+        // Restart after a YAML edit, bypassing the settings API in both directions.
+        await fs.writeFile(paths.config, 'telemetry_enabled: true\\n')
+        CONFIG_MANAGER.reload()
+        const stopSharing = startProfileTelemetry()
+        try {
+          const activity = await delivery.promise
+          assert.equal(activity.savedSessions, 4)
+          assert.equal(activity.activeSessions, 0)
+          assert.equal(activity.returningSessions, 0)
+        } finally {
+          stopSharing()
+        }
       }
     `], { env: { ...process.env, CI: ci, LEON_HOME: home, LEON_PROFILE: PROFILE }, timeout: REPORTER_TIMEOUT_MS })
   } finally {
