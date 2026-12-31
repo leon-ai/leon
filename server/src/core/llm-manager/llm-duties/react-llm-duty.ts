@@ -821,8 +821,15 @@ export class ReActLLMDuty extends LLMDuty {
       const canOfferTools = canRouteTools && !this.files?.length && !this.additionalInstructions &&
         !catalog.restricted
       const localDevice = !selectedDevice || selectedDevice === CORE_DEVICE_SELECTION
-      const allowsFileTools = !matchedSelection || matchedSelection.toolkitId === FILE_TOOLKIT
       const canChooseDefaults = fresh && unbound && !selectedDevice && !target.isLocal
+      const namedMemory = matchedSelection?.toolkitId === KNOWLEDGE_TOOLKIT &&
+        matchedSelection.toolIds?.length === 1 && matchedSelection.toolIds[0] === MEMORY_TOOL
+      const canAppendDefaults = canChooseDefaults && canAppendTools
+
+      // The compact instructions already cover memory reads. Keep the
+      // shared opening when mutations can be loaded later in the same turn.
+      const allowsFileTools = !matchedSelection || matchedSelection.toolkitId === FILE_TOOLKIT ||
+        (namedMemory && canAppendDefaults)
       // A clarification resumes the same operation. Restore its compact contracts
       // only while the catalog and permissions still allow the original scope.
       const followUp = (continuation ? continuation.compactFileTools : conversationState?.localFileTurn) &&
@@ -830,7 +837,7 @@ export class ReActLLMDuty extends LLMDuty {
       const namedFile = fresh && (unbound || matchedSelection) &&
         mentionsWorkspacePath(originalInput, process.cwd())
       const fileLoader = canOfferTools && allowsFileTools && localDevice && !lookupToolName &&
-        (followUp || namedFile || (canChooseDefaults && canAppendTools))
+        (followUp || namedFile || canAppendDefaults)
         ? localFileLoader(catalog)
         : undefined
       const hasWorkspace = Boolean(asRecord(grounding['workspace_context'])?.['id'])
@@ -854,16 +861,12 @@ export class ReActLLMDuty extends LLMDuty {
         )
       }
 
-      // A lookup with incomplete current context needs access to the omitted
-      // facts before relying on profile defaults. Ordinary lookups still expose
-      // only their selected tool. Reserve writes for named memory requests.
-      const namedMemory = matchedSelection?.toolkitId === KNOWLEDGE_TOOLKIT &&
-        matchedSelection.toolIds?.length === 1 && matchedSelection.toolIds[0] === MEMORY_TOOL
-      // Providers that can append tools can start with a read and discover
-      // mutations later without changing the opening schemas.
+      // A lookup with incomplete current context needs access to omitted
+      // facts before relying on profile defaults. Reserve writes for named
+      // memory requests on providers that cannot append tools later.
       const implicitRecall = fileLoader && canChooseDefaults && !hasWorkspace &&
         !namedFile && !matchedSelection && await MEMORY_MANAGER.hasRecallMemory()
-      const directRead = canAppendTools && unbound && (namedMemory || implicitRecall)
+      const directRead = canAppendDefaults && (namedMemory || implicitRecall)
       const preloadReferences = loading === DeferredToolLoading.ToolReferences &&
         (lookupToolName || (unbound && (namedMemory || !matchedSelection)))
       if (canOfferTools && fresh && !selectedDevice && !target.isLocal &&

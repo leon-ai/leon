@@ -3130,6 +3130,39 @@ describe('continuous agent loop', () => {
     expect(JSON.stringify(callModel.mock.calls[2]?.[0])).toContain('Invoice 0003 is verified')
   })
 
+  it('reviews a draft against active memory without reviving cleared facts or replaying unrelated context', async () => {
+    const active = { content: 'The delivery goes to the studio.', expiresAt: new Date(Date.now() + 60_000).toISOString() }
+    const expired = { content: 'The studio is closed.', expiresAt: new Date(0).toISOString() }
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: 'I used the studio address.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+    await runLongAgentTurn({
+      transcript: [
+        { role: 'user', content: 'Which address did you use?' },
+        {
+          role: 'user', content: '', runtimeContext: {
+            relevant_facts: [{ content: 'Use the old office.' }],
+            temporary_context: [expired, active],
+            temporary_context_has_more: true,
+            persona: 'Unrelated instructions'
+          }
+        },
+        { role: 'user', content: '', runtimeContext: { relevant_facts: [] } }
+      ],
+      initialExecutionHistory: [{
+        function: callable.qualifiedName, status: 'success', observation: 'Delivery destination confirmed.'
+      }],
+      catalog: createCatalog(), callModel, executeFunction: vi.fn(), loadAgentSkill: async () => null
+    })
+
+    const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
+    expect(review.temporary_context).toEqual([active])
+    expect(review.temporary_context_has_more).toBe(true)
+    expect(review.relevant_facts).toBeUndefined()
+    expect(review.persona).toBeUndefined()
+  })
+
   it('uses spare review space for complete command evidence without losing the operation', async () => {
     const command = toolCall('scan', 'operating_system_control__shell__executeCommand', {
       command: 'cat manifest.csv'

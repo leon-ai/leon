@@ -369,6 +369,38 @@ export default class MemoryTool extends Tool {
       )
     )
 
+    // A single named context file is the entire search space. QMD can
+    // suggest partial path matches, so verify the document before using it.
+    const [filename] = allowedContextFilenames
+    if (filename && allowedContextFilenames.size === 1 &&
+        namespaces.length === 1 && namespaces[0] === 'context') {
+      const store = await getQMDStore(QMD_INDEX_NAME, SDK_COLLECTIONS)
+      const document = await store.get(
+        `qmd://${COLLECTIONS.context.name}/${filename}`,
+        { includeBody: true }
+      )
+
+      if (!('error' in document) && document.collectionName === COLLECTIONS.context.name &&
+          normalizeFilename(document.filepath) === filename && document.body &&
+          document.body.length <= Math.min(CONTEXT_FULL_CONTENT_CAP, tokenBudget * CHARS_PER_TOKEN)) {
+        return {
+          rankedHits: rankHitsByQuery([{
+            id: document.docid,
+            path: document.filepath,
+            title: document.title,
+            content: document.body,
+            score: 0,
+            namespace: 'context'
+          }]),
+          fitsInFull: true,
+          retrievalStages: ['context:document'],
+          rewrittenQueries: [],
+          secondPassSupportTokens: [],
+          rescueSupportTokens: []
+        }
+      }
+    }
+
     const rawHits: QMDHit[] = []
     const perNamespaceLimit = Math.max(topK * 3, topK)
     const collectionNames = [
@@ -747,8 +779,7 @@ export default class MemoryTool extends Tool {
     if (options.itemIds?.length) {
       return this.readItems(normalizedQuery, options)
     }
-    const includeContext = options.includeContext === true
-    const namespaces = this.normalizeNamespaces(options.namespaces, includeContext)
+    const namespaces = this.normalizeNamespaces(options.namespaces, options.includeContext)
     const topK = Math.min(MAX_READ_ITEMS, this.normalizePositiveInt(options.topK, DEFAULT_TOP_K))
     const tokenBudget = Math.min(MAX_READ_TOKEN_BUDGET, this.normalizePositiveInt(
       options.tokenBudget,
@@ -1450,7 +1481,7 @@ export default class MemoryTool extends Tool {
 
   private normalizeNamespaces(
     value: unknown,
-    includeContext: boolean
+    includeContext?: boolean
   ): KnowledgeNamespace[] {
     const allowed = new Set<KnowledgeNamespace>([
       'memory_persistent',
@@ -1469,11 +1500,15 @@ export default class MemoryTool extends Tool {
         ? input
         : ['memory_persistent', 'memory_daily', 'memory_discussion']
 
-    if (includeContext) {
+    // An explicit namespace already selects context. The flag can add it
+    // to a default search or explicitly exclude it from a supplied list.
+    if (includeContext === true) {
       return Array.from(new Set<KnowledgeNamespace>([...namespaces, 'context']))
     }
 
-    return namespaces.filter((namespace) => namespace !== 'context')
+    return includeContext === false
+      ? namespaces.filter((namespace) => namespace !== 'context')
+      : namespaces
   }
 
   private getDb(): SQLiteDatabase {

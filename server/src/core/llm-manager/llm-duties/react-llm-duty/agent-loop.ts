@@ -2664,6 +2664,45 @@ function selectCreativeReviewEvidence(
 }
 
 /**
+ * Give the reviewer the bounded facts behind the draft without replaying
+ * unrelated runtime instructions. Later snapshots can clear earlier facts.
+ */
+function reviewMemoryEvidence(messages: AgentToolTranscriptMessage[]): Record<string, unknown> {
+  let facts: unknown[] = []
+  let temporary: unknown[] = []
+  let hasMore = false
+
+  for (const message of messages) {
+    if (message.role !== 'user' || !message.runtimeContext) {
+      continue
+    }
+
+    const context = message.runtimeContext
+    if (Array.isArray(context['relevant_facts'])) {
+      facts = context['relevant_facts']
+    }
+    if (Array.isArray(context['temporary_context'])) {
+      temporary = context['temporary_context']
+    }
+    if (typeof context['temporary_context_has_more'] === 'boolean') {
+      hasMore = context['temporary_context_has_more']
+    }
+  }
+
+  const now = Date.now()
+  const active = temporary.filter((entry) => {
+    const expiresAt = asRecord(entry)?.['expiresAt']
+    return typeof expiresAt === 'string' && Date.parse(expiresAt) > now
+  })
+
+  return {
+    ...(facts.length ? { relevant_facts: facts } : {}),
+    ...(active.length ? { temporary_context: active } : {}),
+    ...(hasMore ? { temporary_context_has_more: true } : {})
+  }
+}
+
+/**
  * Reviews proposed answers and owner-input pauses, including at the budget boundary.
  */
 async function reviewAgentCompletion(
@@ -2737,6 +2776,7 @@ async function reviewAgentCompletion(
         available_toolkits: [...params.catalog.availableToolkitsById.keys()],
         loaded_functions: [...params.catalog.functionsByToolName.values()].map((tool) => tool.qualifiedName),
         tool_evidence: entries,
+        ...(lastOwnerMessage >= 0 ? reviewMemoryEvidence(source.slice(lastOwnerMessage + 1)) : {}),
         ...(desktopImage && desktopEvidence?.role === 'tool'
           ? { screenshot_evidence: { tool_call_id: desktopEvidence.toolCallId,
               instruction: 'Inspect the attached screenshot as evidence from this tool result.' } }
