@@ -856,7 +856,7 @@ describe('profile conversation archive', () => {
     expect(() => repository.readMessages('new', { before: 'NaN' })).toThrow()
   })
 
-  it('ranks normalized title matches before content and preserves relevance through cursor pages', () => {
+  it('pages matching turns and normalized titles by phrase and recency', () => {
     const repository = open()
     const entries = [
       { ...session('exact', 1), title: 'Sharing - context' },
@@ -876,6 +876,9 @@ describe('profile conversation archive', () => {
         message: `${'An unrelated paragraph. '.repeat(1_000)}Latest notes about sharing - context with care. ${'More notes. '.repeat(100)}`
       }, { sentAt: id === 'recent-content' ? 90 : 80 })
     }
+    repository.upsertMessage('exact', {
+      who: 'owner', messageId: 'loose', message: 'Sharing notes about context.', isAddedToHistory: true
+    }, { sentAt: 200 })
     repository.upsertMessage('partial', {
       who: 'leon', messageId: 'hidden', message: 'Hidden sharing context', isAddedToHistory: false
     })
@@ -896,7 +899,7 @@ describe('profile conversation archive', () => {
       }
       cursor = page.nextCursor
     } while (cursor)
-    expect(ids).toEqual(['exact', 'prefix', 'substring', 'terms', 'recent-content', 'older-content'])
+    expect(ids).toEqual(['recent-content', 'older-content', 'substring', 'prefix', 'exact', 'terms'])
     expect(new Set(ids).size).toBe(ids.length)
     expect(repository.listSessions().items[0]?.id).toBe('recent-content')
     expect(repository.listSessions().searchMatches).toBeUndefined()
@@ -909,7 +912,7 @@ describe('profile conversation archive', () => {
     expect(() => repository.listSessions({ query: 'sharing-context', cursor: compact.nextCursor! })).toThrow('cursor')
   })
 
-  it('prefers phrases and stronger passages over newer mentions while paging each session once', () => {
+  it('prefers recent phrases over stronger passages and newer scattered terms', () => {
     const repository = open()
     repository.saveSession({ ...session('title', 1), title: 'Sharing - context' })
     const entries = [
@@ -942,16 +945,42 @@ describe('profile conversation archive', () => {
       cursor = page.nextCursor
     } while (cursor)
     expect(ids).toEqual([
-      'title', 'newer-phrase', 'older-phrase', 'best-source',
-      'verbose-phrase', 'loose-strong', 'loose-weak'
+      'verbose-phrase', 'best-source', 'newer-phrase', 'older-phrase',
+      'title', 'loose-weak', 'loose-strong'
     ])
-    expect(repository.listSessions({ query: 'shar con' }).items.map((item) => item.id)).toEqual(ids)
+    expect(repository.listSessions({ query: 'shar con' }).items.map((item) => item.id)).toEqual([
+      'verbose-phrase', 'best-source', 'newer-phrase', 'older-phrase',
+      'loose-weak', 'loose-strong', 'title'
+    ])
     const first = repository.listSessions({ query: 'sharing context', limit: 1 })
     const malformed = JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString('utf8'))
     malformed.score = 'not-a-score'
     expect(() => repository.listSessions({
       query: 'sharing context', cursor: Buffer.from(JSON.stringify(malformed)).toString('base64url')
     })).toThrow('cursor')
+  })
+
+  it('uses the latest matching message for both ranking and excerpts even when the title matches', () => {
+    const repository = open()
+    repository.saveSession({ ...session('old', 1), title: 'Camera' })
+    repository.saveSession(session('recent', 2))
+    for (const [id, sentAt, message] of [
+      ['old', 3, 'Camera.'],
+      ['recent', 5, 'Latest camera research with detailed notes.'],
+      ['recent', 4, 'Camera.'],
+      ['old', 6, 'Unrelated follow-up.']
+    ] as const) {
+      repository.upsertMessage(id, {
+        who: 'owner', messageId: String(sentAt), message, isAddedToHistory: true
+      }, { sentAt })
+    }
+
+    const first = repository.listSessions({ query: 'camera', limit: 1 })
+    expect(first.items.map((item) => item.id)).toEqual(['recent'])
+    expect(first.searchMatches?.['recent']?.excerpt).toContain('Latest camera research')
+    const rest = repository.listSessions({ query: 'camera', cursor: first.nextCursor! })
+    expect(rest.items.map((item) => item.id)).toEqual(['old'])
+    expect(rest.searchMatches?.['old']?.excerpt).toBe('Camera.')
   })
 
   it('continues content ranking when unrelated sessions change the full-text statistics', () => {
@@ -964,7 +993,7 @@ describe('profile conversation archive', () => {
       repository.saveSession(session(id))
       repository.upsertMessage(id, {
         who: 'owner', messageId: id, message, isAddedToHistory: true
-      })
+      }, { sentAt: 1 })
     }
     const first = repository.listSessions({ query: 'sharing context', limit: 1 })
     expect(first.items.map((item) => item.id)).toEqual(['brief'])

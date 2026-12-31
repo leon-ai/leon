@@ -563,8 +563,8 @@ export class ConversationRepository {
   }
 
   /**
-   * Ranks title matches before indexed content, then pages by relevance and recency.
-   * Only selected content-only hits need excerpts; history and trace payloads stay out.
+   * Pages phrase matches before scattered terms, newest matching turn first.
+   * Title-only hits use creation time so unrelated replies cannot promote them.
    */
   private searchSessionPage(
     query: string,
@@ -575,27 +575,28 @@ export class ConversationRepository {
   ): SessionPage {
     const encodedQuery = JSON.stringify(prepared)
     const { match, phrase } = fullTextQuery(getSessionSearchTerms(query, { unique: false }))
-    const search = createHash('sha256').update(encodedQuery).update(match).update(phrase)
+    const search = createHash('sha256').update('match-time').update(encodedQuery).update(match).update(phrase)
       .update(workspaceId ?? '').digest('hex')
     if (cursor && (
       cursor.search !== search || !Number.isInteger(cursor.rank) ||
       cursor.rank! < SearchRank.Exact || cursor.rank! > SearchRank.None ||
       (cursor.phrase !== ContentMatchRank.Phrase && cursor.phrase !== ContentMatchRank.Terms) ||
       typeof cursor.score !== 'number' || !Number.isFinite(cursor.score) ||
-      (cursor.rank === SearchRank.None && (!Number.isSafeInteger(cursor.source) || cursor.source! < 1))
+      ((cursor.rank === SearchRank.None || cursor.source != null) &&
+        (!Number.isSafeInteger(cursor.source) || cursor.source! < 1))
     )) {
       throw new Error('Invalid search cursor.')
     }
 
     // Unrelated new messages change corpus-wide BM25 statistics. Re-score the
     // cursor's passage in the same read snapshot, rather than comparing old scores.
-    const anchor = cursor?.rank === SearchRank.None && match ? this.db.prepare(`
+    const anchor = cursor?.source && match ? this.db.prepare(`
       SELECT rank AS score FROM conversation_search
       WHERE rowid = CAST(@rowid AS INTEGER) AND conversation_search MATCH @match LIMIT 1
     `).get({ rowid: cursor.source, match }) : undefined
     const cursorScore = typeof anchor?.['score'] === 'number' ? anchor['score'] : cursor?.score
     const bindings: Record<string, string | number> = {
-      query: encodedQuery, noMatch: SearchRank.None, limit: limit + 1,
+      query: encodedQuery, titleTerms: SearchRank.Terms, noMatch: SearchRank.None, limit: limit + 1,
       phraseMatch: ContentMatchRank.Phrase, termMatch: ContentMatchRank.Terms,
       ...(workspaceId ? { workspaceId } : {}),
       ...(match ? { match, phrase } : {}),
@@ -603,7 +604,7 @@ export class ConversationRepository {
         cursorPhrase: cursor.phrase!, score: cursorScore! } : {})
     }
     // Evaluate BM25 while the FTS cursor is active, before grouping/windowing.
-    // Keep one best passage per session, preferring adjacent words before score.
+    // Choose the excerpt by message time even when history was imported out of order.
     const rows = this.db.prepare(`WITH title_ranks AS MATERIALIZED (
         SELECT id, session_title_rank(title, @query) AS search_rank
         FROM conversation_sessions
@@ -616,27 +617,32 @@ export class ConversationRepository {
           FROM conversation_search WHERE conversation_search MATCH @match`
           : 'SELECT NULL AS session_id, NULL AS message_rowid, 0 AS score WHERE 0'}
       ), ordered_content AS (
-        SELECT c.*, CASE WHEN p.message_rowid IS NULL THEN @termMatch ELSE @phraseMatch END AS phrase_rank,
+        SELECT c.*, m.sent_at, CASE WHEN p.message_rowid IS NULL THEN @termMatch ELSE @phraseMatch END AS phrase_rank,
           row_number() OVER (PARTITION BY c.session_id
-            ORDER BY (p.message_rowid IS NULL), c.score, c.message_rowid DESC) AS choice
-        FROM content_scores c LEFT JOIN phrase_matches p ON p.message_rowid = c.message_rowid
+            ORDER BY (p.message_rowid IS NULL), m.sent_at DESC, c.score, c.message_rowid DESC) AS choice
+        FROM content_scores c
+        JOIN conversation_messages m ON m.sequence = c.message_rowid
+        LEFT JOIN phrase_matches p ON p.message_rowid = c.message_rowid
       ), content_matches AS (
-        SELECT session_id, message_rowid, score, phrase_rank FROM ordered_content WHERE choice = 1
+        SELECT session_id, message_rowid, sent_at, score, phrase_rank FROM ordered_content WHERE choice = 1
       ), ranked_sessions AS (
-        SELECT s.id, s.pinned, s.activity_at, t.search_rank, c.message_rowid,
-          CASE WHEN t.search_rank = @noMatch THEN c.phrase_rank ELSE @phraseMatch END AS phrase_rank,
-          CASE WHEN t.search_rank = @noMatch THEN c.score ELSE 0 END AS content_score
+        SELECT s.id, s.pinned, t.search_rank, c.message_rowid,
+          coalesce(c.sent_at, json_extract(s.payload, '$.createdAt')) AS matched_at,
+          coalesce(c.phrase_rank, CASE WHEN t.search_rank = @titleTerms
+            THEN @termMatch ELSE @phraseMatch END) AS phrase_rank,
+          coalesce(c.score, 0) AS content_score
         FROM conversation_sessions s
         JOIN title_ranks t ON t.id = s.id
+        -- A loose mention cannot replace a phrase in the title.
         LEFT JOIN content_matches c ON c.session_id = s.id
+          AND (c.phrase_rank = @phraseMatch OR t.search_rank >= @titleTerms)
         WHERE (t.search_rank < @noMatch OR c.message_rowid IS NOT NULL)
           ${workspaceId ? 'AND json_extract(s.payload, \'$.workspaceId\') = @workspaceId' : ''}
       )
       SELECT r.*, s.payload FROM ranked_sessions r JOIN conversation_sessions s ON s.id = r.id
-      ${cursor ? `WHERE ((r.search_rank, r.phrase_rank, r.content_score) > (@rank, @cursorPhrase, @score)
-        OR ((r.search_rank, r.phrase_rank, r.content_score) = (@rank, @cursorPhrase, @score)
-          AND (r.activity_at, r.id) < (@activity, @id)))` : ''}
-      ORDER BY r.search_rank, r.phrase_rank, r.content_score, r.activity_at DESC, r.id DESC
+      ${cursor ? `WHERE (r.phrase_rank, -r.matched_at, r.search_rank, r.content_score, r.id)
+        > (@cursorPhrase, -@activity, @rank, @score, @id)` : ''}
+      ORDER BY r.phrase_rank, r.matched_at DESC, r.search_rank, r.content_score, r.id
       LIMIT @limit`).all(bindings)
     const selected = rows.slice(0, limit)
     const last = selected.at(-1)
@@ -655,7 +661,7 @@ export class ConversationRepository {
       ) SELECT CASE WHEN offset > 1 THEN '…' ELSE '' END ||
         substr(text, offset, @characters - (offset > 1)) AS excerpt FROM focused`) : null
     const searchMatches = Object.fromEntries(selected.flatMap((row) => {
-      if (row['search_rank'] !== SearchRank.None || !excerptQuery) {
+      if (row['message_rowid'] == null || !excerptQuery) {
         return []
       }
       const result = excerptQuery.get({
@@ -674,7 +680,7 @@ export class ConversationRepository {
       items: selected.map((row) => JSON.parse(String(row['payload'])) as ConversationSession),
       searchMatches,
       nextCursor: rows.length > limit && last ? Buffer.from(JSON.stringify({
-        pinned: last['pinned'], activity: last['activity_at'], id: last['id'],
+        pinned: last['pinned'], activity: last['matched_at'], id: last['id'],
         rank: last['search_rank'], phrase: last['phrase_rank'], score: last['content_score'],
         source: last['message_rowid'], search, ...(workspaceId ? { workspaceId } : {})
       })).toString('base64url') : null

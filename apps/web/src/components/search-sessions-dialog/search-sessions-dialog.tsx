@@ -47,18 +47,36 @@ export function SearchSessionsDialog({
   const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState<string | null>(null)
   const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS)
-  const sessionsQuery = useSessions(useProfile(), debouncedQuery)
+  const profile = useProfile()
+  const sessionsQuery = useSessions(profile, debouncedQuery, undefined, true, {
+    placeholderData: (previous, previousQuery) => {
+      const key = previousQuery?.queryKey
+      if (!previous || !key || key[1] !== profile) {
+        return undefined
+      }
+
+      // Keep the old highlights with the rows until the next search resolves.
+      return {
+        ...previous,
+        pages: previous.pages.map((page) => ({ ...page, searchQuery: key[2] ?? '' }))
+      }
+    }
+  })
   const sessions = sessionsQuery.sessions
+  const displayedQuery = sessionsQuery.data?.pages[0]?.searchQuery ?? debouncedQuery
+  // A cached empty page can belong to the previous input or still be refreshing.
+  const isSearching = query !== debouncedQuery || sessionsQuery.isPending || sessionsQuery.isPlaceholderData ||
+    (sessions.length === 0 && sessionsQuery.isFetching)
   const searchMatches = sessionsQuery.searchMatches
   const activeIndex = sessions.findIndex((session) => session.id === activeId)
   const searchResults = useMemo(
-    () => new Map(searchIndex(createSearchIndex(sessions, (session) => [session.title]), debouncedQuery)
+    () => new Map(searchIndex(createSearchIndex(sessions, (session) => [session.title]), displayedQuery)
       .map((result) => [result.item.id, result])),
-    [debouncedQuery, sessions]
+    [displayedQuery, sessions]
   )
   const excerpts = useMemo(() => new Map(Object.entries(searchMatches).map(([id, match]) =>
-    [id, getSearchTextSegments(match.excerpt, debouncedQuery)]
-  )), [searchMatches, debouncedQuery])
+    [id, getSearchTextSegments(match.excerpt, displayedQuery)]
+  )), [searchMatches, displayedQuery])
   const rowVirtualizer = useVirtualizer({
     count: sessions.length,
     getItemKey: (index) => sessions[index]?.id ?? index,
@@ -87,8 +105,8 @@ export function SearchSessionsDialog({
       event.preventDefault()
       return
     }
-    // Never activate results belonging to a query still awaiting its debounce.
-    if (query !== debouncedQuery) {
+    // The visible rows may still belong to the previous query.
+    if (isSearching) {
       return
     }
     if (event.key === 'Enter') {
@@ -121,9 +139,9 @@ export function SearchSessionsDialog({
         type="search"
         variant="header"
         role="combobox"
-        aria-expanded={sessions.length > 0}
+        aria-expanded={!isSearching && sessions.length > 0}
         aria-autocomplete="list"
-        aria-busy={query !== debouncedQuery || sessionsQuery.isPending}
+        aria-busy={isSearching}
         aria-controls={listId}
         aria-activedescendant={activeIndex >= 0 && rowVirtualizer.getVirtualItems().some((row) => row.index === activeIndex)
           ? `${listId}-${activeId}` : undefined}
@@ -145,6 +163,7 @@ export function SearchSessionsDialog({
             className="search-sessions-dialog-list"
             id={listId}
             role="listbox"
+            inert={isSearching}
             aria-label="Matching sessions"
             style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
           >
@@ -214,10 +233,10 @@ export function SearchSessionsDialog({
               )
             })}
           </ul>
-        ) : (
+        ) : isSearching ? null : (
           <div className="search-sessions-dialog-empty">
             <p className="search-sessions-dialog-empty-text">
-              {sessionsQuery.isPending ? 'Searching…' : sessionsQuery.isError
+              {sessionsQuery.isError
                 ? sessionsQuery.error.message : 'No session found.'}
             </p>
             {sessionsQuery.isError ? (

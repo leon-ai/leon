@@ -40,6 +40,7 @@ export interface SessionsPage {
   next_cursor: string | null
   event_cursor: number
   search_matches?: Record<string, SessionSearchMatch>
+  searchQuery?: string
 }
 
 export const sessionsQueryKey = ['sessions'] as const
@@ -74,12 +75,19 @@ export function sessionsQueryOptions(profile: string, query = '', workspaceId?: 
 /**
  * Fetches pages only as the owner approaches the end of a virtualized list.
  */
-export function useSessions(profile: string, query = '', workspaceId?: string, active = true): UseInfiniteQueryResult<InfiniteData<SessionsPage>, Error> & {
+export function useSessions(
+  profile: string,
+  query = '',
+  workspaceId?: string,
+  active = true,
+  options?: Pick<ReturnType<typeof sessionsQueryOptions>, 'placeholderData'>
+): UseInfiniteQueryResult<InfiniteData<SessionsPage>, Error> & {
   sessions: ConversationSession[]
   searchMatches: Record<string, SessionSearchMatch>
 } {
   const result = useInfiniteQuery({
     ...sessionsQueryOptions(profile, query, workspaceId),
+    ...options,
     enabled: Boolean(profile && active)
   })
   const { sessions, searchMatches } = useMemo(() => {

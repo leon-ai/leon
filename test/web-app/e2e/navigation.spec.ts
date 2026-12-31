@@ -979,6 +979,7 @@ for (const { theme, reducedMotion, width } of [
       ui.sessions.push(session)
       ui.history.set(session.id, [])
     }
+    const releaseEmptySearch = Promise.withResolvers<void>()
     const requests: URL[] = []
     await page.route('**/api/v1/sessions/page?*', async (route) => {
       const url = new URL(route.request().url())
@@ -988,6 +989,9 @@ for (const { theme, reducedMotion, width } of [
         return
       }
       requests.push(url)
+      if (query === 'no matching content') {
+        await releaseEmptySearch.promise
+      }
       const offset = Number(url.searchParams.get('cursor') ?? 0)
       const limit = Number(url.searchParams.get('limit'))
       const candidates = query === 'sharing context' ? [...titleMatches, ...contentMatches] : []
@@ -1040,10 +1044,25 @@ for (const { theme, reducedMotion, width } of [
       const bounds = elements.map((element) => element.getBoundingClientRect()).sort((a, b) => a.y - b.y)
       return bounds.every((row, index) => index === 0 || row.top >= bounds[index - 1]!.bottom - 0.5)
     })).toBe(true)
+    const empty = dialog.getByText('No session found.', { exact: true })
+    const newSession = dialog.getByText('New session', { exact: true })
     await input.fill('no matching content')
-    await expect(dialog.getByText('No session found.', { exact: true })).toBeVisible()
+    await expect.poll(() => requests.some((url) => url.searchParams.get('query') === 'no matching content')).toBe(true)
+    await expect(input).toHaveAttribute('aria-busy', 'true')
+    await expect(dialog.getByText('Workshop notes 63', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Searching…', { exact: true })).toBeHidden()
+    await input.press('Enter')
+    await expect(dialog).toBeVisible()
+    await expect(empty).toBeHidden()
+    await expect(newSession).toBeHidden()
+    releaseEmptySearch.resolve()
+    await expect(empty).toBeVisible()
+    await expect(newSession).toBeVisible()
     await expect(dialog.locator('.search-sessions-dialog-excerpt')).toHaveCount(0)
     await input.fill('sharing context')
+    // Check immediately so waiting for the next response cannot mask a stale empty state.
+    expect(await empty.isVisible()).toBe(false)
+    expect(await newSession.isVisible()).toBe(false)
     await expect(input).toHaveAttribute('aria-busy', 'false')
     await input.press('ArrowUp')
     const last = results.getByRole('option').filter({ has: page.getByText('Workshop notes 63', { exact: true }) })
