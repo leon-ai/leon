@@ -4,6 +4,7 @@ import {
   COMPUTER_USE_DRAG_ELEMENTS_NAME,
   COMPUTER_USE_WINDOW_BATCHES,
   LIVE_INPUT_NOT_SENT,
+  TEXT_FOCUS_UNVERIFIED,
   getComputerUseWindowBatch,
   expandComputerUseSequenceSteps,
   expandKeyboardStep,
@@ -73,7 +74,7 @@ const TARGET_AND_CAPTURE_FIELDS = new Set([
 ])
 const COMPUTER_USE_RETRY_ACTIONS = new Set(
   [...COMPUTER_USE_CAPTURE_ACTIONS, 'browser_act', 'browser_navigate', 'browser_evaluate']
-    .filter((action) => action !== 'move_cursor')
+    .filter((action) => action !== 'hover')
 )
 
 
@@ -897,6 +898,15 @@ export function getComputerUseRetryBlocker(
   requestedToolInput: string
 ): string | null {
   const last = executionHistory.at(-1)
+  // A focus click may have succeeded before typing was refused. Compare
+  // the full request before expanding batches into independently retried steps.
+  if (last?.status === 'error' && last.function === qualifiedName &&
+      qualifiedName.startsWith(COMPUTER_USE_DEVICE_TOOL + '.') &&
+      findNestedString(parseJsonRecord(last.observation), 'error_code') === TEXT_FOCUS_UNVERIFIED &&
+      isDeepStrictEqual(parseJsonRecord(last.requestedToolInput), parseJsonRecord(requestedToolInput))) {
+    return 'Inspect the focused field before retrying. No text was sent. Do not replay the completed steps.'
+  }
+
   // Invalid batches have no executed steps to match below. Return the same
   // correction as the device before starting a worker or disturbing a live view.
   const act = qualifiedName === COMPUTER_USE_DEVICE_TOOL + '.' + COMPUTER_USE_FOCUSED_SEQUENCE_NAME

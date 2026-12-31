@@ -12,6 +12,7 @@ import {
   COMPUTER_USE_WINDOW_MAX_DEPTH,
   CUA_SESSION_ENDED_ERROR_CODE
 } from '../constants'
+import { shortcutParameters } from '../action-contract'
 import { getVisualTransformKey } from '../computer-use-coordinate-mapper'
 import { verifyWindowsFrame } from '../cua/windows/capture'
 import { startCuaSession } from '../cua/cua-cursor-theme'
@@ -109,7 +110,7 @@ export async function callAction(
     context.state.sheet = undefined
     context.state.observedControls = undefined
     if (parameters['tree_format'] === 'markdown' && parameters['include_accessibility_tree'] !== false &&
-        (driver.readSheetFocus || parameters['include_screenshot'] !== false)) {
+        (process.platform === 'linux' || driver.readSheetFocus || parameters['include_screenshot'] !== false)) {
       parameters = { ...parameters, tree_format: 'both' }
     }
   }
@@ -175,16 +176,8 @@ export async function callDriverAction(
   signal?: AbortSignal
 ): Promise<CuaToolResult> {
   signal?.throwIfAborted()
-  if (action === 'click' && parameters['count'] === 2 && hasText(parameters['element_token'])) {
-    const { target, ...args } = parameters
-    for (const key of ['button', 'count', 'action', 'modifier']) {
-      delete args[key]
-    }
-    const window = asRecord(target)
-    if (window) {
-      Object.assign(args, { pid: window['pid'], window_id: window['window_id'] })
-    }
-    return driver.callTool('double_click', JSON.stringify(args))
+  if (action === 'hotkey') {
+    return driver.callTool('press_key', JSON.stringify(shortcutParameters(parameters)))
   }
   if (action !== 'type_text') {
     return driver.callTool(action, JSON.stringify(parameters))
@@ -212,14 +205,18 @@ export async function callDriverAction(
     if (hasCuaError(clickResult) || context.resultCompactor.getStructuredFailure(clickOutput)) {
       return clickResult
     }
-    for (const key of ['x', 'y', 'element_token', 'from_zoom', 'capture_id', 'ui_tree_revision']) {
+    for (const key of ['x', 'y', 'element_token', 'capture_id', 'ui_tree_revision']) {
       delete targetParameters[key]
     }
+  }
+  if (targetParameters['element_token'] == null && driver.verifyTextFocus) {
+    signal?.throwIfAborted()
+    await driver.verifyTextFocus(parameters)
   }
   if (mode === ComputerUseTextInputMode.Replace) {
     signal?.throwIfAborted()
     const selectionParameters = { ...targetParameters, keys: COMPUTER_USE_SELECT_ALL_KEYS }
-    const selected = await driver.callTool('hotkey', JSON.stringify(selectionParameters))
+    const selected = await callDriverAction(context, driver, 'hotkey', selectionParameters, signal)
     const selectionOutput = parseJsonRecord(selected.structuredJson) || parseJsonRecord(selected.rawJson)
     if (hasCuaError(selected) || context.resultCompactor.getStructuredFailure(selectionOutput)) {
       return selected
@@ -243,7 +240,7 @@ export async function callDriverAction(
     }
     signal?.throwIfAborted()
     const pasteParameters = { ...targetParameters, keys: [COMPUTER_USE_SELECT_ALL_KEYS[0], 'v'] }
-    return driver.callTool('hotkey', JSON.stringify(pasteParameters))
+    return callDriverAction(context, driver, 'hotkey', pasteParameters, signal)
   }
   return driver.callTool('type_text', JSON.stringify({ ...targetParameters, text, literal, delay_ms }))
 }

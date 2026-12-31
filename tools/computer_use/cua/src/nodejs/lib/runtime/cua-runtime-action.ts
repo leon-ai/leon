@@ -88,7 +88,7 @@ export async function executeDriverAction(
       const element = hasText(token) ? binding?.dragPoints?.get(token) : undefined
       if (input.getDriverPath && runtime.driver.nativePointer !== NativePointerMode.Exclusive &&
           !runtime.driver.desktopSetup && !recording && !popoverInput &&
-          transform && !transform.fromZoom && (element || action === 'drag' || actionParameters['x'] != null) &&
+          transform && !transform.sourceOffset && (element || action === 'drag' || actionParameters['x'] != null) &&
           context.activityOverlayResolver(input)) {
         pointer = await connectDesktopPointer(input)
         if (pointer && isWindowId(pointerTarget['window_id'])) {
@@ -118,7 +118,7 @@ export async function executeDriverAction(
       }
       if (typeof actionParameters['session'] === 'string') {
         await context.runtimeManager.configureActivityOverlay(
-          runtime, input, actionParameters['session'], action, actionParameters, !!pointer, transform?.desktopScale
+          runtime, input, actionParameters['session'], action, actionParameters, !!pointer
         )
       }
     }

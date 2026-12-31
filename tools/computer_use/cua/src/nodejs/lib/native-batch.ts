@@ -1,3 +1,4 @@
+import { shortcutParameters } from './action-contract'
 import type { SequenceStep } from './computer-use-action-sequence'
 import type { CuaToolResult } from './types'
 import { asRecord, hasCuaError, hasText, parseJsonRecord } from './utils'
@@ -18,7 +19,9 @@ export function nativeKeys(steps: SequenceStep[]): Record<string, unknown>[] | u
     const { target, ...args } = step.parameters
     if (!fields || !target || Object.keys(args).some((key) => !fields.has(key)) ||
         Object.entries(step).some(([key, value]) => key !== 'action' && key !== 'parameters' && value !== undefined)) return
-    batch.push({ tool: step.action, args })
+    batch.push(step.action === 'hotkey'
+      ? { tool: 'press_key', args: shortcutParameters(args) }
+      : { tool: step.action, args })
   }
   return batch
 }

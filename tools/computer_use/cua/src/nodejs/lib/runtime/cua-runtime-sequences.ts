@@ -173,7 +173,7 @@ async function preparePointerBatch(
   const runtime = await context.runtimeManager.get(input)
   const key = getVisualTransformKey(input, target)
   const frame = context.state.visualTransforms.get(key)
-  if (!frame?.windowBounds || frame.fromZoom || frame.sourceOffset || context.state.sheet?.window === key) {
+  if (!frame?.windowBounds || frame.sourceOffset || context.state.sheet?.window === key) {
     throw new Error('Use observe with live=false and include_screenshot=true on the full window before points. No input was sent.')
   }
 

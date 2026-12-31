@@ -4,5 +4,5 @@
   "url": "https://github.com/leon-ai/leon",
   "description": "Allow an approved Leon worker to inspect individual windows and request window activation through Cua Driver.",
   "shell-version": ["50"],
-  "version": 2
+  "version": 3
 }

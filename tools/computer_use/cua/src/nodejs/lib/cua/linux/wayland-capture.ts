@@ -9,6 +9,7 @@ import {
 } from '../../constants'
 import { gnomeControls } from './gnome/controls'
 import { CuaDesktopSetupState } from './desktop-setup'
+import { TextFocusError } from '../../runtime/cua-runtime-recovery'
 import { getFfmpegBinaryPath } from '../../ffmpeg'
 import type { ComputerUseDriver, CuaToolResult } from '../../types'
 import { asRecord, hasCuaError, hasText, hasWindowTree, parseJsonRecord, readPngDimensions } from '../../utils'
@@ -32,9 +33,10 @@ const X11_WINDOWS_ONLY = 'x11_windows_only'
 const ACTIVATION_ACTIONS = new Set([
   'click', 'clickancestor', 'activate', 'press', 'invoke', 'toggle', 'open', 'jump', 'dodefault'
 ])
+const TEXT_ROLES = new Set([
+  'entry', 'text', 'text box', 'document text', 'paragraph', 'editable text', 'combo box'
+])
 const CHECKABLE_ROLES = new Set(['check box', 'checkbox', 'radio button', 'toggle button'])
-// Matches Cua's zoom crop, whose origin also drives from_zoom input.
-const ZOOM_PADDING = 0.2
 const ACCESSIBILITY_ACTIONS = new Set([
   'start_session', 'end_session', 'list_apps', 'list_windows', 'launch_app'
 ])
@@ -42,6 +44,76 @@ const ACCESSIBILITY_ONLY = 'I can only inspect accessibility controls or use a c
 const UNAVAILABLE_TREE = 'I could not verify accessibility controls for this window. Check whether the app exposes its interface to assistive technology.'
 
 interface Rectangle { x: number, y: number, width: number, height: number }
+
+interface TextField {
+  identity: string
+  frame: Rectangle | null
+}
+
+/**
+ * GNOME can supply only a screen-space accessibility frame. Map it to the
+ * window capture before matching clicks, including downsized screenshots.
+ */
+function textFieldFrame(
+  element: Record<string, unknown>,
+  state: Record<string, unknown>
+): Rectangle | null {
+  const pixels = asRecord(element['screenshot_frame'])
+  const frame = pixels ?? asRecord(element['frame'])
+  const bounds = asRecord(state['window_bounds'])
+  const originX = pixels ? 0 : bounds?.['x']
+  const originY = pixels ? 0 : bounds?.['y']
+  const scale = pixels ? 1 : state['frame_scale'] ?? 1
+
+  if (!frame || typeof originX !== 'number' || typeof originY !== 'number' ||
+      typeof scale !== 'number' || scale <= 0) {
+    return null
+  }
+
+  const { x, y, w, h } = frame
+  if (typeof x !== 'number' || typeof y !== 'number' ||
+      typeof w !== 'number' || typeof h !== 'number') {
+    return null
+  }
+
+  return {
+    x: (x - originX) * scale,
+    y: (y - originY) * scale,
+    width: w * scale,
+    height: h * scale
+  }
+}
+
+/**
+ * Clicks use the original screenshot pixels, even after a model preview or crop.
+ * Overlapping fields cannot establish a unique keyboard destination.
+ */
+function clickedTextField(
+  fields: Map<string, TextField>,
+  args: Record<string, unknown>
+): string | null {
+  const { element_token, x, y } = args
+  if (hasText(element_token)) {
+    return fields.get(element_token)?.identity ?? null
+  }
+  if (typeof x !== 'number' || typeof y !== 'number') {
+    return null
+  }
+
+  let match: string | null = null
+  for (const { identity, frame } of fields.values()) {
+    if (!frame || x < frame.x || y < frame.y ||
+        x >= frame.x + frame.width || y >= frame.y + frame.height) {
+      continue
+    }
+    if (match !== null) {
+      return null
+    }
+    match = identity
+  }
+
+  return match
+}
 
 /**
  * Match the driver's activation verbs, including GTK's namespaced actions.
@@ -193,38 +265,19 @@ export async function normalizeGnomeCapture(
   return Buffer.from(result.stdout)
 }
 
-function getZoomCrop(
-  args: Record<string, unknown>,
-  frame: Rectangle,
-  scale: number
-): Rectangle {
-  const x1 = Number(args['x1']) / scale
-  const y1 = Number(args['y1']) / scale
-  const x2 = Number(args['x2']) / scale
-  const y2 = Number(args['y2']) / scale
-  const paddingX = Math.max(x2 - x1, 1) * ZOOM_PADDING
-  const paddingY = Math.max(y2 - y1, 1) * ZOOM_PADDING
-  const left = Math.min(Math.floor(Math.max(x1 - paddingX, 0)), frame.width)
-  const top = Math.min(Math.floor(Math.max(y1 - paddingY, 0)), frame.height)
-
-  return {
-    x: frame.x + left, y: frame.y + top,
-    width: Math.max(Math.floor(Math.min(x2 + paddingX, frame.width)) - left, 1),
-    height: Math.max(Math.floor(Math.min(y2 + paddingY, frame.height)) - top, 1)
-  }
-}
-
 /**
  * Checks GNOME frame identity and protects pixel input across layout changes.
  */
 export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
-  public readonly setAgentCursorEnabled?: NonNullable<ComputerUseDriver['setAgentCursorEnabled']>
+  public readonly setAgentCursor?: NonNullable<ComputerUseDriver['setAgentCursor']>
   private readonly observedLayouts = new Map<string, GnomeCaptureLayout>()
-  private readonly windowSnapshots = new Map<string, { id: string, clickable: Set<string> }>()
-  private readonly windowCaptures = new Map<string, {
-    bounds: Rectangle
-    layout: GnomeCaptureLayout
-    scale: number
+  private readonly windowSnapshots = new Map<string, {
+    id: string
+    clickable: Set<string>
+    fields: Map<string, TextField>
+    clicked?: string | null
+    scope: Record<string, unknown>
+    focused?: string | undefined
   }>()
 
   public constructor(
@@ -233,8 +286,8 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
     public readonly desktopSetup = CuaDesktopSetupState.Gnome
   ) {
     if ((desktopSetup === CuaDesktopSetupState.Gnome || desktopSetup === CuaDesktopSetupState.GnomeLive) &&
-        driver.setAgentCursorEnabled) {
-      this.setAgentCursorEnabled = driver.setAgentCursorEnabled.bind(driver)
+        driver.setAgentCursor) {
+      this.setAgentCursor = driver.setAgentCursor.bind(driver)
     }
   }
 
@@ -243,7 +296,6 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
   public shutdown(): Promise<void> {
     this.observedLayouts.clear()
     this.windowSnapshots.clear()
-    this.windowCaptures.clear()
     return this.driver.shutdown()
   }
   public uniffiDestroy(): void { this.driver.uniffiDestroy() }
@@ -298,6 +350,42 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
   }
 
   /**
+   * Recheck the keyboard destination immediately before untargeted keystrokes.
+   * Focus can move while a decision is being made or after a pointer click.
+   */
+  public async verifyTextFocus(parameters: Record<string, unknown>): Promise<void> {
+    if (this.desktopSetup !== CuaDesktopSetupState.GnomeWindows) {
+      return
+    }
+    const target = asRecord(parameters['target']) ?? parameters
+    const { pid, window_id } = target
+    const { session } = parameters
+    const key = JSON.stringify([session, pid, window_id])
+    const prior = this.windowSnapshots.get(key)
+
+    // A batch can click and type without an intervening observation. Never
+    // fall back to the old focus when the click had no identifiable target.
+    const expected = prior?.clicked !== undefined ? prior.clicked : prior?.focused
+    if (!prior || expected === null) {
+      throw new TextFocusError()
+    }
+
+    // A filtered observation can reach fields beyond the default tree budget.
+    // Repeat that walk for this window only, and still require fresh focus.
+    const args = {
+      ...prior.scope, session, pid, window_id, tree_format: 'elements', include_screenshot: false
+    }
+    const result = await this.windowCall('get_window_state', args, JSON.stringify(args))
+    const current = this.windowSnapshots.get(key)
+
+    if (hasCuaError(result) || !current?.focused || (expected && current.focused !== expected)) {
+      // A private check must never authorize a retry against the wrong field.
+      this.windowSnapshots.delete(key)
+      throw new TextFocusError()
+    }
+  }
+
+  /**
    * Only the SDK's current window-scoped snapshot can authorize tokens.
    * Application-wide rows and PNG hashes do not identify controls.
    */
@@ -328,6 +416,10 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
       name,
       markdown ? JSON.stringify({ ...args, tree_format: 'both' }) : argumentsJson
     )
+    if (name === 'click' && snapshot && !hasCuaError(result)) {
+      snapshot.clicked = clickedTextField(snapshot.fields, args)
+    }
+
     // Cua distinguishes a completed delivery with failed cleanup from a
     // failed delivery. Only the former can safely advance to observation.
     if (COMPUTER_USE_CAPTURE_ACTIONS.has(name) && hasCuaError(result) &&
@@ -389,12 +481,35 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
       }
       const elements = Array.isArray(state['elements']) ? state['elements'] : []
       const clickable = new Set<string>()
+      const fields = new Map<string, TextField>()
+      const focused: string[] = []
       for (const element of elements) {
+        if (hasText(element?.element_token) && element.enabled !== false && TEXT_ROLES.has(element.role)) {
+          // Snapshot IDs change on every read. Compare field identity without
+          // retaining its contents or requiring the same caret position.
+          const identity = JSON.stringify([element.role, element.label, element.automation_id, element.frame])
+          fields.set(element.element_token, {
+            identity, frame: textFieldFrame(element, state)
+          })
+          if (element.focused === true) {
+            focused.push(identity)
+          }
+        }
         if (hasText(element?.element_token) && canActivate(element)) {
           clickable.add(element.element_token)
         }
       }
-      this.windowSnapshots.set(key, { id: state['snapshot_id'], clickable })
+      const scope: Record<string, unknown> = {}
+      for (const field of ['query', 'max_depth', 'max_elements']) {
+        if (args[field] !== undefined) {
+          scope[field] = args[field]
+        }
+      }
+      this.windowSnapshots.set(key, {
+        scope,
+        id: state['snapshot_id'], clickable, fields,
+        focused: focused.length === 1 ? focused[0] : undefined
+      })
     }
     if (markdown && hasText(state['tree_markdown'])) {
       delete state['elements']
@@ -420,7 +535,7 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
       ? this.windowCall(name, args, argumentsJson)
       : this.driver.callTool(name, argumentsJson)
     if (windowOnly && (name === 'get_desktop_state' || name === 'start_recording' ||
-        name === 'move_cursor' || name === 'health_report' || args['scope'] === 'desktop' ||
+        name === 'hover' || name === 'health_report' || args['scope'] === 'desktop' ||
         asRecord(args['target'])?.['kind'] === 'desktop')) {
       const text = 'I can inspect individual GNOME windows only. Use observe with an exact window target.'
       return {
@@ -435,7 +550,6 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
     }
 
     const session = String(args['session'] || '')
-    const target = JSON.stringify([session, args['pid'], args['window_id']])
     if (!COMPUTER_USE_SCREEN_CAPTURE_ACTIONS.has(name)) {
       const previous = this.observedLayouts.get(session)
       const hasPixels = COMPUTER_USE_COORDINATE_FIELDS[name]?.some((key) => typeof args[key] === 'number')
@@ -444,33 +558,11 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
       }
       if (name === 'end_session') {
         this.observedLayouts.delete(session)
-        for (const key of this.windowCaptures.keys()) {
-          if (JSON.parse(key)[0] === session) this.windowCaptures.delete(key)
-        }
       }
       return invoke()
     }
 
     const layout = await this.getLayout()
-    let previousCapture = this.windowCaptures.get(target)
-
-    // Cua applies the observed screenshot's resize when it computes the crop.
-    if (name === 'zoom') {
-      if (args['session'] === undefined) {
-        // Without a session label, only use an unambiguous observation.
-        const matchingCaptures = [...this.windowCaptures].filter(([key]) => {
-          const [, pid, windowId] = JSON.parse(key)
-          return pid === args['pid'] && windowId === args['window_id']
-        })
-        previousCapture = matchingCaptures.length === 1 ? matchingCaptures[0]?.[1] : undefined
-      }
-      if (!previousCapture || JSON.stringify(previousCapture.layout) !== JSON.stringify(layout)) {
-        throw new Error('Observe the full window before zooming with its screenshot coordinates.')
-      }
-    } else if (name === 'get_window_state') {
-      this.windowCaptures.delete(target)
-    }
-
     const result = await invoke()
     if (hasCuaError(result) || !result.images.length) return result
 
@@ -479,7 +571,6 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
 
     const image = result.images.at(-1)!
     if (windowOnly && isTransparentWindow(Buffer.from(image.dataBase64, 'base64'))) {
-      this.windowCaptures.delete(target)
       const failure = {
         code: CUA_SURFACE_IDENTITY_UNPROVEN,
         reason: 'GNOME returned a fully transparent window. I cannot use these pixels. Use a verified named control or a keyboard shortcut.'
@@ -498,11 +589,10 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
     const needsDesktopCrop = !windowOnly && name !== 'get_desktop_state' && !windowFrame && !layout.unscaledSingleMonitor
     let desktop = result
     let crop: Rectangle | undefined
-    let windowCapture: { bounds: Rectangle, scale: number } | undefined
 
-    if (name === 'get_window_state' || name === 'zoom') {
-      const pid = name === 'zoom' ? args['pid'] : state['pid']
-      const windowId = name === 'zoom' ? args['window_id'] : state['window_id']
+    if (name === 'get_window_state') {
+      const pid = state['pid']
+      const windowId = state['window_id']
       if (state['screenshot_frame_valid'] === false) {
         return { ...result, images: [] }
       }
@@ -532,7 +622,7 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
       const windows = parseJsonRecord(windowsResult.structuredJson)?.['windows'] as Record<string, unknown>[] | undefined
       const window = windows?.find((entry) => entry['window_id'] === windowId && entry['pid'] === pid)
       const currentBounds = asRecord(window?.['bounds'])
-      const expectedBounds = name === 'zoom' ? previousCapture?.bounds : asRecord(state['window_bounds'])
+      const expectedBounds = asRecord(state['window_bounds'])
       if (!currentBounds || window?.['is_on_screen'] !== true ||
           ['x', 'y', 'width', 'height'].some((key) =>
             !Number.isInteger(currentBounds[key]) || expectedBounds?.[key as keyof Rectangle] !== currentBounds[key]
@@ -576,21 +666,16 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
         }
       }
 
-      if (name === 'get_window_state') {
-        const { width, height } = readPngDimensions(Buffer.from(image.dataBase64, 'base64'))
-        const scale = state['frame_scale'] ?? 1
-        // The backend can round the resized dimensions to whole pixels.
-        if (state['screenshot_frame_valid'] !== true ||
-            width !== state['screenshot_width'] || height !== state['screenshot_height'] ||
-            typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0 || scale > 1 ||
-            Math.abs(width - frame.width * scale) >= 1 || Math.abs(height - frame.height * scale) >= 1) {
-          throw new Error('Cua capture does not match the logical window frame. Observe it again.')
-        }
-        windowCapture = { bounds: frame, scale }
-        crop = frame
-      } else if (needsDesktopCrop && previousCapture) {
-        crop = getZoomCrop(args, frame, previousCapture.scale)
+      const { width, height } = readPngDimensions(Buffer.from(image.dataBase64, 'base64'))
+      const scale = state['frame_scale'] ?? 1
+      // The backend can round the resized dimensions to whole pixels.
+      if (state['screenshot_frame_valid'] !== true ||
+          width !== state['screenshot_width'] || height !== state['screenshot_height'] ||
+          typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0 || scale > 1 ||
+          Math.abs(width - frame.width * scale) >= 1 || Math.abs(height - frame.height * scale) >= 1) {
+        throw new Error('Cua capture does not match the logical window frame. Observe it again.')
       }
+      crop = frame
     }
 
     const current = await this.getLayout()
@@ -605,8 +690,8 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
         throw new Error('Cua returned no desktop image for capture.')
       }
       const output = crop ? {
-        width: Number(state[name === 'zoom' ? 'width' : 'screenshot_width']),
-        height: Number(state[name === 'zoom' ? 'height' : 'screenshot_height'])
+        width: Number(state['screenshot_width']),
+        height: Number(state['screenshot_height'])
       } : undefined
       const png = await normalizeGnomeCapture(
         Buffer.from(desktopImage.dataBase64, 'base64'), layout, crop, output
@@ -617,7 +702,7 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
           screen_width: layout.width, screen_height: layout.height,
           screenshot_width: layout.width, screenshot_height: layout.height, scale_factor: 1
         }),
-        ...(name === 'zoom' ? { format: 'png', mime_type: 'image/png' } : { screenshot_mime_type: 'image/png' })
+        screenshot_mime_type: 'image/png'
       }
       capture = {
         ...result, text: '',
@@ -627,11 +712,6 @@ export class CuaWaylandCaptureAdapter implements ComputerUseDriver {
     }
 
     this.observedLayouts.set(session, current)
-    if (windowCapture) {
-      const windowTarget = JSON.stringify([session, state['pid'], state['window_id']])
-      this.windowCaptures.set(windowTarget, { ...windowCapture, layout: current })
-    }
-
     return capture
   }
 }

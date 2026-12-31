@@ -10,7 +10,7 @@ import { CuaDesktopSetup } from './lib/cua/cua-desktop-setup'
 import { createCuaDriverAdapter } from './lib/cua/cua-driver-adapter'
 
 // Resource caches use filenames, so each helper revision needs a distinct key.
-const GNOME_RESOURCE = 'gnome_wayland_v13'
+const GNOME_RESOURCE = 'gnome_wayland_v14'
 
 /**
  * Owns desktop setup, native sessions and Cua actions inside the standard tool runtime.
@@ -39,13 +39,9 @@ export default class CuaTool extends Tool {
     let binary: Promise<string> | undefined
     const activity = {
       ...(context?.signal ? { signal: context.signal } : {}),
-      onProgress: (progress: ToolRuntimeProgress): void => {
-        if (context?.onProgress && progress.data && 'macPermission' in progress.data) {
-          context.onProgress(progress)
-          return
-        }
+      onProgress: context?.onProgress ?? ((progress: ToolRuntimeProgress): void => {
         this.log(progress.message)
-      }
+      })
     }
 
     const result = await this.runtime.execute({
@@ -177,13 +173,6 @@ export default class CuaTool extends Tool {
   }
 
   /**
-   * Execute verify state through the retained Cua runtime.
-   */
-  public async verify_state(expect?: unknown, include_screenshot?: unknown, pid?: unknown, stable_samples?: unknown, timeout_ms?: unknown, window_id?: unknown): Promise<Record<string, unknown>> {
-    return this.invoke('verify_state', { expect, include_screenshot, pid, stable_samples, timeout_ms, window_id })
-  }
-
-  /**
    * Execute get desktop state through the retained Cua runtime.
    */
   public async get_desktop_state(settle_ms?: unknown): Promise<Record<string, unknown>> {
@@ -191,10 +180,10 @@ export default class CuaTool extends Tool {
   }
 
   /**
-   * Execute move cursor through the retained Cua runtime.
+   * Execute hover through the retained Cua runtime.
    */
-  public async move_cursor(target?: unknown, x?: unknown, y?: unknown, capture_after?: unknown, settle_ms?: unknown): Promise<Record<string, unknown>> {
-    return this.invoke('move_cursor', { target, x, y, capture_after, settle_ms })
+  public async hover(target?: unknown, x?: unknown, y?: unknown, capture_after?: unknown, settle_ms?: unknown): Promise<Record<string, unknown>> {
+    return this.invoke('hover', { target, x, y, capture_after, settle_ms })
   }
 
   /**

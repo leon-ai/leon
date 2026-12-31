@@ -130,9 +130,11 @@ export class ComputerUseRuntimeManager {
     // Native input can reveal its cursor even when the owner setting is off.
     // Hide every touched session instead of trusting cached visibility.
     for (const session of runtime.activityOverlaySessions.keys()) {
-      if (!runtime.driver.setAgentCursorEnabled) continue
+      if (!runtime.driver.setAgentCursor) {
+        continue
+      }
       try {
-        const result = await runtime.driver.setAgentCursorEnabled({ session, enabled: false })
+        const result = await runtime.driver.setAgentCursor({ session, enabled: false })
         if (hasCuaError(result)) throw new Error(result.text || result.errorCode)
         runtime.activityOverlaySessions.delete(session)
       } catch (error) {
@@ -185,26 +187,6 @@ export class ComputerUseRuntimeManager {
           (await fs.promises.stat(executable).catch(() => null))?.isFile()) {
         managedParameters['launch_path'] = executable
       }
-    }
-    if (action === 'verify_state' && Array.isArray(managedParameters['expect'])) {
-      // Preserve the predicate's meaning when the model flattens its selector.
-      // Conflicting selectors must never be silently overwritten.
-      managedParameters['expect'] = managedParameters['expect'].map((value: unknown) => {
-        const predicate = asRecord(value)
-        const element = asRecord(predicate?.['element'])
-        if (!element) return value
-        const normalized = { ...element }
-        const selector = { ...asRecord(element['selector']) }
-        for (const key of ['role', 'label_contains']) {
-          if (element[key] === undefined) continue
-          if (selector[key] !== undefined && selector[key] !== element[key]) {
-            throw new Error(`Conflicting verify_state selector ${key}.`)
-          }
-          selector[key] = element[key]
-          delete normalized[key]
-        }
-        return { ...predicate, element: { ...normalized, selector } }
-      })
     }
     const hasElement = typeof managedParameters['element_token'] === 'string' &&
       managedParameters['element_token'].length > 0
@@ -372,11 +354,10 @@ export class ComputerUseRuntimeManager {
     session: string,
     action: string,
     parameters: Record<string, unknown>,
-    desktop = false,
-    desktopScale?: number
+    desktop = false
   ): Promise<void> {
     const visible = runtime.activityOverlaySessions.get(session)
-    if (!runtime.driver.setAgentCursorEnabled) {
+    if (!runtime.driver.setAgentCursor) {
       return
     }
 
@@ -397,17 +378,6 @@ export class ComputerUseRuntimeManager {
       }
     }
     if (enabled && input.getDriverPath) {
-      const { x, y } = parameters
-      const target = asRecord(parameters['target'])
-      if (runtime.driver.moveAgentPointer && !runtime.recordingSessionId &&
-          (parameters['scope'] === 'desktop' || (target?.['kind'] === 'desktop' && target['display_id'] === 'primary')) &&
-          (action === 'move_cursor' || action === 'scroll') && desktopScale &&
-          typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
-        // The public action uses screenshot pixels, the overlay uses screen points.
-        await runtime.driver.moveAgentPointer(session, x / desktopScale, y / desktopScale)
-          .catch(() => undefined)
-        input.signal?.throwIfAborted()
-      }
       runtime.overlayVisibleUntil = performance.now() + CURSOR_MIN_VISIBLE_MS
     }
   }
@@ -418,11 +388,11 @@ export class ComputerUseRuntimeManager {
     session: string,
     enabled: boolean
   ): Promise<boolean> {
-    if (!driver.setAgentCursorEnabled) {
+    if (!driver.setAgentCursor) {
       return false
     }
 
-    const result = await driver.setAgentCursorEnabled({ session, enabled })
+    const result = await driver.setAgentCursor({ session, enabled })
     if (hasCuaError(result)) {
       input.onProgress?.({
         source: 'log',
@@ -438,7 +408,7 @@ export class ComputerUseRuntimeManager {
   ): Promise<
     Pick<
       ManagedComputerUseRuntime,
-      'sessionAwareActions' | 'foregroundCapableActions' | 'zoomCapableActions' |
+      'sessionAwareActions' | 'foregroundCapableActions' |
       'supportsExplicitClickAction' | 'actionsWithOptionalWait' | 'revisionActions' | 'supportsCaptureId' | 'supportsWindowActivation'
     >
   > {
@@ -446,7 +416,6 @@ export class ComputerUseRuntimeManager {
     const tools = Array.isArray(catalog?.['tools']) ? catalog['tools'] : []
     const sessionAwareActions = new Set<string>()
     const foregroundCapableActions = new Set<string>()
-    const zoomCapableActions = new Set<string>()
     const revisionActions = new Set<string>()
     let listsWindows = false
     let activatesWindow = false
@@ -470,9 +439,6 @@ export class ComputerUseRuntimeManager {
       if (properties?.['delivery_mode']) {
         foregroundCapableActions.add(name)
       }
-      if (properties?.['from_zoom']) {
-        zoomCapableActions.add(name)
-      }
       if (properties?.['ui_tree_revision']) revisionActions.add(name)
       if (name === 'click') {
         supportsCaptureId = Boolean(properties?.['capture_id'])
@@ -485,7 +451,7 @@ export class ComputerUseRuntimeManager {
     }
 
     return {
-      sessionAwareActions, foregroundCapableActions, zoomCapableActions,
+      sessionAwareActions, foregroundCapableActions,
       supportsWindowActivation: listsWindows && activatesWindow,
       supportsExplicitClickAction, actionsWithOptionalWait, revisionActions, supportsCaptureId
     }

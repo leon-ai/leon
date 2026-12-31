@@ -28,7 +28,7 @@ export interface ComputerUseDriver extends Pick<
 > {
   readonly desktopSetup?: import('./cua/cua-desktop-setup').CuaDesktopSetupState
   nativePointer?: NativePointerMode
-  moveAgentPointer?: (session: string, x: number, y: number) => Promise<CuaToolResult>
+  verifyTextFocus?(parameters: Record<string, unknown>): Promise<void>
   supportsPostActionCapture?: boolean
   localizeFolderTitle?(title: string, signal?: AbortSignal): Promise<string | null>
   readNewDocumentButton?(pid: number, signal?: AbortSignal): Promise<string | null>
@@ -44,7 +44,7 @@ export interface ComputerUseDriver extends Pick<
   replaceSheetValue?(pid: number, focus: SheetFocus, previous: string, value: string, signal?: AbortSignal): Promise<void>
   findApplicationPaths?(name: string, paths: string[], signal?: AbortSignal): Promise<string[]>
   openRegisteredApplication?(bundleId: string, signal?: AbortSignal): Promise<void>
-  setAgentCursorEnabled?: CuaDriverLike['setAgentCursorEnabled']
+  setAgentCursor?: CuaDriverLike['setAgentCursor']
   uniffiDestroy(): void
 }
 
@@ -93,7 +93,6 @@ export interface ManagedComputerUseRuntime {
   driver: ComputerUseDriver
   sessionAwareActions: Set<string>
   foregroundCapableActions: Set<string>
-  zoomCapableActions: Set<string>
   revisionActions: Set<string>
   supportsCaptureId: boolean
   supportsWindowActivation: boolean
@@ -118,15 +117,10 @@ export interface ComputerUseImageTransform {
   source: ComputerUseImageDimensions
   model: ComputerUseImageDimensions
   windowBounds?: Record<string, unknown>
-  desktopScale?: number
   captureId?: string
   artifactPath?: string
-  // Local desktop crops map back to the full desktop without native zoom state.
+  // Translate crop pixels back to the original window or desktop capture.
   sourceOffset?: { x: number, y: number }
-  /**
-   * Cua owns padded crop offsets; supported input must use its zoom mapping.
-   */
-  fromZoom?: boolean
 }
 
 export enum ComputerUseZoomPurpose {

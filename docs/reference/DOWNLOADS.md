@@ -22,6 +22,15 @@ Managed uv retries an automatically selected mirror installation once against or
 
 Docker pulls and initial system Node.js/pnpm installation happen before Leon's hooks and require separate bootstrap configuration. Source selection lives in [download-sources.js](../../bridges/runtime/nodejs/download-sources.js); region detection lives in [download-region.js](../../bridges/runtime/nodejs/download-region.js).
 
+## Cua Driver
+
+The Node SDK and its six native packages for macOS, Linux GNU and Windows
+on x64 and ARM64 have matching integrity metadata on npmmirror. GH-Proxy
+serves the six CLI archives with the SHA-256 digests in the Cua manifest.
+Keep the nested macOS application and Windows executable paths intact.
+The GNOME helper files use pinned raw GitHub URLs outside release-asset
+proxy selection.
+
 ## Vibes artwork
 
 Each profile selects its view with `vibes_view` in its `config.yml`, which defaults to `fr/my-hometown/main-view`. For example, a pack showing the Futian skyline from the summit of Lianhua Hill would use `cn/shenzhen/lianhua-hill-summit`. If the selected view has no pack for a season, Leon uses the default view for that season.

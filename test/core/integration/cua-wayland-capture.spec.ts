@@ -69,7 +69,6 @@ function driver(
       if (name === 'list_windows') return result({ windows: [
         { pid: 10, window_id: 20, bounds: windowBounds, is_on_screen: true, z_index: 10 }, ...otherWindows
       ] })
-      if (name === 'zoom') return result({ width: 140, height: 140 }, desktop)
       const target = { pid: 10, window_id: 20, window_bounds: observedBounds }
       if (JSON.parse(args)['include_screenshot'] === false) {
         return result(target)
@@ -89,20 +88,22 @@ describe('GNOME coordinate normalization', () => {
     const store = new ComputerUseArtifactStore()
     vi.spyOn(store, 'getArtifactDirectory').mockReturnValue(directory)
     try {
-      const images = await store.persistImages({
+      const source = path.join(directory, 'desktop.png')
+      await fs.writeFile(source, desktop)
+      const images = await store.createCrop({
         toolkitId: 'computer_use', toolId: 'cua', functionName: 'zoom', parameters: {}
-      }, 'zoom', { width: 800, height: 600 }, result({}, desktop))
+      }, { x1: 0, y1: 0, x2: 800, y2: 600 }, {
+        source: { width: 800, height: 600 }, model: { width: 800, height: 600 }, artifactPath: source
+      }, true)
       const model = Buffer.from(images.modelFiles[0]!.dataBase64, 'base64')
-      expect(model.equals(desktop)).toBe(false)
-      expect(model.readUInt32BE(16)).toBe(800)
-      expect(model.readUInt32BE(20)).toBe(600)
-      expect((await centerPixel(model, '548', '292'))[2]).toBeGreaterThan(240)
-      expect((await centerPixel(model, '50', '30'))[1]).toBeGreaterThan(40)
-      expect(await fs.readFile(String(images.artifacts[0]!['path']))).toEqual(desktop)
-      expect(images.transform).toEqual({
-        artifactPath: images.artifacts[0]!['path'],
-        source: { width: 800, height: 600 }, model: { width: 800, height: 600 }, fromZoom: true
-      })
+      const original = await fs.readFile(String(images.artifacts[0]!['path']))
+      expect(model.equals(original)).toBe(false)
+      expect(model.readUInt32BE(16)).toBe(images.width)
+      expect(model.readUInt32BE(20)).toBe(images.height)
+      expect(images.sourceOffset).toEqual({ x: 0, y: 0 })
+      const blue = await centerPixel(model, 'iw*548/800', 'ih*292/600')
+      expect(blue[2]).toBeGreaterThan(240)
+      expect(await fs.readFile(source)).toEqual(desktop)
     } finally {
       await fs.rm(directory, { recursive: true, force: true })
     }
@@ -191,47 +192,6 @@ describe('GNOME coordinate normalization', () => {
     read.mockResolvedValue({ ...LAYOUT, serial: 2 })
     await expect(adapter.callTool('click', '{"session":"test","x":350,"y":200}')).rejects.toThrow('before input')
     expect(native.callTool).toHaveBeenCalledTimes(1)
-  })
-
-  it('leaves window resize translation to native zoom and aligns the corrected crop with input', async () => {
-    const native = driver()
-    const adapter = new CuaWaylandCaptureAdapter(native, async () => LAYOUT)
-    await adapter.callTool('get_window_state', '{"pid":10,"window_id":20}')
-    const args = '{"pid":10,"window_id":20,"x1":12.5,"y1":12.5,"x2":62.5,"y2":62.5}'
-    const capture = await adapter.callTool('zoom', args)
-    expect(native.callTool).toHaveBeenCalledWith('zoom', args)
-    expect(capture.images[0]!.mimeType).toBe('image/png')
-    const png = Buffer.from(capture.images[0]!.dataBase64, 'base64')
-    expect(png.readUInt32BE(16)).toBe(140)
-    expect((await centerPixel(png))[1]).toBeGreaterThan(240)
-    // Physical (548,292) -> logical (411,219) -> window (111,69)
-    // -> padded zoom (106,64). Verify the image and input share that origin.
-    expect((await centerPixel(png, '106', '64'))[2]).toBeGreaterThan(240)
-    await adapter.callTool('click', '{"pid":10,"window_id":20,"x":106,"y":64,"from_zoom":true,"delivery_mode":"foreground"}')
-    expect(native.callTool).toHaveBeenLastCalledWith('click', JSON.stringify({
-      pid: 10, window_id: 20, x: 106, y: 64, from_zoom: true, delivery_mode: 'foreground'
-    }))
-  })
-
-  it('requires the matching full-window observation before zoom', async () => {
-    const native = driver()
-    const adapter = new CuaWaylandCaptureAdapter(native, async () => LAYOUT)
-    const args = { pid: 10, window_id: 20, x1: 10, y1: 10, x2: 50, y2: 50 }
-    await expect(adapter.callTool('zoom', JSON.stringify(args))).rejects.toThrow('Observe the full window')
-    await adapter.callTool('get_window_state', JSON.stringify(args))
-    await expect(adapter.callTool('zoom', JSON.stringify({ ...args, window_id: 21 }))).rejects.toThrow('Observe the full window')
-    await adapter.callTool('end_session', '{}')
-    await expect(adapter.callTool('zoom', JSON.stringify(args))).rejects.toThrow('Observe the full window')
-  })
-
-  it('requires an unambiguous window observation when zoom omits the session', async () => {
-    const adapter = new CuaWaylandCaptureAdapter(driver(), async () => LAYOUT)
-    const args = { pid: 10, window_id: 20, x1: 10, y1: 10, x2: 50, y2: 50 }
-    await adapter.callTool('get_window_state', JSON.stringify({ ...args, session: 'first' }))
-    expect((await adapter.callTool('zoom', JSON.stringify(args))).isError).toBe(false)
-    await adapter.callTool('get_window_state', JSON.stringify({ ...args, session: 'second' }))
-    await expect(adapter.callTool('zoom', JSON.stringify(args))).rejects.toThrow('Observe the full window')
-    expect((await adapter.callTool('zoom', JSON.stringify({ ...args, session: 'second' }))).isError).toBe(false)
   })
 
   it('leaves an unscaled desktop unchanged', async () => {

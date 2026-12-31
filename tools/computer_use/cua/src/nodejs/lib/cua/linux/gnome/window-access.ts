@@ -1,10 +1,13 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { execa } from 'execa'
 
+import { LEON_PROFILE_PATH } from '@/leon-roots'
+import { WindowAccessDecision } from '../../../action-contract'
 import { parseJsonRecord } from '../../../utils'
 
 export const WINDOW_UUID = 'window-access@getleon.ai'
@@ -14,9 +17,45 @@ const SOURCE = fileURLToPath(new URL('./extension/', import.meta.url))
 const FILES = ['metadata.json', 'extension.js', 'LICENSE.md']
 export const WINDOW_ONLY_SHELL = 50
 const RECEIPT = '.leon-install'
-const CONSENT_TIMEOUT_MS = 45_000
+const ENABLE = 'Enable'
+const NOT_NOW = 'Not now'
 
-type SetupAction = 'Install' | 'Migrate' | 'Update'
+export const PROFILE_REQUEST = 'RequestProfileAccess'
+export const PROFILE_SIGNATURE = 'uss'
+const GRANT_DIRECTORY = 'leon-window-access'
+
+/**
+ * Prove possession of the local profile's grant without putting its secret
+ * on the command line or D-Bus. Each proof expires with the worker process.
+ */
+export async function windowAccessRequest(environment: NodeJS.ProcessEnv): Promise<string[]> {
+  const pid = String(process.pid)
+  const scope = createHash('sha256').update(LEON_PROFILE_PATH).digest('hex')
+  const directory = environment['XDG_CONFIG_HOME'] || path.join(os.homedir(), '.config')
+  const grant = path.join(directory, GRANT_DIRECTORY, scope)
+  const request = [PROFILE_REQUEST, PROFILE_SIGNATURE, pid, scope]
+  try {
+    const info = await fs.lstat(grant)
+    if (info.isFile() && info.uid === process.getuid?.() && !(info.mode & 0o077) && info.size <= 128) {
+      const secret = await fs.readFile(grant)
+      const stat = await fs.readFile('/proc/self/stat', 'utf8')
+      const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+      const executable = await fs.readlink('/proc/self/exe')
+      const proof = createHmac('sha256', secret)
+        .update(JSON.stringify([scope, pid, start, executable])).digest('hex')
+
+      return [...request, proof]
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error
+    }
+  }
+
+  return [...request, '']
+}
+
+export type SetupAction = 'Install' | 'Migrate' | 'Update'
 
 /**
  * Ask on the executing desktop. Tool parameters cannot approve installation
@@ -24,31 +63,36 @@ type SetupAction = 'Install' | 'Migrate' | 'Update'
  */
 export async function approveWindowExtension(
   environment: NodeJS.ProcessEnv,
-  action: SetupAction,
   signal?: AbortSignal
-): Promise<boolean> {
+): Promise<WindowAccessDecision> {
   signal?.throwIfAborted()
+  // Zenity focuses the first extra button. It prints the selected label
+  // even on exit code 1, while closing the dialog prints no label.
   const result = await execa('zenity', [
-    '--question', '--no-markup', '--default-cancel',
-    '--title', WINDOW_NAME, '--ok-label', action, '--cancel-label', 'Not now',
-    '--text', [
-      `${action} and enable ${WINDOW_NAME} for this account?`,
-      'This experimental extension runs inside GNOME Shell. A worker you approve separately can read all window titles, capture individual windows and switch focus.',
-      action === 'Migrate' ? 'I will disable the previous Leon extension when GNOME recognizes the replacement.' : '',
-      'You may need to sign out and back in. You can disable the extension in GNOME Extensions.'
-    ].filter(Boolean).join('\n\n')
+    '--question', '--no-markup', '--switch',
+    '--title', 'Enable desktop access?',
+    '--extra-button', ENABLE, '--extra-button', NOT_NOW,
+    '--text', 'Leon Window Access lets me read window titles, capture individual windows and switch focus after you approve my worker. You can disable it anytime in GNOME Extensions.'
   ], {
     env: environment,
     reject: false,
-    timeout: CONSENT_TIMEOUT_MS,
     ...(signal ? { cancelSignal: signal } : {})
   })
 
   signal?.throwIfAborted()
   if (result.code === 'ENOENT') {
-    throw new Error('I need Zenity to ask about installing Leon Window Access.')
+    throw new Error('I need Zenity to request desktop access.')
   }
-  return !result.failed && result.exitCode === 0
+  if (result.exitCode !== 0 && result.exitCode !== 1) {
+    throw new Error('I could not display the desktop access prompt.')
+  }
+  if (result.stdout === ENABLE) {
+    return WindowAccessDecision.Approved
+  }
+  if (result.stdout === NOT_NOW) {
+    return WindowAccessDecision.Declined
+  }
+  return WindowAccessDecision.Dismissed
 }
 
 /**
@@ -91,8 +135,9 @@ async function version(directory: string): Promise<number> {
 export async function prepareWindowExtension(
   extensions: string,
   legacy: boolean,
-  approve: (action: SetupAction) => Promise<boolean>
-): Promise<{ version: number, migrate: boolean, installed?: boolean } | undefined> {
+  approve: (action: SetupAction) => Promise<boolean>,
+  disabled = false
+): Promise<{ version: number, migrate: boolean, installed?: boolean, needsConsent?: boolean } | undefined> {
   const destination = path.join(extensions, WINDOW_UUID)
   const bundled = await version(SOURCE)
   const existing = await fs.lstat(destination).catch((error: NodeJS.ErrnoException) => {
@@ -101,7 +146,7 @@ export async function prepareWindowExtension(
     }
     return undefined
   })
-  let migrate = legacy
+  const migrate = legacy
   let previousDigest: string | undefined
 
   if (existing) {
@@ -112,13 +157,21 @@ export async function prepareWindowExtension(
     const receipt = parseJsonRecord(await fs.readFile(path.join(destination, RECEIPT), 'utf8').catch(() => ''))
     previousDigest = receipt ? await fingerprint(destination) : undefined
     const managed = previousDigest && receipt?.['digest'] === previousDigest
-    migrate = Boolean(legacy && managed && receipt['migrate'])
-
-    if (!managed || installed >= bundled) {
-      return { version: installed, migrate }
+    if (!managed || installed > bundled) {
+      return { version: installed, migrate: false }
     }
-    if (!await approve('Update')) {
-      return { version: installed, migrate }
+
+    // An older migration receipt cannot override a disabled replacement.
+    // Obtain fresh consent before changing either extension in that case.
+    if (installed === bundled) {
+      return { version: installed, migrate: legacy, needsConsent: legacy && (disabled || !receipt?.['migrate']) }
+    }
+    if (legacy) {
+      if (!await approve('Migrate')) {
+        return undefined
+      }
+    } else if (!await approve('Update')) {
+      return { version: installed, migrate: false }
     }
   } else if (!await approve(legacy ? 'Migrate' : 'Install')) {
     return undefined

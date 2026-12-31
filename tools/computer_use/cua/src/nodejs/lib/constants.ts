@@ -62,7 +62,7 @@ export const COMPUTER_USE_ACTION_SEQUENCE_NAME = 'perform_actions'
 export const COMPUTER_USE_COPY_SETTLE_MS = 250
 export const COMPUTER_USE_COPY_ACTIONS = new Set(['click', 'hotkey', 'invoke_menu'])
 export const COMPUTER_USE_SCREEN_CAPTURE_ACTIONS = new Set([
-  'get_window_state', 'get_desktop_state', 'zoom'
+  'get_window_state', 'get_desktop_state'
 ])
 
 export const COMPUTER_USE_ACTION_NAMES = [
@@ -73,9 +73,8 @@ export const COMPUTER_USE_ACTION_NAMES = [
   'health_report',
   'get_window_state',
   'zoom',
-  'verify_state',
   'get_desktop_state',
-  'move_cursor',
+  'hover',
   'launch_app',
   'bring_to_front',
   'invoke_menu',
@@ -119,7 +118,7 @@ export const COMPUTER_USE_COORDINATE_FIELDS: Record<
   readonly string[]
 > = {
   zoom: ['x1', 'y1', 'x2', 'y2'],
-  move_cursor: ['x', 'y'],
+  hover: ['x', 'y'],
   click: ['x', 'y'],
   drag: ['from_x', 'from_y', 'to_x', 'to_y'],
   scroll: ['x', 'y'],

@@ -981,8 +981,13 @@ it('reuses an idle worker while it has retained output and starts fresh after ex
 
     await fs.writeFile(path.join(home, 'release'), '')
     await completed.promise
+    const lifetime = new AbortController()
+    manager.prewarm({ toolkitId: 'fixture', toolId: 'state', profileName: 'a' }, lifetime.signal)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect((await next('a', 'five')).output['result']).toMatchObject({ count: 4 })
+    lifetime.abort()
     await vi.advanceTimersByTimeAsync(60_000)
-    expect((await next('a', 'five')).output['result']).toMatchObject({ count: 1 })
+    expect((await next('a', 'six')).output['result']).toMatchObject({ count: 1 })
     expect(await fs.readFile(path.join(home, 'disposed'), 'utf8')).toBe('a\n')
   } finally {
     vi.useRealTimers()

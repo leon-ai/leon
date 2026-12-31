@@ -31,24 +31,23 @@ it('keeps native Cua action arguments compatible with the installed driver', asy
       get_desktop_state: ['settle_ms'],
       bring_to_front: ['capture_after'],
       invoke_menu: ['wait_for_title'],
-      zoom: ['purpose', 'scope'],
-      move_cursor: ['capture_after', 'settle_ms'],
+      hover: ['capture_after', 'settle_ms'],
       click: ['capture_after', 'settle_ms', ...(process.platform === 'linux' ? ['action'] : [])],
       drag: ['capture_after', 'settle_ms'],
       scroll: ['capture_after', 'settle_ms'],
       type_text: ['capture_after', 'settle_ms', 'mode', 'method'],
       press_key: ['capture_after', 'settle_ms'],
-      hotkey: ['capture_after', 'settle_ms']
+      hotkey: ['keys', 'capture_after', 'settle_ms']
     }
     for (const name of Object.keys(manifest.functions)) {
-      if (name === COMPUTER_USE_DRAG_ELEMENTS_NAME || COMPUTER_USE_WINDOW_BATCHES.includes(name) || name === 'perform_actions' || name === 'act' || name === 'copy_text' || name === 'observe' || name === COMPUTER_USE_OPEN_APP_NAME) {
+      if (name === 'zoom' || name === COMPUTER_USE_DRAG_ELEMENTS_NAME || COMPUTER_USE_WINDOW_BATCHES.includes(name) || name === 'perform_actions' || name === 'act' || name === 'copy_text' || name === 'observe' || name === COMPUTER_USE_OPEN_APP_NAME) {
         continue
       }
 
       const definition = manifest.functions[name]
       const localParameters = hostParameters[name] ?? []
       const native = catalog.tools.find(
-        (tool: { name: string }) => tool.name === name
+        (tool: { name: string }) => tool.name === (name === 'hotkey' ? 'press_key' : name)
       )
       expect(native, name).toBeDefined()
       for (const parameter of Object.keys(definition.parameters.properties)) {
@@ -66,8 +65,8 @@ it('keeps native Cua action arguments compatible with the installed driver', asy
     }
     expect(manifest.functions.click.parameters.properties).not.toHaveProperty('element_index')
     expect(manifest.functions.click.parameters.properties).not.toHaveProperty('snapshot_id')
-    const zoom = catalog.tools.find((tool: { name: string }) => tool.name === 'zoom')
-    expect(zoom.inputSchema.properties).toHaveProperty('session')
+    const keyboard = catalog.tools.find((tool: { name: string }) => tool.name === 'press_key')
+    expect(keyboard.inputSchema.properties).toHaveProperty('modifiers')
     const click = catalog.tools.find((tool: { name: string }) => tool.name === 'click')
     const batchToken = manifest.functions.perform_actions.parameters.properties
       .steps.items.properties.parameters.properties.element_token

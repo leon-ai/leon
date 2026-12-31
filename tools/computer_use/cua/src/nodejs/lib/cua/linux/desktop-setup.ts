@@ -6,14 +6,19 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { execa } from 'execa'
 import { isWaylandSession as isCuaWaylandSession } from '@@/bridges/runtime/nodejs/desktop-pointer'
+import { WindowAccessDecision } from '../../action-contract'
 import { parseJsonRecord } from '../../utils'
 import {
   approveWindowExtension,
   LEGACY_WINDOW_UUID,
   prepareWindowExtension,
+  PROFILE_REQUEST,
+  PROFILE_SIGNATURE,
+  type SetupAction,
   WINDOW_NAME,
   WINDOW_ONLY_SHELL,
-  WINDOW_UUID
+  WINDOW_UUID,
+  windowAccessRequest
 } from './gnome/window-access'
 
 export const WAYLAND_ENV = 'CUA_DRIVER_RS_ENABLE_WAYLAND'
@@ -25,6 +30,8 @@ const EXTENSION_POLL_INTERVAL_MS = 100
 const ACTIVE_EXTENSION_PATTERN = /State: (?:ACTIVE|ENABLED)\b/
 const SHELL_SERVICE = 'org.gnome.Shell'
 const HELPER_SERVICE = 'org.cua.WinRects'
+const WINDOW_ENDPOINT = [SHELL_SERVICE, '/org/cua/WinRects', HELPER_SERVICE]
+const WINDOW_REQUEST = 'RequestWindowAccess'
 const DISABLED_EXTENSIONS_KEY = 'disabled-extensions'
 const GRANT_TIMEOUT_MS = 35_000
 const WINDOW_CAPTURE_API = 9
@@ -72,10 +79,9 @@ export class LinuxDesktopSetup {
       return CuaDesktopSetupState.Ready
     }
 
-    // Explicit owner overrides remain authoritative, including an empty value.
-    this.environment[WAYLAND_ENV] ??= '1'
-    const enabled = this.environment[WAYLAND_ENV]!.trim().toLowerCase()
-    if (!enabled || enabled === '0' || enabled === 'false') {
+    // The driver detects Wayland unless the owner explicitly opts out.
+    const enabled = this.environment[WAYLAND_ENV]?.trim().toLowerCase()
+    if (enabled === '0' || enabled === 'false') {
       return CuaDesktopSetupState.Ready
     }
     const desktops = this.environment['XDG_CURRENT_DESKTOP']
@@ -229,7 +235,8 @@ export class LinuxDesktopSetup {
       setting(DISABLED_EXTENSIONS_KEY), setting(ENABLED_EXTENSIONS_KEY),
       setting('disable-user-extensions'), setting('allow-extension-installation')
     ])
-    if (disabled.includes(WINDOW_UUID) || (disabled.includes(LEGACY_WINDOW_UUID) && !running && !current) ||
+    const replacementDisabled = disabled.includes(WINDOW_UUID)
+    if ((replacementDisabled && !legacy) || (disabled.includes(LEGACY_WINDOW_UUID) && !running && !current) ||
         allDisabled !== 'false' || installationAllowed !== 'true') {
       return running || legacy
     }
@@ -243,31 +250,41 @@ export class LinuxDesktopSetup {
       return running || legacy
     }
 
-    const prepared = await prepareWindowExtension(extensions, legacy, async (action) => {
+    const approve = async (action: SetupAction): Promise<boolean> => {
       if (this.declined) {
         return false
       }
-      onProgress?.({ source: 'log', message: `Review the GNOME prompt for ${WINDOW_NAME}.` })
+      onProgress?.({ source: 'log', message: 'Review the desktop access prompt.' })
       try {
-        this.declined = !await approveWindowExtension(this.environment, action, signal)
-      } catch (error) {
-        signal?.throwIfAborted()
-        this.declined = true
-        onProgress?.({ source: 'log', message: String(error) })
-      }
-      return !this.declined
-    })
-    if (!prepared) {
-      return legacy
-    }
-    if (!current) {
-      if (legacy) {
+        const decision = await approveWindowExtension(this.environment, signal)
+        this.declined = decision === WindowAccessDecision.Declined
         onProgress?.({
           source: 'log',
-          message: `I will switch to ${WINDOW_UUID} on first use after your next sign-in.`
+          message: `Desktop access (${action}): ${decision}.`,
+          data: { window_access_decision: decision }
         })
-        return true
+        return decision === WindowAccessDecision.Approved
+      } catch (error) {
+        signal?.throwIfAborted()
+        onProgress?.({ source: 'log', message: String(error) })
+        return false
       }
+    }
+    const prepared = await prepareWindowExtension(extensions, legacy, approve, replacementDisabled)
+    if (!prepared || (legacy && !prepared.migrate)) {
+      return legacy
+    }
+    const discovered = current.split('\n').some(line => line.trim() === `Version: ${prepared.version}`)
+    if (!discovered && legacy) {
+      // Shell can keep the previous version in memory after installation.
+      // Its active helper can still issue one-time grants until sign-in.
+      onProgress?.({
+        source: 'log',
+        message: 'One-time window access is available. Sign out and back in to load the replacement.'
+      })
+      return true
+    }
+    if (!current) {
       if (prepared.installed) {
         await this.enableForNextSession(WINDOW_UUID)
       } else if (!enabled.includes(WINDOW_UUID)) {
@@ -275,10 +292,13 @@ export class LinuxDesktopSetup {
       }
       throw new CuaDesktopSetupPendingError(WINDOW_NAME)
     }
-    if (!current.split('\n').some((line) => line.trim() === `Version: ${prepared.version}`)) {
+    if (!discovered) {
       throw new CuaDesktopSetupPendingError(WINDOW_NAME)
     }
     if (prepared.migrate) {
+      if (prepared.needsConsent && !await approve('Migrate')) {
+        return legacy
+      }
       signal?.throwIfAborted()
       await this.command('gnome-extensions', ['disable', LEGACY_WINDOW_UUID])
       if (!await this.waitForExtensionChange(() => this.isServiceFree(), signal)) {
@@ -309,14 +329,40 @@ export class LinuxDesktopSetup {
     onProgress?: ToolExecutionContext['onProgress'],
     signal?: AbortSignal
   ): Promise<CuaDesktopSetupState> {
-    onProgress?.({
-      source: 'log',
-      message: `I need permission to inspect individual windows. Review the GNOME dialog for PID ${process.pid}.`
-    })
+    // Inspect the active service, since the on-disk bundle can be newer
+    // than GNOME Shell. A denied grant must never trigger a second request.
+    const methods = await this.command('busctl', [
+      '--user', '--auto-start=no', '--no-legend', '--no-pager',
+      'introspect', ...WINDOW_ENDPOINT
+    ], false)
+    signal?.throwIfAborted()
+    const signatures = methods.split('\n').map(line => line.trim().split(/\s+/))
+    const supports = (name: string, input: string): boolean => {
+      return signatures.some(([member, kind, args, reply]) =>
+        member === '.' + name && kind === 'method' && args === input && reply === 'b')
+    }
+
+    let request: string[]
+    if (supports(PROFILE_REQUEST, PROFILE_SIGNATURE)) {
+      request = await windowAccessRequest(this.environment)
+    } else if (supports(WINDOW_REQUEST, 'u')) {
+      request = [WINDOW_REQUEST, 'u', String(process.pid)]
+    } else {
+      throw new CuaWindowAccessError(
+        'GNOME did not expose a compatible Leon Window Access permission method. Check the active extension.',
+        'method_unavailable'
+      )
+    }
+
+    if (request[0] === WINDOW_REQUEST || !request.at(-1)) {
+      onProgress?.({
+        source: 'log',
+        message: `Review the GNOME window access request for PID ${process.pid}.`
+      })
+    }
     const result = await execa('busctl', [
       '--user', '--auto-start=no', '--json=short', `--timeout=${GRANT_TIMEOUT_MS}ms`,
-      'call', SHELL_SERVICE, '/org/cua/WinRects', HELPER_SERVICE,
-      'RequestWindowAccess', 'u', String(process.pid)
+      'call', ...WINDOW_ENDPOINT, ...request
     ], {
       env: this.environment,
       reject: false,
@@ -326,8 +372,23 @@ export class LinuxDesktopSetup {
     signal?.throwIfAborted()
     const reply = parseJsonRecord(result.stdout)?.['data']
 
-    if (result.failed || !Array.isArray(reply) || reply[0] !== true) {
-      throw new CuaWindowAccessError('I did not receive permission to inspect GNOME windows.')
+    if (result.timedOut) {
+      throw new CuaWindowAccessError(
+        'The GNOME window access request timed out.',
+        'grant_timeout'
+      )
+    }
+    if (result.failed || !Array.isArray(reply) || typeof reply[0] !== 'boolean') {
+      throw new CuaWindowAccessError(
+        'I could not contact Leon Window Access through GNOME. Check the active extension.',
+        'grant_unavailable'
+      )
+    }
+    if (!reply[0]) {
+      throw new CuaWindowAccessError(
+        'GNOME did not grant window access. Check for an open dialog, a locked screen or another active worker.',
+        'grant_refused'
+      )
     }
 
     return CuaDesktopSetupState.GnomeWindows
@@ -425,4 +486,8 @@ export class CuaDesktopSetupPendingError extends Error {
 /**
  * Window helper conflicts and refused grants require owner attention.
  */
-export class CuaWindowAccessError extends Error {}
+export class CuaWindowAccessError extends Error {
+  public constructor(message: string, public readonly state = 'window_access_unavailable') {
+    super(message)
+  }
+}

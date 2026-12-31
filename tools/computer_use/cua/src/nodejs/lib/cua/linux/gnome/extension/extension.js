@@ -24,6 +24,10 @@ const INTERFACE = `<node><interface name="${BUS_NAME}">
   <method name="RequestWindowAccess">
     <arg type="u" direction="in"/><arg type="b" direction="out"/>
   </method>
+  <method name="RequestProfileAccess">
+    <arg type="u" direction="in"/><arg type="s" direction="in"/>
+    <arg type="s" direction="in"/><arg type="b" direction="out"/>
+  </method>
   <method name="GetRects"><arg type="s" direction="out"/></method>
   <method name="Activate"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
   <method name="CaptureWindow">
@@ -47,6 +51,48 @@ function workerIdentity(pid) {
   }
 
   return { started, executable: GLib.file_read_link(`/proc/${pid}/exe`) }
+}
+
+// Only a dedicated tool worker can pair. The executable or its arguments
+// alone never grant access. The local account owns the per-profile secret.
+function profileGrant(pid, scope) {
+  if (!/^[a-f0-9]{64}$/.test(scope)) {
+    return null
+  }
+  const [, bytes] = GLib.file_get_contents(`/proc/${pid}/cmdline`)
+  const args = new TextDecoder().decode(bytes).split('\0')
+  if (args.slice(-7).join(' ') !== '--runtime tool --toolkit computer_use --tool cua ') {
+    return null
+  }
+
+  return Gio.File.new_for_path(GLib.build_filenamev([
+    GLib.get_user_config_dir(), 'leon-window-access', scope
+  ]))
+}
+
+function matchesGrant(file, scope, proof, pid, worker) {
+  if (!file || !proof) {
+    return false
+  }
+  try {
+    const [, secret] = file.load_contents(null)
+    const message = JSON.stringify([scope, String(pid), worker.started, worker.executable])
+    return secret.length === 64 && proof === GLib.compute_hmac_for_string(
+      GLib.ChecksumType.SHA256, secret, message, -1)
+  } catch {
+    return false
+  }
+}
+
+function remember(file) {
+  const directory = file.get_parent()
+  if (!directory.query_exists(null)) {
+    directory.make_directory_with_parents(null)
+    directory.set_attribute_uint32('unix::mode', 0o700, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null)
+  }
+  const secret = (GLib.uuid_string_random() + GLib.uuid_string_random()).replaceAll('-', '')
+  file.replace_contents(new TextEncoder().encode(secret), null, false,
+    Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, null)
 }
 
 function targetActor(id) {
@@ -106,6 +152,7 @@ export default class LeonWindows extends Extension {
       Gio.bus_unwatch_name(this._watch)
     }
     this._watch = 0
+    this._grant = null
     this._pid = null
     this._worker = null
     this._sender = null
@@ -118,26 +165,46 @@ export default class LeonWindows extends Extension {
   // The requesting process and the native SDK share a PID. The D-Bus
   // connection that carries the first SDK call owns the grant until exit.
   RequestWindowAccessAsync([pid], invocation) {
+    this.RequestProfileAccessAsync([pid, '', ''], invocation)
+  }
+
+  RequestProfileAccessAsync([pid, scope, proof], invocation) {
     if (!pid || !available() || this._finish || this._sender) {
       reply(invocation, '(b)', this._pid === pid && !!this._sender && available())
       return
     }
 
-    let worker
+    let worker, grant
     try {
       worker = workerIdentity(pid)
+      grant = profileGrant(pid, scope)
     } catch {
       reply(invocation, '(b)', false)
       return
     }
 
     this._revoke()
+    const approve = (file) => {
+      this._pid = pid
+      this._worker = worker
+      this._grant = file
+      this._expires = GLib.get_monotonic_time() + CONNECT_US
+    }
+    if (matchesGrant(grant, scope, proof, pid, worker)) {
+      approve(grant)
+      reply(invocation, '(b)', true)
+      return
+    }
+
+    const persistence = grant
+      ? ' Remember allows future workers for this local profile. Disable Leon Window Access in Extensions to stop access.'
+      : ''
     const dialog = new ModalDialog({ styleClass: 'access-dialog' })
     dialog.contentLayout.add_child(new MessageDialogContent({
       title: 'Allow window access?',
-      description: `${worker.executable} (PID ${pid}) wants to read window titles, capture individual windows and switch focus. Allow only if the PID matches your request in Leon.`
+      description: `${worker.executable} (PID ${pid}) wants to read window titles, capture individual windows and switch focus. Check the PID shown by Leon.${persistence}`
     }))
-    const finish = (allow) => {
+    const finish = (allow, persist = false) => {
       if (this._finish !== finish) {
         return
       }
@@ -146,9 +213,18 @@ export default class LeonWindows extends Extension {
       Gio.bus_unwatch_name(watch)
       dialog.close()
       if (allow) {
-        this._pid = pid
-        this._worker = worker
-        this._expires = GLib.get_monotonic_time() + CONNECT_US
+        try {
+          const current = workerIdentity(pid)
+          if (current.started !== worker.started || current.executable !== worker.executable) {
+            throw new Error('The worker changed during approval.')
+          }
+          if (persist) {
+            remember(grant)
+          }
+          approve(persist ? grant : null)
+        } catch {
+          allow = false
+        }
       }
       reply(invocation, '(b)', allow)
     }
@@ -160,7 +236,10 @@ export default class LeonWindows extends Extension {
       invocation.get_sender(), Gio.BusNameWatcherFlags.NONE, null, () => finish(false))
     this._finish = finish
     dialog.addButton({ label: 'Deny', key: Clutter.KEY_Escape, action: () => finish(false) })
-    dialog.addButton({ label: 'Allow', action: () => finish(true) })
+    dialog.addButton({ label: 'Allow once', action: () => finish(true) })
+    if (grant) {
+      dialog.addButton({ label: 'Remember', action: () => finish(true, true) })
+    }
     if (!dialog.open()) {
       finish(false)
     }
@@ -169,6 +248,9 @@ export default class LeonWindows extends Extension {
   async _authorize(invocation, action) {
     const sender = invocation.get_sender()
     try {
+      if (this._grant && !this._grant.query_exists(null)) {
+        this._revoke()
+      }
       if (!this._pid || !available()) {
         throw new Error('The desktop is unavailable or access has not been granted.')
       }

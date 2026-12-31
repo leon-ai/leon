@@ -139,19 +139,15 @@ export function describeModelCoordinateSpace(
     source_screenshot_width: transform.source.width,
     source_screenshot_height: transform.source.height,
     coordinate_space: 'attached_model_image',
-    image_kind: transform.fromZoom ? 'zoom_crop' : bounds ? 'full_window' : 'desktop',
-    ...(!transform.fromZoom && !bounds ? {
+    image_kind: bounds ? 'full_window' : 'desktop',
+    ...(!bounds ? {
       capture_target: { kind: 'desktop', display_id: 'primary' },
       text_extraction_hint: 'Use this desktop image to locate the source, not to transcribe exact text or URLs. Next inspect accessibility with get_window_state(include_screenshot=false), then if the text is missing right-click the source using these desktop pixels and target={kind:"desktop",display_id:"primary"}; inspect the menu and use copy_text on Copy. A failed window capture does not prevent this desktop Copy path. OCR is the fallback after accessibility and copying fail, not the next step after this screenshot.'
-    } : {}),
-    ...(transform.fromZoom ? {
-      zoomed: true,
-      zoom_hint: 'This is a window crop. When present, yellow x/y guides label actual crop pixels, not controls. Locate the target center against these guides before clicking; do not guess from the earlier image. Pass crop pixels directly with the same pid/window_id, including inside copy_text. Do not calculate scale/offset or convert to window coordinates; Leon already maps the crop. For unsupported pixel actions or another zoom, first get a full-window screenshot.'
     } : {}),
     coordinate_hint: `Use only this attached image's pixels: x=0..${transform.model.width - 1}, y=0..${transform.model.height - 1}. Use current elements or pixel_center; never source dimensions, old images or normalized coordinates.`,
     // Ground uncertain positions before delivery rather than relying on
     // post-action no-op detection to correct a guessed click.
-    ...(!transform.fromZoom && bounds ? {
+    ...(bounds ? {
       grounding_hint: 'Locate controls in this image; layout changes invalidate old positions. Re-locate ineffective typing before retrying. Use zoom for small controls, not as the default text-extraction step; pass crop pixels with capture_target directly without conversion.'
     } : {})
   }

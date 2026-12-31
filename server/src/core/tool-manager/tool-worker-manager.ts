@@ -48,7 +48,7 @@ interface Worker {
   lifetime?: ToolRuntimeLifetime
   idleTimer?: NodeJS.Timeout
   idleRetirement?: Promise<void>
-  retainedResources: Set<string>
+  retainedResources: Set<string | AbortSignal>
   progress: Map<string, {
     receive: (progress: ToolRuntimeProgress) => void
     streams: Set<string>
@@ -122,13 +122,27 @@ export class ToolWorkerManager {
    * Start only the IPC bridge for a shared tool. The worker imports and
    * prepares the tool on the first authorized execution, never on standby.
    */
-  public prewarm(context: WorkerIdentity): void {
-    if (this.closing) return
+  public prewarm(context: WorkerIdentity, lifetime?: AbortSignal): void {
+    if (this.closing || lifetime?.aborted) {
+      return
+    }
     const key = this.workerKey(context)
-    if (this.workers.has(key)) return
     try {
-      const worker = this.create(context, key)
-      worker.lifetime = ToolRuntimeLifetime.Idle
+      const worker = this.workers.get(key) ?? this.create(context, key)
+      worker.lifetime ??= ToolRuntimeLifetime.Idle
+      if (lifetime && !worker.idleRetirement && !worker.retainedResources.has(lifetime)) {
+        // A conversation can pause for longer than the worker idle timeout.
+        // Keep its approved connection without simulating tool activity.
+        clearTimeout(worker.idleTimer)
+        delete worker.idleTimer
+        worker.retainedResources.add(lifetime)
+        const release = (): void => {
+          worker.retainedResources.delete(lifetime)
+          this.scheduleIdleRetirement(worker)
+        }
+        lifetime.addEventListener('abort', release, { once: true })
+        void worker.closed.then(() => lifetime.removeEventListener('abort', release))
+      }
       this.scheduleIdleRetirement(worker)
     } catch {
       // An optional warmup must not prevent the normal dispatch from trying.

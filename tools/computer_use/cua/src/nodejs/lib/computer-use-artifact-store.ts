@@ -76,13 +76,14 @@ export class ComputerUseArtifactStore {
 
 
   /**
-   * Read the original capture without action markers or the native zoom cap.
+   * Preserve the original pixels for reading. Only action previews need guides.
    * This is evidence from the last observation, not a fresh desktop capture.
    */
-  public async createReadingCrop(
+  public async createCrop(
     input: ToolExecutionContext,
     region: Record<string, unknown>,
-    transform: ComputerUseImageTransform
+    transform: ComputerUseImageTransform,
+    guides: boolean
   ): Promise<{
     width: number
     height: number
@@ -91,7 +92,7 @@ export class ComputerUseArtifactStore {
     artifacts: PersistedComputerUseImages['artifacts']
     modelFiles: PersistedComputerUseImages['modelFiles']
   }> {
-    if (!transform.artifactPath || transform.fromZoom || transform.sourceOffset) {
+    if (!transform.artifactPath || transform.sourceOffset) {
       throw new Error('Zoom requires an original window or desktop capture and FFmpeg. Observe the target again.')
     }
     let x = Number(region['x1']), y = Number(region['y1'])
@@ -127,13 +128,18 @@ export class ComputerUseArtifactStore {
       '-frames:v', '1', '-y', artifactPath
     ])
     const image = await fs.promises.readFile(artifactPath)
+    const preview = guides ? await this.createModelImage(
+      artifactPath, 'png', { content: image, mediaType: 'image/png' },
+      { width: outputWidth, height: outputHeight }, null, ComputerUseSetOfMarkMode.Auto, true
+    ) : undefined
+
     return {
-      width: outputWidth,
-      height: outputHeight,
+      width: preview?.dimensions?.width ?? outputWidth,
+      height: preview?.dimensions?.height ?? outputHeight,
       source: { width, height },
       sourceOffset: { x, y },
       artifacts: [{ path: artifactPath, mime_type: 'image/png', size_bytes: image.byteLength }],
-      modelFiles: [{ dataBase64: image.toString('base64'), mediaType: 'image/png', filename: path.basename(artifactPath), visualDetail: 'high' }]
+      modelFiles: [{ dataBase64: preview?.dataBase64 ?? image.toString('base64'), mediaType: 'image/png', filename: path.basename(artifactPath), visualDetail: 'high' }]
     }
   }
 
@@ -240,7 +246,7 @@ export class ComputerUseArtifactStore {
                 sourceDimensions,
                 action === 'get_window_state' ? structuredResult : null,
                 setOfMarkMode,
-                action === 'zoom'
+                false
               )
             : {
                 dataBase64: image.dataBase64,
@@ -276,8 +282,7 @@ export class ComputerUseArtifactStore {
         ? {
             source: sourceDimensions,
             model: latestImage.modelDimensions,
-            artifactPath: latestImage.artifact.path,
-            ...(action === 'zoom' ? { fromZoom: true } : {})
+            artifactPath: latestImage.artifact.path
           }
         : null
 
@@ -304,12 +309,12 @@ export class ComputerUseArtifactStore {
     action: string,
     result: Record<string, unknown> | null
   ): ComputerUseImageDimensions | null {
-    if (action !== 'get_window_state' && action !== 'get_desktop_state' && action !== 'zoom') {
+    if (action !== 'get_window_state' && action !== 'get_desktop_state') {
       return null
     }
 
-    const width = result?.[action === 'zoom' ? 'width' : 'screenshot_width']
-    const height = result?.[action === 'zoom' ? 'height' : 'screenshot_height']
+    const width = result?.['screenshot_width']
+    const height = result?.['screenshot_height']
     return typeof width === 'number' &&
       Number.isFinite(width) &&
       width > 0 &&

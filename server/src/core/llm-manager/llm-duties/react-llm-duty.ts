@@ -358,6 +358,7 @@ export class ReActLLMDuty extends LLMDuty {
   private readonly deadlineAt: number | undefined
   private runBudget: AgentRunBudget | undefined
   private getOwnerMessageSignal: (() => AbortSignal) | undefined
+  private interactionWorker?: AbortController
   private agentTurnSignal: AbortSignal | undefined
   private readonly files: ReactLLMDutyParams['files']
   private readonly onProgressEvent:
@@ -1313,6 +1314,8 @@ export class ReActLLMDuty extends LLMDuty {
       return null
     } finally {
       this.runBudget?.dispose()
+      this.interactionWorker?.abort()
+      delete this.interactionWorker
       agentTurn?.close()
       this.getOwnerMessageSignal = undefined
       this.agentTurnSignal = undefined
@@ -1334,7 +1337,13 @@ export class ReActLLMDuty extends LLMDuty {
       toolkitId === BROWSER_USE_TOOLKIT_ID ? BROWSER_USE_TOOL_ID : undefined
     if (toolId && !this.backgroundTools &&
         TOOLKIT_REGISTRY.getToolDeviceSelection(toolkitId, toolId) === CORE_DEVICE_SELECTION) {
-      TOOL_WORKER_MANAGER.prewarm({ toolkitId, toolId, profileName: getActiveProfileName() })
+      if (toolkitId === COMPUTER_USE_TOOLKIT_ID) {
+        this.interactionWorker ??= new AbortController()
+      }
+      TOOL_WORKER_MANAGER.prewarm(
+        { toolkitId, toolId, profileName: getActiveProfileName() },
+        toolkitId === COMPUTER_USE_TOOLKIT_ID ? this.interactionWorker?.signal : undefined
+      )
     }
   }
 

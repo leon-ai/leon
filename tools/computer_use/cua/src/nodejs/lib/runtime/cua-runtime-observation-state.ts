@@ -13,6 +13,7 @@ import type { ObservedControls } from '../computer-use-action-sequence'
 import { supportsSelection } from '../native-batch'
 import { COMPUTER_USE_COORDINATE_FIELDS, COMPUTER_USE_VISUAL_STATE_LIMIT } from '../constants'
 import { getVisualTransformKey, mapComputerUseCoordinateToSource } from '../computer-use-coordinate-mapper'
+import { MACOS_ACCESSIBILITY, runAutomationScript } from '../cua/macos/automation/automation'
 import { SAVE_NAME_ID, SAVE_PANEL_ID, OPEN_PANEL_ID, FOLDER_SHEET_ID } from '../cua/macos/automation/save-panel'
 import { CuaDesktopSetupState } from '../cua/cua-desktop-setup'
 import { asRecord, hasText, hasWindowTree, isWindowId } from '../utils'
@@ -20,6 +21,45 @@ import { hasOnlyWindowChrome } from './cua-runtime-observation-output'
 
 const LATEST_SNAPSHOT = 'latest'
 const MAX_ROW_BUTTON_HINTS = 8
+
+// Some macOS snapshots omit AXFocused. Verify the foreground document
+// independently without activating a window or reading a protected field.
+const MAX_EDITOR_CHARACTERS = 8_192
+const FOCUSED_EDITOR = `${MACOS_ACCESSIBILITY}
+function run([processId, windowId, title]) {
+  const pid = Number(processId)
+  if ($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !== pid) {
+    return
+  }
+  const app = $.AXUIElementCreateApplication(pid)
+  const window = read(app, 'AXFocusedWindow')
+  const field = read(app, 'AXFocusedUIElement')
+  if (!window || !field || ObjC.unwrap(read(window, 'AXTitle')) !== title ||
+      ObjC.unwrap(read(field, 'AXRole')) !== 'AXTextArea' ||
+      ObjC.unwrap(read(field, 'AXProtectedContent')) ||
+      ObjC.unwrap(read(field, 'AXEnabled')) === false) {
+    return
+  }
+  const owner = read(field, 'AXWindow')
+  if (!owner || !$.CFEqual(owner, window)) {
+    return
+  }
+  const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0)
+  const front = ObjC.deepUnwrap(ObjC.castRefToObject(list)).find(item =>
+    item.kCGWindowOwnerPID === pid && item.kCGWindowLayer === 0)
+  if (!front || front.kCGWindowNumber !== Number(windowId)) {
+    return
+  }
+  const count = ObjC.unwrap(read(field, 'AXNumberOfCharacters'))
+  if (!Number.isInteger(count) || count > ${MAX_EDITOR_CHARACTERS}) {
+    return
+  }
+  const value = ObjC.unwrap(read(field, 'AXValue'))
+  if (typeof value === 'string' && value.length === count) {
+    return JSON.stringify({ role: 'AXTextArea', label: ObjC.unwrap(read(field, 'AXIdentifier')), value })
+  }
+}
+`
 
 const DISPLAY_FORMAT = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 21 })
 const DISPLAY_PARTS = DISPLAY_FORMAT.formatToParts(1_234.5)
@@ -307,7 +347,7 @@ export class ObservationState {
       const source = hasText(from) && points?.get(from)
       const destination = hasText(to) && points?.get(to)
       if (!source || !destination || from === to || Object.keys(extra).length ||
-          !runtime.revisionActions.has(action) || !transform || transform.fromZoom || transform.sourceOffset) {
+          !runtime.revisionActions.has(action) || !transform || transform.sourceOffset) {
         throw new Error('No drag was sent. Observe this exact window with live=false, include_screenshot=true and no query. Use two distinct tokens from that full capture.')
       }
       // The normal dispatch path attaches this snapshot's UI revision.
@@ -324,7 +364,7 @@ export class ObservationState {
     // the row. Use its original pixels once, never a second click on retry.
     const token = parameters['element_token']
     if (action === 'click' && hasText(token) && transform.captureId && runtime.supportsCaptureId &&
-        !transform.fromZoom && !transform.sourceOffset && parameters['action'] == null &&
+        !transform.sourceOffset && parameters['action'] == null &&
         parameters['modifier'] == null && parameters['modifiers'] == null && (parameters['count'] ?? 1) === 1 &&
         (parameters['button'] ?? 'left') === 'left' && parameters['x'] == null && parameters['y'] == null) {
       const point = this.revisions.get(key)?.dragPoints?.get(token)
@@ -335,22 +375,12 @@ export class ObservationState {
       }
     }
     const mappedParameters = { ...parameters }
-    // Crop padding belongs to the native driver, not to Leon's image scaler.
-    // Never let model-supplied flags reinterpret a full-window observation.
-    delete mappedParameters['from_zoom']
     const hasPixels = fields.some((field) => typeof parameters[field] === 'number')
     // A capture is consumed atomically on pixel delivery. Keeping its ID
     // until the next observation lets the driver refuse a repeated stale click.
     if (hasPixels && (action === 'click' || action === 'type_text') && runtime.supportsCaptureId &&
-        transform.captureId && !transform.fromZoom) {
+        transform.captureId) {
       mappedParameters['capture_id'] = transform.captureId
-    }
-    if (transform.fromZoom && hasPixels) {
-      const nativeAction = action === 'type_text' ? 'click' : action
-      if (!runtime.zoomCapableActions.has(nativeAction)) {
-        throw new Error(`${action} cannot use zoom coordinates. Take a fresh full-window screenshot before this action.`)
-      }
-      mappedParameters['from_zoom'] = true
     }
     for (const field of fields) {
       const value = mappedParameters[field]
@@ -387,7 +417,7 @@ export class ObservationState {
     state: Record<string, unknown> | null,
     compacted?: Record<string, unknown>
   ): void {
-    if (action !== 'get_window_state' && action !== 'get_desktop_state' && action !== 'zoom') {
+    if (action !== 'get_window_state' && action !== 'get_desktop_state') {
       return
     }
     if (!transform) {
@@ -398,10 +428,6 @@ export class ObservationState {
 
     if (hasText(state?.['capture_id'])) {
       transform.captureId = state['capture_id']
-    }
-    const scale = state?.['scale_factor']
-    if (action === 'get_desktop_state' && typeof scale === 'number' && Number.isFinite(scale) && scale > 0) {
-      transform.desktopScale = scale
     }
     if (action === 'get_window_state') {
       transform.windowBounds = asRecord(state?.['window_bounds'] ?? compacted?.['window_bounds']) ?? undefined
@@ -485,6 +511,25 @@ export class ObservationState {
       }
     }
 
+    // Markdown omits keyboard focus. Bind a unique focused control to
+    // this snapshot before dropping the geometry and structured rows.
+    if (Array.isArray(state['elements']) && !state['focused_element']) {
+      const focused = state['elements'].filter(element => element?.focused === true)
+      if (focused.length === 1) {
+        const { element_token, label, role, value, enabled } = focused[0]
+        state['focused_element'] = { element_token, label, role, value, enabled }
+      } else if (!focused.length && process.platform === 'darwin' && !parameters['query'] &&
+          isWindowId(state['pid']) && isWindowId(state['window_id']) && hasText(state['window_title']) &&
+          state['elements'].some(element => element?.role === 'AXTextArea')) {
+        const editor = await runAutomationScript(FOCUSED_EDITOR, [
+          String(state['pid']), String(state['window_id']), state['window_title']
+        ], input.signal).catch(() => '')
+        input.signal?.throwIfAborted()
+        if (editor) {
+          state['focused_element'] = JSON.parse(editor)
+        }
+      }
+    }
     if (Array.isArray(state['elements']) && hasText(state['tree_markdown']) && parameters['tree_format'] === 'markdown') {
       if (process.platform === 'darwin' && hasWindowTree(state, parameters)) {
         // Surface the matching batch at the point of use, before the long tree.
@@ -553,6 +598,9 @@ export class ObservationState {
           if (binding && binding.snapshot === id) {
             popover = getPopoverTokens(state['elements'])
             binding.popoverTokens = popover
+            if (popover?.textFields.size) {
+              state['popover_text_fields'] = [...popover.textFields]
+            }
           }
         }
         this.observedControls = {

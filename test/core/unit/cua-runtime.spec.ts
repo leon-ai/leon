@@ -39,7 +39,7 @@ interface FakeDriver {
   callTool: ReturnType<typeof vi.fn<DriverCall>>
   isAvailable: ReturnType<typeof vi.fn>
   listToolsJson: ReturnType<typeof vi.fn>
-  setAgentCursorEnabled: ReturnType<typeof vi.fn>
+  setAgentCursor: ReturnType<typeof vi.fn>
   shutdown: ReturnType<typeof vi.fn>
   uniffiDestroy: ReturnType<typeof vi.fn>
 }
@@ -67,7 +67,7 @@ function createDriver(result: Record<string, unknown>): FakeDriver {
         ]
       })
     ),
-    setAgentCursorEnabled: vi.fn().mockResolvedValue({
+    setAgentCursor: vi.fn().mockResolvedValue({
       text: '',
       images: [],
       structuredJson: '{}',
@@ -356,8 +356,8 @@ describe('CuaRuntime', () => {
     expect(driver.callTool.mock.calls.map(([name]) => name)).toEqual([
       'get_desktop_state',
       'click',
-      ...(mode === 'replace' ? ['hotkey'] : []),
-      ...(method === 'paste' ? ['clipboard_write', 'hotkey'] : ['type_text'])
+      ...(mode === 'replace' ? ['press_key'] : []),
+      ...(method === 'paste' ? ['clipboard_write', 'press_key'] : ['type_text'])
     ])
     expect(JSON.parse(driver.callTool.mock.calls[1]![1])).toEqual({
       target: { kind: 'desktop', display_id: 'primary' },
@@ -367,7 +367,7 @@ describe('CuaRuntime', () => {
     expect(JSON.parse(driver.callTool.mock.calls.at(-1)![1])).toEqual({
       target: { kind: 'desktop', display_id: 'primary' },
       ...(method === 'paste'
-        ? { keys: [process.platform === 'darwin' ? 'cmd' : 'ctrl', 'v'] }
+        ? { modifiers: [process.platform === 'darwin' ? 'cmd' : 'ctrl'], key: 'v' }
         : { text: 'OpenRouter' })
     })
     if (method === 'paste') {
@@ -377,7 +377,7 @@ describe('CuaRuntime', () => {
     if (mode === 'replace') {
       expect(JSON.parse(driver.callTool.mock.calls[2]![1])).toEqual({
         target: { kind: 'desktop', display_id: 'primary' },
-        keys: [process.platform === 'darwin' ? 'cmd' : 'ctrl', 'a']
+        key: 'a', modifiers: [process.platform === 'darwin' ? 'cmd' : 'ctrl']
       })
     }
 
@@ -417,7 +417,7 @@ describe('CuaRuntime', () => {
       } : null
     } : {})
     driver.listToolsJson.mockResolvedValue(JSON.stringify({
-      tools: ['type_text', 'hotkey', 'click'].map((name) => ({
+      tools: ['type_text', 'press_key', 'click'].map((name) => ({
         name, inputSchema: { properties: { delivery_mode: {} } }
       }))
     }))
@@ -444,7 +444,9 @@ describe('CuaRuntime', () => {
       if (action === 'list_windows') {
         state['windows'] = [{ ...win, window_id: scenario === 'wrong window' ? 8 : 7, is_on_screen: true }]
       }
-      if (action === 'hotkey') selected = true
+      if (action === 'press_key') {
+        selected = true
+      }
       if (action === 'type_text' && scenario !== 'unchanged value') value = args.text
       return { structuredJson: JSON.stringify(state), text: '', images: [], isError: false, degraded: false }
     })
@@ -491,12 +493,12 @@ describe('CuaRuntime', () => {
       return
     }
     if (!sheet || !HAS_NATIVE_SHEETS) {
-      expect(writes.map(([name]) => name)).toEqual(['click', 'hotkey', 'type_text', 'press_key'])
+      expect(writes.map(([name]) => name)).toEqual(['click', 'press_key', 'type_text', 'press_key'])
       expect(JSON.parse(sent![1]).delivery_mode).toBe('foreground')
       return
     }
-    const expected = success ? ['hotkey', 'type_text', 'press_key']
-      : scenario === 'unchanged value' ? ['hotkey', 'type_text'] : scenario === 'focus moved' ? ['hotkey'] : []
+    const expected = success ? ['press_key', 'type_text', 'press_key']
+      : scenario === 'unchanged value' ? ['press_key', 'type_text'] : scenario === 'focus moved' ? ['press_key'] : []
     expect(writes.map(([name]) => name)).toEqual(expected)
     if (sent) expect(JSON.parse(sent[1])).toMatchObject({
       element_token: `s${reads - 1}:1`, delivery_mode: 'background', text: 'Report'
@@ -859,9 +861,9 @@ describe('CuaRuntime', () => {
     expect(driver.callTool.mock.calls[0]![0]).toBe('start_session')
     expect(sessionInput.session.startsWith('leon-')).toBe(true)
     expect(sessionInput.session).toHaveLength(17)
-    expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled))
+    expect(driver.setAgentCursor.mock.calls.map(([value]) => value.enabled))
       .toEqual([false, false, false, false])
-    expect(driver.setAgentCursorEnabled).toHaveBeenCalledWith({
+    expect(driver.setAgentCursor).toHaveBeenCalledWith({
       session: sessionInput.session,
       enabled: false
     })
@@ -897,9 +899,9 @@ describe('CuaRuntime', () => {
     expect((await provider.execute(input)).success).toBe(false)
     const click = driver.callTool.mock.calls.find(([action]) => action === 'click')
     expect(JSON.parse(click![1])).not.toHaveProperty('action')
-    expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([true, false])
+    expect(driver.setAgentCursor.mock.calls.map(([value]) => value.enabled)).toEqual([true, false])
     await provider.execute({ ...input, functionName: 'get_window_state', parameters: { pid: 42, window_id: 7 } })
-    expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([true, false, false, false])
+    expect(driver.setAgentCursor.mock.calls.map(([value]) => value.enabled)).toEqual([true, false, false, false])
     expect(driver.callTool.mock.calls.filter(([name]) => name === 'start_session')).toHaveLength(1)
     await provider.dispose()
     expect(driver.shutdown).toHaveBeenCalledOnce()
@@ -907,7 +909,7 @@ describe('CuaRuntime', () => {
 
   it('does not fail delivered input when cursor cleanup throws and retries at disposal', async () => {
     const driver = createDriver({ images: [], text: '', isError: false, structuredJson: '{}' })
-    driver.setAgentCursorEnabled.mockResolvedValueOnce({ images: [], text: '', isError: false })
+    driver.setAgentCursor.mockResolvedValueOnce({ images: [], text: '', isError: false })
       .mockRejectedValueOnce(new Error('Overlay unavailable'))
     const provider = new CuaRuntime(async () => driver as never)
     const result = await provider.execute({
@@ -916,7 +918,7 @@ describe('CuaRuntime', () => {
     })
     expect(result.success).toBe(true)
     await provider.dispose()
-    expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([false, false, false])
+    expect(driver.setAgentCursor.mock.calls.map(([value]) => value.enabled)).toEqual([false, false, false])
     expect(driver.shutdown).toHaveBeenCalledOnce()
     expect(driver.uniffiDestroy).toHaveBeenCalledOnce()
   })
@@ -993,7 +995,7 @@ describe('CuaRuntime', () => {
       ['start_session', '{}'],
       ['list_windows', '{"pid":42}']
     ])
-    expect(driver.setAgentCursorEnabled).not.toHaveBeenCalled()
+    expect(driver.setAgentCursor).not.toHaveBeenCalled()
   })
 
   it('bounds implicit recovery to one retry and reports a technical blocker', async () => {
@@ -1483,7 +1485,7 @@ describe('CuaRuntime', () => {
       const blocked = await runtime.execute({ ...context, functionName: 'act',
         parameters: { target, steps: [{ key: 'escape' }] } })
       expect(blocked.output['error_code']).toBe('foreground_changed')
-      expect(driver.setAgentCursorEnabled).not.toHaveBeenCalledWith(expect.objectContaining({ enabled: true }))
+      expect(driver.setAgentCursor).not.toHaveBeenCalledWith(expect.objectContaining({ enabled: true }))
 
       const parameters = { element_token: scenario === 'wrong cancel token' ? token : cancel, action: 'cancel' }
       const dismissed = await runtime.execute({ ...context, functionName: 'act',
@@ -1494,7 +1496,7 @@ describe('CuaRuntime', () => {
       expect(sent).toHaveLength(allowed ? 1 : 0)
       if (allowed) {
         expect(JSON.parse(sent[0]![1])).toMatchObject({ target, ...parameters, ui_tree_revision: 12 })
-        expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([true, false])
+        expect(driver.setAgentCursor.mock.calls.map(([value]) => value.enabled)).toEqual([true, false])
       }
       await runtime.dispose()
       return
@@ -1678,7 +1680,7 @@ describe('CuaRuntime', () => {
 
     expect(driver.callTool.mock.calls.map(([name]) => name)).toEqual([
       'start_session',
-      'hotkey',
+      'press_key',
       'type_text',
       'press_key',
       'get_window_state'
@@ -1687,8 +1689,8 @@ describe('CuaRuntime', () => {
     expect(JSON.parse(String(typing[1]))).toMatchObject({
       target: { kind: 'window', pid: 42, window_id: 7 }, text: 'Leon'
     })
-    expect(driver.setAgentCursorEnabled.mock.calls.map(([value]) => value.enabled)).toEqual([false, false])
-    expect(driver.setAgentCursorEnabled.mock.invocationCallOrder[1])
+    expect(driver.setAgentCursor.mock.calls.map(([value]) => value.enabled)).toEqual([false, false])
+    expect(driver.setAgentCursor.mock.invocationCallOrder[1])
       .toBeLessThan(driver.callTool.mock.invocationCallOrder.at(-1)!)
     expect(result).toMatchObject({
       success: true,
@@ -1878,7 +1880,7 @@ describe('CuaRuntime', () => {
     ] } })
     expect(result.success).toBe(!tab)
     expect(driver.callTool.mock.calls.map(([name]) => name)).toEqual(tab ? [] :
-      ['start_session', 'click', 'hotkey', 'type_text', 'get_desktop_state'])
+      ['start_session', 'click', 'press_key', 'type_text', 'get_desktop_state'])
     if (!tab) expect(JSON.parse(driver.callTool.mock.calls[3]![1])).toEqual({ target, text: '86.94' })
     for (const artifact of [...observation.output['artifacts'] as Array<{ path: string }>,
       ...(result.output['artifacts'] as Array<{ path: string }> || [])]) {
@@ -2336,11 +2338,11 @@ describe('CuaRuntime', () => {
         session: sessionInput.session
       })
     ])
-    expect(driver.setAgentCursorEnabled).toHaveBeenNthCalledWith(1, {
+    expect(driver.setAgentCursor).toHaveBeenNthCalledWith(1, {
       session: sessionInput.session,
       enabled
     })
-    expect(driver.setAgentCursorEnabled).toHaveBeenLastCalledWith({ session: sessionInput.session, enabled: false })
+    expect(driver.setAgentCursor).toHaveBeenLastCalledWith({ session: sessionInput.session, enabled: false })
     await provider.dispose()
   })
 
@@ -2413,14 +2415,14 @@ describe('native input contracts', () => {
     ])
   })
 
-  it('routes an explicit semantic double click without passing pixel count or the target wrapper', async () => {
+  it('keeps the target and count on a semantic double click', async () => {
     const driver = createDriver({ images: [], text: '', structuredJson: '{}', isError: false })
     const runtime = new CuaRuntime(async () => driver as never)
     const parameters = { target, count: 2, element_token: 's00000001:1', capture_after: false }
     await runtime.execute({ ...input, functionName: 'click', parameters })
     const [name, raw] = driver.callTool.mock.calls.at(-1)!
-    expect(name).toBe('double_click')
-    expect(JSON.parse(raw)).toEqual({ pid: 42, window_id: 7, element_token: parameters.element_token,
+    expect(name).toBe('click')
+    expect(JSON.parse(raw)).toEqual({ target, count: 2, element_token: parameters.element_token,
       delivery_mode: 'foreground', session: expect.any(String) })
   })
 

@@ -2,6 +2,26 @@ import { isAbsolute } from 'node:path'
 
 import { asRecord, hasText } from './utils'
 
+/**
+ * Use the same native shortcut for direct input, text replacement and batches.
+ */
+export function shortcutParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  const { keys, ...target } = parameters
+  if (!Array.isArray(keys) || keys.length < 2 || !keys.every(hasText)) {
+    throw new Error('A shortcut requires modifiers followed by one key.')
+  }
+  return { ...target, key: keys.at(-1), modifiers: keys.slice(0, -1) }
+}
+
+/**
+ * Extension consent is separate from a worker's permission to read windows.
+ */
+export enum WindowAccessDecision {
+  Approved = 'approved',
+  Declined = 'declined',
+  Dismissed = 'dismissed'
+}
+
 export const MACOS_FOLDER_SHORTCUT = ['cmd', 'shift', 'g']
 const COMPUTER_USE_SEQUENCE_TARGET_FIELDS = [
   'target', 'pid', 'window_id', 'display_id', 'scope'
@@ -9,6 +29,7 @@ const COMPUTER_USE_SEQUENCE_TARGET_FIELDS = [
 
 export const COMPUTER_USE_FOCUSED_SEQUENCE_NAME = 'act'
 export const LIVE_INPUT_NOT_SENT = 'live_input_not_sent'
+export const TEXT_FOCUS_UNVERIFIED = 'text_focus_unverified'
 export const REFUSED_CONTROL_CODES = new Set(['element_disabled', 'stale_element_token'])
 export const COMPUTER_USE_BUTTONS_NAME = 'press_buttons'
 export const COMPUTER_USE_SAVE_PANEL_NAME = 'prepare_save'
@@ -21,7 +42,7 @@ export const COMPUTER_USE_OPEN_APP_NAME = 'open_app'
  */
 export const COMPUTER_USE_CAPTURE_ACTIONS = new Set([
   'copy_text',
-  'move_cursor',
+  'hover',
   'invoke_menu',
   'click',
   'drag',
@@ -122,7 +143,9 @@ export function expandComputerUseSequenceSteps(
   // expansion drives local execution and the agent's partial-retry checks.
   if (points != null) {
     if (focus || steps.length || buttons != null || filePanel != null || openPath != null || select != null ||
-        !Array.isArray(points) || points.length < 2 || !points.every((point) =>
+        !Array.isArray(points) || !points.length ||
+        (points.length === 1 && (!Array.isArray(points[0]) || points[0].length !== 4)) ||
+        !points.every((point) =>
           Array.isArray(point) && (point.length === 2 || point.length === 4 ||
             (point.length === 3 && point[2] === 2)) &&
           point.every((v) => Number.isSafeInteger(v) && v >= 0))) {

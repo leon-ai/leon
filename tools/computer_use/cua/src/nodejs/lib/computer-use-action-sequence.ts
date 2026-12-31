@@ -244,8 +244,7 @@ export function normalizeActionArguments(action: string, args: Record<string, un
     args[field] = args[alias]
     delete args[alias]
   }
-  // The driver only honors count on pixels. Its semantic double_click
-  // has no modifier, custom-action or non-left-button equivalent.
+  // Keep semantic multi-clicks limited to a plain left double-click.
   if (click && (hasSequenceSelector(args) || hasText(args['element_token'])) && (args['count'] ?? 1) !== 1 &&
       (args['count'] !== 2 || (args['button'] ?? 'left') !== 'left' ||
         (args['action'] ?? 'press') !== 'press' || (args[field] as unknown[] | undefined)?.length)) {

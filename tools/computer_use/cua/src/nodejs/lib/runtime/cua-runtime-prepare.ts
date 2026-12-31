@@ -119,10 +119,10 @@ export async function prepareParameters(
     }
   }
   const cursorTarget = asRecord(driverParameters['target'])
-  if (action === 'move_cursor' && (
+  if (action === 'hover' && (
     cursorTarget?.['kind'] !== 'desktop' || cursorTarget['display_id'] !== 'primary'
   )) {
-    throw new Error('move_cursor requires target={kind:"desktop",display_id:"primary"} from a fresh get_desktop_state capture. Cursor overlay controls are host-managed.')
+    throw new Error('hover requires target={kind:"desktop",display_id:"primary"} from a fresh get_desktop_state capture. Cursor overlay controls are host-managed.')
   }
   if (action === 'zoom' && (
     (desktopZoom
@@ -137,7 +137,7 @@ export async function prepareParameters(
   }
   if (action === 'zoom') {
     const transform = context.state.visualTransforms.get(getVisualTransformKey(input, driverParameters))
-    if (!transform || transform.fromZoom || transform.sourceOffset) {
+    if (!transform || transform.sourceOffset) {
       // A desktop or previous crop uses different axes. Return the missing
       // full-window observation, but never reinterpret the requested rectangle.
       const observation = await context.executeAction(input, desktopZoom ? 'get_desktop_state' : 'get_window_state', desktopZoom ? {} : {
@@ -171,18 +171,16 @@ export async function prepareParameters(
       runtime
     )
   )
-  if (zoomPurpose === ComputerUseZoomPurpose.Read || desktopZoom) {
+  if (action === 'zoom') {
     const key = getVisualTransformKey(input, driverParameters)
     const transform = context.state.visualTransforms.get(key)!
-    const crop = await context.artifactStore.createReadingCrop(
-      input, coordinateSafeParameters, transform
+    const crop = await context.artifactStore.createCrop(
+      input, coordinateSafeParameters, transform, zoomPurpose === ComputerUseZoomPurpose.Act
     )
-    // Reading changes the image, not the target. Keep its exact offset so
-    // the next click uses this crop rather than stale full-image pixels.
+    // Keep the crop tied to the original screenshot and its capture ID.
     context.state.visualTransforms.set(key, {
       ...(transform.captureId ? { captureId: transform.captureId } : {}),
       source: crop.source, model: { width: crop.width, height: crop.height },
-      desktopScale: transform.desktopScale,
       windowBounds: transform.windowBounds,
       sourceOffset: crop.sourceOffset
     })
@@ -193,6 +191,7 @@ export async function prepareParameters(
         action: 'zoom',
         result: {
           purpose: zoomPurpose,
+          zoomed: true,
           screenshot_width: crop.width,
           screenshot_height: crop.height,
           coordinate_space: 'attached_model_image',
@@ -211,7 +210,7 @@ export async function prepareParameters(
   const actionParameters = await context.runtimeManager.prepareParameters(
     runtime,
     input,
-    action,
+    action === 'hotkey' ? 'press_key' : action,
     coordinateSafeParameters
   )
 

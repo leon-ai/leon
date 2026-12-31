@@ -31,21 +31,25 @@ interface ObservationToolsHarness {
   zoom: () => Promise<ToolRuntimeResult>
 }
 
+let windowPng: string
+
 function createProvider(): ObservationToolsHarness {
   const driver: ObservationToolsHarness['driver'] = {
     isAvailable: () => true,
     listToolsJson: async () => JSON.stringify({ tools: [
-      { name: 'click', inputSchema: { properties: { from_zoom: {} } } },
-      { name: 'drag', inputSchema: { properties: { from_zoom: {} } } }
     ] }),
     callTool: vi.fn(async (action: string) => {
-      const capture = ['get_window_state', 'get_desktop_state', 'zoom'].includes(action)
+      const capture = ['get_window_state', 'get_desktop_state'].includes(action)
+      if (action === 'get_window_state') {
+        windowPng ??= execFileSync(await getFfmpegBinaryPath(), [
+          '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=white:s=800x200,format=rgb24',
+          '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1'
+        ]).toString('base64')
+      }
       return {
         text: '', isError: false, degraded: false, rawJson: '{}',
-        images: capture ? [{ dataBase64: 'aW1hZ2U=', mimeType: 'image/png' }] : [],
-        structuredJson: JSON.stringify(action === 'zoom'
-          ? { width: 420, height: 280 }
-          : capture ? { screenshot_width: 800, screenshot_height: 200 }
+        images: capture ? [{ dataBase64: action === 'get_window_state' ? windowPng : 'aW1hZ2U=', mimeType: 'image/png' }] : [],
+        structuredJson: JSON.stringify(capture ? { screenshot_width: 800, screenshot_height: 200 }
             : action === 'health_report'
               ? { overall: 'degraded', checks: [{ name: 'ax_capability', status: 'fail', hint: 'Enable accessibility.' }] }
               : { effect: 'unverifiable' })
@@ -207,22 +211,6 @@ describe('computer-use observations and capture recovery', () => {
     }
   })
 
-  it('nests flattened verify_state selectors without losing predicates', async () => {
-    const { driver, execute } = createProvider()
-    const result = await execute('verify_state', { ...WINDOW,
-      expect: [{ element: { role: 'frame', label_contains: 'Player', exists: true, selected: false } }]
-    })
-    expect(result.success).toBe(true)
-    expect(JSON.parse(driver.callTool.mock.calls[0]![1])).toMatchObject({
-      expect: [{ element: { selector: { role: 'frame', label_contains: 'Player' }, exists: true, selected: false } }]
-    })
-    driver.callTool.mockClear()
-    expect((await execute('verify_state', { ...WINDOW,
-      expect: [{ element: { role: 'frame', selector: { role: 'button' }, exists: true } }]
-    })).success).toBe(false)
-    expect(driver.callTool).not.toHaveBeenCalled()
-  })
-
   it.each([
     ['type_text', { text: 'Icarus Tony Ann' }],
     ['hotkey', { keys: ['ctrl', 'k'] }],
@@ -257,15 +245,17 @@ describe('computer-use observations and capture recovery', () => {
     const { driver, execute } = createProvider()
     const nativeCall = driver.callTool.getMockImplementation()!
     driver.callTool.mockImplementation(async (action: string, args: string) => {
-      if (action === 'hotkey') return {
-        images: [], text: 'foreground_unavailable', isError: true,
-        structuredJson: JSON.stringify({ content: [{ text: 'foreground_unavailable' }], isError: true })
+      if (action === 'press_key') {
+        return {
+          images: [], text: 'foreground_unavailable', isError: true,
+          structuredJson: JSON.stringify({ content: [{ text: 'foreground_unavailable' }], isError: true })
+        }
       }
       return nativeCall(action, args)
     })
     const result = await execute('hotkey', { ...WINDOW, keys: ['ctrl', 'w'] })
     expect(result.success).toBe(false)
-    expect(driver.callTool.mock.calls.map(([action]) => action)).toEqual(['hotkey', 'get_desktop_state'])
+    expect(driver.callTool.mock.calls.map(([action]) => action)).toEqual(['press_key', 'get_desktop_state'])
     expect(result.output).toMatchObject({ post_action_state: { capture_target: { kind: 'desktop' } } })
     expect(result.modelFiles).toHaveLength(1)
     expect((await execute('click', { target: DESKTOP, x: 20, y: 20 })).success).toBe(true)
@@ -357,16 +347,16 @@ describe('computer-use observations and capture recovery', () => {
 
   it('grounds real desktop hover and captures its result by default', async () => {
     const { driver, execute } = createProvider()
-    expect((await execute('move_cursor', { target: DESKTOP, x: 400, y: 100 })).success).toBe(false)
-    expect((await execute('move_cursor', { x: 400, y: 100 })).success).toBe(false)
+    expect((await execute('hover', { target: DESKTOP, x: 400, y: 100 })).success).toBe(false)
+    expect((await execute('hover', { x: 400, y: 100 })).success).toBe(false)
     expect(driver.callTool).not.toHaveBeenCalled()
     await execute('get_desktop_state', {})
-    const result = await execute('move_cursor', { target: DESKTOP, x: 400, y: 100 })
+    const result = await execute('hover', { target: DESKTOP, x: 400, y: 100 })
     expect(result.success).toBe(true)
     expect(result.output).toHaveProperty('post_action_state')
-    expect(driver.callTool).toHaveBeenCalledWith('move_cursor', JSON.stringify({ target: DESKTOP, x: 400, y: 100 }))
+    expect(driver.callTool).toHaveBeenCalledWith('hover', JSON.stringify({ target: DESKTOP, x: 400, y: 100 }))
     expect(driver.callTool.mock.calls.map(([action]) => action)).toEqual([
-      'get_desktop_state', 'move_cursor', 'get_desktop_state'
+      'get_desktop_state', 'hover', 'get_desktop_state'
     ])
   })
 
@@ -386,7 +376,7 @@ describe('computer-use observations and capture recovery', () => {
 
   })
 
-  it('uses window-image axes for zoom selection and native crop mapping for clicks', async () => {
+  it('uses window-image axes for zoom selection and local crop mapping for clicks', async () => {
     const { driver, execute, zoom } = createProvider()
     const desktop = await execute('get_desktop_state', {})
     expect(desktop.output['result']).toMatchObject({
@@ -400,30 +390,16 @@ describe('computer-use observations and capture recovery', () => {
     expect(driver.callTool.mock.calls.map(([action]) => action)).toEqual(['get_desktop_state', 'get_window_state'])
     const result = await zoom()
     expect(result.success).toBe(true)
-    expect(result.output['result']).toMatchObject({ screenshot_width: 420, screenshot_height: 280, zoomed: true })
-    expect(driver.callTool).toHaveBeenCalledWith('zoom', JSON.stringify({ ...WINDOW, x1: 300, y1: 20, x2: 600, y2: 150 }))
-    await execute('click', { ...WINDOW, x: 210, y: 140 })
-    expect(driver.callTool).toHaveBeenCalledWith('click', JSON.stringify({ ...WINDOW, x: 210, y: 140, from_zoom: true }))
+    expect(result.output['result']).toMatchObject({ screenshot_width: 720, screenshot_height: 312, zoomed: true })
+    expect(driver.callTool).toHaveBeenCalledTimes(2)
+    await execute('click', { ...WINDOW, x: 360, y: 156 })
+    expect(driver.callTool).toHaveBeenCalledWith('click', JSON.stringify({ ...WINDOW, x: 450, y: 85 }))
   })
 
   it('allows reading zoom without a Copy attempt and maps subsequent window input', async () => {
     const { driver, execute } = createProvider()
     const region = { ...WINDOW, x1: 50, y1: 20, x2: 650, y2: 120, purpose: 'read' }
     expect((await execute('zoom', region)).success).toBe(false)
-    // A synthetic capture exercises real image processing without opening a window.
-    const ffmpeg = await getFfmpegBinaryPath()
-    const source = execFileSync(ffmpeg, [
-      '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=white:s=800x200,format=rgb24',
-      '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1'
-    ])
-    const nativeCall = driver.callTool.getMockImplementation()!
-    driver.callTool.mockImplementation(async (action: string, args: string) => {
-      const result = await nativeCall(action, args)
-      if (action === 'get_window_state') {
-        result.images = [{ dataBase64: source.toString('base64'), mimeType: 'image/png' }]
-      }
-      return result
-    })
     await execute('get_window_state', WINDOW)
     expect((await execute('zoom', region, crypto.randomUUID())).success).toBe(false)
     driver.callTool.mockClear()
@@ -437,7 +413,7 @@ describe('computer-use observations and capture recovery', () => {
     // The 10% margin is clipped to the source's left edge, not blank-padded.
     expect(image.readUInt32BE(16)).toBe(1_420)
     expect(image.readUInt32BE(20)).toBe(240)
-    const pixels = execFileSync(ffmpeg, [
+    const pixels = execFileSync(await getFfmpegBinaryPath(), [
       '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1',
       '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'
     ], { input: image, maxBuffer: 2_000_000 })
@@ -486,15 +462,15 @@ describe('computer-use observations and capture recovery', () => {
     await zoom()
     driver.callTool.mockClear()
     const failed = await execute('copy_text', { ...WINDOW, action: 'click', parameters: {
-      ...WINDOW, x: 666, y: 187, settle_ms: 0
+      ...WINDOW, x: 766, y: 187, settle_ms: 0
     } })
     expect(failed.success).toBe(false)
-    expect(failed.message).toContain('Coordinate x=666 is outside this screenshot (0..419)')
+    expect(failed.message).toContain('Coordinate x=766 is outside this screenshot (0..719)')
     expect(failed.message).not.toContain('clipboard')
     expect(driver.callTool.mock.calls.map(([action]) => action)).toEqual(['clipboard_read'])
     // The failed call did not consume the crop; retry its actual pixel center.
-    expect((await execute('click', { ...WINDOW, x: 210, y: 140 })).success).toBe(true)
-    expect(driver.callTool).toHaveBeenCalledWith('click', JSON.stringify({ ...WINDOW, x: 210, y: 140, from_zoom: true }))
+    expect((await execute('click', { ...WINDOW, x: 360, y: 156 })).success).toBe(true)
+    expect(driver.callTool).toHaveBeenCalledWith('click', JSON.stringify({ ...WINDOW, x: 450, y: 85 }))
   })
 
   it.each([false, true])('verifies Copy against the previous clipboard without replaying input (changed=%s)', async (changed) => {
@@ -548,31 +524,30 @@ describe('computer-use observations and capture recovery', () => {
     for (const parameters of [
       { ...WINDOW, window_id: 8, x: 20, y: 20 },
       { ...WINDOW, pid: 43, x: 20, y: 20 },
-      { ...WINDOW, x: 500, y: 20 },
-      { ...WINDOW, x: 20, y: 280 }
+      { ...WINDOW, x: 720, y: 20 },
+      { ...WINDOW, x: 20, y: 312 }
     ]) expect((await execute('click', parameters)).success).toBe(false)
-    expect(driver.callTool).toHaveBeenCalledTimes(2)
-    expect((await execute('click', { ...WINDOW, x: 210, y: 140 })).success).toBe(true)
+    expect(driver.callTool).toHaveBeenCalledTimes(1)
+    expect((await execute('click', { ...WINDOW, x: 360, y: 156 })).success).toBe(true)
   })
 
   it('focuses crop-targeted typing through a translated click, not a second translation', async () => {
     const { driver, execute, zoom } = createProvider()
     await execute('get_window_state', WINDOW)
     await zoom()
-    await execute('type_text', { ...WINDOW, x: 210, y: 140, text: 'Value' })
-    expect(driver.callTool).toHaveBeenNthCalledWith(3, 'click', JSON.stringify({ ...WINDOW, x: 210, y: 140, from_zoom: true }))
+    await execute('type_text', { ...WINDOW, x: 360, y: 156, text: 'Value' })
+    expect(driver.callTool).toHaveBeenNthCalledWith(2, 'click', JSON.stringify({ ...WINDOW, x: 450, y: 85 }))
     expect(driver.callTool).toHaveBeenCalledWith('type_text', JSON.stringify({ ...WINDOW, text: 'Value' }))
   })
 
-  it('requires full-window grounding for unsupported crop input and nested zoom', async () => {
+  it('requires full-window grounding for nested zoom', async () => {
     const { driver, execute, zoom } = createProvider()
     await execute('get_window_state', WINDOW)
     await zoom()
-    expect((await execute('scroll', { ...WINDOW, x: 20, y: 20, direction: 'down' })).success).toBe(false)
     const nested = await zoom()
     expect(nested.success).toBe(false)
     expect(nested.output).toMatchObject({ zoom_applied: false })
-    expect(driver.callTool).toHaveBeenCalledTimes(3)
+    expect(driver.callTool).toHaveBeenCalledTimes(2)
     await execute('get_window_state', WINDOW)
     expect((await execute('click', { ...WINDOW, x: 20, y: 20 })).success).toBe(true)
     expect(driver.callTool).toHaveBeenCalledWith('click', JSON.stringify({ ...WINDOW, x: 20, y: 20 }))
@@ -582,8 +557,7 @@ describe('computer-use observations and capture recovery', () => {
     const { execute, zoom, driver } = createProvider()
     vi.spyOn(driver, 'listToolsJson').mockResolvedValue(JSON.stringify({ tools: [
       { name: 'get_window_state', inputSchema: { properties: { session: {} } } },
-      { name: 'zoom', inputSchema: { properties: { session: {} } } },
-      { name: 'click', inputSchema: { properties: { session: {}, from_zoom: {} } } }
+      { name: 'click', inputSchema: { properties: { session: {} } } }
     ] }))
     const otherSession = crypto.randomUUID()
     await execute('get_window_state', WINDOW)
@@ -591,11 +565,11 @@ describe('computer-use observations and capture recovery', () => {
     await execute('get_window_state', WINDOW, otherSession)
     await execute('zoom', { ...WINDOW, x1: 50, y1: 30, x2: 350, y2: 150 }, otherSession)
     expect((await execute('click', { ...WINDOW, x: 20, y: 20 })).success).toBe(true)
-    const zoomCalls = driver.callTool.mock.calls.filter(([action]) => action === 'zoom')
+    const zoomCalls = driver.callTool.mock.calls.filter(([action]) => action === 'get_window_state')
     const firstSession = JSON.parse(zoomCalls[0]![1]).session
     expect(JSON.parse(zoomCalls[1]![1]).session).not.toBe(firstSession)
     expect(driver.callTool).toHaveBeenCalledWith('click', JSON.stringify({
-      ...WINDOW, x: 20, y: 20, from_zoom: true, session: firstSession
+      ...WINDOW, x: 280, y: 17, session: firstSession
     }))
   })
 

@@ -3,7 +3,6 @@ import type {
   ComputerUseDriver
 } from '../types'
 import { NativePointerMode } from '../types'
-import { installCursorTheme } from './cua-cursor-theme'
 import { startMacWorker } from './macos/worker'
 import { attachMacActions } from './macos/applications'
 import { CuaDesktopSetup, CuaDesktopSetupPendingError, CuaDesktopSetupState, isCuaWaylandSession } from './cua-desktop-setup'
@@ -79,9 +78,6 @@ export async function createCuaDriverAdapter(
   if (input.getDriverPath && (mac || overlay) && !desktop) {
     try {
       const binary = await input.getDriverPath()
-      if (overlay) {
-        await installCursorTheme(binary, input)
-      }
       input.signal?.throwIfAborted()
 
       const environment = [CUA_TELEMETRY_ENABLED_ENV, CUA_WINDOW_CHANGE_TIMEOUT_ENV].map((name) => ({

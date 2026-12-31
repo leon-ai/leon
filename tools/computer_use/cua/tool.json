@@ -3,10 +3,10 @@
   "tool_id": "cua",
   "toolkit_id": "computer_use",
   "name": "Cua Driver",
-  "version": "1.17.1",
+  "version": "1.18.0",
   "execution_target": "device",
   "description": "Observe and operate native desktop applications, windows, and OS dialogs through Cua Driver. Use browser_use for websites.",
-  "progressive_guidance": "For exact text use accessibility, then the source app's Copy via copy_text, then OCR. Inspect the source tree or context menu before transcribing links. Empty trees don't rule out Copy. Zoom helps targeting.\nUse attached pixels directly, including zoom crops. Match window images to windows and desktop/menu images to desktop. Use only an element_token from the current window snapshot. Never build one from visual_state_id or a previous row. For named GNOME controls without tokens, click by exact name. For modified clicks include modifier in the click parameters. Use invoke_menu for observed menu-bar paths, even if listed in a window tree.\nInput is visible and can change focus. Reuse the final observation. Check uncertain effects before retrying. Target modals separately before resuming the parent.\nResolve identities before changing collections. Never add/remove items to investigate. Keep verified work and update plans at milestones. Identify fields before edits, verify values, clarify unresolved choices and honor no-submit limits. Verify actual playback beyond titles or static progress.\nBatch predictable act inputs. Copy the full capture_target, including kind=window with pid/window_id or kind=desktop with display_id. Use {action,parameters} for each non-keyboard step. For predictable positions on a stable surface, observe the window with live=false and include_screenshot=true, then group related clicks or drags in act.points. Use focus for a single click and steps for semantic controls or keys. Stop before layout changes, decisions or submission.",
+  "progressive_guidance": "Check focused_element before typing. While web content is pending, observe the same window again. Verify edits from the resulting field values before reporting success. For exact text use accessibility, then the source app's Copy via copy_text, then OCR. Inspect the source tree or context menu before transcribing links. Empty trees don't rule out Copy. Zoom helps targeting.\nUse attached pixels directly, including zoom crops. Match window images to windows and desktop/menu images to desktop. Use only an element_token from the current window snapshot. Never build one from visual_state_id or a previous row. For named GNOME controls without tokens, click by exact name. For modified clicks include modifier in the click parameters. Use invoke_menu for observed menu-bar paths, even if listed in a window tree.\nInput is visible and can change focus. Reuse the final observation. Check uncertain effects before retrying. Target modals separately before resuming the parent.\nResolve identities before changing collections. Never add/remove items to investigate. Keep verified work and update plans at milestones. Identify fields before edits, verify values, clarify unresolved choices and honor no-submit limits. Verify actual playback beyond titles or static progress.\nBatch predictable act inputs. Copy the full capture_target, including kind=window with pid/window_id or kind=desktop with display_id. Use {action,parameters} for each non-keyboard step. For predictable positions on a stable surface, observe the window with live=false and include_screenshot=true, then group related clicks or drags in act.points. Use focus for a single click and steps for semantic controls or keys. Stop before layout changes, decisions or submission.",
   "icon_name": "cursor-line",
   "distribution": "built-in",
   "maintenance": "official",
@@ -376,253 +376,6 @@
         "additionalProperties": true
       }
     },
-    "verify_state": {
-      "description": "Deterministically verify a concrete task postcondition after an action. Do not call this merely to confirm that an unrelated target window still exists.",
-      "progressive_guidance": "Verify a concrete expected semantic condition after an action. For loading or blank destinations without a known condition, observe with get_window_state/get_desktop_state and settle_ms instead; do not replay navigation.",
-      "deduplicate_calls": false,
-      "parameters": {
-        "additionalProperties": false,
-        "properties": {
-          "expect": {
-            "description": "One to eight predicates, combined with AND. Example: {\"element\":{\"selector\":{\"role\":\"button\",\"label_contains\":\"Play\"},\"exists\":true}}. Put role/label_contains inside selector, not beside exists.",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "element": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "exists": {
-                      "description": "Set true to assert that at least one trusted element matches the selector.",
-                      "type": "boolean"
-                    },
-                    "selected": {
-                      "type": "boolean"
-                    },
-                    "selector": {
-                      "additionalProperties": false,
-                      "description": "Required for element checks. Supply role or label_contains.",
-                      "properties": {
-                        "label_contains": {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "role": {
-                          "minLength": 1,
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "value_equals": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                },
-                "window": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "bounds": {
-                      "additionalProperties": false,
-                      "description": "Provide all four bounds together (x, y, width, height). Only tolerance_px is optional.",
-                      "properties": {
-                        "height": {
-                          "type": "number"
-                        },
-                        "tolerance_px": {
-                          "maximum": 100,
-                          "minimum": 0,
-                          "type": "number"
-                        },
-                        "width": {
-                          "type": "number"
-                        },
-                        "x": {
-                          "type": "number"
-                        },
-                        "y": {
-                          "type": "number"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "exists": {
-                      "type": "boolean"
-                    }
-                  },
-                  "type": "object"
-                }
-              },
-              "type": "object"
-            },
-            "maxItems": 8,
-            "minItems": 1,
-            "type": "array"
-          },
-          "include_screenshot": {
-            "description": "Return the final window screenshot as image content for a multimodal\ncaller. The driver does not interpret that image.",
-            "type": "boolean"
-          },
-          "pid": {
-            "description": "Exact process whose window may be observed.",
-            "minimum": 1,
-            "type": "integer"
-          },
-          "stable_samples": {
-            "default": 2,
-            "description": "Consecutive satisfied samples required before returning success.",
-            "maximum": 5,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "timeout_ms": {
-            "default": 5000,
-            "description": "Bounded wait. Zero performs one sample.",
-            "maximum": 10000,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "window_id": {
-            "description": "Exact native window identifier.",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "pid",
-          "window_id",
-          "expect"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "anyOf": [
-          {
-            "additionalProperties": true,
-            "properties": {
-              "elapsed_ms": {
-                "description": "Milliseconds spent sampling and evaluating the requested predicates.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "predicates": {
-                "description": "Individual verification results in the order the predicates were supplied.",
-                "items": {
-                  "properties": {
-                    "index": {
-                      "description": "Zero-based position of the predicate in the request.",
-                      "format": "uint64",
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "observed_json": {
-                      "description": "JSON-encoded observed value, when available.",
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "status": {
-                      "description": "Whether this predicate was satisfied, unsatisfied, or could not be determined.",
-                      "enum": [
-                        "satisfied",
-                        "unsatisfied",
-                        "unknown"
-                      ],
-                      "type": "string"
-                    },
-                    "unknown_reason": {
-                      "description": "Reason the driver could not determine this predicate, when applicable.",
-                      "anyOf": [
-                        {
-                          "enum": [
-                            "invalid_predicate",
-                            "unsupported_predicate",
-                            "untrusted_source",
-                            "multi_match",
-                            "target_missing",
-                            "observation_unavailable",
-                            "stability_unproven"
-                          ],
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "index",
-                    "status",
-                    "unknown_reason",
-                    "observed_json"
-                  ],
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              "samples": {
-                "description": "Number of observation samples collected.",
-                "format": "uint64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "stable": {
-                "description": "Whether the requested number of consecutive satisfied samples was reached.",
-                "type": "boolean"
-              },
-              "status": {
-                "description": "Combined verification status for all requested predicates.",
-                "enum": [
-                  "satisfied",
-                  "unsatisfied",
-                  "unknown"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "status",
-              "stable",
-              "elapsed_ms",
-              "samples",
-              "predicates"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": true,
-            "anyOf": [
-              {
-                "required": [
-                  "refusal"
-                ]
-              },
-              {
-                "required": [
-                  "status"
-                ]
-              },
-              {
-                "required": [
-                  "code"
-                ]
-              }
-            ],
-            "type": "object"
-          }
-        ],
-        "type": "object"
-      }
-    },
     "get_desktop_state": {
       "description": "Capture the visible desktop without an accessibility-tree walk. Use for current context, controls outside one window, or recovery after ineffective window actions.",
       "progressive_guidance": "Use for visible context and controls outside one window, or recovery after ineffective window capture/input. For exact text or URLs, next inspect accessibility or the source's Copy action rather than transcribing the screenshot. Use desktop coordinates for this capture. If capture_coverage is x11_windows_only, native Wayland windows are missing from the image.",
@@ -723,7 +476,7 @@
         "type": "object"
       }
     },
-    "move_cursor": {
+    "hover": {
       "description": "Move the desktop pointer to reveal a hover menu or tooltip without clicking.",
       "progressive_guidance": "Use a visible, unobscured target from the latest desktop screenshot and only when foreground interaction is permitted. Set capture_after=true to inspect the revealed tooltip/menu.",
       "deduplicate_calls": false,
@@ -2860,9 +2613,9 @@
             "description": "Only for final row selection or dialog fill needing just a short English confirmation. Never for submission or uncertainty."
           },
           "points": {
-            "description": "Use alone with a window target. Each item is [x,y] to click, [x,y,2] to double-click or [x1,y1,x2,y2] to drag in screenshot pixels. Only group predictable inputs on a fixed layout. Stop before navigation, scrolling, menus, dialogs or consequential actions.",
+            "description": "Use alone with a window target. One drag or a batch of two or more inputs. Each item is [x,y] to click, [x,y,2] to double-click or [x1,y1,x2,y2] to drag in screenshot pixels. Only group predictable inputs on a fixed layout. Stop before navigation, scrolling, menus, dialogs or consequential actions.",
             "type": "array",
-            "minItems": 2,
+            "minItems": 1,
             "maxItems": 16,
             "items": {
               "type": "array",
@@ -3603,40 +3356,40 @@
   },
   "binaries": {
     "macosx-arm64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-darwin-arm64-cli.tar.gz",
-      "executable": "cua-driver-rs-0.85.0-darwin-arm64-cli/CuaDriver.app/Contents/MacOS/cua-driver",
-      "sha256": "88d4c8f6171045948f8a67896ba61e52db949a586f45d9952456d53639704d9b"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.1/cua-driver-rs-0.88.1-darwin-arm64-cli.tar.gz",
+      "executable": "cua-driver-rs-0.88.1-darwin-arm64-cli/CuaDriver.app/Contents/MacOS/cua-driver",
+      "sha256": "21c6e9e0730030978f2c3de44e6cbbd69aa519f10054bb696151200c35ec3fc5"
     },
     "macosx-x86_64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-darwin-x86_64-cli.tar.gz",
-      "executable": "cua-driver-rs-0.85.0-darwin-x86_64-cli/CuaDriver.app/Contents/MacOS/cua-driver",
-      "sha256": "995b04cb00c815bcf3b117065d49263c107fb0cef78aca9344df31aa250022ac"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.1/cua-driver-rs-0.88.1-darwin-x86_64-cli.tar.gz",
+      "executable": "cua-driver-rs-0.88.1-darwin-x86_64-cli/CuaDriver.app/Contents/MacOS/cua-driver",
+      "sha256": "d619cb482b970733da101e935330796be016a1c366e8d56121f087c61e12f581"
     },
     "linux-aarch64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-linux-arm64-cli.tar.gz",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.1/cua-driver-rs-0.88.1-linux-arm64-cli.tar.gz",
       "executable": "cua-driver",
-      "sha256": "1f2a4c2338b13534322f272e9e0a94f5efec5d5d10f358046a6947168e9eb54a"
+      "sha256": "d0d0b1f24fef21ad24391e211119346ea8c6f586fcd7366d804b49562c668e12"
     },
     "linux-x86_64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-linux-x86_64-cli.tar.gz",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.1/cua-driver-rs-0.88.1-linux-x86_64-cli.tar.gz",
       "executable": "cua-driver",
-      "sha256": "c4923535c44a171b6e688c4bcbda0ab104b928470b47de81828d83fd114b3880"
+      "sha256": "177d8d1748a64c25b7a0fc966adb7cd82d6c5b3007fc20fd36c2b8e94c87b3a5"
     },
     "win-amd64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-windows-x86_64-cli.zip",
-      "executable": "cua-driver-rs-0.85.0-windows-x86_64-cli/cua-driver.exe",
-      "sha256": "2220e19dd76c30886cac74245a850a4ba4584dd927a6469b887023b8d7c5f240"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.1/cua-driver-rs-0.88.1-windows-x86_64-cli.zip",
+      "executable": "cua-driver-rs-0.88.1-windows-x86_64-cli/cua-driver.exe",
+      "sha256": "b9750365e432ca915b6a9af08816e8b1c4664848bdd8a685950de069562151da"
     },
     "win-arm64": {
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-windows-arm64-cli.zip",
-      "executable": "cua-driver-rs-0.85.0-windows-arm64-cli/cua-driver.exe",
-      "sha256": "a99660ac459b31349ff0fbc91afec534d03b59a76a8b2477b77b5d966517a114"
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.1/cua-driver-rs-0.88.1-windows-arm64-cli.zip",
+      "executable": "cua-driver-rs-0.88.1-windows-arm64-cli/cua-driver.exe",
+      "sha256": "2a82454c29262338e1a975222805a3a6e204e0e31a0f98a047376a13161d9929"
     }
   },
   "resources": {
-    "gnome_wayland_v13": [
-      "https://raw.githubusercontent.com/trycua/cua/202c54051f97dd5f1533a4377aa9bb3860662232/libs/cua-driver/wayland-helper/winrects@cua/metadata.json",
-      "https://raw.githubusercontent.com/trycua/cua/202c54051f97dd5f1533a4377aa9bb3860662232/libs/cua-driver/wayland-helper/winrects@cua/extension.js"
+    "gnome_wayland_v14": [
+      "https://raw.githubusercontent.com/trycua/cua/4a4994c3d4baecb1198cfc904cbd596214385d35/libs/cua-driver/wayland-helper/winrects@cua/metadata.json",
+      "https://raw.githubusercontent.com/trycua/cua/4a4994c3d4baecb1198cfc904cbd596214385d35/libs/cua-driver/wayland-helper/winrects@cua/extension.js"
     ]
   },
   "concurrency": "serial"

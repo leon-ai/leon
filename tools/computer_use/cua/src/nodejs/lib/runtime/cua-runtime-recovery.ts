@@ -1,6 +1,6 @@
 import type { ToolRuntimeResult } from '@sdk/tool-runtime-types'
 
-import { isComputerUseEffectUncertain } from '../action-contract'
+import { isComputerUseEffectUncertain, TEXT_FOCUS_UNVERIFIED } from '../action-contract'
 import { UnsupportedControlActionError } from '../computer-use-action-sequence'
 import {
   COMPUTER_USE_CAPTURE_FAILED_ERROR_CODE,
@@ -24,6 +24,15 @@ export class ClipboardWriteError extends Error {}
  * The observed window lost focus before the action could be sent.
  */
 export class ForegroundChangedError extends Error {}
+
+/**
+ * A focus click may have landed, but no text or selection shortcut was sent.
+ */
+export class TextFocusError extends Error {
+  public constructor() {
+    super('I could not verify keyboard focus on the intended field. I did not send any text.')
+  }
+}
 
 /**
  * Type-select can change a popup before the driver declines to open its menu.
@@ -120,6 +129,12 @@ export function executionFailure(error: unknown): ToolRuntimeResult {
     failed.output['recovery'] = 'Do not repeat the blocked input. If the item already reflects every requested edit and no save or other step is required, finish without dismissing the editor. Otherwise inspect the foreground before continuing.'
     return failed
   }
+  if (error instanceof TextFocusError) {
+    const failed = failure(error.message)
+    failed.output['error_code'] = TEXT_FOCUS_UNVERIFIED
+    failed.output['recovery'] = 'Observe the window and check the focused field before typing. Do not replay a completed click.'
+    return failed
+  }
   if (error instanceof ClipboardWriteError) {
     const failed = failure(error.message)
     failed.output['error_code'] = 'clipboard_write_failed'
@@ -129,6 +144,7 @@ export function executionFailure(error: unknown): ToolRuntimeResult {
   if (error instanceof CuaWindowAccessError) {
     const failed = failure(error.message)
     failed.output['error_code'] = 'computer_use_setup_pending'
+    failed.output['setup_state'] = error.state
     failed.output['guidance'] = 'Stop desktop interaction and explain the window access issue. Do not retry or use shell commands to capture or control the desktop.'
     return failed
   }
