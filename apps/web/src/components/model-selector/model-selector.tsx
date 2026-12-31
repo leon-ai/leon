@@ -136,7 +136,7 @@ export function ModelSelector({ disabled = false, binding, defaultModel = false 
   const [localChoice, setChoice] = useState(() => getInitialChoice())
   const provider = providers.find((item) => item.id === binding?.selection?.provider)
   const model = provider?.models.find((item) => item.model === binding?.selection?.model)
-  const unconfigured = binding?.selection?.provider === null
+  const unconfigured = Boolean(binding && !binding.selection?.provider)
   const choice = provider && model ? { provider, model } : localChoice
   // Keep the current chat label when a file is removed, but only offer installed files.
   const choices = provider?.modelDirectory && binding?.providers ? binding.providers : providers

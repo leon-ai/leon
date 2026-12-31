@@ -48,13 +48,27 @@ export type CachedConversation = InfiniteData<CachedConversationPage, HistoryCur
  * Captures the immutable page frontier before a live subscription attaches.
  */
 async function fetchConversationPage(profile: string, sessionId: string, cursor: HistoryCursor = {}, signal?: AbortSignal): Promise<CachedConversationPage> {
+  const key = conversationQueryOptions(profile, sessionId).queryKey
+  const selectionAtStart = queryClient.getQueryData<CachedConversation>(key)?.pages[0]?.selection
   const params = new URLSearchParams({ limit: String(SESSION_PAGE_SIZE), ...cursor })
   const page = await requestAPI<ConversationPage>(`sessions/${encodeURIComponent(sessionId)}?${params}`,
     signal ? { signal } : {})
   if (!cursor.before && !cursor.after) {
     prefetchAnswerRendering(page.messages.findLast((message) => message.who === 'leon'))
   }
-  const cached = queryClient.getQueryData<CachedConversation>(['conversation', profile, sessionId])
+  const cached = queryClient.getQueryData<CachedConversation>(key)
+  const current = cached?.pages[0]
+
+  // A model save can finish while history is in flight. Keep the new model
+  // and settings without discarding messages or other refreshed metadata.
+  if (current && current.selection !== selectionAtStart) {
+    page.selection = current.selection
+    page.session.modelTarget = current.session.modelTarget
+    if (current.session.modelSettings) {
+      page.session.modelSettings = current.session.modelSettings
+    }
+  }
+
   const liveRecords = new Map(cached?.pages.flatMap((item) => item.messages.filter((record) => !record.historical).map((record) => [record.messageId, record] as const)))
 
   return {

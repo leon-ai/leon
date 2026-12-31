@@ -85,10 +85,11 @@ test('renders the frame and editable composer during slow authentication without
   expect(ui.requests.every((url) => url.pathname.endsWith('/profile-auth'))).toBe(true)
   releaseAuth()
   // Metadata requests need not wait for the held history request.
-  await expect(page.getByRole('group', { name: 'Model and reasoning settings' })).toContainText('GPT-6.1 Sol')
+  await expect(page.getByRole('button', { name: 'Choose model', exact: true })).toBeDisabled()
   await expect(page.getByRole('link', { name: 'Test session 0', exact: true })).toBeVisible()
   expect(ui.historyRequests).toHaveLength(1)
   releaseHistory()
+  await expect(page.getByRole('group', { name: 'Model and reasoning settings' })).toContainText('GPT-6.1 Sol')
   await expect(page.getByText(LATEST_ANSWER, { exact: true })).toBeVisible()
   await expect(composer).toHaveValue('Draft before authentication')
   await expect(composer).toBeFocused()

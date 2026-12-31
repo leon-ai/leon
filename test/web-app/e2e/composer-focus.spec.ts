@@ -626,6 +626,63 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   })
 }
 
+test('keeps the saved session model when older history arrives and the session is reopened', async ({ page, ui }) => {
+  const provider = ui.models.providers[0]!
+  const alternate = { ...provider.models[0]!, model: 'alternate', label: 'Alternate' }
+  ui.models.providers = [{ ...provider, models: [...provider.models, alternate] }]
+  const trigger = page.getByRole('button', { name: /^Choose model, current:/ })
+  const savedModel = `Choose model, current: ${provider.label}, ${alternate.label}`
+  const defaultModel = `Choose model, current: ${provider.label}, ${provider.models[0]!.label}`
+
+  await page.goto(SESSION_URL)
+  await expect(trigger).toHaveAccessibleName(defaultModel)
+
+  // A turn refresh can read the old selection before the model save completes.
+  const release = Promise.withResolvers<void>()
+  const message = 'History refresh complete'
+  const history = `**/sessions/${SESSION_ID}?*`
+  await page.route(history, async (route) => {
+    const session = { ...ui.sessions.find((item) => item.id === SESSION_ID)! }
+    await release.promise
+    await route.fulfill({ json: {
+      session, selection: ui.models.selection, next_cursor: null, newer_cursor: null,
+      event_cursor: 1, is_running: false, command: null,
+      messages: [{ who: 'leon', messageId: 'refreshed', message, sentAt: Date.now(), isAddedToHistory: true }]
+    } })
+  }, { times: 1 })
+  const refresh = page.waitForRequest(history)
+  await ui.emit([{
+    type: 'session_changed', sequence: 1, session_id: SESSION_ID, turn_id: null,
+    response_id: null, created_at: Date.now(), data: { is_running: false }
+  }])
+  await refresh
+  try {
+    await trigger.click()
+    const popup = page.getByRole('dialog', { name: 'Choose a model', exact: true })
+    await popup.getByRole('combobox').fill(alternate.model)
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith('/model') && response.ok()),
+      popup.getByRole('option', { name: `${alternate.label} ${provider.label}` }).click()
+    ])
+    await page.keyboard.press('Escape')
+    await expect(trigger).toHaveAccessibleName(savedModel)
+  } finally {
+    release.resolve()
+  }
+  await expect(page.getByText(message, { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Test session 1', exact: true }).click()
+  await expect(trigger).toHaveAccessibleName(defaultModel)
+  await page.getByRole('link', { name: 'Test session 0', exact: true }).click()
+  await expect(trigger).toHaveAccessibleName(savedModel)
+
+  const resume = ui.holdHistory()
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Test session 0', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Choose model', exact: true })).toBeDisabled()
+  resume()
+  await expect(trigger).toHaveAccessibleName(savedModel)
+})
+
 test('restores recent reasoning and service tier across conversations after a reload', async ({ page, ui }) => {
   const provider = ui.models.providers[0]!
   const model = { ...provider.models[0]!, model: 'fixture-model', label: 'Fixture model' }

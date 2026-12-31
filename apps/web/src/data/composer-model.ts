@@ -50,7 +50,9 @@ export function useComposerModel(sessionId?: string, currentSelection?: ModelSel
   const catalog = useModelCatalog(profile)
   const { open } = useDialogNavigation()
   const [draft, setDraft] = useState<ModelSelection>()
-  const selection = draft ?? currentSelection ?? catalog.data?.selection
+  // Existing sessions resolve their own defaults and overrides with history.
+  const selection = draft ?? (sessionId ? currentSelection : catalog.data?.selection)
+  const loading = catalog.isPending || Boolean(sessionId && !currentSelection)
   const mutation = useMutation({
     meta: { errorTitle: 'Model settings were not saved', profile },
     scope: { id: `model:${profile}:${sessionId ?? 'new'}` },
@@ -99,8 +101,8 @@ export function useComposerModel(sessionId?: string, currentSelection?: ModelSel
     providers: catalog.data?.providers,
     refresh: catalog.refetch,
     connect: (provider) => open({ kind: 'settings', section: 'models', target: provider.id }),
-    loading: catalog.isPending,
-    pending: catalog.isPending || mutation.isPending,
+    loading,
+    pending: loading || mutation.isPending,
     update,
     profile,
     hasChanges: draft !== undefined
