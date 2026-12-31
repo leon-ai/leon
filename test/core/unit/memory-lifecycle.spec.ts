@@ -124,6 +124,25 @@ describe('memory lifecycle', () => {
     expect(state.prompt).not.toHaveBeenCalled()
   })
 
+  it('uses a distinctive inflection only when it points to one current fact', async () => {
+    const current = await remember('My rehearsals are at the Civic Center.')
+    const query = 'Where is my rehearsal?'
+
+    expect(await manager.getOpeningFacts(query)).toEqual([
+      { content: current.content, source: 'explicit_user' }
+    ])
+    await remember('Summer rehearsals are at the park.')
+    expect(await manager.getOpeningFacts(query)).toEqual([])
+    const context = path.join(state.root, 'context')
+    await fs.promises.mkdir(context, { recursive: true })
+    await fs.promises.writeFile(path.join(context, 'OWNER.md'), '## Preferences\n- I prefer morning rehearsals.')
+
+    expect(await manager.getOpeningFacts(query)).toEqual([
+      { content: 'I prefer morning rehearsals.', source: 'OWNER.md' }
+    ])
+    expect(state.prompt).not.toHaveBeenCalled()
+  })
+
   it('uses older notes only for an unambiguous match missing from recent context', async () => {
     const location = await remember('My ceramics workshop meets at Linden Hall.')
     await remember('The visiting ceramics workshop meets at River Hall.')
@@ -790,6 +809,22 @@ describe('memory lifecycle', () => {
     expect((await manager.getTemporaryContext()).map((entry) => entry.content)).toEqual([evidence])
     expect(repository.listPersistentMirrorRecords()).toEqual([])
     expect(await manager.getTemporaryLocation()).toEqual({ city: '株洲', country: 'China' })
+  })
+
+  it('keeps the stated expiry instant and rejects invalid dates without extending a temporary fact', async () => {
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+    const evidence = 'The studio is closed until tomorrow.'
+    const item = {
+      sourceSubject: 'other', subject: 'other',
+      scope: 'temporary', content: evidence, evidence
+    }
+    state.prompt
+      .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt: 'unknown' }] } })
+      .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt }] } })
+
+    expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Noted.', Date.now())).toBe(0)
+    expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Noted.', Date.now())).toBe(1)
+    expect(await manager.getTemporaryContext()).toMatchObject([{ expiresAt }])
   })
 
   it('reads structured location independently of prompt limits without interpreting travel text', async () => {

@@ -252,6 +252,49 @@ export default class MemoryTool extends Tool {
   }
 
   /**
+   * Identical evidence in daily logs and discussions consumes one result slot.
+   */
+  private uniqueHits(rankedHits: RankedMemoryHit[]): RankedMemoryHit[] {
+    const seenIds = new Set<string>()
+    const seenContents = new Set<string>()
+    return rankedHits.filter(({ hit }) => {
+      const contentKey = normalizeContent(hit.content).toLowerCase()
+      if (seenIds.has(hit.id) || seenContents.has(contentKey)) {
+        return false
+      }
+      seenIds.add(hit.id)
+      seenContents.add(contentKey)
+      return true
+    })
+  }
+
+  /**
+   * A paraphrased fact may match weakly. Only rely on local evidence when
+   * all durable notes match and conversations corroborate each of them.
+   */
+  private hasCorroboratedNotes(
+    records: Record<string, unknown>[],
+    rankedHits: RankedMemoryHit[],
+    queryTokens: Set<string>
+  ): boolean {
+    const notes = records.filter((row) => row['scope'] === 'persistent')
+    const supporting = rankedHits.filter(({ hit }) =>
+      hit.scope !== 'persistent' && matchingMemoryTerms(queryTokens, hit.content).length > 0
+    )
+
+    return notes.length > 0 && notes.every((note) => {
+      const terms = buildQueryTokenSet(String(note['content_md']))
+
+      for (const token of queryTokens) {
+        terms.delete(token)
+      }
+
+      return rankedHits.some(({ hit }) => hit.id === note['id']) &&
+        supporting.some(({ hit }) => matchingMemoryTerms(terms, hit.content).length > 0)
+    })
+  }
+
+  /**
    * Use the same ranking and output budgets for database and indexed evidence.
    */
   private async retrieveHits(
@@ -301,6 +344,22 @@ export default class MemoryTool extends Tool {
       return rankHitsByQuery(hits)
     }
 
+    const localResult = (rankedHits: RankedMemoryHit[], count: number, fitsInFull: boolean): MemoryRetrieval => ({
+      rankedHits,
+      fitsInFull,
+      retrievalStages: [`database:${rankedHits.length}/${count}`],
+      rewrittenQueries: [],
+      secondPassSupportTokens: [],
+      rescueSupportTokens: []
+    })
+
+    const scanRecords = (limit: number, includeEvents = false): Record<string, unknown>[] =>
+      this.getDb().prepare(`SELECT id, scope, title, kind, day_key, updated_at,
+          CASE WHEN length(CAST(content_md AS BLOB)) <= ? THEN content_md END AS content_md
+        FROM active_memory_items
+        WHERE scope != 'temporary' AND (? OR scope != 'daily' OR kind = 'summary')
+        LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, Number(includeEvents), limit + 1)
+
     // A small requested result count should not force an index search over
     // a handful of notes. One extra row detects overflow of the scan budget.
     let databaseHits: RankedMemoryHit[] = []
@@ -308,11 +367,7 @@ export default class MemoryTool extends Tool {
       const smallStoreLimit = Math.max(topK, DEFAULT_TOP_K)
       const canMatchNote = namespaces.includes('memory_persistent') && !namespaces.includes('context')
       const scanLimit = canMatchNote ? MAX_DATABASE_RESCUE_ITEMS : smallStoreLimit
-      const records = this.getDb().prepare(`SELECT id, scope, title, kind, day_key,
-          CASE WHEN length(CAST(content_md AS BLOB)) <= ? THEN content_md END AS content_md
-        FROM active_memory_items
-        WHERE scope != 'temporary' AND (scope != 'daily' OR kind = 'summary')
-        LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, scanLimit + 1)
+      const records = scanRecords(scanLimit)
       const daily = records.filter((record) => record['scope'] === 'daily')
 
       // A quoted record can be resolved locally when every eligible row
@@ -344,18 +399,28 @@ export default class MemoryTool extends Tool {
         const resolvedNote = fitsInFull && rankedHits.some(({ hit }) =>
           hit.scope === 'persistent' && hit.content === normalizedQuery
         )
-        if (smallStore ? completeScan || (strongMatch && fitsInFull) : resolvedNote) {
-          if (!namespaces.includes('context')) {
-            return {
-              rankedHits,
-              fitsInFull,
-              retrievalStages: [`database:${rankedHits.length}/${records.length}`],
-              rewrittenQueries: [],
-              secondPassSupportTokens: [],
-              rescueSupportTokens: []
+        const resolved = smallStore ? completeScan || (strongMatch && fitsInFull) : resolvedNote
+        if (resolved && namespaces.includes('context')) {
+          databaseHits = rankedHits
+        } else if (resolved) {
+          return localResult(rankedHits, records.length, fitsInFull)
+        } else if (smallStore && canMatchNote && fitsInFull &&
+            this.hasCorroboratedNotes(records, rankedHits, queryTokens)) {
+          // Preserve the original conversation evidence and ranking of the
+          // database fallback. Incomplete scans still need indexed search.
+          const recent = scanRecords(smallStoreLimit, true)
+          if (recent.length <= smallStoreLimit && recent.every((row) => typeof row['content_md'] === 'string')) {
+            // Sort only the bounded rows, in the same order as the fallback.
+            recent.sort((a, b) => Number(b['updated_at']) - Number(a['updated_at']))
+            const rescued = rankRecords(recent)
+            const candidates = this.uniqueHits(rescued)
+            const perHit = Math.floor(tokenBudget / Math.max(1, candidates.length)) * CHARS_PER_TOKEN
+
+            if (candidates.length && candidates.length <= topK &&
+                candidates.every(({ hit }) => hit.content.length <= perHit)) {
+              return localResult(rescued, recent.length, false)
             }
           }
-          databaseHits = rankedHits
         }
       }
     }
@@ -846,17 +911,7 @@ export default class MemoryTool extends Tool {
     }
 
     // Reserve space for complementary records instead of seeding each storage namespace.
-    const seenIds = new Set<string>()
-    const seenContents = new Set<string>()
-    const candidates = rankedHits.filter(({ hit }) => {
-      const contentKey = normalizeContent(hit.content).toLowerCase()
-      if (seenIds.has(hit.id) || seenContents.has(contentKey)) {
-        return false
-      }
-      seenIds.add(hit.id)
-      seenContents.add(contentKey)
-      return true
-    })
+    const candidates = this.uniqueHits(rankedHits)
     const selected: Array<{
       id: string
       content: string
