@@ -2067,6 +2067,23 @@ describe('AISDKRemoteLLMProvider', () => {
         type: 'additional_tools', tools: [{ name: TOOL.function.name, parameters: TOOL.function.parameters }]
       })
       expect(body.input.at(-1).tools).toHaveLength(1)
+
+      const environment = { role: 'user' as const, runtimeContext: {}, content: 'Local environment.' }
+      const request = { role: 'user' as const, content: 'Read the retained source.' }
+      for (const additions of [[], [TOOL.function.name, 'retired_tool']]) {
+        await provider.runChatCompletion([
+          { ...environment, addedToolNames: additions }, request
+        ], {
+          ...PARAMS, shouldStream: false, tools: additions.length ? [loader, TOOL] : [loader]
+        })
+      }
+
+      const empty = JSON.parse(fetch.mock.calls[1]![1].body)
+      const populated = JSON.parse(fetch.mock.calls[2]![1].body)
+      expect(populated.tools).toEqual(empty.tools)
+      expect(populated.input.slice(0, -2)).toEqual(empty.input.slice(0, -1))
+      expect(populated.input.at(-2)).toEqual(body.input.at(-1))
+      expect(populated.input.at(-1)).toEqual(empty.input.at(-1))
     } finally {
       provider.dispose()
     }

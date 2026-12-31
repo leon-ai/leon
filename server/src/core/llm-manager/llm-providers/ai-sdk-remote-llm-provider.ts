@@ -77,6 +77,9 @@ import { buildMoonshotOptions } from './moonshotai/moonshotai-options'
 import { buildOpenAIOptions } from './openai/openai-options'
 import { buildOpenRouterOptions, getOpenRouterToolLoading, openRouterRouting } from './openrouter/openrouter-options'
 
+// Tool references use call IDs. A host context message has only a transcript index.
+type DeferredTools = ReadonlyMap<string | number, OpenAITool[]>
+
 type AISDKFlavor =
   | 'openai-responses'
   | 'open-responses'
@@ -375,7 +378,7 @@ export default class AISDKRemoteLLMProvider {
     toolCalls: OpenAIToolCall[] = [],
     cacheContext?: { scope: string, phase?: string | undefined, serviceTier?: string | undefined },
     responseTransport?: CompletionParams['responseTransport'],
-    toolReferences?: ReadonlyMap<string, OpenAITool[]>
+    toolReferences?: DeferredTools
   ): LanguageModelV4 {
     const apiKey = this.apiKey || ''
     const headers = this.config.headers?.(apiKey)
@@ -569,7 +572,7 @@ export default class AISDKRemoteLLMProvider {
         },
         completionParams.responseTransport,
         toolLoading === DeferredToolLoading.ToolReferences
-          ? this.getDeferredToolDefinitions(prompt, completionParams.tools) : undefined
+          ? this.getDeferredToolDefinitions(prompt, completionParams.tools, toolLoading) : undefined
       )
     }
 
@@ -664,7 +667,7 @@ export default class AISDKRemoteLLMProvider {
     prompt: PromptOrChatHistory,
     completionParams: CompletionParams,
     requiresStructuredOutputInstruction: boolean,
-    deferredTools?: ReadonlyMap<string, OpenAITool[]>,
+    deferredTools?: DeferredTools,
     toolLoading?: DeferredToolLoading
   ): LanguageModelV4Prompt {
     const normalizedSystemPrompt = [
@@ -778,7 +781,7 @@ export default class AISDKRemoteLLMProvider {
    */
   private toAgentToolMessages(
     transcript: AgentToolTranscriptMessage[],
-    deferredTools?: ReadonlyMap<string, OpenAITool[]>,
+    deferredTools?: DeferredTools,
     toolLoading?: DeferredToolLoading
   ): LanguageModelV4Prompt {
     const messages: LanguageModelV4Prompt = []
@@ -823,6 +826,7 @@ export default class AISDKRemoteLLMProvider {
             }))
           ]
         })
+        this.appendAdditionalTools(messages, deferredTools?.get(index))
         continue
       }
 
@@ -899,19 +903,8 @@ export default class AISDKRemoteLLMProvider {
         })
         if (toolLoading === DeferredToolLoading.InlineTools) {
           pendingInlineTools.push(...additions)
-        } else if (additions.length > 0) {
-          messages.push({
-            role: 'system',
-            content: '',
-            providerOptions: { openai: {
-              additionalTools: additions.map(({ type, function: tool }) => ({
-                type,
-                ...tool,
-                parameters: tool.parameters as JSONObject,
-                strict: false
-              }))
-            } }
-          })
+        } else {
+          this.appendAdditionalTools(messages, additions)
         }
         if (visualEvidence.length > 0) {
           // User-role image parts are the common multimodal input surface.
@@ -1121,6 +1114,28 @@ export default class AISDKRemoteLLMProvider {
   }
 
   /**
+   * Declare optional Responses tools at their first availability on every replay.
+   */
+  private appendAdditionalTools(messages: LanguageModelV4Prompt, additions?: OpenAITool[]): void {
+    if (!additions?.length) {
+      return
+    }
+
+    messages.push({
+      role: 'system',
+      content: '',
+      providerOptions: { openai: {
+        additionalTools: additions.map(({ type, function: tool }) => ({
+          type,
+          ...tool,
+          parameters: tool.parameters as JSONObject,
+          strict: false
+        }))
+      } }
+    })
+  }
+
+  /**
    * Claude accepts tool additions after a complete user turn, including its results.
    */
   private appendInlineTools(messages: LanguageModelV4Prompt, pending: OpenAITool[]): void {
@@ -1141,7 +1156,7 @@ export default class AISDKRemoteLLMProvider {
   /**
    * Adds Messages API references to the result that discovered each callable tool.
    */
-  private addToolReferences(body: Record<string, unknown>, byResult: ReadonlyMap<string, OpenAITool[]>): void {
+  private addToolReferences(body: Record<string, unknown>, byResult: DeferredTools): void {
     const messages = body['messages'] as Array<{ role: string, content: Record<string, unknown>[] }> | undefined
     const tools = body['tools'] as Array<{ name: string, defer_loading?: boolean }> | undefined
     const definitions = new Map(tools?.map((tool) => [tool.name, tool]))
@@ -1181,13 +1196,14 @@ export default class AISDKRemoteLLMProvider {
   }
 
   /**
-   * Places current catalog definitions after their original discovery result.
+   * Places current catalog definitions after the message that introduced them.
    * Keep header definitions for earlier calls and for opaque provider windows.
    */
   private getDeferredToolDefinitions(
     prompt: PromptOrChatHistory,
-    tools: OpenAITool[] | undefined
-  ): Map<string, OpenAITool[]> | undefined {
+    tools: OpenAITool[] | undefined,
+    loading: DeferredToolLoading
+  ): DeferredTools | undefined {
     if (!tools?.length || !this.isAgentToolTranscript(prompt) || prompt.some((message) =>
       message.role === 'assistant' && message.compactionContext
     )) {
@@ -1195,14 +1211,21 @@ export default class AISDKRemoteLLMProvider {
     }
 
     const byName = new Map(tools.map((tool) => [tool.function.name, tool]))
-    const byResult = new Map<string, OpenAITool[]>()
+    const additions = new Map<string | number, OpenAITool[]>()
 
-    for (const message of prompt) {
+    for (const [index, message] of prompt.entries()) {
       if (message.role === 'assistant') {
         for (const call of message.toolCalls ?? []) {
           byName.delete(call.function.name)
         }
-      } else if (message.role === 'tool' && Array.isArray(message.addedToolNames)) {
+        continue
+      }
+
+      // Only Responses supports additions outside a discovery result.
+      if (message.role === 'user' && (!message.runtimeContext || loading !== DeferredToolLoading.AdditionalTools)) {
+        continue
+      }
+      if (Array.isArray(message.addedToolNames)) {
         const added = message.addedToolNames.flatMap((name) => {
           const tool = byName.get(name)
           byName.delete(name)
@@ -1210,12 +1233,12 @@ export default class AISDKRemoteLLMProvider {
         })
 
         if (added.length > 0) {
-          byResult.set(message.toolCallId, added)
+          additions.set(message.role === 'tool' ? message.toolCallId : index, added)
         }
       }
     }
 
-    return byResult.size > 0 ? byResult : undefined
+    return additions.size > 0 ? additions : undefined
   }
 
   private toToolChoice(
@@ -1257,7 +1280,7 @@ export default class AISDKRemoteLLMProvider {
     const toolLoading = this.getToolLoadingMode(completionParams)
     const usesAnthropicMessages = this.routesThroughMessages(toolLoading)
     const deferredTools = toolLoading && toolLoading !== DeferredToolLoading.ToolReferences
-      ? this.getDeferredToolDefinitions(prompt, completionParams.tools)
+      ? this.getDeferredToolDefinitions(prompt, completionParams.tools, toolLoading)
       : undefined
     const options: LanguageModelV4CallOptions = {
       ...(this.config.readPromptProcessingMs ||

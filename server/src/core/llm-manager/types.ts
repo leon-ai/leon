@@ -86,6 +86,8 @@ export type AgentToolTranscriptMessage =
       files?: AgentModelFile[]
       // Host-owned state deltas preserve append-only provider history.
       runtimeContext?: Record<string, unknown>
+      // The host can introduce optional capabilities after the shared prefix.
+      addedToolNames?: string[]
       // llama.cpp can replay tool declarations without rewriting its tool header.
       localToolDefinitions?: Record<string, OpenAIToolFunction | null>
     }

@@ -174,7 +174,11 @@ import {
   runAgentLoop
 } from './react-llm-duty/agent-loop'
 import type { AgentCallableFunction, AgentLoopResult, AgentModelCallOptions } from './react-llm-duty/agent-loop'
-import { appendAgentRuntimeContext, buildToolkitContextSection } from './react-llm-duty/agent-helpers'
+import {
+  agentRuntimeMessage,
+  appendAgentRuntimeContext,
+  buildToolkitContextSection
+} from './react-llm-duty/agent-helpers'
 import { AgentRunBudget } from './react-llm-duty/agent-run-budget'
 import {
   runTurnPhase, TurnPhase, setTurnPhaseGoal, observeTurnActivities, getTurnTimings,
@@ -861,9 +865,8 @@ export class ReActLLMDuty extends LLMDuty {
         )
       }
 
-      // A lookup with incomplete current context needs access to omitted
-      // facts before relying on profile defaults. Reserve writes for named
-      // memory requests on providers that cannot append tools later.
+      // Empty stores have no evidence to retrieve. Keep the read capability
+      // conditional without changing the shared header on supporting providers.
       const implicitRecall = fileLoader && canChooseDefaults && !hasWorkspace &&
         !namedFile && !matchedSelection && await MEMORY_MANAGER.hasRecallMemory()
       const directRead = canAppendDefaults && (namedMemory || implicitRecall)
@@ -898,8 +901,10 @@ export class ReActLLMDuty extends LLMDuty {
         unbound || (followUp && loadedState?.compactFileTools === true)
       )
       const openingTools = new Map<string, OpenAITool>()
-      let openingFacts = implicitRecall && [...catalog.functionsByToolName.values()]
-        .some((fn) => fn.qualifiedName === MEMORY_READ)
+      const openingRead = directRead
+        ? [...catalog.functionsByToolName].find(([, fn]) => fn.qualifiedName === MEMORY_READ)?.[0]
+        : undefined
+      let openingFacts = implicitRecall && openingRead
         ? await MEMORY_MANAGER.getOpeningFacts(ownerInput)
         : []
       if (fileLoader) {
@@ -1078,14 +1083,33 @@ export class ReActLLMDuty extends LLMDuty {
               tool.function.name === AGENT_CLARIFICATION_TOOL_NAME || tool.function.name === AGENT_CANCELLATION_TOOL_NAME
             ), options, undefined, catalog.functionsByToolName)
           }
-          // Keep speculative file actions compact. After discovery the
-          // runtime delta supplies the broader toolkit instructions.
-          const context = localFileTurn ? {
+          const persona = PERSONA.getDutyRuntimeContextFields({ includeMood: true })
+          const environment = {
             workspace_context: grounding['workspace_context'],
             local_workspace: grounding['local_workspace'],
             saved_files_path: grounding['saved_files_path'],
+            available_agent_skills: grounding['available_agent_skills']
+          }
+
+          // Start fresh local chats with the same environment before the owner
+          // request. Keep the clock, recall and other turn-specific data after it.
+          // Later changes flow through the normal runtime deltas.
+          if (fresh && localFileTurn && loading === DeferredToolLoading.AdditionalTools &&
+              messages === transcript && messages.length === 1) {
+            const opening = agentRuntimeMessage({
+              ...environment,
+              persona: { identity: persona['identity'], purpose: persona['purpose'] }
+            })
+
+            if (openingRead && opening.role === 'user') {
+              opening.addedToolNames = [openingRead]
+            }
+            messages.unshift(opening)
+          }
+
+          const context = localFileTurn ? {
+            ...environment,
             experience_context: grounding['experience_context'],
-            available_agent_skills: grounding['available_agent_skills'],
             previous_tool_artifacts: grounding['previous_tool_artifacts']
           } : grounding
           appendAgentRuntimeContext(messages, {
@@ -1101,7 +1125,7 @@ export class ReActLLMDuty extends LLMDuty {
             active_experiences: [...this.activeExperiences.values()].map((experience) => ({
               id: experience.id, instructions: experience.instructions
             })),
-            persona: PERSONA.getDutyRuntimeContextFields({ includeMood: true }),
+            persona,
             tool_guidance: localFileTurn && compactOpening ? {} : progressiveGuidance,
             connection_guidance: buildAgentConnectionGuidance(tools),
             elapsed_ms: options.elapsedMs,

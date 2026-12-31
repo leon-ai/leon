@@ -118,6 +118,8 @@ const coreMocks = vi.hoisted(() => ({
   getToolAvailability: vi.fn(),
   getFlattenedTools: vi.fn(),
   getToolFunctions: vi.fn(),
+  hasRecallMemory: vi.fn().mockResolvedValue(false),
+  getOpeningFacts: vi.fn().mockResolvedValue([]),
   needsToolConnection: vi.fn().mockReturnValue(true),
   resolveToolById: vi.fn(),
   executeTool: vi.fn(),
@@ -150,7 +152,8 @@ vi.mock('@/core', () => ({
   CONVERSATION_LOGGER: { loadContextWindow: coreMocks.loadConversationLogs, upsert: vi.fn() },
   POST_TURN_MAINTENANCE_QUEUE: { enqueueIfNeeded: vi.fn() },
   MEMORY_MANAGER: {
-    hasRecallMemory: vi.fn().mockResolvedValue(false),
+    hasRecallMemory: coreMocks.hasRecallMemory,
+    getOpeningFacts: coreMocks.getOpeningFacts,
     getTemporaryContextSnapshot: vi.fn().mockResolvedValue({ entries: [], hasMore: false })
   },
   PERSONA: {
@@ -7685,12 +7688,53 @@ describe('conversation protocol history', () => {
 
     const initial = coreMocks.prompt.mock.calls[0]
     const next = coreMocks.prompt.mock.calls.at(-1)
+    expect(next?.[0].slice(0, initial?.[0].length)).toEqual(initial?.[0])
     expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
     expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
     expect(initial?.[1].tools).toContainEqual(expect.objectContaining({
       function: expect.objectContaining({ name: 'file_system__file__read' })
     }))
     expect(next?.[1].tools).toEqual(initial?.[1].tools)
+  })
+
+  it('keeps the same opening before and after the first saved fact', async () => {
+    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: memoryTool.toolkit_id, toolkitName: 'Knowledge', toolId: memoryTool.tool_id, toolName: memoryTool.name }
+    ])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    coreMocks.getToolFunctions.mockImplementation((toolkit: string) =>
+      toolkit === memoryTool.toolkit_id ? memoryTool.functions : { read: fileTool.functions.read }
+    )
+    coreMocks.hasRecallMemory.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const facts = [{ content: 'The workshop meets on Fridays.', source: 'explicit_user' }]
+    coreMocks.getOpeningFacts.mockResolvedValueOnce(facts)
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+
+    for (const input of ['I meet on Fridays.', 'When does the workshop meet?']) {
+      coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
+      const duty = new ReActLLMDuty({ input })
+      Object.assign(duty, {
+        createLLMCaller: () => ({}),
+        buildAgentGrounding: async () => ({ local_workspace: 'Project folder' }),
+        writeAgentPromptLog: vi.fn()
+      })
+
+      await duty.execute()
+    }
+
+    const [first, second] = coreMocks.prompt.mock.calls
+    const read = 'structured_knowledge__memory__read'
+    const names = (tools: OpenAITool[]): string[] => tools.map((tool) => tool.function.name)
+
+    expect(names(first?.[1].tools)).not.toContain(read)
+    expect(names(second?.[1].tools)).toEqual([...names(first?.[1].tools), read])
+    expect(second?.[1].systemPrompt).toBe(first?.[1].systemPrompt)
+    expect(first?.[0][0]).toMatchObject({ runtimeContext: { local_workspace: 'Project folder' } })
+    expect(second?.[0][0]).toEqual({ ...first?.[0][0], addedToolNames: [read] })
+    expect(second?.[0][1].content).toContain('When does the workshop meet?')
+    expect(second?.[0][2].runtimeContext.relevant_facts).toEqual(facts)
   })
 
   it('offers a named memory read immediately and leaves writes available through discovery', async () => {
