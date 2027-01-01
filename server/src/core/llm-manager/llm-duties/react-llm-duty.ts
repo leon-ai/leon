@@ -774,7 +774,7 @@ export class ReActLLMDuty extends LLMDuty {
         loading,
         estimateTokens
       })
-      const { fileLoader, compactOpening, openingRead, implicitRecall } = preloadedFunctions
+      const { fileLoader, compactOpening, openingMemory } = preloadedFunctions
 
       catalog = preloadedFunctions.catalog
 
@@ -795,9 +795,7 @@ export class ReActLLMDuty extends LLMDuty {
       // A restored catalog already contains the default tools. Keep their
       // opening descriptions until the owner or agent changes scope.
       const openingTools = new Map<string, OpenAITool>()
-      let openingFacts = implicitRecall && openingRead
-        ? await MEMORY_MANAGER.getOpeningFacts(ownerInput)
-        : []
+      let openingFacts = preloadedFunctions.openingFacts
       if (fileLoader) {
         openingTools.set(AGENT_TOOLKIT_LOADER_NAME, fileLoader)
         for (const tool of catalog.tools) {
@@ -984,8 +982,8 @@ export class ReActLLMDuty extends LLMDuty {
               persona: { identity: persona['identity'], purpose: persona['purpose'] }
             })
 
-            if (openingRead && opening.role === 'user') {
-              opening.addedToolNames = [openingRead]
+            if (openingMemory.length && opening.role === 'user') {
+              opening.addedToolNames = openingMemory
             }
             messages.unshift(opening)
           }

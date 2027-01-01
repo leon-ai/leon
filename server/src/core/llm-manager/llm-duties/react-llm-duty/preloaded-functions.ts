@@ -7,6 +7,7 @@ import {
 import { MEMORY_MANAGER, TOOLKIT_REGISTRY } from '@/core'
 import { DeferredToolLoading } from '@/core/llm-manager/llm-model-catalog'
 import type { OpenAITool } from '@/core/llm-manager/types'
+import type { OpeningFact } from '@/core/memory-manager/memory-manager'
 import { FileHelper, PDF_FILE_EXTENSION } from '@/helpers/file-helper'
 import { LogHelper } from '@/helpers/log-helper'
 import { ToolCompletionReview } from '@/types'
@@ -165,8 +166,8 @@ export async function preloadDefaultFunctions(
   catalog: AgentToolCatalog
   fileLoader?: OpenAITool
   compactOpening: boolean
-  openingRead?: string
-  implicitRecall: boolean
+  openingMemory: string[]
+  openingFacts: OpeningFact[]
 }> {
   const {
     input, selection, fresh, hasWorkspace, lookupToolName,
@@ -174,7 +175,7 @@ export async function preloadDefaultFunctions(
   } = options
 
   if (!options.canOfferTools || catalog.restricted) {
-    return { catalog, compactOpening: false, implicitRecall: false }
+    return { catalog, compactOpening: false, openingMemory: [], openingFacts: [] }
   }
 
   const unbound = catalog.loadedToolkitIds.size === 0
@@ -230,14 +231,28 @@ export async function preloadDefaultFunctions(
   const openingRead = directRead
     ? [...catalog.functionsByToolName].find(([, fn]) => fn.qualifiedName === MEMORY_READ)?.[0]
     : undefined
+  const openingMemory = openingRead ? [openingRead] : []
+  const openingFacts = implicitRecall && openingRead ? await MEMORY_MANAGER.getOpeningFacts(input) : []
+
+  // Keep the shared file and recall prefix. Only append a write when the
+  // owner can correct a known note without a discovery or lookup round.
+  if (loading === DeferredToolLoading.AdditionalTools && openingFacts.some((fact) => fact.id)) {
+    const candidate = buildAgentToolkitPreload(catalog, KNOWLEDGE_TOOLKIT, MEMORY_FUNCTIONS)
+    const added = candidate.tools.slice(catalog.tools.length)
+    if (added.length && evaluateAgentToolkitPreloadCost(catalog, candidate, '', estimateTokens).shouldPreload) {
+      catalog = candidate
+      openingMemory.push(...added.map((tool) => tool.function.name))
+    }
+  }
+
   const compactOpening = !hasWorkspace && (unbound || Boolean(followUp && options.restoreCompactTools))
 
   return {
     catalog,
     compactOpening,
-    implicitRecall,
-    ...(fileLoader ? { fileLoader } : {}),
-    ...(openingRead ? { openingRead } : {})
+    openingMemory,
+    openingFacts,
+    ...(fileLoader ? { fileLoader } : {})
   }
 }
 

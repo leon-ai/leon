@@ -116,7 +116,7 @@ describe('memory lifecycle', () => {
     await remember('The workshop entrance was closed last year.', { scope: 'discussion' })
 
     expect(await manager.getOpeningFacts('Where is the workshop entrance?')).toEqual([
-      { content: current.content, source: 'explicit_user' }
+      { id: current.id, content: current.content, source: 'explicit_user' }
     ])
     expect(await manager.getOpeningFacts('Is the shop on the way?')).toEqual([])
     repository.softDeleteById(current.id)
@@ -124,12 +124,31 @@ describe('memory lifecycle', () => {
     expect(state.prompt).not.toHaveBeenCalled()
   })
 
+  it('keeps the facts without a correction ID when several notes match or the ID would crowd out evidence', async () => {
+    const long = await remember('Workshop directions: '.padEnd(1_130, 'x'))
+    const query = 'What are the workshop directions?'
+
+    expect(await manager.getOpeningFacts(query)).toEqual([
+      { content: long.content, source: 'explicit_user' }
+    ])
+
+    const first = await remember('My violin lessons are at the music school.')
+    const second = await remember('I take extra violin lessons on Saturdays.')
+    const lessons = await manager.getOpeningFacts('Where are my violin lessons?')
+
+    expect(lessons).toHaveLength(2)
+    expect(lessons).toEqual(expect.arrayContaining([
+      { content: first.content, source: 'explicit_user' },
+      { content: second.content, source: 'explicit_user' }
+    ]))
+  })
+
   it('uses a distinctive inflection only when it points to one current fact', async () => {
     const current = await remember('My rehearsals are at the Civic Center.')
     const query = 'Where is my rehearsal?'
 
     expect(await manager.getOpeningFacts(query)).toEqual([
-      { content: current.content, source: 'explicit_user' }
+      { id: current.id, content: current.content, source: 'explicit_user' }
     ])
     await remember('Summer rehearsals are at the park.')
     expect(await manager.getOpeningFacts(query)).toEqual([])
@@ -146,14 +165,14 @@ describe('memory lifecycle', () => {
   it('uses older notes only for an unambiguous match missing from recent context', async () => {
     const location = await remember('My ceramics workshop meets at Linden Hall.')
     await remember('The visiting ceramics workshop meets at River Hall.')
-    await remember('The choir rehearsal is at Cedar Lodge.')
+    const choir = await remember('The choir rehearsal is at Cedar Lodge.')
 
     for (let i = 0; i < 50; i++) {
       await remember(`Archive box ${i} contains my project receipts.`)
     }
 
     expect(await manager.getOpeningFacts('Where is choir rehearsal?')).toEqual([
-      { content: 'The choir rehearsal is at Cedar Lodge.', source: 'explicit_user' }
+      { id: choir.id, content: choir.content, source: 'explicit_user' }
     ])
     expect(await manager.getOpeningFacts('What is my rehearsal budget?')).toEqual([])
     expect(await manager.getOpeningFacts('Where does my ceramics workshop meet?')).toEqual([])
@@ -163,7 +182,7 @@ describe('memory lifecycle', () => {
     })
 
     expect(await manager.getOpeningFacts('Where does my ceramics workshop meet?')).toEqual([
-      { content: current.content, source: 'explicit_user' }
+      { id: current.id, content: current.content, source: 'explicit_user' }
     ])
   })
 

@@ -8059,25 +8059,29 @@ describe('conversation protocol history', () => {
     coreMocks.getToolFunctions.mockImplementation((toolkit: string) =>
       toolkit === memoryTool.toolkit_id ? memoryTool.functions : { read: fileTool.functions.read }
     )
-    coreMocks.hasRecallMemory.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-    const facts = [{ content: 'The workshop meets on Fridays.', source: 'explicit_user' }]
-    coreMocks.getOpeningFacts.mockResolvedValueOnce(facts)
+    coreMocks.hasRecallMemory.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    const facts = [{ id: 'workshop', content: 'The workshop meets on Fridays.', source: 'explicit_user' }]
+    coreMocks.getOpeningFacts.mockResolvedValueOnce(facts).mockResolvedValueOnce([])
     coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
 
-    for (const input of ['I meet on Fridays.', 'When does the workshop meet?']) {
+    for (const input of ['I meet on Fridays.', 'When does the workshop meet?', 'What time is choir?']) {
       await runFreshRequest(input)
     }
 
-    const [first, second] = coreMocks.prompt.mock.calls
+    const [first, second, unrelated] = coreMocks.prompt.mock.calls
     const read = 'structured_knowledge__memory__read'
+    const write = 'structured_knowledge__memory__write'
 
     expect(toolNames(first?.[1].tools)).not.toContain(read)
-    expect(toolNames(second?.[1].tools)).toEqual([...toolNames(first?.[1].tools), read])
+    expect(toolNames(first?.[1].tools)).not.toContain(write)
+    expect(toolNames(second?.[1].tools)).toEqual([...toolNames(first?.[1].tools), read, write])
     expect(second?.[1].systemPrompt).toBe(first?.[1].systemPrompt)
     expect(first?.[0][0]).toMatchObject({ runtimeContext: { local_workspace: 'Project folder' } })
-    expect(second?.[0][0]).toEqual({ ...first?.[0][0], addedToolNames: [read] })
+    expect(second?.[0][0]).toEqual({ ...first?.[0][0], addedToolNames: [read, write] })
     expect(second?.[0][1].content).toContain('When does the workshop meet?')
     expect(second?.[0][2].runtimeContext.relevant_facts).toEqual(facts)
+    expect(toolNames(unrelated?.[1].tools)).toEqual([...toolNames(first?.[1].tools), read])
+    expect(unrelated?.[0][0].addedToolNames).toEqual([read])
   })
 
   it('offers a named memory read immediately and leaves writes available through discovery', async () => {

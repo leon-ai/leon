@@ -270,7 +270,7 @@ const MEMORY_OPERATIONS = `Use sufficient relevant_facts directly. Explicit memo
 - Use OWNER.md for profile questions. For profile edits or core details like identity and residence, call ${OWNER_PROFILE_UPDATE} with the owner’s exact words and use its verified result.
 - Before replying, save temporary circumstances useful across chats with ${MEMORY_TOOL}.write, scope temporary and exact owner evidence, even without a save request. Correct or end them promptly. Respect expiry and permanent defaults. Never renew facts on recall.
 - Acknowledge incidental durable facts without a lookup. They are extracted after your reply unless you change memory. Then save every change in its own scope. Never save guesses, assistant traits or one-turn instructions.
-- Select missing memory functions together in the first ${AGENT_TOOLKIT_LOADER_NAME} (toolkit_id="${KNOWLEDGE_TOOLKIT}"). For a new fact, load only functions=["${MEMORY_TOOL}.write"] and write directly. For corrections or removals, use the active record ID from temporary_context or ${MEMORY_TOOL}.read. Use ${MEMORY_TOOL}.forget for removals.`
+- For explicit saves, write new facts directly. To correct the same fact, pass its ID as options.supersedesItemId with the same scope. Use IDs from relevant_facts (persistent) or temporary_context. Read first if missing or ambiguous. Use ${MEMORY_TOOL}.forget for removals. Load only missing functions together via ${AGENT_TOOLKIT_LOADER_NAME} (toolkit_id="${KNOWLEDGE_TOOLKIT}", functions=["${MEMORY_TOOL}.write"]).`
 
 // Keep the first decision focused on execution. Specialist discovery restores the full
 // instructions when a capability needs guidance beyond files and memory.

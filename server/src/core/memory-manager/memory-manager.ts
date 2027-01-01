@@ -170,7 +170,8 @@ interface MemoryRecoveryState {
   completedMigrations: string[]
 }
 
-interface OpeningFact {
+export interface OpeningFact {
+  id?: string
   content: string
   source: string
 }
@@ -859,7 +860,7 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
     const recent = this.repository.listMemoryItemsForRecall(['persistent'], OPENING_MEMORY_CANDIDATES)
     const persistentFacts = (records: typeof recent): OpeningFact[] => records
       .filter(({ sourceType }) => sourceType === 'explicit_user' || sourceType === 'inferred')
-      .map(({ content, sourceType }) => ({ content, source: sourceType }))
+      .map(({ id, content, sourceType }) => ({ id, content, source: sourceType }))
     const rank = (facts: OpeningFact[]): Array<{ fact: OpeningFact, score: number }> => facts.flatMap((fact) => {
       if (fact.content.length > OPENING_MEMORY_BYTES) {
         return []
@@ -895,9 +896,17 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
       }
     }
 
+    // A single current note can be corrected by ID without finding it again.
+    // Never displace evidence or resolve competing matches by truncation.
+    const only = ranked.length === 1 ? ranked[0]?.fact : undefined
+    if (only?.id && Buffer.byteLength(JSON.stringify([only])) <= OPENING_MEMORY_BYTES) {
+      return [only]
+    }
+
     const selected: OpeningFact[] = []
-    for (const { fact } of ranked) {
-      if (!selected.some(({ content }) => content === fact.content) &&
+    for (const { fact: { content, source } } of ranked) {
+      const fact = { content, source }
+      if (!selected.some((entry) => entry.content === content) &&
           Buffer.byteLength(JSON.stringify([...selected, fact])) <= OPENING_MEMORY_BYTES) {
         selected.push(fact)
       }
