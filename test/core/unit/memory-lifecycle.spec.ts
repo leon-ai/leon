@@ -477,7 +477,10 @@ describe('memory lifecycle', () => {
     }] } })
     expect(await manager.saveMemoryCandidatesFromTurn('My quiet work sessions are now in the evening.', 'Noted.', Date.now())).toBe(1)
     expect(repository.getActiveMemoryItem(old.id)).toBeNull()
-    expect(state.prompt.mock.calls[0]?.[0]).toContain(old.id)
+    const [prompt, options] = state.prompt.mock.calls[0]!
+    expect(prompt).toContain(old.id)
+    expect(prompt).not.toContain('forgetItemId')
+    expect(options.data.properties.items.items.properties).not.toHaveProperty('forgetItemId')
     state.prompt.mockResolvedValueOnce({ output: { items: [{ sourceSubject: 'owner', subject: 'owner',
       content: 'Owner lives in Lyon.', evidence: 'I moved to Lyon.'
     }] } })
@@ -552,7 +555,7 @@ describe('memory lifecycle', () => {
     expect(repository.getActiveMemoryItem(current.id)?.content).toBe(current.content)
   })
 
-  it('retains independent temporary circumstances from every turn in a batch', async () => {
+  it('retains independent facts without requesting record IDs for a batch with no saved memories', async () => {
     const sentAt = Date.now() - 1_000
     state.prompt.mockResolvedValueOnce({ output: { items: [
       { sourceSubject: 'owner', subject: 'owner', turnIndex: 0, scope: 'temporary', content: 'Owner is visiting Lyon.', evidence: 'I am visiting Lyon.' },
@@ -562,6 +565,14 @@ describe('memory lifecycle', () => {
       { userMessage: 'I am visiting Lyon.', assistantMessage: 'Noted.', sentAt },
       { userMessage: 'My connection is slow this week.', assistantMessage: 'Noted.', sentAt }
     ])).toEqual([1, 1])
+    const [prompt, options] = state.prompt.mock.calls[0]!
+    const fields = options.data.properties.items.items.properties
+    expect(fields).toHaveProperty('turnIndex')
+    for (const field of ['supersedesItemId', 'forgetItemId']) {
+      expect(fields).not.toHaveProperty(field)
+      expect(prompt).not.toContain(field)
+    }
+
     expect(repository.listTemporaryItems(DEFAULT_TEMPORARY_MEMORY_POLICY.maxItems)).toHaveLength(2)
   })
 
@@ -890,6 +901,18 @@ describe('memory lifecycle', () => {
     }
   )
 
+  it('never saves a request to end a persistent record as a new fact', async () => {
+    const record = await remember('Caldera invoices are weekly.')
+    const evidence = 'Forget the Caldera billing schedule.'
+    state.prompt.mockResolvedValueOnce({ output: { items: [{
+      sourceSubject: 'owner', subject: 'owner', scope: 'persistent',
+      content: evidence, evidence, forgetItemId: record.id
+    }] } })
+
+    expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Understood.', Date.now())).toBe(0)
+    expect(repository.listPersistentMirrorRecords()).toEqual([expect.objectContaining({ id: record.id })])
+  })
+
   it('uses fresh background evidence to correct or end an existing temporary situation', async () => {
     const first = await remember('Staying in Lyon.', {
       scope: 'temporary', metadata: { evidence: 'Staying in Lyon.' }
@@ -908,6 +931,9 @@ describe('memory lifecycle', () => {
       scope: 'temporary', content: end, evidence: end, forgetItemId: current.id
     }] } })
     expect(await manager.saveMemoryCandidatesFromTurn(end, 'Noted.', Date.now() + 2_000)).toBe(1)
+    const [prompt, options] = state.prompt.mock.calls[1]!
+    expect(prompt).toContain(current.id)
+    expect(options.data.properties.items.items.required).toContain('forgetItemId')
     expect(await manager.getTemporaryContext()).toEqual([])
     expect(repository.getActiveMemoryItem(first.id)).toBeNull()
   })
