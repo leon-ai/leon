@@ -3,10 +3,10 @@
   "tool_id": "chatterbox_onnx",
   "toolkit_id": "music_audio",
   "name": "Chatterbox ONNX",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Synthesize speech and clone voices with Chatterbox ONNX.",
   "icon_name": "chat-voice-line",
-  "distribution": "built-in",
+  "distribution": "extension",
   "maintenance": "official",
   "maintainers": [
     {
