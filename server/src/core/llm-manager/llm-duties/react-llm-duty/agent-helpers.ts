@@ -77,6 +77,14 @@ export function appendAgentRuntimeContext(
   const changes: Record<string, unknown> = {}
 
   for (const [key, value] of Object.entries(context)) {
+    // Empty guidance and inactive features have nothing to clear on first use.
+    // Keep explicit snapshots (including empty lists), flags and zero budgets.
+    if (!Object.hasOwn(previous, key) && (
+      value === null || value === '' || (isContextRecord(value) && Object.keys(value).length === 0)
+    )) {
+      continue
+    }
+
     if (isContextRecord(value) && isContextRecord(previous[key])) {
       // Guidance is keyed by source, so discovering one capability appends only
       // that capability's instructions instead of the entire loaded catalog.

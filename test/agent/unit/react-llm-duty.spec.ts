@@ -8430,6 +8430,28 @@ describe('agent automatic compaction', () => {
     expect(compacted.at(-1)).toMatchObject({ runtimeContext: state })
   })
 
+  it('omits inactive guidance until needed and explicitly clears it after use', () => {
+    const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Check my calendar.' }]
+    const inactive = { connection_guidance: '', active_skill: null }
+    const snapshot = {
+      temporary_context: [], temporary_context_has_more: false, remaining_operational_iterations: 0
+    }
+
+    appendAgentRuntimeContext(transcript, { ...inactive, tool_guidance: {}, ...snapshot })
+    const opening = transcript.at(-1)
+    expect(opening?.role === 'user' && opening.runtimeContext).toEqual(snapshot)
+
+    appendAgentRuntimeContext(transcript, {
+      connection_guidance: 'Connect the calendar first.',
+      active_skill: { name: 'schedule', instructions: 'Check for conflicts.' }
+    })
+    const prefix = structuredClone(transcript)
+
+    appendAgentRuntimeContext(transcript, inactive)
+    expect(transcript.slice(0, -1)).toEqual(prefix)
+    expect(transcript.at(-1)).toMatchObject({ runtimeContext: inactive })
+  })
+
   it('deduplicates turn grounding and revokes temporary state without rewriting the cached prefix', async () => {
     const duty = Object.create(ReActLLMDuty.prototype) as {
       buildAgentGrounding(caller: Record<string, unknown>): Promise<Record<string, unknown>>
