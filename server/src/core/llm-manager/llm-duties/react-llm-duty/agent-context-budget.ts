@@ -695,8 +695,26 @@ export function projectSettledAgentEvidence(
     return transcript
   }
 
-  return transcript.map((message) =>
+  const projected = transcript.map((message) =>
     message.role === 'tool' ? replacements.get(message) ?? message : message
+  )
+
+  // Removing a source can expand later references back into full results.
+  // Check the actual text saving before rewriting an active request prefix.
+  if (!atTurnBoundary &&
+      visibleToolChars(transcript) - visibleToolChars(projected) < RETAINED_RESULT_PREVIEW_MAX_CHARS) {
+    return transcript
+  }
+
+  return projected
+}
+
+/**
+ * Measure both views with the same context reuse rules used for inference.
+ */
+function visibleToolChars(transcript: AgentToolTranscriptMessage[]): number {
+  return reuseToolContext(transcript).reduce((total, message) =>
+    message.role === 'tool' ? total + message.content.length : total, 0
   )
 }
 

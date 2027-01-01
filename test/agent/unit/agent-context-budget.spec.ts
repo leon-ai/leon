@@ -1609,6 +1609,32 @@ describe('agent context budget', () => {
     expect(projectSettledAgentEvidence(projected, true)).toBe(projected)
   })
 
+  it('preserves shared sources when shortening saved results would expand the active request', () => {
+    const shared: AgentToolTranscriptMessage[] = []
+    const independent: AgentToolTranscriptMessage[] = []
+    const content = 'Observe the current policy. '.repeat(320)
+
+    for (let index = 0; index < 16; index += 1) {
+      const id = `read-${index}`
+      for (const transcript of [shared, independent]) {
+        const modelContextId = transcript === shared ? 'policy' : id
+        appendToolExchange(transcript, id, JSON.stringify({
+          status: 'success',
+          output_log_path: `/archive/${id}`,
+          data: { output: { result: { modelContextId, content } } }
+        }))
+      }
+    }
+
+    expect(projectSettledAgentEvidence(shared)).toBe(shared)
+    const reduced = projectSettledAgentEvidence(independent)
+    expect(JSON.parse(reduced[1]!.content)).toMatchObject({
+      output_log_path: '/archive/read-0',
+      observation_compacted: true
+    })
+    expect(reduced.at(-1)).toEqual(independent.at(-1))
+  })
+
   it('bounds accumulated older results while keeping exact sources and current evidence', () => {
     const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Inspect the records.' }]
     const savedResult = JSON.stringify({
