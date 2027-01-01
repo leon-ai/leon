@@ -7129,6 +7129,7 @@ describe('continuous agent loop', () => {
 
     expect(loader?.function.parameters).toEqual({ ...general?.function.parameters, required: [] })
     expect(loader?.function.description).toContain('file.copyText')
+    expect(loader?.function.description).toContain('weather: forecast')
     expect(loader?.function.description?.split(/[,\s]+/u)).not.toContain('file.read')
     expect(loader?.function.description).not.toContain('forecast.read')
     expect(general?.function.description).toContain('forecast.read')
@@ -7150,6 +7151,19 @@ describe('continuous agent loop', () => {
     expect(hasOnlyCompactTools(local)).toBe(true)
     local.loadedToolNames.add('system_utilities.network')
     expect(hasOnlyCompactTools(local)).toBe(false)
+
+    const weather = catalog.availableToolkitsById.get('weather')!
+    const forecast = weather.tools[0]!
+
+    for (let i = 0; i < 200; i += 1) {
+      weather.tools.push({ ...forecast, id: `regional_forecast_${i}` })
+    }
+
+    const large = localFileLoader(catalog)
+
+    expect(large?.function.description).not.toContain('weather: forecast')
+    expect(large?.function.description).toContain('file.copyText')
+    expect(large?.function.description).toContain('{}')
 
     coreMocks.getToolSatelliteDevice.mockReturnValue('paired')
     expect(localFileLoader(catalog)).toBeUndefined()

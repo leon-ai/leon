@@ -56,6 +56,7 @@ const DEFAULT_PRELOADED_FILE_FUNCTIONS = [
   `${FILE_TOOLKIT}.file.patch`,
   `${FILE_TOOLKIT}.file.attach`
 ]
+const LOCAL_TOOL_INDEX_MAX_CHARS = 1_024
 export const MEMORY_READ = `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.read`
 const MEMORY_FUNCTIONS = [MEMORY_READ, MEMORY_WRITE]
 // Removal uses the same record IDs and guidance, but stays on demand.
@@ -453,12 +454,21 @@ export function localFileLoader(catalog: AgentToolCatalog): OpenAITool | undefin
       .map((name) => `${id}.${name}`)
   })
 
+  // Give the first decision enough information to select a tool alongside
+  // other work. A partial list would make installed integrations look absent.
+  const toolIndex = [...catalog.availableToolkitsById.values()]
+    .map((toolkit) => `${toolkit.id}: ${toolkit.tools.map((tool) => tool.id).join(', ')}`)
+    .join('\n')
+
   return {
     ...loader,
     function: {
       ...loader.function,
       description: [
-        'Load by toolkit ID. Pass {} for the index and tracked planning.',
+        'Load by toolkit ID and optional tool ID. Pass {} for the function index and tracked planning.',
+        ...(toolIndex.length <= LOCAL_TOOL_INDEX_MAX_CHARS
+          ? [`Tools by toolkit (connection may be needed):\n${toolIndex}`]
+          : []),
         ...(additional.length ? [`${FILE_TOOLKIT}: ${additional.join(', ')}`] : [])
       ].join('\n'),
       parameters: { ...loader.function.parameters, required: [] }
