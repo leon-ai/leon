@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildBoundedToolObservation,
   completeCommandEvidence,
-  isCompleteFileInventory,
+  completeFileInventory,
   prepareAgentModelContext,
   projectCommandSession,
   projectImplicitSourcePage,
@@ -1488,9 +1488,9 @@ describe('agent context budget', () => {
       status: 'success', execution: { state: 'completed' }, data: { output: { result } }
     }
 
-    expect(isCompleteFileInventory(observation)).toBe(true)
+    expect(completeFileInventory(observation)).toEqual(result)
     result.files.pop()
-    expect(isCompleteFileInventory(observation)).toBe(false)
+    expect(completeFileInventory(observation)).toBeNull()
   })
 
   it('shares repeated file prefixes without changing order, path spelling or retained records', () => {

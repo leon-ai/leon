@@ -3360,6 +3360,37 @@ describe('continuous agent loop', () => {
     expect(evidence[1].requested_input).toEqual({ path: 'report.md', content })
   })
 
+  it.each([false, true])('reviews search coverage and keeps diagnostics for incomplete listings (truncated %s)', async (truncated) => {
+    const search = toolCall('inventory', 'file_system__ripgrep__listFiles', { paths: ['/docs'] })
+    const result = {
+      files: [{ text: '/docs/report.txt' }],
+      summary: { complete: true, returnedRecords: 1 },
+      preview: { truncated },
+      truncated: false
+    }
+    const content = JSON.stringify({
+      status: 'success', execution: { id: 'saved', state: 'completed', progress: { message: 'Last batch' } },
+      data: { output: { result } }
+    })
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: 'I found report.txt.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+    await runLongAgentTurn({
+      transcript: [
+        { role: 'user', content: 'Find reports in docs.' },
+        { role: 'assistant', content: '', toolCalls: [search] },
+        { role: 'tool', toolName: search.function.name, toolCallId: search.id, content }
+      ],
+      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null, callModel
+    })
+
+    const [entry] = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content).tool_evidence
+    expect(entry.execution_id).toBe('saved')
+    expect(entry.requested_input).toBe(search.function.arguments)
+    expect(entry.observation).toBe(truncated ? content : JSON.stringify(result))
+  })
+
   it('keeps earlier source evidence when the verified batches fit together in review', async () => {
     const source = 'Source record with verified authorization.\n'.repeat(120)
     const batchSize = 250

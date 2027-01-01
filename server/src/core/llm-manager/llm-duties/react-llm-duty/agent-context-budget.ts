@@ -896,17 +896,21 @@ export function completeFileEvidence(
  * A retained search may be complete on disk while only its first page is
  * visible to the agent. Require the full inventory for local delivery.
  */
-export function isCompleteFileInventory(observation: Record<string, unknown> | null): boolean {
+export function completeFileInventory(
+  observation: Record<string, unknown> | null
+): Record<string, unknown> | null {
   const output = readRecord(readRecord(observation?.['data'])?.['output'])
   const result = readRecord(output?.['result'])
   const summary = readRecord(result?.['summary'])
   const execution = readRecord(observation?.['execution']) ?? readRecord(output?.['execution'])
 
-  return observation?.['status'] === 'success' && !observation['observed_tool_failure'] &&
+  const complete = observation?.['status'] === 'success' && !observation['observed_tool_failure'] &&
     !observation['observation_compacted'] && (!execution || execution['state'] === ToolExecutionState.Completed) &&
     result?.['truncated'] === false && summary?.['complete'] === true && !result['skippedPaths'] &&
     readRecord(result['preview'])?.['truncated'] === false &&
     Array.isArray(result['files']) && result['files'].length === summary['returnedRecords']
+
+  return complete ? result : null
 }
 
 /**
@@ -949,7 +953,7 @@ function projectFileInventory(
 
   // Completed listings carry the same progress receipt twice. Keep the
   // handle for follow-up queries and preserve all paths and coverage details.
-  const complete = isCompleteFileInventory(observation)
+  const complete = completeFileInventory(observation)
   const execution = readRecord(observation['execution']) ?? readRecord(output['execution'])
   delete result['files']
   result['filesByDirectory'] = groups

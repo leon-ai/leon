@@ -106,7 +106,7 @@ import {
   completeCommandOutput,
   completeFileEvidence,
   createAgentTextPreview,
-  isCompleteFileInventory,
+  completeFileInventory,
   isSuccessfulFileOperation,
   projectSettledAgentEvidence,
   retainRecentToolImages,
@@ -2266,7 +2266,7 @@ function hasConfirmedLocalDelivery(executions: ExecutionRecord[]): boolean {
     }
 
     const observation = parseToolCallArguments(execution.observation)
-    if (execution.function === FILE_INVENTORY && isCompleteFileInventory(observation)) {
+    if (execution.function === FILE_INVENTORY && completeFileInventory(observation)) {
       continue
     }
 
@@ -2429,6 +2429,12 @@ function buildCompletionReviewEvidence(
       delete file['contentHash']
     }
 
+    // Keep search scope and coverage. Progress receipts for an already
+    // complete listing can displace earlier source evidence from review.
+    const projected = tool.replaceAll(AGENT_TOOL_NAME_SEPARATOR, '.') === FILE_INVENTORY
+      ? completeFileInventory(result)
+      : file
+
     return {
       reference: {
         tool,
@@ -2437,8 +2443,8 @@ function buildCompletionReviewEvidence(
         artifact: result?.['output_log_path'],
         execution_id: (result?.['execution'] as { id?: unknown } | undefined)?.id
       },
-      result: file ?? result,
-      observation: file ? JSON.stringify(file) : observation,
+      result: projected ?? result,
+      observation: projected ? JSON.stringify(projected) : observation,
       // Review the arguments sent to the tool, without the activity title.
       requestedInput: requestedInput && !file
         ? extractToolCallInput(requestedInput).toolInput
