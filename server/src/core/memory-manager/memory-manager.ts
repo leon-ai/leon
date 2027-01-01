@@ -16,7 +16,15 @@ import { buildOwnerTurnEvidence, EvidenceSubject, hasOwnerFactAttribution } from
 import { OWNER_PROFILE_SECTIONS, readOwnerProfileSync } from '@/core/context-manager/owner-profile'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { ToolSettings } from '@/core/tool-manager/tool-settings'
-import { DEFAULT_TEMPORARY_MEMORY_POLICY, getTemporaryContextSize, normalizeTemporaryLocation, resolveTemporaryExpiration, resolveTemporaryMemoryPolicy, type TemporaryLocation } from '@@/bridges/runtime/nodejs/temporary-memory'
+import {
+  DEFAULT_TEMPORARY_MEMORY_POLICY,
+  getTemporaryContextSize,
+  normalizeTemporaryLocation,
+  parseMemoryExpiration,
+  resolveTemporaryExpiration,
+  resolveTemporaryMemoryPolicy,
+  type TemporaryLocation
+} from '@@/bridges/runtime/nodejs/temporary-memory'
 
 import MemoryRepository from './memory-repository'
 import QMDBackend from './qmd-backend'
@@ -1641,9 +1649,7 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
       return [{
         content, evidence,
         scope: candidate['scope'] === 'temporary' ? 'temporary' as const : 'persistent' as const,
-        expiresAt: typeof candidate['expiresAt'] === 'string'
-          ? Date.parse(candidate['expiresAt'])
-          : typeof candidate['expiresAt'] === 'number' ? candidate['expiresAt'] : null,
+        expiresAt: parseMemoryExpiration(candidate['expiresAt']),
         currentLocation: normalizeTemporaryLocation(candidate['currentLocation']),
         supersedesItemId: typeof candidate['supersedesItemId'] === 'string' ? candidate['supersedesItemId'] : null,
         forgetItemId: typeof candidate['forgetItemId'] === 'string' ? candidate['forgetItemId'] : null

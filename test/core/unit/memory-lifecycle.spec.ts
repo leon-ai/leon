@@ -824,6 +824,7 @@ describe('memory lifecycle', () => {
 
   it('keeps the stated expiry instant and rejects invalid dates without extending a temporary fact', async () => {
     const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+    const offset = new Date(Date.parse(expiresAt) + 2 * 3_600_000).toISOString().replace('Z', '+02:00')
     const evidence = 'The studio is closed until tomorrow.'
     const item = {
       sourceSubject: 'other', subject: 'other',
@@ -831,8 +832,10 @@ describe('memory lifecycle', () => {
     }
     state.prompt
       .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt: 'unknown' }] } })
-      .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt }] } })
+      .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt: expiresAt.slice(0, -1) }] } })
+      .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt: offset }] } })
 
+    expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Noted.', Date.now())).toBe(0)
     expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Noted.', Date.now())).toBe(0)
     expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Noted.', Date.now())).toBe(1)
     expect(await manager.getTemporaryContext()).toMatchObject([{ expiresAt }])

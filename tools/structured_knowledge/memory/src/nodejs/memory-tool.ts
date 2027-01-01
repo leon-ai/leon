@@ -12,7 +12,14 @@ import {
   PROFILE_SESSIONS_PATH
 } from '@bridge/constants'
 import { upgradeMemoryScope } from '@@/scripts/setup/migrations/2026102907370753-add-temporary-memory-scope.js'
-import { getTemporaryContextSize, normalizeTemporaryLocation, resolveTemporaryExpiration, resolveTemporaryMemoryPolicy, TEMPORARY_LOCATION_QUERY } from '@@/bridges/runtime/nodejs/temporary-memory'
+import {
+  getTemporaryContextSize,
+  normalizeTemporaryLocation,
+  parseMemoryExpiration,
+  resolveTemporaryExpiration,
+  resolveTemporaryMemoryPolicy,
+  TEMPORARY_LOCATION_QUERY
+} from '@@/bridges/runtime/nodejs/temporary-memory'
 import {
   type QMDCollectionDefinition,
   type QMDSearchMode,
@@ -111,7 +118,7 @@ interface MemoryWriteOptions {
   confidence?: number
   tags?: string[]
   dayKey?: string
-  expiresAt?: number
+  expiresAt?: number | string
   isPinned?: boolean
   metadata?: Record<string, unknown>
   supersedesItemId?: string
@@ -1240,6 +1247,11 @@ export default class MemoryTool extends Tool {
     const db = this.getDb()
     const now = Date.now()
     const newItemId = randomUUID()
+    let expiresAt = parseMemoryExpiration(options.expiresAt)
+    if (expiresAt !== null && !Number.isFinite(expiresAt)) {
+      return { success: false, error: 'Use an ISO 8601 expiry with a timezone offset or Unix milliseconds.' }
+    }
+
     const scope = this.normalizeScope(options.scope)
     const kind = this.normalizeKind(options.kind)
     let sourceType = scope === 'temporary' && options.sourceType === undefined
@@ -1290,9 +1302,9 @@ export default class MemoryTool extends Tool {
         return { success: false, error: 'Temporary memory must be a concise fact; shorten its content without losing qualifications.' }
       }
       sourceRef = `session:${sessionId}:message:${owner.messageId || owner.sentAt}`
+      expiresAt = resolveTemporaryExpiration(now, expiresAt, policy)
       options = {
         ...options,
-        expiresAt: resolveTemporaryExpiration(now, options.expiresAt, policy),
         isPinned: false,
         metadata: {
           ...options.metadata, evidence, evidenceAt: owner.sentAt,
@@ -1301,7 +1313,7 @@ export default class MemoryTool extends Tool {
       }
       if (getTemporaryContextSize([{
         id: newItemId, content: normalizedContent, source: sourceRef, sourceType,
-        expiresAt: new Date(options.expiresAt as number).toISOString(),
+        expiresAt: new Date(expiresAt).toISOString(),
         ...(currentLocation ? { currentLocation } : {})
       }]) > policy.tokenBudget) {
         return { success: false, error: 'This fact and its source exceed the temporary context budget. Shorten the content while preserving its meaning.' }
@@ -1402,7 +1414,7 @@ export default class MemoryTool extends Tool {
           this.normalizeScore(options.confidence, 0.7),
           dayKey,
           now,
-          typeof options.expiresAt === 'number' ? options.expiresAt : null,
+          expiresAt,
           options.isPinned ? 1 : 0,
           options.supersedesItemId !== itemId ? options.supersedesItemId || null : null,
           JSON.stringify(options.metadata || {}),
@@ -1430,7 +1442,7 @@ export default class MemoryTool extends Tool {
           dayKey,
           now,
           now,
-          typeof options.expiresAt === 'number' ? options.expiresAt : null,
+          expiresAt,
           options.isPinned ? 1 : 0,
           options.supersedesItemId || null,
           dedupeHash,
