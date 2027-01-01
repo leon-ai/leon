@@ -288,8 +288,8 @@
       }
     },
     "copyText": {
-      "description": "Copy existing UTF-8 text by path without regenerating it; return source and destination hashes. Existing destinations require overwrite=true and preserve original bytes in a backup.",
-      "progressive_guidance": "Inspect source context before copying same-host text. Matching hashes verify the copy, not content accuracy or completeness. Replacement follows write's backup and alias safeguards.",
+      "description": "For an exact UTF-8 copy, call directly with both paths. Verifies matching hashes. Rejects existing destinations unless overwrite=true, which preserves a backup.",
+      "progressive_guidance": "Inspect the source when its contents affect the decision. Matching hashes verify only the copy. Replacement follows write's backup and alias safeguards.",
       "parameters": {
         "type": "object",
         "properties": {

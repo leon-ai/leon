@@ -7,7 +7,7 @@ import {
 import { MEMORY_MANAGER, TOOLKIT_REGISTRY } from '@/core'
 import { DeferredToolLoading } from '@/core/llm-manager/llm-model-catalog'
 import type { OpenAITool } from '@/core/llm-manager/types'
-import { FileHelper } from '@/helpers/file-helper'
+import { FileHelper, PDF_FILE_EXTENSION } from '@/helpers/file-helper'
 import { LogHelper } from '@/helpers/log-helper'
 import { ToolCompletionReview } from '@/types'
 
@@ -15,15 +15,18 @@ import {
   AGENT_TOOLKIT_LOADER_NAME,
   FILE_INVENTORY,
   FILE_SEARCH_TOOL,
+  FILE_TOOL,
   FILE_TOOLKIT,
   KNOWLEDGE_TOOLKIT,
   MEMORY_TOOL,
   OWNER_PROFILE_UPDATE,
+  PDF_FILE_READ,
   RESULT_TOOL,
   RESULT_TOOLKIT,
   SHELL_COMMAND,
   SHELL_TOOL,
   SHELL_TOOLKIT,
+  TEXT_FILE_COPY,
   TEXT_FILE_READ,
   TEXT_FILE_WRITE
 } from './agent-constants'
@@ -174,7 +177,8 @@ export async function preloadDefaultFunctions(
   const localDevice = !selectedDevice || selectedDevice === CORE_DEVICE_SELECTION
   const namedMemory = selection?.toolkitId === KNOWLEDGE_TOOLKIT &&
     selection.toolIds?.length === 1 && selection.toolIds[0] === MEMORY_TOOL
-  const namedFile = fresh && (unbound || selection) && mentionsWorkspacePath(input, process.cwd())
+  const paths = fresh && (unbound || selection) ? workspacePaths(input, process.cwd()) : []
+  const namedFile = paths.length > 0
 
   // Only speculate when the provider can append specialist schemas without
   // replacing the opening catalog. Leave other named tools to discovery.
@@ -193,7 +197,8 @@ export async function preloadDefaultFunctions(
       catalog,
       estimateTokens,
       hasWorkspace,
-      selection?.toolkitId === FILE_TOOLKIT ? selection.toolIds : undefined
+      selection?.toolkitId === FILE_TOOLKIT ? selection.toolIds : undefined,
+      paths
     )
   }
 
@@ -250,7 +255,8 @@ export function preloadLocalFileTools(
   catalog: AgentToolCatalog,
   estimateTokens: EstimateTokens,
   hasWorkspace = false,
-  namedFileTools: readonly string[] = []
+  namedFileTools: readonly string[] = [],
+  paths: readonly string[] = []
 ): AgentToolCatalog {
   let candidate = buildAgentToolkitPreload(catalog, FILE_TOOLKIT, DEFAULT_PRELOADED_FILE_FUNCTIONS)
   const entries = hasWorkspace ? [RECENT_FILE_LOOKUP, LOCAL_COMMAND] : [LOCAL_COMMAND]
@@ -274,6 +280,15 @@ export function preloadLocalFileTools(
 
   if (!fits(candidate)) {
     return catalog
+  }
+
+  // Offer a reader for a named PDF or an exact copy for a pair of text
+  // paths. Leave the ordinary opening unchanged for other requests.
+  if (paths.some((name) => path.extname(name).toLowerCase() === PDF_FILE_EXTENSION)) {
+    entries.push({ toolkitId: FILE_TOOLKIT, toolId: FILE_TOOL, qualifiedName: PDF_FILE_READ })
+  }
+  if (paths.filter((name) => FileHelper.hasTextFileExtension(name)).length === 2) {
+    entries.push({ toolkitId: FILE_TOOLKIT, toolId: FILE_TOOL, qualifiedName: TEXT_FILE_COPY })
   }
 
   // Prioritize explicitly requested content search when the tool budget
@@ -342,42 +357,41 @@ export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkit
  * A path in owner text is a routing hint only. Check complete path components
  * so sibling folders, URLs and parent traversal do not signal local work.
  */
-export function mentionsWorkspacePath(input: string, workspace: string): boolean {
+export function workspacePaths(input: string, workspace: string): string[] {
   const platform = path.posix.isAbsolute(workspace) ? path.posix : path.win32
   const root = platform.normalize(workspace)
   if (!platform.isAbsolute(root) || root === platform.parse(root).root) {
-    return false
+    return []
   }
 
-  // Normalize quoted paths as a whole, including spaces and parent segments.
+  const paths = new Set<string>()
   for (const [, , quoted, bare] of input.matchAll(WORKSPACE_PATH_TOKENS)) {
     const token = quoted ?? bare
     if (!token) {
       continue
     }
 
-    // A named source can be relative to the working directory. Keep URLs,
-    // drive paths and parent segments out of the bare filename case.
+    // Relative references need a known file type. Exclude URLs, addresses
+    // and Windows paths that would resolve on an unrelated host.
     const name = bare?.endsWith('.') ? bare.slice(0, -1) : token
-    if (path.win32.basename(name) === name && !name.includes(':') &&
-        !name.includes('@') && FileHelper.hasTextFileExtension(name)) {
-      return true
-    }
-
-    if (!platform.isAbsolute(token) ||
-        (platform === path.win32 && platform.parse(token).root.length === 1)) {
+    if (!platform.isAbsolute(name)) {
+      if (name.includes(':') || name.includes('@') || path.win32.isAbsolute(name) ||
+          (platform === path.posix && name.includes(path.win32.sep)) ||
+          !(FileHelper.hasTextFileExtension(name) || platform.extname(name).toLowerCase() === PDF_FILE_EXTENSION)) {
+        continue
+      }
+    } else if (platform === path.win32 && platform.parse(name).root.length === 1) {
       continue
     }
 
-    const relative = platform.relative(root, platform.normalize(token))
-
+    const relative = platform.relative(root, platform.resolve(root, name))
     if (relative !== '..' && !relative.startsWith(`..${platform.sep}`) &&
         !platform.isAbsolute(relative)) {
-      return true
+      paths.add(relative)
     }
   }
 
-  return false
+  return [...paths]
 }
 
 /**

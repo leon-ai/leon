@@ -79,6 +79,7 @@ import {
   KNOWLEDGE_TOOLKIT,
   MEMORY_TOOL,
   OWNER_PROFILE_UPDATE,
+  TEXT_FILE_COPY,
   TEXT_FILE_READ,
   TEXT_FILE_WRITE,
   RESULT_TOOLKIT,
@@ -126,6 +127,7 @@ export { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME, AGENT_TOOLKIT_LOADER_NAME 
 
 const AGENT_TOOL_NAME_SEPARATOR = '__'
 const DELIVERY_REPLY = 'answerOnSuccess'
+const FILE_CREATIONS = new Set([TEXT_FILE_WRITE, TEXT_FILE_COPY])
 const AGENT_LIMIT_RECOVERY_EXECUTION_LIMIT = 8
 const AGENT_LIMIT_RECOVERY_OBSERVATION_MAX_CHARS = 1_000
 const ANSWER_REVIEW_TOOL_COUNT = 10
@@ -775,7 +777,7 @@ export function localOpeningTool(
  */
 function localToolParameters(callable: AgentCallableFunction): Record<string, unknown> {
   const { parameters } = callable.functionConfig
-  if (callable.qualifiedName !== TEXT_FILE_WRITE) {
+  if (!FILE_CREATIONS.has(callable.qualifiedName)) {
     return parameters
   }
 
@@ -1756,7 +1758,7 @@ export async function runAgentLoop(
     if (params.isLocalFileTurn) {
       toolCalls = toolCalls.map((call, index) => {
         const callable = params.catalog.functionsByToolName.get(call.function.name)
-        if (callable?.qualifiedName !== TEXT_FILE_WRITE) {
+        if (!callable || !FILE_CREATIONS.has(callable.qualifiedName)) {
           return call
         }
 
@@ -2037,7 +2039,7 @@ export async function runAgentLoop(
     // creation for every emitted call, then check steering before delivery.
     const fileAnswer = deliveryReply && uninterrupted &&
       executionHistory.length === priorExecutions + emittedToolCalls.length &&
-      executionHistory.slice(priorExecutions).every((record) => record.function === TEXT_FILE_WRITE) &&
+      executionHistory.slice(priorExecutions).every((record) => FILE_CREATIONS.has(record.function)) &&
       canConfirmLocalDelivery() ? deliveryReply : undefined
 
     if ((fileAnswer || planAnswer || modelResult.verifyToolAnswer) &&
@@ -2246,7 +2248,12 @@ function hasConfirmedLocalDelivery(executions: ExecutionRecord[]): boolean {
     }
 
     const receipt = asRecord(result['data'])
-    if (!isSuccessfulFileOperation(observation, 'write') || receipt?.['backupPath'] ||
+    const copied = execution.function === TEXT_FILE_COPY &&
+      isSuccessfulFileOperation(observation, 'copyText') &&
+      typeof result['sourceContentHash'] === 'string' && result['sourceContentHash'] &&
+      result['sourceContentHash'] === result['destinationContentHash']
+    const created = execution.function === TEXT_FILE_WRITE && isSuccessfulFileOperation(observation, 'write')
+    if (!(created || copied) || receipt?.['backupPath'] ||
         typeof receipt?.['path'] !== 'string' || !receipt['path'] ||
         typeof receipt['bytesWritten'] !== 'number' || receipt['bytesWritten'] <= 0) {
       return false

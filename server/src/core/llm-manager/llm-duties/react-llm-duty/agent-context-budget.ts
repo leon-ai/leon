@@ -846,7 +846,7 @@ function findRecentToolkitIds(
  */
 export function isSuccessfulFileOperation(
   observation: Record<string, unknown> | null,
-  operation: 'read' | 'write'
+  operation: 'read' | 'write' | 'copyText'
 ): boolean {
   const data = readRecord(observation?.['data'])
 

@@ -64,7 +64,7 @@ import {
   hasOnlyCompactTools,
   localFileLoader,
   preloadLocalFileTools,
-  mentionsWorkspacePath,
+  workspacePaths,
   offerInteractionTools
 } from '@/core/llm-manager/llm-duties/react-llm-duty/preloaded-functions'
 import {
@@ -1922,24 +1922,27 @@ describe('continuous agent loop', () => {
 
   it.each([
     'confirmed', 'draft', 'batch', 'rejected', 'ambiguous', 'empty', 'retained', 'expanded', 'replacement', 'steered',
-    'attached', 'unregistered', 'wrong-size', 'catalog'
+    'attached', 'unregistered', 'wrong-size', 'catalog', 'copy', 'mismatch', 'missing-hashes'
   ])(
     'only releases a prepared reply after every requested file is created (%s)',
     async (outcome) => {
       const catalog = createCatalog()
-      const name = 'file_system__file__write'
+      const copy = ['copy', 'mismatch', 'missing-hashes'].includes(outcome)
+      const operation = copy ? 'copyText' : 'write'
+      const name = `file_system__file__${operation}`
+      const source = copy ? 'sourcePath' : 'content'
       const destination = '/workspace/report.md'
       const content = 'Verified'
       const parameters = {
         type: 'object',
-        properties: { path: { type: 'string' }, content: { type: 'string' } },
-        required: ['path', 'content']
+        properties: { path: { type: 'string' }, [source]: { type: 'string' } },
+        required: ['path', source]
       }
       catalog.functionsByToolName.set(name, {
-        qualifiedName: 'file_system.file.write',
+        qualifiedName: `file_system.file.${operation}`,
         toolkitId: 'file_system',
         toolId: 'file',
-        functionName: 'write',
+        functionName: operation,
         functionConfig: { description: 'Write a file.', parameters }
       })
       catalog.tools.push({ type: 'function', function: { name, description: 'Write a file.', parameters } })
@@ -1948,7 +1951,7 @@ describe('continuous agent loop', () => {
       const attach = ['attached', 'unregistered', 'wrong-size'].includes(outcome)
       const calls = [toolCall('create', name, {
         path: destination,
-        content,
+        [source]: copy ? 'source.md' : content,
         ...(attach ? { options: { attachMimeType: 'text/markdown' } } : {}),
         ...(!['confirmed', 'batch'].includes(outcome) ? { answerOnSuccess } : {}),
         ...(['batch', 'ambiguous'].includes(outcome) ? { options: { answerOnSuccess } } : {})
@@ -1997,22 +2000,29 @@ describe('continuous agent loop', () => {
 
           return {
             execution: {
-              function: 'file_system.file.write',
+              function: `file_system.file.${operation}`,
               requestedToolInput: input,
               status: 'success',
               observation: JSON.stringify({
                 status: 'success',
                 ...(outcome === 'retained' ? { execution: { id: 'pending' } } : {}),
                 data: {
-                  toolkit_id: 'file_system', tool_id: 'file', function_name: 'write',
+                  toolkit_id: 'file_system', tool_id: 'file', function_name: operation,
                   output: {
                     ...(attach && outcome !== 'unregistered' ? {
                       artifacts: [{ id: 'report', size_bytes: outcome === 'wrong-size' ? 1 : content.length }]
                     } : {}),
-                    result: { success: true, data: {
-                      path: request.path, bytesWritten: outcome === 'empty' ? 0 : request.content.length,
-                      ...(outcome === 'replacement' ? { backupPath: '/workspace/report.bak' } : {})
-                    } }
+                    result: {
+                      success: true,
+                      ...(copy && outcome !== 'missing-hashes' ? {
+                        sourceContentHash: 'original',
+                        destinationContentHash: outcome === 'mismatch' ? 'changed' : 'original'
+                      } : {}),
+                      data: {
+                        path: request.path, bytesWritten: outcome === 'empty' ? 0 : content.length,
+                        ...(outcome === 'replacement' ? { backupPath: '/workspace/report.bak' } : {})
+                      }
+                    }
                   }
                 }
               })
@@ -2023,7 +2033,7 @@ describe('continuous agent loop', () => {
       })
 
       expect(result.intent).toBe('answer')
-      const released = ['draft', 'batch', 'attached'].includes(outcome)
+      const released = ['draft', 'batch', 'attached', 'copy'].includes(outcome)
       const discoveryCalls = outcome === 'catalog' ? 1 : 0
       expect(result.answer).toBe(released ? answerOnSuccess : 'I saved the report.')
       expect(callModel.mock.calls.filter(([, , options]) => !options.isCompletionReview))
@@ -7038,6 +7048,13 @@ describe('continuous agent loop', () => {
   })
 
   it('recognizes workspace paths without matching siblings, URLs or escaping paths', () => {
+    const mentionsWorkspacePath = (input: string, workspace: string): boolean =>
+      workspacePaths(input, workspace).length > 0
+
+    expect(workspacePaths('Save notes.md as drafts/notes.md.', '/work')).toEqual(['notes.md', 'drafts/notes.md'])
+    expect(workspacePaths('Read "sales summary.PDF" and ./revenue.pdf', '/work')).toEqual([
+      'sales summary.PDF', 'revenue.pdf'
+    ])
     expect(mentionsWorkspacePath('Compare `/work/reports`', '/work')).toBe(true)
     expect(mentionsWorkspacePath('Inspect "release notes.TXT"', '/work')).toBe(true)
     expect(mentionsWorkspacePath('Open report.csv.', 'C:/work')).toBe(true)
@@ -7060,7 +7077,7 @@ describe('continuous agent loop', () => {
       { toolkitId: 'weather', toolkitName: 'Weather', toolId: 'forecast', toolName: 'Forecast' }
     ])
     const config = { description: 'File operation.', parameters: { type: 'object', properties: {} } }
-    coreMocks.getToolFunctions.mockReturnValue({ read: config, patch: config, copyText: config })
+    coreMocks.getToolFunctions.mockReturnValue({ read: config, patch: config, copyText: config, readPdf: config })
     coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
     const catalog = buildAgentToolCatalog()
     const loader = localFileLoader(catalog)
@@ -7068,7 +7085,7 @@ describe('continuous agent loop', () => {
 
     expect(loader?.function.parameters).toEqual({ ...general?.function.parameters, required: [] })
     expect(loader?.function.description).toContain('file.copyText')
-    expect(loader?.function.description).not.toContain('file.read')
+    expect(loader?.function.description?.split(/[,\s]+/u)).not.toContain('file.read')
     expect(loader?.function.description).not.toContain('forecast.read')
     expect(general?.function.description).toContain('forecast.read')
     expect(general?.function.parameters['required']).toEqual(['toolkit_id'])
@@ -7078,6 +7095,13 @@ describe('continuous agent loop', () => {
       'file_system__file__read', 'file_system__file__patch'
     ])
     expect(catalog.functionsByToolName.size).toBe(0)
+    const pair = preloadLocalFileTools(catalog, (value) => value.length, false, [], ['a.txt', 'sub/b.txt'])
+    expect(pair.functionsByToolName.has('file_system__file__copyText')).toBe(true)
+    expect(pair.functionsByToolName.has('file_system__file__readPdf')).toBe(false)
+    const pdf = preloadLocalFileTools(catalog, (value) => value.length, false, [], ['notes.PDF'])
+    expect(pdf.functionsByToolName.has('file_system__file__readPdf')).toBe(true)
+    expect(pdf.functionsByToolName.has('file_system__file__copyText')).toBe(false)
+
     local.loadedToolNames.add('system_utilities.tool_executions')
     expect(hasOnlyCompactTools(local)).toBe(true)
     local.loadedToolNames.add('system_utilities.network')

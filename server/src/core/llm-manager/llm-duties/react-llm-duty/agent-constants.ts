@@ -1,6 +1,9 @@
 export const FILE_TOOLKIT = 'file_system'
-export const TEXT_FILE_READ = `${FILE_TOOLKIT}.file.read`
-export const TEXT_FILE_WRITE = `${FILE_TOOLKIT}.file.write`
+export const FILE_TOOL = 'file'
+export const TEXT_FILE_READ = `${FILE_TOOLKIT}.${FILE_TOOL}.read`
+export const TEXT_FILE_WRITE = `${FILE_TOOLKIT}.${FILE_TOOL}.write`
+export const TEXT_FILE_COPY = `${FILE_TOOLKIT}.${FILE_TOOL}.copyText`
+export const PDF_FILE_READ = `${FILE_TOOLKIT}.${FILE_TOOL}.readPdf`
 export const FILE_SEARCH_TOOL = 'ripgrep'
 export const FILE_INVENTORY = `${FILE_TOOLKIT}.${FILE_SEARCH_TOOL}.listFiles`
 export const KNOWLEDGE_TOOLKIT = 'structured_knowledge'
