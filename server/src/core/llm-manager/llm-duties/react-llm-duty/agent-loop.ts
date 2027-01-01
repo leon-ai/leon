@@ -96,6 +96,7 @@ import {
   repeatsInteractionRead
 } from './computer-use-convergence'
 import {
+  buildAgentSkillObservation,
   buildBoundedToolObservation,
   completeCommandEvidence,
   completeCommandOutput,
@@ -3749,12 +3750,11 @@ async function executeAgentToolCall(
       }
     }
     return {
-      content: [
-        `Agent Skill loaded: ${context.name}`,
-        `Skill path: ${context.skillPath}`,
-        '',
+      content: buildAgentSkillObservation(
+        context.name,
+        context.skillPath,
         context.instructions
-      ].join('\n'),
+      ),
       trackedSteps
     }
   }

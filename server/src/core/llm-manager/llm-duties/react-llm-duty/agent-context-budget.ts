@@ -20,6 +20,7 @@ import {
   AGENT_LOCAL_CONTEXT_SAFETY_MARGIN_RATIO,
   AGENT_RECENT_TOOLKIT_SCHEMA_LIMIT,
   AGENT_RECENT_TOOL_IMAGE_LIMIT,
+  AGENT_SKILL_TOOL_NAME,
   AGENT_TOOLKIT_LOADER_NAME,
   AGENT_TOOL_IMAGE_REMOVAL_BATCH_SIZE,
   AGENT_MODEL_IMAGE_ESTIMATED_TOKENS,
@@ -1021,6 +1022,18 @@ function commandText(stdout: string): string {
 }
 
 /**
+ * Keep the complete skill in saved tool results so a checkpoint can resume
+ * before the host has supplied its next runtime update.
+ */
+export function buildAgentSkillObservation(
+  name: string,
+  path: string,
+  instructions: string
+): string {
+  return `Agent Skill loaded: ${name}\nSkill path: ${path}\n\n${instructions}`
+}
+
+/**
  * References identical tool-owned context only when its latest full version is
  * still in this request. Rebuilding from raw history restores it after compaction
  * without sharing state across conversations or changing saved evidence.
@@ -1030,7 +1043,31 @@ export function reuseToolContext(
 ): AgentToolTranscriptMessage[] {
   let visible = new Map<string, { content: string, callId: string }>()
 
-  return transcript.map((message) => {
+  return transcript.map((message, index) => {
+    if (message.role === 'tool' && message.toolName === AGENT_SKILL_TOOL_NAME) {
+      // Only the active skill is repeated after a batch. Keep other loads,
+      // failures and partial updates intact, even when their names match.
+      let next = index + 1
+      while (transcript[next]?.role === 'tool') {
+        next += 1
+      }
+
+      const update = transcript[next]
+      const skill = update?.role === 'user' && readRecord(update.runtimeContext?.['active_skill'])
+      if (!skill) {
+        return message
+      }
+
+      const { name, path, instructions } = skill
+      if (typeof name !== 'string' || typeof path !== 'string' ||
+          typeof instructions !== 'string' ||
+          message.content !== buildAgentSkillObservation(name, path, instructions)) {
+        return message
+      }
+
+      return { ...message, content: 'Agent Skill loaded. See active_skill.' }
+    }
+
     if (message.role !== 'tool' ||
         (message.toolName !== FILE_INVENTORY_TOOL_NAME && message.toolName !== COMMAND_TOOL_NAME &&
           !message.content.includes('"modelContextId"'))) {

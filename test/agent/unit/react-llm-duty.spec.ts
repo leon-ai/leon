@@ -85,7 +85,8 @@ import {
   buildBoundedToolObservation,
   prepareAgentModelContext,
   resolveAgentContextRecoveryTriggerTokens,
-  retainRecentToolImages
+  retainRecentToolImages,
+  reuseToolContext
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-context-budget'
 import {
   AGENT_MAX_PARALLEL_TOOL_CALLS,
@@ -5906,6 +5907,14 @@ describe('continuous agent loop', () => {
   })
 
   it('keeps optional plans and Agent Skills inside the same loop', async () => {
+    const skill = {
+      id: 'video-inspection',
+      name: 'Video Inspection',
+      description: 'Inspect a source video.',
+      rootPath: '/tmp/video-inspection',
+      skillPath: '/tmp/video-inspection/SKILL.md',
+      instructions: 'Inspect the direct source first.'
+    }
     const onPlanUpdated = vi.fn()
     const onAgentSkillLoaded = vi.fn()
     let modelTurn = 0
@@ -5943,14 +5952,7 @@ describe('continuous agent loop', () => {
       executeFunction: async () => {
         throw new Error('should not execute')
       },
-      loadAgentSkill: async () => ({
-        id: 'video-inspection',
-        name: 'Video Inspection',
-        description: 'Inspect a source video.',
-        rootPath: '/tmp/video-inspection',
-        skillPath: '/tmp/video-inspection/SKILL.md',
-        instructions: 'Inspect the direct source first.'
-      }),
+      loadAgentSkill: async () => skill,
       onPlanUpdated,
       onAgentSkillLoaded
     })
@@ -5960,6 +5962,32 @@ describe('continuous agent loop', () => {
     ])
     expect(onAgentSkillLoaded).toHaveBeenCalledOnce()
     expect(result.answer).toBe('Workflow complete.')
+
+    const receipt = result.transcript.find((message) =>
+      message.role === 'tool' && message.toolCallId === 'skill-1'
+    )!
+    const { name, skillPath, instructions } = skill
+    const otherResult = result.transcript.find((message) =>
+      message.role === 'tool' && message.toolCallId === 'plan-2'
+    )!
+    const messages: AgentToolTranscriptMessage[] = [receipt, otherResult]
+
+    appendAgentRuntimeContext(messages, {
+      active_skill: { name, path: skillPath, instructions }
+    })
+
+    const [loaded, plan, context] = reuseToolContext(messages)
+    expect(plan).toEqual(otherResult)
+    expect(loaded).toMatchObject({ role: 'tool', toolCallId: 'skill-1' })
+    expect(loaded?.content).not.toContain(instructions)
+    expect(context?.content).toContain(instructions)
+    expect(reuseToolContext([receipt])[0]?.content).toContain(instructions)
+
+    const changed: AgentToolTranscriptMessage[] = [receipt]
+    appendAgentRuntimeContext(changed, {
+      active_skill: { name, path: skillPath, instructions: 'Verify the format first.' }
+    })
+    expect(reuseToolContext(changed)[0]?.content).toContain(instructions)
   })
 
   it.each([
