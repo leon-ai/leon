@@ -505,6 +505,8 @@ export default class MemoryTool extends Tool {
     // Enrichment can repeat the lexical fallback, and a single collection can
     // repeat the whole search. Reuse successful results only for this read.
     const completedSearches = new Map<string, QMDStoreRow[]>()
+    const populatedCollections = new Set<string>()
+
     const runSearchMode = async (
       mode: QMDSearchMode,
       query: string,
@@ -523,8 +525,39 @@ export default class MemoryTool extends Tool {
         return previous
       }
 
-      const startedAt = performance.now()
       const stage = `${mode}:${collections.join(',')}`
+
+      // A scoped retry can repeat expensive query expansion after a miss.
+      // Remember populated collections only. Another writer may populate an
+      // empty collection between the broad search and a scoped retry.
+      if (mode === 'query' && !collections.some((name) => populatedCollections.has(name))) {
+        const countsStartedAt = performance.now()
+
+        try {
+          const store = await getQMDStore(QMD_INDEX_NAME, SDK_COLLECTIONS)
+          const counts = await store.listCollections()
+          retrievalStages.push(`collections:${Math.round(performance.now() - countsStartedAt)}ms`)
+
+          for (const collection of counts) {
+            if (collection.active_count > 0) {
+              populatedCollections.add(collection.name)
+            }
+          }
+
+          if (collections.every((name) =>
+            counts.some((collection) => collection.name === name && collection.active_count === 0)
+          )) {
+            retrievalStages.push(`${stage}:empty`)
+
+            return []
+          }
+        } catch {
+          // Unavailable counts must leave semantic recall enabled.
+          retrievalStages.push('collections:error')
+        }
+      }
+
+      const startedAt = performance.now()
 
       try {
         const rows = await runQMDStoreSearch({
