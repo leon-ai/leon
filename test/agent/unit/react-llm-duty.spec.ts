@@ -6964,6 +6964,7 @@ describe('continuous agent loop', () => {
     const loadToolkitContext = vi.fn(() => 'Toolkit context files.')
     await runAgentLoop({
       transcript: [{ role: 'user', content: 'Read something.' }], catalog,
+      isLocalFileTurn: () => hasOnlyCompactTools(catalog),
       callModel: async (messages, tools) => {
         turn += 1
         if (turn === 1) return { toolCalls: [toolCall('discover', AGENT_TOOLKIT_LOADER_NAME, {
@@ -6971,6 +6972,8 @@ describe('continuous agent loop', () => {
         })] }
         if (turn === 2) {
           expect(catalog.functionsByToolName.size).toBe(0)
+          expect(catalog.planTracking).toBe(true)
+          expect(hasOnlyCompactTools(catalog)).toBe(true)
           const loader = tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
           expect(loader).toEqual(initialLoader)
           expect(messages.at(-1)?.content).toContain('first: Tool routing summary.')
@@ -6999,6 +7002,7 @@ describe('continuous agent loop', () => {
           })] }
         }
         expect(catalog.functionsByToolName.size).toBe(2)
+        expect(hasOnlyCompactTools(catalog)).toBe(false)
         expect(tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)).toEqual(initialLoader)
         expect(JSON.stringify(tools)).toContain('Detailed read instructions.')
         expect(JSON.stringify(tools)).toContain('Detailed inspect instructions.')

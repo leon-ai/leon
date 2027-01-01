@@ -3712,6 +3712,13 @@ async function executeAgentToolCall(
       receipt.push('', toolkitContext)
     }
 
+    // A deferred selection supplies an index just like an empty loader call.
+    // Reveal planning without replacing the local context to make it available.
+    if (!loadedFunctionCount && params.catalog.loadedToolNames.size > previousLoadedTools &&
+        params.isLocalFileTurn?.()) {
+      enableAgentPlanTracking(params.catalog)
+    }
+
     return {
       content: receipt.join('\n'),
       ...(loadedFunctionCount > 0 ? {

@@ -489,7 +489,18 @@ export function hasOnlyCompactTools(catalog: AgentToolCatalog): boolean {
     const functions = [...catalog.functionsByToolName.values()].filter(
       (fn) => name === `${fn.toolkitId}.${fn.toolId}`
     )
-    if (!functions.length || functions.some((fn) =>
+    // A discovery receipt can name a tool whose schemas are all deferred.
+    // It cannot execute yet. Restore broader guidance on actual selection.
+    if (!functions.length) {
+      const [toolkitId] = name.split('.')
+      if (!toolkitId || !catalog.loadedToolkitIds.has(toolkitId)) {
+        return false
+      }
+
+      continue
+    }
+
+    if (functions.some((fn) =>
       TOOLKIT_REGISTRY.getToolSatelliteDevice(fn.toolkitId, fn.toolId) ||
       !(COMPACT_MEMORY_FUNCTIONS.has(fn.qualifiedName) ||
         fn.qualifiedName === RECENT_FILE_LOOKUP.qualifiedName ||
