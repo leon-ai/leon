@@ -4322,6 +4322,7 @@ describe('continuous agent loop', () => {
 
         if (turn === 1) {
           expect(schema).toContain('"collection"')
+          expect(schema).toContain('"final_answer"')
           expect(JSON.stringify(tools)).toBe(initialSchema)
 
           return {
@@ -4419,6 +4420,140 @@ describe('continuous agent loop', () => {
     }
   )
 
+  it.each(['complete', 'revise', 'blocked'])(
+    'reviews a final plan draft against the saved outcomes before delivery (%s)', async (verdict) => {
+      const catalog = createCatalog()
+      const label = 'Check the shipment'
+      const draft = verdict === 'blocked' ? 'The carrier withheld the location.' : 'The shipment arrived.'
+      const correction = 'The shipment is in transit.'
+      const reason = verdict === 'blocked' ? 'Tracking requires a recipient code.' : 'Check the receipt.'
+      const finish = toolCall('finish', AGENT_PLAN_TOOL_NAME, {
+        steps: [{ label, status: 'completed' }], final_answer: draft
+      })
+      const checkpoint = vi.fn()
+      const callModel = vi.fn<AgentLoopParams['callModel']>()
+        .mockResolvedValueOnce({ toolCalls: [
+          toolCall('start', AGENT_PLAN_TOOL_NAME, { steps: [{ label, status: 'in_progress' }] }),
+          toolCall('lookup', CALLABLE_TOOL_NAME, { query: 'shipment' })
+        ] })
+        .mockResolvedValueOnce({
+          toolCalls: [finish],
+          compactionContext: {
+            provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol', binding: 'connection',
+            output: [
+              { type: 'compaction', id: 'cmp', encrypted_content: 'opaque' },
+              { type: 'function_call', call_id: finish.id, arguments: finish.function.arguments }
+            ],
+            estimatedTokens: 100,
+            sourceTranscript: [{ role: 'assistant', content: '', toolCalls: [finish] }]
+          }
+        })
+        .mockResolvedValueOnce({ textContent: JSON.stringify({ status: verdict, reason }) })
+        .mockResolvedValueOnce({ textContent: correction })
+        .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+      catalog.tools.push(createAgentPlanTool(AGENT_PLAN_TOOL_NAME))
+      const result = await runLongAgentTurn({
+        transcript: [{ role: 'user', content: 'Where is my shipment?' }],
+        catalog, callModel, loadAgentSkill: async () => null,
+        executeFunction: async () => ({ execution: {
+          function: callable.qualifiedName, status: 'success', observation: verdict === 'revise' ? correction : draft
+        } }),
+        onCheckpoint: async ({ transcript, trackedSteps }) => {
+          checkpoint(structuredClone(transcript), trackedSteps)
+        }
+      })
+
+      const [saved, steps] = checkpoint.mock.calls.at(-1)!
+      const [review, tools, options] = callModel.mock.calls[2]!
+
+      expect(steps).toEqual([{ label, status: 'completed' }])
+      expect(saved[0]).toMatchObject({ role: 'user', content: 'Where is my shipment?' })
+      expect(saved.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'finish' })
+      expect(JSON.stringify(saved)).not.toContain('final_answer')
+      expect(options.isCompletionReview).toBe(true)
+      expect(tools).toEqual([])
+      expect(JSON.parse(review.at(-2)!.content).reported_plan).toEqual(steps)
+      expect(JSON.parse(review.at(-1)!.content).proposed_ending).toBe(draft)
+      expect(callModel).toHaveBeenCalledTimes(verdict === 'revise' ? 5 : 3)
+      expect(result.intent).toBe(verdict === 'blocked' ? 'blocked' : 'answer')
+      if (verdict === 'blocked') {
+        expect(result.answer).toContain(reason)
+      } else {
+        expect(result.answer).toBe(verdict === 'revise' ? correction : draft)
+      }
+    }
+  )
+
+  it.each([
+    'complete', 'incomplete', 'invalid', 'mixed', 'steering', 'cancelled', 'truncated',
+    'missing evidence', 'desktop handoff'
+  ])(
+    'requires a settled standalone plan before using its answer (%s)', async (mode) => {
+      const catalog = createCatalog()
+      const label = 'Verify the records'
+      const steps = [{ label, status: 'completed' }]
+      const controller = new AbortController()
+      let queued = false
+
+      catalog.tools.push(createAgentPlanTool(AGENT_PLAN_TOOL_NAME))
+      const callModel = vi.fn<AgentLoopParams['callModel']>()
+        .mockResolvedValueOnce({ toolCalls: [
+          toolCall('start', AGENT_PLAN_TOOL_NAME, { steps: [{ label, status: 'in_progress' }] }),
+          toolCall('records', CALLABLE_TOOL_NAME, { query: 'records' })
+        ] })
+        .mockResolvedValueOnce({
+          isTruncated: mode === 'truncated',
+          toolCalls: [
+            toolCall('finish', AGENT_PLAN_TOOL_NAME, {
+              steps: mode === 'invalid' ? [] : mode === 'incomplete' ? [{ label, status: 'pending' }] : steps,
+              final_answer: 'All records verified.'
+            }),
+            ...(mode === 'mixed' ? [toolCall('more', CALLABLE_TOOL_NAME, { query: 'more' })] : [])
+          ]
+        })
+        .mockResolvedValueOnce({ textContent: 'I need more evidence.' })
+
+      const pending = runAgentLoop({
+        transcript: [{ role: 'user', content: 'Verify all the records.' }],
+        catalog, callModel, signal: controller.signal, loadAgentSkill: async () => null,
+        executeFunction: async () => ({ execution: {
+          function: mode === 'desktop handoff' ? 'computer_use.cua.observe' : callable.qualifiedName,
+          status: mode === 'missing evidence' ? 'error' : 'success',
+          observation: mode === 'missing evidence' ? 'Unavailable.' : 'Records received.'
+        } }),
+        onCheckpoint: async ({ transcript }) => {
+          if (callModel.mock.calls.length === 2) {
+            expect(JSON.stringify(transcript)).not.toContain('All records verified.')
+            queued = mode === 'steering'
+            if (mode === 'cancelled') {
+              controller.abort()
+            }
+          }
+        },
+        drainOwnerMessages: async () => {
+          if (!queued) {
+            return []
+          }
+
+          queued = false
+          return [{ role: 'user', content: 'Check the archive too.' }]
+        }
+      })
+
+      if (mode === 'cancelled') {
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+        return
+      }
+
+      const result = await pending
+      expect(result.answer).toBe(mode === 'complete' ? 'All records verified.' : 'I need more evidence.')
+      if (mode === 'steering') {
+        expect(callModel.mock.calls[2]?.[0].some((message) => message.content === 'Check the archive too.')).toBe(true)
+      }
+    }
+  )
+
   it.each(['complete', 'incomplete', 'invalid', 'unchanged', 'truncated', 'mixed', 'collection', 'steering'])(
     'checks desktop plan completion before releasing a bundled answer (%s)', async (mode) => {
       const name = 'computer_use__cua__observe'
@@ -4453,7 +4588,9 @@ describe('continuous agent loop', () => {
           expect(request.interactionFocus).toBe('desktop')
           const schema = available.find((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME)
           expect(JSON.stringify(schema)).toContain(mode === 'truncated' ? 'steps' : 'final_answer')
-          if (mode === 'truncated') expect(schema).toEqual(original)
+          if (mode === 'truncated') {
+            expect(JSON.stringify(schema)).not.toContain('final_answer')
+          }
           const steps = mode === 'invalid' ? [] : mode === 'unchanged' ? [{ label, status: 'in_progress' }] : [
             { label, status: 'completed', ...(mode === 'collection' ? {
               collection: { scope: 'All', enumeration: 'in_progress', evidence: 'Partial', items: [] }

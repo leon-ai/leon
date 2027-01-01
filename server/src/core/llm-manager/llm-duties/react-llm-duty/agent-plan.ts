@@ -187,10 +187,14 @@ export function createAgentPlanTool(
     type: 'function',
     function: {
       name,
-      description: 'Track complex or collection work with concise status/evidence deltas. Start one step in_progress and later steps pending; simple tasks need no plan. Batch initialization and updates with independent tool calls. Steps merge by stable label; collection items by stable id. Omit unchanged state and reference evidence instead of repeating it.',
+      description: 'Track complex or collection work. Start one step in_progress and later steps pending. Batch with independent calls. Send only changes by step label and item id.',
       parameters: {
         type: 'object',
         properties: {
+          final_answer: {
+            type: 'string',
+            description: 'On a standalone update finishing the plan, include the owner reply if all work is verified.'
+          },
           steps: {
             type: 'array',
             description: 'Changed or new steps. Omitted steps keep their state and order; new steps append to the plan.',

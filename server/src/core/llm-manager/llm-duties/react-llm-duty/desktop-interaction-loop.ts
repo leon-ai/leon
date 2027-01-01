@@ -263,18 +263,18 @@ export class DesktopInteractionLoop {
         }
         return fn.functionConfig.read_only === true
       }
-      const projected = projectDesktopTools(tools, transcript, canRead)
+      const projected = [...projectDesktopTools(tools, transcript, canRead)]
       // Only a current native observation may support a combined plan and reply.
       // Keep the shared catalog and transcript intact for recovery or a tool switch.
-      const planIndex = desktop && options.hasUnfinishedPlan && isNativeDesktopTurn(transcript)
-        ? projected.findIndex((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME) : -1
+      const planIndex = projected.findIndex((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME)
       const plan = projected[planIndex]?.function
       const properties = asRecord(plan?.parameters['properties'])
       // The opening observation precedes the first pending focused call.
       const frame = !browser && !refresh ? live ?? nativeWindow(last) : undefined
       const hasControls = frame && !frame.state['truncated'] && !frame.state['tree_diff'] &&
         hasUsableAccessibilityTree(frame.result)
-      const canFinishPlan = properties?.['steps'] && hasControls
+      const canFinishPlan = properties?.['steps'] && hasControls && desktop &&
+        options.hasUnfinishedPlan && isNativeDesktopTurn(transcript)
       if (plan && canFinishPlan) {
         for (const [index, message] of focusedTranscript.entries()) {
           if (message.role === 'user' && message.runtimeContext?.['planning_guidance']) {
@@ -288,6 +288,12 @@ export class DesktopInteractionLoop {
             ...properties,
             final_answer: { type: 'string', description: 'Brief owner-facing answer including requested details from the final observation. Only on a standalone update completing the entire plan. Omit while work remains.' }
           } }
+        } }
+      } else if (plan && properties?.['final_answer']) {
+        const fields = { ...properties }
+        delete fields['final_answer']
+        projected[planIndex] = { type: 'function', function: {
+          ...plan, parameters: { ...plan.parameters, properties: fields }
         } }
       }
       const available = refresh ? projected.filter(({ function: fn }) =>
@@ -393,8 +399,7 @@ export class DesktopInteractionLoop {
             }
           }
           if (canFinishPlan && call && call.function.name === AGENT_PLAN_TOOL_NAME && !proposal.isTruncated) {
-            const answer = parseToolCallArguments(call.function.arguments)?.['final_answer']
-            if (typeof answer === 'string' && answer.trim()) return { ...proposal, desktopPlanAnswer: answer.trim() }
+            return { ...proposal, canFinishDesktopPlan: true }
           }
           // Discovery may add obligations. It can share the compact working
           // view, but the acting model must still account for its guidance.

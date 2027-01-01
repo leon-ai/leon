@@ -524,8 +524,10 @@ interface AgentProgressiveGuidance {
 interface AgentModelResult {
   /** The focused decision can be delivered without a separate completion review. */
   isInteractionAnswer?: boolean
-  /** Held until the single plan update has been validated and checkpointed. */
-  desktopPlanAnswer?: string
+  /**
+   * A current native observation supports the proposed final plan update.
+   */
+  canFinishDesktopPlan?: boolean
   /** A trusted verifier can finish a single batch only after its evidence is recorded. */
   verifyToolAnswer?: (transcript: AgentToolTranscriptMessage[]) => string | null
   textContent?: string
@@ -1454,6 +1456,10 @@ export async function runAgentLoop(
   let hasOwnerUpdates = false
   let searchedCatalog = false
 
+  const hasInteraction = (): boolean => executionHistory.some((entry) =>
+    UI_TOOLKIT_IDS.some((id) => entry.function.startsWith(`${id}.`))
+  )
+
   // A file receipt cannot confirm a service action. Catalog lookups leave
   // no execution record, so keep the normal answer path after discovery.
   const canConfirmLocalDelivery = (): boolean =>
@@ -1492,6 +1498,71 @@ export async function runAgentLoop(
 
     reviewRevisionPending = true
     return true
+  }
+
+  // A standalone plan update can carry the same draft as a text response.
+  // Both must honor review feedback and new owner instructions before delivery.
+  const finishAnswer = async (
+    draft: Extract<AgentToolTranscriptMessage, { role: 'assistant' }>,
+    needsReview: boolean,
+    remainingIterations: number,
+    routineLookup = false
+  ): Promise<AgentLoopResult | null> => {
+    if (needsReview) {
+      const state = { executionHistory, trackedSteps }
+      const review = await reviewAgentCompletion(
+        params, transcript, draft.content, remainingIterations - 1,
+        state, hasUsedContextRecovery
+      )
+      if (await appendPendingOwnerMessages(params, transcript)) {
+        hasOwnerUpdates = true
+        pendingOwnerReassessment = true
+        return null
+      }
+
+      if (!review) {
+        return createResumableAgentResult(
+          'review', transcript, executionHistory, trackedSteps, true
+        )
+      }
+      const revisionRequested = review.status === AgentCompletionStatus.Continue ||
+        review.status === AgentCompletionStatus.Revise
+      params.onCompletionReview?.({
+        intent: 'answer', verdict: review.status, revisionRequested,
+        ...(revisionRequested ? { feedback: review.reason } : {})
+      })
+
+      if (revisionRequested && requestReviewRevision(review.reason, 'answer') && remainingIterations > 1) {
+        return null
+      }
+
+      if (review.status !== AgentCompletionStatus.Complete) {
+        const result = await finalizeUnverifiedAgentAnswer(
+          params,
+          transcript,
+          draft,
+          review,
+          state
+        )
+        if (result) {
+          return result
+        }
+
+        hasOwnerUpdates = true
+        pendingOwnerReassessment = true
+        return null
+      }
+    }
+
+    appendAgentTranscriptMessage(transcript, draft)
+    return {
+      answer: draft.content,
+      intent: 'answer',
+      ...(routineLookup ? { routineLookup: true } : {}),
+      transcript,
+      executionHistory,
+      trackedSteps
+    }
   }
 
   agentIterations: for (let iteration = 0; iteration < iterationLimit; iteration += 1) {
@@ -1730,11 +1801,9 @@ export async function runAgentLoop(
         isContextRecoveryAttempt = true
         // A UI task can have returned to the main loop for a lookup. Preserve
         // completed actions even when the most recent tool was not interactive.
-        const hadInteraction = executionHistory.some((entry) =>
-          UI_TOOLKIT_IDS.some((id) => entry.function.startsWith(`${id}.`)))
         transcript.push({
           role: 'user',
-          content: hadInteraction
+          content: hasInteraction()
             ? 'Reasoning reached its limit. Use the retained evidence now. Answer briefly if complete, otherwise take the next safe action without repeating completed work.'
             : 'Reasoning exhausted the output budget without an answer or tool call. Recover from the retained evidence.',
           runtimeContext: { reasoningOutputRecovery: true }
@@ -1829,68 +1898,17 @@ export async function runAgentLoop(
           continue
         }
 
-        // The model may have switched to specialist or recovery guidance
-        // during this request. Keep drafts private until scope is settled.
-        if (shouldReviewAnswer && !modelResult.isInteractionAnswer &&
-            !(uninterrupted && canConfirmLocalDelivery())) {
-          const state = { executionHistory, trackedSteps }
-          const review = await reviewAgentCompletion(
-            params, transcript, textContent, remainingIterations - 1,
-            state, hasUsedContextRecovery
-          )
-          if (await appendPendingOwnerMessages(params, transcript)) {
-            hasOwnerUpdates = true
-            pendingOwnerReassessment = true
-            continue
-          }
-
-          if (!review) {
-            return createResumableAgentResult(
-              'review', transcript, executionHistory, trackedSteps, true
-            )
-          }
-          const revisionRequested = review.status === AgentCompletionStatus.Continue ||
-            review.status === AgentCompletionStatus.Revise
-          params.onCompletionReview?.({
-            intent: 'answer', verdict: review.status, revisionRequested,
-            ...(revisionRequested ? { feedback: review.reason } : {})
-          })
-
-          if (revisionRequested && requestReviewRevision(review.reason, 'answer') && remainingIterations > 1) {
-            continue
-          }
-
-          if (review.status !== AgentCompletionStatus.Complete) {
-            const result = await finalizeUnverifiedAgentAnswer(
-              params,
-              transcript,
-              { role: 'assistant', content: textContent, ...reasoning },
-              review,
-              state
-            )
-            if (result) {
-              return result
-            }
-
-            hasOwnerUpdates = true
-            pendingOwnerReassessment = true
-            continue
-          }
+        const result = await finishAnswer(
+          { role: 'assistant', content: textContent, ...reasoning },
+          shouldReviewAnswer && !modelResult.isInteractionAnswer && !(uninterrupted && canConfirmLocalDelivery()),
+          remainingIterations,
+          routineLookup
+        )
+        if (result) {
+          return result
         }
 
-        appendAgentTranscriptMessage(transcript, {
-          role: 'assistant',
-          content: textContent,
-          ...reasoning
-        })
-        return {
-          answer: textContent,
-          intent: 'answer',
-          ...(routineLookup ? { routineLookup: true } : {}),
-          transcript,
-          executionHistory,
-          trackedSteps
-        }
+        continue
       }
 
       return {
@@ -1937,6 +1955,29 @@ export async function runAgentLoop(
       })
     }
 
+    // Keep proposed answers out of checkpoints and tool history even if
+    // the update is rejected or the owner redirects the task.
+    let planDraft: string | undefined
+    const recordedCalls = toolCalls.map((call) => {
+      if (call.function.name !== AGENT_PLAN_TOOL_NAME) {
+        return redactConnectionSetupCall(call)
+      }
+
+      const input = parseToolCallArguments(call.function.arguments)
+      if (!input || !('final_answer' in input)) {
+        return call
+      }
+
+      if (emittedToolCalls.length === 1 && typeof input['final_answer'] === 'string') {
+        planDraft = input['final_answer'].trim()
+      }
+
+      delete input['final_answer']
+      // An opaque provider window would replay the original draft.
+      delete reasoning.compactionContext
+      return { ...call, function: { ...call.function, arguments: JSON.stringify(input) } }
+    })
+
     // Accompanying free text describes public progress.
     if (textContent) await params.onProgressMessage?.(textContent)
     appendAgentTranscriptMessage(transcript, {
@@ -1952,7 +1993,7 @@ export async function runAgentLoop(
         .filter(Boolean)
         .join('\n'),
       ...reasoning,
-      toolCalls: toolCalls.map(redactConnectionSetupCall)
+      toolCalls: recordedCalls
     })
 
     // Cancellation takes precedence over every operational call in the response.
@@ -2155,11 +2196,15 @@ export async function runAgentLoop(
       )
     }
 
-    // A final desktop observation can settle multiple milestones in one update.
-    // Never publish its answer after rejection, partial coverage or new work.
-    const planAnswer = modelResult.desktopPlanAnswer && planUpdated && hasUnfinishedPlan &&
-      emittedToolCalls.length === 1 && emittedToolCalls[0]?.function.name === AGENT_PLAN_TOOL_NAME &&
-      isAgentPlanComplete(trackedSteps) && isNativeDesktopTurn(transcript) ? modelResult.desktopPlanAnswer : undefined
+    // A plan records outcomes, but only verified observations can support
+    // a desktop reply. Mixed UI work needs the full evidence view.
+    const desktopPlan = modelResult.canFinishDesktopPlan && isNativeDesktopTurn(transcript)
+    const settledPlan = planDraft && planUpdated && hasUnfinishedPlan && !imageBatch &&
+      isAgentPlanComplete(trackedSteps)
+    const settledWork = settledPlan && !hasRejectedCall && !hasInteraction() &&
+      executionHistory.length > 0 && executionHistory.every((record) => record.status === 'success')
+    const planAnswer = settledPlan && (desktopPlan || settledWork) ? planDraft : undefined
+
     // Rejected and deferred calls can leave no record. Require a settled
     // creation for every emitted call, then check steering before delivery.
     const fileAnswer = deliveryReply && uninterrupted &&
@@ -2178,8 +2223,19 @@ export async function runAgentLoop(
           pendingOwnerReassessment = true
           continue
         }
-        appendAgentTranscriptMessage(transcript, { role: 'assistant', content: answer })
-        return { answer, intent: 'answer', transcript, executionHistory, trackedSteps }
+
+        // Recheck elapsed time after the plan settles, just as the next
+        // synthesis request would do before streaming an ordinary answer.
+        const result = await finishAnswer(
+          { role: 'assistant', content: answer },
+          Boolean(planAnswer && !desktopPlan && requiresAnswerReview()),
+          remainingIterations
+        )
+        if (result) {
+          return result
+        }
+
+        continue
       }
     }
 
