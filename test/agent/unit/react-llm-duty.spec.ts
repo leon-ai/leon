@@ -4216,6 +4216,41 @@ describe('continuous agent loop', () => {
     expect(executeFunction).not.toHaveBeenCalled()
   })
 
+  it.each([
+    null,
+    { textContent: '  ' },
+    { textContent: 'The shipment is', isTruncated: true },
+    { toolCalls: [toolCall('unexpected', CALLABLE_TOOL_NAME, { query: 'shipment' })] }
+  ])('preserves progress without publishing a rejected answer when correction fails (%j)', async (revision) => {
+    const draft = 'The shipment arrived.'
+    const feedback = 'Correct the status using the carrier receipt.'
+    const execution = {
+      function: callable.qualifiedName, status: 'success' as const, observation: 'In transit.'
+    }
+    const executeFunction = vi.fn()
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: draft })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'revise', reason: feedback }) })
+      .mockResolvedValueOnce(revision)
+
+    const result = await runLongAgentTurn({
+      transcript: [{ role: 'user', content: 'Where is my shipment?' }],
+      catalog: createCatalog(),
+      initialExecutionHistory: [execution],
+      callModel,
+      executeFunction,
+      loadAgentSkill: async () => null
+    })
+
+    expect(result.intent).toBe('error')
+    expect(result.answer).toContain('progress is saved')
+    expect(result.executionHistory).toEqual([execution])
+    expect(JSON.stringify([result.answer, result.transcript])).not.toContain(draft)
+    expect(JSON.stringify([result.answer, result.transcript])).not.toContain(feedback)
+    expect(executeFunction).not.toHaveBeenCalled()
+    expect(callModel).toHaveBeenCalledTimes(3)
+  })
+
   it('retries an unusable completion review before rejecting the proposed answer', async () => {
     const callModel = vi.fn()
       .mockResolvedValueOnce({ textContent: 'The OCR text is LEON AI 42.' })

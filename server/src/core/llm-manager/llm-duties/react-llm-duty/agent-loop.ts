@@ -2898,6 +2898,8 @@ async function finalizeUnverifiedAgentAnswer(
     })
 
     let revision: AgentModelResult | null
+    let diagnostics: ProviderActivitySnapshot | undefined
+
     try {
       params.signal?.throwIfAborted()
       params.runBudget?.throwIfExpired()
@@ -2908,9 +2910,8 @@ async function finalizeUnverifiedAgentAnswer(
       params.runBudget?.throwIfExpired()
     } catch (error) {
       params.signal?.throwIfAborted()
-      if ((error instanceof AgentModelProviderError || error instanceof AgentModelResponseTimeoutError) &&
-        error.diagnostics?.providerErrorReason) {
-        answerMessage.content += `\n\n${error.diagnostics.providerErrorReason}`
+      if (error instanceof AgentModelProviderError || error instanceof AgentModelResponseTimeoutError) {
+        diagnostics = error.diagnostics
       }
 
       revision = null
@@ -2928,7 +2929,17 @@ async function finalizeUnverifiedAgentAnswer(
         // The reviewer already established that the work has sufficient evidence.
         intent = 'answer'
       }
+    } else if (review.status === AgentCompletionStatus.Revise) {
+      // A rejected draft can contradict the evidence. Keep the work available
+      // for resumption without publishing that draft or internal feedback.
+      return createResumableAgentResult(
+        'synthesis', transcript, state.executionHistory, state.trackedSteps, true, diagnostics
+      )
     } else {
+      if (diagnostics?.providerErrorReason) {
+        answerMessage.content += `\n\n${diagnostics.providerErrorReason}`
+      }
+
       LogHelper.warning('Agent final revision did not produce a usable answer. Sending the drafted answer.')
     }
   }
