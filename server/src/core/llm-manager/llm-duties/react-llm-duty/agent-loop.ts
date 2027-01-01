@@ -1369,7 +1369,10 @@ export async function runAgentLoop(
         ...(revisionRequested ? { feedback: review.reason } : {})
       })
 
-      if (revisionRequested && requestReviewRevision(review.reason, 'answer') && remainingIterations > 1) {
+      // Only missing work can reopen tools. A wording or factual correction
+      // uses the evidence already checked by the reviewer, even with budget left.
+      if (review.status === AgentCompletionStatus.Continue &&
+          requestReviewRevision(review.reason, 'answer') && remainingIterations > 1) {
         return null
       }
 

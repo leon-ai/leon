@@ -3921,26 +3921,12 @@ describe('continuous agent loop', () => {
     expect(callModel).toHaveBeenCalledTimes(2)
   })
 
-  it.each([
-    {
-      status: 'revise',
-      observation: 'The checksums of both archives match.',
-      firstReason: 'Report the supported result for the second archive too.',
-      reason: 'State explicitly that both checksums match.',
-      finalAnswer: 'Both archive checksums match.',
-      intent: 'answer'
-    },
-    {
-      status: 'continue',
-      observation: 'The checksum of the first archive matches.',
-      firstReason: 'Verify the second archive.',
-      reason: 'Evidence for the second archive is still missing.',
-      finalAnswer: 'The first archive’s checksum matches. The second archive is still unverified.',
-      intent: 'blocked'
-    }
-  ])('delivers a final revision after repeated $status verdicts', async ({
-    status, observation, firstReason, reason, finalAnswer, intent
-  }) => {
+  it('delivers partial findings when the same missing work remains after review', async () => {
+    const status = 'continue'
+    const observation = 'The checksum of the first archive matches.'
+    const firstReason = 'Verify the second archive.'
+    const reason = 'Evidence for the second archive is still missing.'
+    const finalAnswer = 'The first archive’s checksum matches. The second archive is still unverified.'
     const firstDraft = 'I verified the first archive.'
     const revisedDraft = 'The first archive has been checked.'
     const onProgressMessage = vi.fn()
@@ -3977,7 +3963,7 @@ describe('continuous agent loop', () => {
       [{ intent: 'answer', verdict: status, revisionRequested: true, feedback: firstReason }],
       [{ intent: 'answer', verdict: status, revisionRequested: true, feedback: reason }]
     ])
-    expect(result.intent).toBe(intent)
+    expect(result.intent).toBe('blocked')
     expect(result.answer).toBe(finalAnswer)
     expect(result.transcript.at(-1)).toEqual({ role: 'assistant', content: finalAnswer })
     expect(result.transcript).toContainEqual(expect.objectContaining({
@@ -4477,7 +4463,6 @@ describe('continuous agent loop', () => {
         })
         .mockResolvedValueOnce({ textContent: JSON.stringify({ status: verdict, reason }) })
         .mockResolvedValueOnce({ textContent: correction })
-        .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
 
       catalog.tools.push(createAgentPlanTool(AGENT_PLAN_TOOL_NAME))
       const result = await runLongAgentTurn({
@@ -4502,7 +4487,18 @@ describe('continuous agent loop', () => {
       expect(tools).toEqual([])
       expect(JSON.parse(review.at(-2)!.content).reported_plan).toEqual(steps)
       expect(JSON.parse(review.at(-1)!.content).proposed_ending).toBe(draft)
-      expect(callModel).toHaveBeenCalledTimes(verdict === 'revise' ? 5 : 3)
+      expect(callModel).toHaveBeenCalledTimes(verdict === 'revise' ? 4 : 3)
+      if (verdict === 'revise') {
+        const [messages, availableTools] = callModel.mock.calls[3]!
+
+        expect(availableTools).toEqual([])
+        expect(messages.at(-1)).toMatchObject({
+          runtimeContext: { final_answer_review: { feedback: reason } }
+        })
+        expect(result.transcript.at(-1)).toEqual({ role: 'assistant', content: correction })
+        expect(JSON.stringify(result.transcript)).not.toContain(reason)
+      }
+
       expect(result.intent).toBe(verdict === 'blocked' ? 'blocked' : 'answer')
       if (verdict === 'blocked') {
         expect(result.answer).toContain(reason)
