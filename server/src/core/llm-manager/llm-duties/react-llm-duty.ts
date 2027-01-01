@@ -812,7 +812,9 @@ export class ReActLLMDuty extends LLMDuty {
         }
 
         return tools
-          .filter((tool) => !localFileTurn || tool.function.name !== AGENT_PLAN_TOOL_NAME)
+          .filter((tool) =>
+            !localFileTurn || catalog.planTracking || tool.function.name !== AGENT_PLAN_TOOL_NAME
+          )
           .map((tool) => openingTools.get(tool.function.name) ?? tool)
       }
 
@@ -920,8 +922,8 @@ export class ReActLLMDuty extends LLMDuty {
             )
             await this.emitProgress(activity.content, null, activity)
           }
-          // Catalog searches report availability without loading capabilities.
-          // Keep local instructions until the scope or recovery mode changes.
+          // The index unlocks planning without loading a specialist. Keep
+          // the opening prefix until an operation needs broader guidance.
           if (localFileTurn && (
             activeSkill || this.activeExperiences.size || this.hasOwnerMessages ||
             temporaryContext.hasMore || catalog.assistedProvider || catalog.auroraMode ||
@@ -930,6 +932,8 @@ export class ReActLLMDuty extends LLMDuty {
             !hasOnlyCompactTools(catalog) ||
             messages.some((message) =>
               message.role === 'tool' && message.toolName === AGENT_TOOLKIT_LOADER_NAME &&
+              !(catalog.planTracking && message.addedToolNames?.length === 1 &&
+                message.addedToolNames[0] === AGENT_PLAN_TOOL_NAME) &&
               !message.addedToolNames?.some((name) =>
                 COMPACT_MEMORY_FUNCTIONS.has(catalog.functionsByToolName.get(name)?.qualifiedName ?? ''))
             )

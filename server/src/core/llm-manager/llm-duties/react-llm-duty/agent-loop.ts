@@ -3534,6 +3534,8 @@ async function executeAgentToolCall(
         const index = params.catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
 
         if (index?.function.description) {
+          enableAgentPlanTracking(params.catalog)
+
           return { content: index.function.description, trackedSteps }
         }
       }

@@ -8145,7 +8145,7 @@ describe('conversation protocol history', () => {
     expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
   })
 
-  it.each(['named', 'discovered'])('uses specialist guidance when a capability is %s and selected', async (route) => {
+  it.each(['named', 'discovered', 'indexed'])('uses specialist guidance when a capability is %s and selected', async (route) => {
     useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
@@ -8157,6 +8157,13 @@ describe('conversation protocol history', () => {
       ? { list: operation, add: operation }
       : { read: fileTool.functions.read })
     coreMocks.prompt.mockReset()
+    if (route === 'indexed') {
+      coreMocks.prompt.mockResolvedValueOnce({
+        output: '',
+        toolCalls: [toolCall('index', AGENT_TOOLKIT_LOADER_NAME, {})]
+      })
+    }
+
     if (route === 'discovered') {
       vi.spyOn(agentCatalog, 'searchAgentCatalog').mockResolvedValue(JSON.stringify({
         tools: [{ id: 'calendar.events', state: 'ready' }]
@@ -8189,6 +8196,20 @@ describe('conversation protocol history', () => {
       }))
       expect(afterSearch?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
       expect(afterSearch?.[1].tools).toEqual(initial?.[1].tools)
+      expect(loaded?.[1].systemPrompt).not.toBe(initial?.[1].systemPrompt)
+    } else if (route === 'indexed') {
+      const afterIndex = coreMocks.prompt.mock.calls[1]
+      const opening = toolNames(initial![1].tools)
+
+      expect(opening).not.toContain(AGENT_PLAN_TOOL_NAME)
+      expect(afterIndex?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
+      expect(afterIndex?.[0]).toContainEqual(expect.objectContaining({
+        role: 'tool',
+        toolName: AGENT_TOOLKIT_LOADER_NAME,
+        addedToolNames: [AGENT_PLAN_TOOL_NAME]
+      }))
+      expect(toolNames(afterIndex![1].tools)).toContain(AGENT_PLAN_TOOL_NAME)
+      expect(toolNames(afterIndex![1].tools).filter((name) => name !== AGENT_PLAN_TOOL_NAME)).toEqual(opening)
       expect(loaded?.[1].systemPrompt).not.toBe(initial?.[1].systemPrompt)
     } else {
       expect(initial?.[1].tools).not.toContainEqual(read)
