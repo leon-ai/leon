@@ -3644,29 +3644,36 @@ async function executeAgentToolCall(
     const toolkitContext = !wasToolkitLoaded
       ? params.loadToolkitContext?.(toolkitId, windowContext ? 'cached' : undefined).trim()
       : undefined
+    const receipt = [`${toolkitId} (new schemas: ${loadedFunctionCount})`]
+
+    if (desktopEntry) {
+      receipt.push('Use the supplied window and input functions directly. Load again for other functions.')
+    } else if (Array.isArray(names)) {
+      const status = loadedFunctionCount ? 'Selected functions' : 'Already loaded'
+
+      receipt.push(`${status}: ${names.join(', ')}. Use the supplied schemas directly.`)
+    } else {
+      // Callable functions already carry their descriptions. Only deferred
+      // functions need summaries and another selection before use.
+      const deferred = selectedTools.flatMap((tool) => {
+        const summary = describeToolkitFunctions(toolkitId, tool.id, params.catalog)
+
+        return summary ? [`${tool.id}: ${tool.description}`, summary] : []
+      })
+
+      if (deferred.length) {
+        receipt.push('Select needed functions from this deferred list in one load.', ...deferred)
+      } else {
+        receipt.push('Use the supplied functions directly.')
+      }
+    }
+
+    if (toolkitContext) {
+      receipt.push('', toolkitContext)
+    }
+
     return {
-      content: [
-        loadedFunctionCount > 0
-          ? `Toolkit loaded: ${toolkit.name}. ${loadedFunctionCount} new function schema(s) are available on the next model turn.`
-          : `Toolkit discovered: ${toolkit.name}. No new schemas loaded; select needed functions explicitly.`,
-        // Explicit selections already have full schemas on the next turn.
-        // Keep broad summaries available for discovery without repeating them
-        // after every selected load into the growing conversation prefix.
-        ...(desktopEntry
-          ? ['Use the supplied window and input functions directly. Load again for other functions.']
-          : names === undefined
-          ? [
-              'Select needed functions together from these discovery summaries before constructing their calls.',
-              ...selectedTools.flatMap((tool) => [
-                `${tool.id}: ${tool.description}`,
-                describeToolkitFunctions(toolkitId, tool.id, params.catalog)
-              ]).filter(Boolean)
-            ]
-          : [
-              `Selected functions: ${(names as string[]).join(', ')}. Reuse loaded schemas; call load_toolkit without functions when more discovery is needed.`
-            ]),
-        ...(toolkitContext ? ['', toolkitContext] : [])
-      ].join('\n'),
+      content: receipt.join('\n'),
       ...(loadedFunctionCount > 0 ? {
         addedToolNames: [...params.catalog.functionsByToolName.keys()].filter((name) => !previouslyCallable.has(name))
       } : {}),

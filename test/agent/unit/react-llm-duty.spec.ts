@@ -6486,6 +6486,7 @@ describe('continuous agent loop', () => {
           role: 'tool',
           content: expect.stringContaining('Direct-source guidance')
         })
+        expect(messages.at(-1)?.content).not.toContain('Download video metadata and subtitles.')
         return { textContent: 'The video toolkit is ready.' }
       },
       executeFunction: async () => {
@@ -6758,7 +6759,10 @@ describe('continuous agent loop', () => {
 
   it('shares the discovery budget across tools without function guidance and restores selected functions', async () => {
     coreMocks.getFlattenedTools.mockReturnValue([
-      { toolkitId: 'files', toolkitName: 'Files', toolId: 'local', toolName: 'Local' },
+      {
+        toolkitId: 'files', toolkitName: 'Files', toolId: 'local', toolName: 'Local',
+        toolDescription: 'Inspect local files.'
+      },
       {
         toolkitId: 'files', toolkitName: 'Files', toolId: 'sharing', toolName: 'Sharing',
         toolDescription: 'Share selected files.',
@@ -6793,6 +6797,8 @@ describe('continuous agent loop', () => {
         expect(names).not.toContain('files__sharing__stop')
         if (turn === 2) {
           expect(names).not.toContain('files__sharing__list')
+          expect(messages.at(-1)?.content).not.toContain('Inspect local files.')
+          expect(messages.at(-1)?.content).toContain('Share selected files.')
           expect(messages.at(-1)?.content).toContain('sharing.list')
           expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).not.toContain('Keep the host online.')
 
@@ -6891,6 +6897,7 @@ describe('continuous agent loop', () => {
           })] }
         }
         expect(tools.filter((tool) => tool.function.name === 'test__first__read')).toHaveLength(1)
+        expect(messages.at(-1)?.content).toContain('Already loaded: first.read')
         return { textContent: 'Ready.' }
       },
       executeFunction: async () => { throw new Error('Discovery must not execute functions') },
