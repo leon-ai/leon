@@ -268,8 +268,9 @@ const SOURCE_READING = '- For focused questions, start with file.read options.he
 export const RECENT_FILES = 'When the owner refers to a recent file or previous attachment without naming a path, start with structured_knowledge.sessions.findFiles in the current workspace.'
 const MEMORY_OPERATIONS = `Use sufficient relevant_facts directly. Explicit memory checks require ${MEMORY_TOOL}.read. For a saved file routine, read the inputs before querying by subject and fields. Retry misses with concrete terms.
 - Use OWNER.md for profile questions. For profile edits or core details like identity and residence, call ${OWNER_PROFILE_UPDATE} with the owner’s exact words and use its verified result.
-- Acknowledge incidental updates without a lookup. They are extracted after your reply. Respect time limits and permanent defaults. Never renew facts on recall.
-- For explicit memory changes, select missing functions together in the first ${AGENT_TOOLKIT_LOADER_NAME} (toolkit_id="${KNOWLEDGE_TOOLKIT}"). Write new facts directly with functions=["${MEMORY_TOOL}.write"]. Read before replacing. Use ${MEMORY_TOOL}.forget for removals. Memory mutations disable extraction this turn. Save every change in its own scope, using temporary with owner evidence for short-lived facts. Never save guesses, assistant traits or one-turn instructions as owner facts.`
+- Before replying, save temporary circumstances useful across chats with ${MEMORY_TOOL}.write, scope temporary and exact owner evidence, even without a save request. Correct or end them promptly. Respect expiry and permanent defaults. Never renew facts on recall.
+- Acknowledge incidental durable facts without a lookup. They are extracted after your reply unless you change memory. Then save every change in its own scope. Never save guesses, assistant traits or one-turn instructions.
+- Select missing memory functions together in the first ${AGENT_TOOLKIT_LOADER_NAME} (toolkit_id="${KNOWLEDGE_TOOLKIT}"). For a new fact, load only functions=["${MEMORY_TOOL}.write"] and write directly. For corrections or removals, use the active record ID from temporary_context or ${MEMORY_TOOL}.read. Use ${MEMORY_TOOL}.forget for removals.`
 
 // Keep the first decision focused on execution. Specialist discovery restores the full
 // instructions when a capability needs guidance beyond files and memory.
