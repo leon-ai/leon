@@ -1,6 +1,6 @@
 > Routing and tool execution, client and profile runtimes, Satellite and computer use, agent loop, context, memory, and reliability. Leon-native skills are layered as Skills -> Actions -> Tools -> Functions (-> Binaries).
 # ARCHITECTURE
-- Generated at: 2027-01-01T13:11:52+08:00
+- Generated at: 2027-01-01T14:42:39+08:00
 - Leon-native layer model: `Skills -> Actions -> Tools -> Functions (-> Binaries)`.
 - Routing model: agent mode is the default and runs the continuous agent loop, optionally following selected agent skills; smart mode auto-selects the best path; controlled mode runs deterministic Leon-native skills/actions.
 - Server runtime: `core/brain/brain.ts`, `llm-duties/react-llm-duty.ts`, `tool-manager/toolkit-registry.ts`, `tool-manager/tool-executor.ts`.
@@ -60,7 +60,7 @@
 - Stable rules precede append-only owner, clock, mood, plan, guidance and budget updates; full context files and Agent Skills load on demand.
 - The agent keeps small tool results unchanged across turns when they fit the replay budget so providers can reuse the prompt prefix. Large outputs stay in artifact logs with bounded previews. The agent compacts inactive schemas and older tool exchanges as needed.
 - Checkpoints and summaries preserve task state as transcripts grow or work resumes.
-- Built-in tools are installed by default. Owners install extensions per profile. Preloading preserves checks for profile settings, required connections, device availability and permissions.
+- Built-in tools ship by default. Owners install extensions per profile. Native skills can import tools that expose no agent functions. Agent discovery checks registered functions, model support, profile settings, connections, device availability and permissions before reporting a native tool as ready.
 - Deterministic runtime guards validate and repair arguments, block duplicate calls, execute tools, and return every success or failure as a structured observation to the same loop.
 - The model batches independent calls within or across planned work. Tools run concurrently in isolated workers by default; tool-level serial declarations preserve shared sessions and instance state, and function-level overrides allow both in one tool. Bookkeeping stays ordered, and results retain their emitted transcript order.
 - Coding runs directly in the existing agent loop, guided by an Agent Skill and repository instructions. The file tool supports targeted patches; the shell tool supports finite commands and retained conversation-owned command sessions. External coding agents are optional owner-selected delegates.
