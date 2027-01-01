@@ -120,14 +120,14 @@ vi.mock('@/core', () => ({
   } }),
   LLM_PROVIDER: {
     runForegroundTurn: <T>(execute: () => Promise<T>): Promise<T> => execute(),
-    prompt: (input: unknown, params: CompletionParams): ReturnType<typeof providerResponse> => providerResponse(input, params)
+    prompt: (_input: unknown, params: CompletionParams): ReturnType<typeof providerResponse> => providerResponse(params)
   },
   CONTEXT_MANAGER: { refreshOwnerContext: (): void => undefined },
   PERSONA: { refreshContextInfo: (): void => undefined }
 }))
 
 // Only the external model is simulated. Lifecycle, queue, managers and disk writes run normally.
-async function providerResponse(_input: unknown, params: CompletionParams): Promise<{ output: unknown, usedInputTokens: number, usedOutputTokens: number }> {
+async function providerResponse(params: CompletionParams): Promise<{ output: unknown, usedInputTokens: number, usedOutputTokens: number }> {
   const purpose = params.usagePurpose ?? InferencePurpose.Memory
   const profile = getActiveProfileName()
   fixture.requests.push({ profile, purpose })
@@ -167,10 +167,13 @@ async function providerResponse(_input: unknown, params: CompletionParams): Prom
     } else if (purpose === InferencePurpose.SessionTitle) {
       output = 'Home notes'
     } else if (purpose === InferencePurpose.Memory) {
+      const fields = params.data?.['properties'] as { items: { items: { required: string[] } } }
+      const batched = fields.items.items.required.includes('turnIndex')
+
       output = { items: [{
         sourceSubject: 'owner', subject: 'owner',
         content: `The owner lives in ${profile}.`, evidence: `I live in ${profile}.`, scope: 'persistent',
-        ...(typeof _input === 'string' && _input.startsWith('Turn index') ? { turnIndex: 0 } : {})
+        ...(batched ? { turnIndex: 0 } : {})
       }] }
     } else if (purpose === InferencePurpose.SelfModel) {
       output = JSON.stringify({ retrospection: 'Keep remembered owner facts grounded in their words.' })
