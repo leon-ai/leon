@@ -15,6 +15,7 @@ import { upgradeMemoryScope } from '@@/scripts/setup/migrations/2026102907370753
 import { getTemporaryContextSize, normalizeTemporaryLocation, resolveTemporaryExpiration, resolveTemporaryMemoryPolicy, TEMPORARY_LOCATION_QUERY } from '@@/bridges/runtime/nodejs/temporary-memory'
 import {
   type QMDCollectionDefinition,
+  type QMDSearchMode,
   type QMDStoreRow,
   QMDWriteLockTimeoutError,
   runQMDStoreSearch,
@@ -154,8 +155,6 @@ const MEMORY_SCHEMA_PATH = path.join(
   'sql',
   'schema.sql'
 )
-
-type QMDSearchMode = 'query' | 'search'
 
 const COLLECTIONS: Record<KnowledgeNamespace, { name: string, dir: string }> = {
   context: {
@@ -425,8 +424,14 @@ export default class MemoryTool extends Tool {
       }
     }
 
+    const indexStartedAt = performance.now()
     await this.ensureCollections()
+    const updateStartedAt = performance.now()
     await this.updateIndex()
+    const retrievalStages = [
+      `open:${Math.round(updateStartedAt - indexStartedAt)}ms`,
+      `update:${Math.round(performance.now() - updateStartedAt)}ms`
+    ]
 
     const allowedContextFilenames = new Set(
       (options.contextFilenames || []).map((filename) =>
@@ -458,7 +463,7 @@ export default class MemoryTool extends Tool {
             namespace: 'context'
           }]),
           fitsInFull: true,
-          retrievalStages: ['context:document'],
+          retrievalStages: [...retrievalStages, 'context:document'],
           rewrittenQueries: [],
           secondPassSupportTokens: [],
           rescueSupportTokens: []
@@ -495,8 +500,55 @@ export default class MemoryTool extends Tool {
       topK,
       perNamespaceLimit * Math.max(1, collectionNames.length)
     )
-    const retrievalStages: string[] = []
     const rewrittenQueries: string[] = []
+
+    // Enrichment can repeat the lexical fallback, and a single collection can
+    // repeat the whole search. Reuse successful results only for this read.
+    const completedSearches = new Map<string, QMDStoreRow[]>()
+    const runSearchMode = async (
+      mode: QMDSearchMode,
+      query: string,
+      collections: string[],
+      limit: number
+    ): Promise<QMDStoreRow[]> => {
+      if (!query.trim()) {
+        return []
+      }
+
+      const key = JSON.stringify([
+        MemoryTool.lastIndexUpdateAt, mode, query, collections, limit
+      ])
+      const previous = completedSearches.get(key)
+      if (previous) {
+        return previous
+      }
+
+      const startedAt = performance.now()
+      const stage = `${mode}:${collections.join(',')}`
+
+      try {
+        const rows = await runQMDStoreSearch({
+          indexName: QMD_INDEX_NAME,
+          collections: SDK_COLLECTIONS,
+          mode,
+          query,
+          collectionNames: collections,
+          limit
+        })
+
+        completedSearches.set(key, rows)
+        retrievalStages.push(`${stage}:${rows.length}:${Math.round(performance.now() - startedAt)}ms`)
+
+        return rows
+      } catch (error) {
+        retrievalStages.push(`${stage}:error:${Math.round(performance.now() - startedAt)}ms`)
+        if (mode === 'query' && String(error).toLowerCase().includes('not found')) {
+          return runSearchMode('search', query, collections, limit)
+        }
+
+        return []
+      }
+    }
 
     const runPreferredSearchModes = async (
       bridgeTerms: string[],
@@ -507,7 +559,7 @@ export default class MemoryTool extends Tool {
       modeUsed: QMDSearchMode
     }> => {
       const lexicalQuery = buildLexicalSearchQuery(normalizedQuery, bridgeTerms)
-      let rows = await this.runSearchMode(
+      let rows = await runSearchMode(
         'query',
         buildExpansionQuery(normalizedQuery, bridgeTerms),
         scopedCollectionNames,
@@ -520,7 +572,7 @@ export default class MemoryTool extends Tool {
         }
       }
 
-      rows = await this.runSearchMode(
+      rows = await runSearchMode(
         'search',
         lexicalQuery,
         scopedCollectionNames,
@@ -626,7 +678,7 @@ export default class MemoryTool extends Tool {
     if (databaseHits.length) {
       const terms = matchingMemoryTerms(queryTokens, databaseHits[0]!.hit.content)
       if (terms.length) {
-        const contextRows = await this.runSearchMode(
+        const contextRows = await runSearchMode(
           'search', buildLexicalSearchQuery(terms.join(' ')), [COLLECTIONS.context.name], perNamespaceLimit
         )
         appendRows(contextRows, 'search')
@@ -634,7 +686,11 @@ export default class MemoryTool extends Tool {
           const rankedHits = rankHitsByQuery([...rawHits, ...databaseHits.map(({ hit }) => hit)])
           return {
             rankedHits,
-            retrievalStages: [`database:${databaseHits.length}`, `context:search:${rawHits.length}`],
+            retrievalStages: [
+              ...retrievalStages,
+              `database:${databaseHits.length}`,
+              `context:search:${rawHits.length}`
+            ],
             rewrittenQueries: [],
             secondPassSupportTokens: [],
             rescueSupportTokens: []
@@ -663,7 +719,7 @@ export default class MemoryTool extends Tool {
       !hasQmdPersistentHit() || shouldRunAdaptiveSecondPass(rankedHits)
 
     if (shouldEnrichWithFullSearch) {
-      const searchRows = await this.runSearchMode(
+      const searchRows = await runSearchMode(
         'search',
         buildLexicalSearchQuery(normalizedQuery),
         collectionNames,
@@ -819,11 +875,12 @@ export default class MemoryTool extends Tool {
     // Long lexical queries can miss every indexed document. Reuse the same ranker
     // over a bounded set of current rows before declaring the owner's memory empty.
     if (rankedHits.length === 0 && queryTokens.size > 0) {
+      const startedAt = performance.now()
       const records = this.getDb().prepare(
         'SELECT * FROM active_memory_items WHERE scope != \'temporary\' ORDER BY updated_at DESC LIMIT ?'
       ).all(MAX_DATABASE_RESCUE_ITEMS)
       rankedHits = rankRecords(records)
-      retrievalStages.push(`rescue:database:${rankedHits.length}`)
+      retrievalStages.push(`rescue:database:${rankedHits.length}:${Math.round(performance.now() - startedAt)}ms`)
     }
 
     return { rankedHits, retrievalStages, rewrittenQueries, secondPassSupportTokens, rescueSupportTokens }
@@ -1644,35 +1701,6 @@ export default class MemoryTool extends Tool {
       }
 
       throw error
-    }
-  }
-
-  private async runSearchMode(
-    mode: QMDSearchMode,
-    query: string,
-    collectionNames: string[],
-    limit: number
-  ): Promise<QMDStoreRow[]> {
-    if (!query.trim()) {
-      return []
-    }
-
-    try {
-      return await runQMDStoreSearch({
-        indexName: QMD_INDEX_NAME,
-        collections: SDK_COLLECTIONS,
-        mode,
-        query,
-        collectionNames,
-        limit
-      })
-    } catch (error) {
-      const message = String(error).toLowerCase()
-      if (mode === 'query' && message.includes('not found')) {
-        return this.runSearchMode('search', query, collectionNames, limit)
-      }
-
-      return []
     }
   }
 
