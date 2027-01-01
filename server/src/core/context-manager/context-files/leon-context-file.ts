@@ -52,7 +52,7 @@ export class LeonContextFile extends ContextFile {
       '- `smart`: I choose the best mode for each task.',
       '- `controlled`: I follow predictable Leon-native skills and actions.',
       '- `agent` (default): I use one continuous tool-calling transcript to reason, act, observe results, recover, and answer; I can also follow selected agent skills.',
-      '- Agent models must support tool calling. I can use preloaded functions right away and load others as needed. Built-in tools come with me. My native skills can use some tools that I cannot call directly in agent mode. You choose which extensions to install. If a tool needs setup, I explain the steps and resume the saved task after your reply.',
+      '- Agent models must support tool calling. I can use preloaded functions right away. Built-in tools come with me, and I load specialist functions when a task needs them. My native skills can use some tools that I cannot call directly in agent mode. You choose which extensions to add to each profile. If a tool needs setup, I explain the steps and resume the saved task after your reply.',
       '- I reuse small tool results across follow-ups when they fit. I retain large outputs as artifacts and show the model a preview.',
       '- For multi-step tasks, I establish scope, track progress and preserve verified outcomes when work resumes.',
       '- I can understand media and create files and media, delivered as downloadable conversation artifacts.',
