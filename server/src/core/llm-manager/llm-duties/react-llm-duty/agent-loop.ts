@@ -1439,6 +1439,13 @@ export async function runAgentLoop(
   let hasUsedStallRecovery = false
   let retryStalledRequest = false
   let hasOwnerUpdates = false
+  let searchedCatalog = false
+
+  // A file receipt cannot confirm a service action. Catalog lookups leave
+  // no execution record, so keep the normal answer path after discovery.
+  const canConfirmLocalDelivery = (): boolean =>
+    !searchedCatalog && Boolean(params.isLocalFileTurn?.()) && hasConfirmedLocalDelivery(executionHistory)
+
   const lastQueuedSource = transcript.findLastIndex((message) =>
     message.role !== 'assistant' && message.files?.some((file) => file.inspectionPending)
   )
@@ -1812,7 +1819,7 @@ export async function runAgentLoop(
         // The model may have switched to specialist or recovery guidance
         // during this request. Keep drafts private until scope is settled.
         if (shouldReviewAnswer && !modelResult.isInteractionAnswer &&
-            !(uninterrupted && params.isLocalFileTurn?.() && hasConfirmedLocalDelivery(executionHistory))) {
+            !(uninterrupted && canConfirmLocalDelivery())) {
           const state = { executionHistory, trackedSteps }
           const review = await reviewAgentCompletion(
             params, transcript, textContent, remainingIterations - 1,
@@ -2035,6 +2042,10 @@ export async function runAgentLoop(
 
       for (const { call: toolCall, result: toolResult, records } of batch) {
         executionHistory.push(...records)
+        if (toolCall.function.name === CATALOG_SEARCH_TOOL_NAME) {
+          searchedCatalog = true
+        }
+
         // A rejected call may leave no execution record. A later success
         // resets duplicate tracking but does not establish full coverage.
         if (toolResult.rejected) {
@@ -2138,10 +2149,10 @@ export async function runAgentLoop(
       isAgentPlanComplete(trackedSteps) && isNativeDesktopTurn(transcript) ? modelResult.desktopPlanAnswer : undefined
     // Rejected and deferred calls can leave no record. Require a settled
     // creation for every emitted call, then check steering before delivery.
-    const fileAnswer = deliveryReply && uninterrupted && params.isLocalFileTurn?.() &&
+    const fileAnswer = deliveryReply && uninterrupted &&
       executionHistory.length === priorExecutions + emittedToolCalls.length &&
       executionHistory.slice(priorExecutions).every((record) => record.function === TEXT_FILE_WRITE) &&
-      hasConfirmedLocalDelivery(executionHistory) ? deliveryReply : undefined
+      canConfirmLocalDelivery() ? deliveryReply : undefined
 
     if ((fileAnswer || planAnswer || modelResult.verifyToolAnswer) &&
         !terminalSignal && !wasSteered && !hasOwnerUpdates &&

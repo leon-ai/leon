@@ -1037,8 +1037,8 @@ export class ReActLLMDuty extends LLMDuty {
             )
             await this.emitProgress(activity.content, null, activity)
           }
-          // Local tool errors can be corrected in place. Keep the same
-          // instructions for corrections until the scope or recovery mode changes.
+          // Catalog searches report availability without loading capabilities.
+          // Keep local instructions until the scope or recovery mode changes.
           if (localFileTurn && (
             activeSkill || this.activeExperiences.size || this.hasOwnerMessages ||
             temporaryContext.hasMore || catalog.assistedProvider || catalog.auroraMode ||
@@ -1046,11 +1046,9 @@ export class ReActLLMDuty extends LLMDuty {
             options.isContextRecoveryAttempt || options.isFinalizationAttempt ||
             !hasOnlyCompactTools(catalog) ||
             messages.some((message) =>
-              message.role === 'tool' && (
-                message.toolName === CATALOG_SEARCH_TOOL_NAME ||
-                (message.toolName === AGENT_TOOLKIT_LOADER_NAME && !message.addedToolNames?.some((name) =>
-                  COMPACT_MEMORY_FUNCTIONS.has(catalog.functionsByToolName.get(name)?.qualifiedName ?? '')))
-              )
+              message.role === 'tool' && message.toolName === AGENT_TOOLKIT_LOADER_NAME &&
+              !message.addedToolNames?.some((name) =>
+                COMPACT_MEMORY_FUNCTIONS.has(catalog.functionsByToolName.get(name)?.qualifiedName ?? ''))
             )
           )) {
             localFileTurn = false

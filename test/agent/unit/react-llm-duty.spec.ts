@@ -9,6 +9,7 @@ import { APICallError } from '@ai-sdk/provider'
 import { saveConnection } from '@/core/connections/connection-service'
 import { ConnectionStatus } from '@/core/connections/connection-store'
 import { AuroraMode } from '@/core/aurora/agent-ui-contract'
+import * as agentCatalog from '@/core/tool-manager/catalog/agent-catalog'
 import { ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
 import { TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
 import fileTool from '../../../tools/file_system/file/tool.json' with { type: 'json' }
@@ -1918,7 +1919,7 @@ describe('continuous agent loop', () => {
 
   it.each([
     'confirmed', 'draft', 'batch', 'rejected', 'ambiguous', 'empty', 'retained', 'expanded', 'replacement', 'steered',
-    'attached', 'unregistered', 'wrong-size'
+    'attached', 'unregistered', 'wrong-size', 'catalog'
   ])(
     'only releases a prepared reply after every requested file is created (%s)',
     async (outcome) => {
@@ -1960,7 +1961,16 @@ describe('continuous agent loop', () => {
       }
 
       const callModel = vi.fn()
-        .mockResolvedValueOnce({ toolCalls: calls })
+
+      if (outcome === 'catalog') {
+        catalog.tools.push(agentCatalog.createCatalogSearchTool())
+        vi.spyOn(agentCatalog, 'searchAgentCatalog').mockResolvedValue(JSON.stringify({ tools: [] }))
+        callModel.mockResolvedValueOnce({
+          toolCalls: [toolCall('check', agentCatalog.CATALOG_SEARCH_TOOL_NAME, { query: 'sharing' })]
+        })
+      }
+
+      callModel.mockResolvedValueOnce({ toolCalls: calls })
         .mockResolvedValueOnce({ textContent: 'I saved the report.' })
         .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
       const result = await runLongAgentTurn({
@@ -2011,9 +2021,10 @@ describe('continuous agent loop', () => {
 
       expect(result.intent).toBe('answer')
       const released = ['draft', 'batch', 'attached'].includes(outcome)
+      const discoveryCalls = outcome === 'catalog' ? 1 : 0
       expect(result.answer).toBe(released ? answerOnSuccess : 'I saved the report.')
       expect(callModel.mock.calls.filter(([, , options]) => !options.isCompletionReview))
-        .toHaveLength(released ? 1 : 2)
+        .toHaveLength(discoveryCalls + (released ? 1 : 2))
       expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview))
         .toBe(!released && !['confirmed', 'ambiguous'].includes(outcome))
     }
@@ -7782,10 +7793,8 @@ describe('conversation protocol history', () => {
     expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
   })
 
-  it('keeps a named specialist on the discovery prompt when several operations are available', async () => {
-    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
-      provider: LLMProviders.OpenAI, model: 'gpt-6-sol'
-    })
+  it.each(['named', 'discovered'])('uses specialist guidance when a capability is %s and selected', async (route) => {
+    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
       { toolkitId: 'calendar', toolkitName: 'Calendar', toolId: 'events', toolName: 'Events' }
@@ -7796,11 +7805,21 @@ describe('conversation protocol history', () => {
       ? { list: operation, add: operation }
       : { read: fileTool.functions.read })
     coreMocks.prompt.mockReset()
-      .mockResolvedValueOnce({ output: '', toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
+    if (route === 'discovered') {
+      vi.spyOn(agentCatalog, 'searchAgentCatalog').mockResolvedValue(JSON.stringify({
+        tools: [{ id: 'calendar.events', state: 'ready' }]
+      }))
+      coreMocks.prompt.mockResolvedValueOnce({
+        output: '', toolCalls: [toolCall('lookup', agentCatalog.CATALOG_SEARCH_TOOL_NAME, { query: 'events' })]
+      })
+    }
+
+    coreMocks.prompt.mockResolvedValueOnce({
+      output: '', toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
         toolkit_id: 'calendar', functions: ['events.list']
-      })] })
-      .mockResolvedValue({ output: answer.message })
-    const input = 'Check the calendar.'
+      })]
+    }).mockResolvedValue({ output: answer.message })
+    const input = route === 'named' ? 'Check the calendar.' : 'Find the next meeting for the project in notes.txt.'
     coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
     const duty = new ReActLLMDuty({ input })
     Object.assign(duty, {
@@ -7811,15 +7830,30 @@ describe('conversation protocol history', () => {
 
     await duty.execute()
 
-    const [initial, next] = coreMocks.prompt.mock.calls
-    expect(initial?.[1].tools).not.toContainEqual(expect.objectContaining({
-      function: expect.objectContaining({ name: 'file_system__file__read' })
-    }))
-    expect(next?.[1].tools).toContainEqual(expect.objectContaining({
+    const initial = coreMocks.prompt.mock.calls[0]
+    const loaded = coreMocks.prompt.mock.calls.at(-1)
+    const read = expect.objectContaining({ function: expect.objectContaining({ name: 'file_system__file__read' }) })
+
+    expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
+    if (route === 'discovered') {
+      const afterSearch = coreMocks.prompt.mock.calls[1]
+
+      expect(initial?.[1].tools).toContainEqual(read)
+      expect(afterSearch?.[0].slice(0, initial?.[0].length)).toEqual(initial?.[0])
+      expect(afterSearch?.[0]).toContainEqual(expect.objectContaining({
+        role: 'tool', toolName: agentCatalog.CATALOG_SEARCH_TOOL_NAME
+      }))
+      expect(afterSearch?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
+      expect(afterSearch?.[1].tools).toEqual(initial?.[1].tools)
+      expect(loaded?.[1].systemPrompt).not.toBe(initial?.[1].systemPrompt)
+    } else {
+      expect(initial?.[1].tools).not.toContainEqual(read)
+      expect(loaded?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
+    }
+
+    expect(loaded?.[1].tools).toContainEqual(expect.objectContaining({
       function: expect.objectContaining({ name: 'calendar__events__list' })
     }))
-    expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
-    expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
   })
 
   it('reuses completed tool exchanges and catalog order while appending unseen chat', async () => {
