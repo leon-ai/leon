@@ -68,7 +68,8 @@
                 "type": "boolean"
               },
               "includeContext": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Also search context files for supporting evidence. Omit for ordinary memory recall."
               },
               "contextFilenames": {
                 "type": "array",

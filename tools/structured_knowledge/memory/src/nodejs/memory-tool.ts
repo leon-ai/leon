@@ -31,6 +31,7 @@ import {
   buildFinalSupportTokens,
   buildFocusedHitContent,
   buildHydratedRescueBridgeTokens,
+  buildLexicalFallbackQueries,
   buildLexicalSearchQuery,
   buildQueryTokenSet,
   DEFAULT_QMD_NAMESPACE_WEIGHTS,
@@ -136,7 +137,7 @@ interface QMDHit {
 interface RankedMemoryHit { hit: QMDHit, rankingScore: number, overlapCount: number }
 
 interface MemoryRetrieval {
-  semanticDeferred?: boolean
+  searchHint?: string
   rankedHits: RankedMemoryHit[]
   fitsInFull?: boolean
   retrievalStages: string[]
@@ -363,6 +364,7 @@ export default class MemoryTool extends Tool {
 
     // A small requested result count should not force an index search over
     // a handful of notes. One extra row detects overflow of the scan budget.
+    const canRefine = this.executionContext?.conversationSessionId && !options.semantic
     let databaseHits: RankedMemoryHit[] = []
     if (queryTokens.size > 0) {
       const smallStoreLimit = Math.max(topK, DEFAULT_TOP_K)
@@ -388,11 +390,10 @@ export default class MemoryTool extends Tool {
         // A conversation can refine a vague query using the task inputs.
         // Defer expansion only after a complete scan of a small store with
         // no matches. Keep automatic retrieval for callers without a follow-up.
-        if (smallStore && canMatchNote && rankedHits.length === 0 &&
-            this.executionContext?.conversationSessionId && !options.semantic) {
+        if (smallStore && canMatchNote && rankedHits.length === 0 && canRefine) {
           return {
             ...localResult(rankedHits, records.length, true),
-            semanticDeferred: true
+            searchHint: 'No matching terms. If recall is needed, inspect the task inputs and retry with concrete names or fields. For a paraphrase without shared terms, retry with options.semantic=true.'
           }
         }
 
@@ -519,6 +520,7 @@ export default class MemoryTool extends Tool {
     // repeat the whole search. Reuse successful results only for this read.
     const completedSearches = new Map<string, QMDStoreRow[]>()
     const populatedCollections = new Set<string>()
+    let searchFailed = false
 
     const runSearchMode = async (
       mode: QMDSearchMode,
@@ -587,6 +589,7 @@ export default class MemoryTool extends Tool {
 
         return rows
       } catch (error) {
+        searchFailed = true
         retrievalStages.push(`${stage}:error:${Math.round(performance.now() - startedAt)}ms`)
         if (mode === 'query' && String(error).toLowerCase().includes('not found')) {
           return runSearchMode('search', query, collections, limit)
@@ -724,14 +727,32 @@ export default class MemoryTool extends Tool {
     if (databaseHits.length) {
       const terms = matchingMemoryTerms(queryTokens, databaseHits[0]!.hit.content)
       if (terms.length) {
-        const contextRows = await runSearchMode(
-          'search', buildLexicalSearchQuery(terms.join(' ')), [COLLECTIONS.context.name], perNamespaceLimit
-        )
-        appendRows(contextRows, 'search')
-        if (rawHits.length) {
+        // Supplemental context can miss even when a saved note answers the
+        // question. Try shorter phrases before returning that note. Explicit
+        // context searches and index errors keep the full retrieval path.
+        const supplemental = canRefine && options.includeContext && !options.namespaces?.includes('context') &&
+          !allowedContextFilenames.size && databaseHits.some(({ hit }) =>
+            hit.scope === 'persistent' && matchingMemoryTerms(queryTokens, hit.content).length > 0
+          )
+        const query = terms.join(' ')
+        const strict = buildLexicalSearchQuery(query)
+        const queries = supplemental ? [strict, ...buildLexicalFallbackQueries(query, strict)] : [strict]
+
+        for (const phrase of queries) {
+          const rows = await runSearchMode('search', phrase, [COLLECTIONS.context.name], perNamespaceLimit)
+          appendRows(rows, 'search')
+          if (rawHits.length || searchFailed) {
+            break
+          }
+        }
+
+        if (rawHits.length || (supplemental && !searchFailed && completedSearches.size > 0)) {
           const rankedHits = rankHitsByQuery([...rawHits, ...databaseHits.map(({ hit }) => hit)])
           return {
             rankedHits,
+            ...(!rawHits.length ? {
+              searchHint: 'No matching terms in supplemental context files. If needed, name the file or retry with options.semantic=true.'
+            } : {}),
             retrievalStages: [
               ...retrievalStages,
               `database:${databaseHits.length}`,
@@ -978,7 +999,7 @@ export default class MemoryTool extends Tool {
     const queryTokens = buildQueryTokenSet(normalizedQuery)
     const {
       rankedHits, fitsInFull, retrievalStages, rewrittenQueries,
-      secondPassSupportTokens, rescueSupportTokens, semanticDeferred
+      secondPassSupportTokens, rescueSupportTokens, searchHint
     } = await this.retrieveHits(normalizedQuery, queryTokens, namespaces, options, topK, tokenBudget)
 
     const excerptQueryTokens = buildAdaptiveQueryTokenSet(
@@ -1096,9 +1117,7 @@ export default class MemoryTool extends Tool {
         usedTokenEstimate,
         hits: selected,
         candidateCount: candidates.length,
-        ...(semanticDeferred ? {
-          searchHint: 'No matching terms. If recall is needed, inspect the task inputs and retry with concrete names or fields. For a paraphrase without shared terms, retry with options.semantic=true.'
-        } : {}),
+        ...(searchHint ? { searchHint } : {}),
         omittedCandidateCount: candidates.length - selected.length,
         facts
       }
