@@ -3,8 +3,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildBoundedToolObservation,
-  completeCommandEvidence,
-  completeFileInventory,
   prepareAgentModelContext,
   projectCommandSession,
   projectImplicitSourcePage,
@@ -14,6 +12,10 @@ import {
   retainRecentToolImages,
   reuseToolContext
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-context-budget'
+import {
+  completeCommandEvidence,
+  completeFileInventory
+} from '@/core/llm-manager/llm-duties/react-llm-duty/agent-evidence'
 import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { isNativeDesktopTurn, projectDesktopAgentContext, resumeDesktopContext } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-focus'

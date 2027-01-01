@@ -187,6 +187,50 @@ describe('experience retention and adoption', () => {
     ])).toBe(true)
   })
 
+  it('retains the verified source, command outcome and warnings when learning a procedure', async () => {
+    vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
+    vi.mocked(runInference).mockResolvedValue({
+      output: JSON.stringify({ experience: null }), usedInputTokens: 1, usedOutputTokens: 1
+    })
+    const commands = ['Missing dependency.', ''].map((stderr) => ({
+      function: 'operating_system_control.shell.executeCommand',
+      status: 'success' as const,
+      observation: JSON.stringify({
+        status: 'success',
+        data: { output: { result: {
+          success: true, commandSucceeded: true, returncode: 0, stdout: 'Verified.', stderr,
+          command: '/tmp/generated-script'
+        } } }
+      })
+    }))
+    const file = {
+      path: 'build.txt', content: 'release', contentHash: 'edit-token', modelContextId: 'read-1',
+      returnedChars: 7, totalChars: 7, offsetChars: 0, truncated: false
+    }
+
+    await manager.observeTurn({
+      query: 'Check the release.', output: 'Verified.', sourceRef: 'session:verify',
+      executions: [
+        {
+          function: 'file_system.file.read', status: 'success',
+          observation: JSON.stringify({
+            status: 'success',
+            data: {
+              toolkit_id: 'file_system', tool_id: 'file', function_name: 'read',
+              output: { result: { success: true, data: file } }
+            }
+          })
+        },
+        ...commands
+      ]
+    })
+
+    const { evidence } = JSON.parse(vi.mocked(runInference).mock.calls[0]![0].prompt)
+    expect(JSON.parse(evidence[0].observation)).toEqual({ path: file.path, content: file.content })
+    expect(evidence[1].observation).toContain('Missing dependency.')
+    expect(JSON.parse(evidence[2].observation)).toBe('Verified.')
+  })
+
   it('skips procedure extraction for personal updates but retains workflows involving other tools', async () => {
     const executions = ['structured_knowledge.memory.write', 'structured_knowledge.context.updateOwnerProfile']
       .map((name) => ({

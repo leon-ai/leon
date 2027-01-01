@@ -2,7 +2,7 @@ import { TOOLKIT_REGISTRY } from '@/core'
 import { LogHelper } from '@/helpers/log-helper'
 
 import { CHARS_PER_TOKEN, DUTY_NAME, SHELL_COMMAND } from './agent-constants'
-import { completeCommandEvidence } from './agent-context-budget'
+import { completeCommandEvidence } from './agent-evidence'
 import type {
   ExecutionRecord,
   LLMCaller

@@ -15,8 +15,11 @@ import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { runInference } from '@/core/llm-manager/inference'
 import { InferencePurpose } from '@/core/llm-manager/types'
 import {
-  FILE_INVENTORY, KNOWLEDGE_TOOLKIT, MEMORY_TOOL, OWNER_PROFILE_UPDATE, TEXT_FILE_READ
+  FILE_INVENTORY, KNOWLEDGE_TOOLKIT, MEMORY_TOOL, OWNER_PROFILE_UPDATE, SHELL_COMMAND, TEXT_FILE_READ
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
+import {
+  completeCommandOutput, completeFileEvidence, completeFileInventory
+} from '@/core/llm-manager/llm-duties/react-llm-duty/agent-evidence'
 import type { AgentSkillContext, ExecutionRecord } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
 import { buildQueryTokenSet } from '@/core/memory-manager/qmd/qmd-retrieval'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
@@ -443,11 +446,29 @@ export default class ExperienceManager {
     const evidence = input.executions.slice(-8).map((execution) => {
       const observation = parseToolCallArguments(execution.observation)
       const data = parseProviderResponseData(observation?.['data'])
+      // Save the source and its result, leaving edit hashes, temporary scripts
+      // and progress reports out of the limited space for learning a procedure.
+      let result: unknown
+
+      if (execution.status === 'success') {
+        if (execution.function === TEXT_FILE_READ) {
+          const file = completeFileEvidence(observation)
+
+          if (typeof file?.['content'] === 'string') {
+            result = { path: file['path'], content: file['content'] }
+          }
+        } else if (execution.function === SHELL_COMMAND) {
+          result = completeCommandOutput(observation)
+        } else if (execution.function === FILE_INVENTORY) {
+          result = completeFileInventory(observation)
+        }
+      }
+
       return {
         function: execution.function, status: execution.status,
         input: StringHelper.redactSecrets(execution.requestedToolInput ?? '').slice(0, 500),
         observation: StringHelper.redactSecrets(JSON.stringify(
-          data['output'] ?? observation?.['result'] ?? observation?.['output'] ?? execution.observation
+          result ?? data['output'] ?? observation?.['result'] ?? observation?.['output'] ?? execution.observation
         )).slice(0, 800)
       }
     })

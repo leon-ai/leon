@@ -102,16 +102,18 @@ import {
 import {
   buildAgentSkillObservation,
   buildBoundedToolObservation,
-  completeCommandEvidence,
-  completeCommandOutput,
-  completeFileEvidence,
   createAgentTextPreview,
-  completeFileInventory,
-  isSuccessfulFileOperation,
   projectSettledAgentEvidence,
   retainRecentToolImages,
   UI_TOOLKIT_IDS
 } from './agent-context-budget'
+import {
+  completeCommandEvidence,
+  completeCommandOutput,
+  completeFileEvidence,
+  completeFileInventory,
+  isSuccessfulFileOperation
+} from './agent-evidence'
 import {
   completeAgentImageBatch,
   prepareAgentImageBatch,
