@@ -286,9 +286,6 @@ const toolManifestObject = Type.Object(
       })
     ),
     ...catalogMetadataProperties,
-    defer_on_discovery: Type.Optional(Type.Boolean({
-      description: 'Show summaries during broad toolkit discovery. Load schemas when this tool or its functions are selected.'
-    })),
     execution_target: Type.Optional(Type.Enum(ToolExecutionTarget, {
       description: 'Host required by the tool. Omit to use the profile’s existing routing.'
     })),

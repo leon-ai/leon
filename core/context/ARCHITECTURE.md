@@ -1,6 +1,6 @@
 > Routing and tool execution, client and profile runtimes, Satellite and computer use, agent loop, context, memory, and reliability. Leon-native skills are layered as Skills -> Actions -> Tools -> Functions (-> Binaries).
 # ARCHITECTURE
-- Generated at: 2027-01-01T15:23:44+08:00
+- Generated at: 2027-01-01T15:45:14+08:00
 - Leon-native layer model: `Skills -> Actions -> Tools -> Functions (-> Binaries)`.
 - Routing model: agent mode is the default and runs the continuous agent loop, optionally following selected agent skills; smart mode auto-selects the best path; controlled mode runs deterministic Leon-native skills/actions.
 - Server runtime: `core/brain/brain.ts`, `llm-duties/react-llm-duty.ts`, `tool-manager/toolkit-registry.ts`, `tool-manager/tool-executor.ts`.
@@ -56,7 +56,7 @@
 - Local AI setup uses llmfit and native allocation estimates to select a model and precision against available memory with safety headroom. Local llama.cpp prioritizes owner turns over auxiliary inference and rechecks capacity for context sizing, token admission and output fitting.
 - Profile-local `logs/turns/` journals and `logs/usage/` ledgers correlate turn/stage/task/attempt identities, timings and reported tokens, cache usage and cost. Auxiliary tasks have independent trace scopes and do not inflate foreground turn duration; audit replay never automatically repeats model calls or memory mutations. Owner-profile sync records rejected revisions separately from extraction, retaining only content-free reason codes and issue counts.
 - One provider transcript preserves requests, matching tool exchanges, recovery and answers across conversation turns; edited chat invalidates reuse.
-- Preloaded functions are callable on the first model request. The agent budgets compact file requests using the function schemas sent to the model. Toolkit discovery can list specialist functions by summary until the agent selects the tool or individual functions. File-only follow-ups can reuse the compact file prompt until the task needs another capability.
+- Preloaded functions are callable on the first model request. The agent budgets compact file requests using the function schemas sent to the model. Toolkit discovery shares a size budget across tools. Tools that exceed the remaining budget return summaries so the agent can select individual functions. File-only follow-ups can reuse the compact file prompt until the task needs another capability.
 - Stable rules precede append-only owner, clock, mood, plan, guidance and budget updates; full context files and Agent Skills load on demand.
 - The agent keeps small tool results unchanged across turns when they fit the replay budget so providers can reuse the prompt prefix. Large outputs stay in artifact logs with bounded previews. The agent compacts inactive schemas and older tool exchanges as needed.
 - Checkpoints and summaries preserve task state as transcripts grow or work resumes.

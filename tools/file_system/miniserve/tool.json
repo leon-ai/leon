@@ -3,11 +3,10 @@
   "tool_id": "miniserve",
   "toolkit_id": "file_system",
   "name": "miniserve",
-  "version": "1.0.4",
+  "version": "1.0.3",
   "description": "Share selected files read-only on the local network until expiry or explicit revocation.",
   "icon_name": "home-wifi-line",
   "distribution": "built-in",
-  "defer_on_discovery": true,
   "maintenance": "official",
   "maintainers": [
     {

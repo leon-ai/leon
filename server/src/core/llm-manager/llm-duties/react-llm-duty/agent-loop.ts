@@ -1076,28 +1076,25 @@ function loadToolkitFunctions(
     }
     // Remember discovery across pauses even when the schemas are deferred.
     catalog.loadedToolNames.add(`${toolkitId}.${tool.toolId}`)
-    // Specialized tools stay discoverable without spending the toolkit's
-    // direct-load budget until the agent selects a tool or its functions.
-    if (options.discover && !onlyToolId && tool.deferOnDiscovery) {
-      continue
-    }
 
-    // Small tools cost less to expose once than a second discovery round trip.
-    // Large contracts retain selective loading to bound the request prefix.
-    const contractChars = JSON.stringify([functions, tool.toolProgressiveGuidance]).length +
-      Object.values(functions).reduce((total, config) =>
-        total + JSON.stringify(addToolCallTitleParameter(config.parameters)).length,
-      0)
-    const discoverOnly = options.discover && Object.values(functions).some(
-      (config) => Boolean(config.progressive_guidance)
-    ) && contractChars > remainingDirectLoadChars
+    // Discovery shares one budget across tools. Exact function selections
+    // and restored calls already have a known scope and skip this estimate.
+    if (options.discover) {
+      const contractChars = JSON.stringify([functions, tool.toolProgressiveGuidance]).length +
+        Object.values(functions).reduce((total, config) =>
+          total + JSON.stringify(addToolCallTitleParameter(config.parameters)).length,
+        0)
 
-    if (!discoverOnly) {
+      if (contractChars > remainingDirectLoadChars) {
+        continue
+      }
+
       remainingDirectLoadChars -= contractChars
     }
+
     for (const [functionName, functionConfig] of Object.entries(functions)) {
       const qualifiedName = `${tool.toolkitId}.${tool.toolId}.${functionName}`
-      if (discoverOnly || (options.functionNames && !options.functionNames.has(qualifiedName))) {
+      if (options.functionNames && !options.functionNames.has(qualifiedName)) {
         continue
       }
       const toolName = [tool.toolkitId, tool.toolId, functionName].join(

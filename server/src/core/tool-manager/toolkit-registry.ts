@@ -54,7 +54,6 @@ interface ToolkitToolDefinition {
   description: string
   concurrency?: ToolConcurrency
   execution_target?: ToolExecutionTarget
-  defer_on_discovery?: boolean
   progressive_guidance?: string
   icon_name?: string
   binaries?: Record<string, ToolBinary>
@@ -93,7 +92,6 @@ interface FlattenedToolkitTool {
   toolId: string
   toolName: string
   toolDescription: string
-  deferOnDiscovery?: boolean
   toolProgressiveGuidance?: string
   toolIconName: string
 }
@@ -201,7 +199,6 @@ export default class ToolkitRegistry {
           toolId,
           toolName: tool.name,
           toolDescription: tool.description,
-          ...(tool.defer_on_discovery ? { deferOnDiscovery: true } : {}),
           ...(tool.progressive_guidance
             ? { toolProgressiveGuidance: tool.progressive_guidance }
             : {}),

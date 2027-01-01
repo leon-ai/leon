@@ -6756,16 +6756,23 @@ describe('continuous agent loop', () => {
     expect(turn).toBe(2)
   })
 
-  it('keeps specialized tools discoverable until selected and restores only callable functions', async () => {
+  it('shares the discovery budget across tools without function guidance and restores selected functions', async () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'files', toolkitName: 'Files', toolId: 'local', toolName: 'Local' },
       {
         toolkitId: 'files', toolkitName: 'Files', toolId: 'sharing', toolName: 'Sharing',
-        toolDescription: 'Share selected files.', deferOnDiscovery: true,
+        toolDescription: 'Share selected files.',
         toolProgressiveGuidance: 'Keep the host online.'
       }
     ])
-    const config = { description: 'Inspect files.', parameters: { type: 'object', properties: {} } }
+    const folders = Array.from({ length: 120 }, (_, index) => `folder-${index}`)
+    const config = {
+      description: 'Inspect files.',
+      parameters: {
+        type: 'object',
+        properties: { folder: { type: 'string', enum: folders } }
+      }
+    }
     coreMocks.getToolFunctions.mockImplementation((_id: string, tool: string) =>
       tool === 'local' ? { read: config } : { list: config, stop: config }
     )
@@ -7371,7 +7378,7 @@ describe('continuous agent loop', () => {
     )
   })
 
-  it('keeps discovery when a matched toolkit exceeds the routing budget', () => {
+  it('keeps oversized functions discoverable and rejects them for automatic preloading', () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       {
         toolkitId: 'operating_system_control',
@@ -7405,8 +7412,12 @@ describe('continuous agent loop', () => {
     }))
 
     const normalCatalog = buildAgentToolCatalog()
-    const preloadedCatalog = buildAgentToolCatalog(null, [
-      'operating_system_control'
+    const toolkitId = 'operating_system_control'
+    const discovered = buildAgentToolkitPreload(normalCatalog, toolkitId)
+    expect(discovered.functionsByToolName.size).toBe(0)
+
+    const preloadedCatalog = buildAgentToolkitPreload(normalCatalog, toolkitId, [
+      'operating_system_control.shell.run'
     ])
     const cost = evaluateAgentToolkitPreloadCost(
       normalCatalog,
