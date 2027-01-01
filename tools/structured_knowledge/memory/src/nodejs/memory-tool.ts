@@ -88,6 +88,7 @@ type KnowledgeNamespace =
   | 'context'
 
 interface MemoryReadOptions {
+  semantic?: boolean
   scope?: 'temporary'
   namespaces?: string[]
   topK?: number
@@ -135,6 +136,7 @@ interface QMDHit {
 interface RankedMemoryHit { hit: QMDHit, rankingScore: number, overlapCount: number }
 
 interface MemoryRetrieval {
+  semanticDeferred?: boolean
   rankedHits: RankedMemoryHit[]
   fitsInFull?: boolean
   retrievalStages: string[]
@@ -382,6 +384,17 @@ export default class MemoryTool extends Tool {
           new Set(daily.map((record) => record['day_key'])).size === daily.length &&
           records.every((record) => typeof record['content_md'] === 'string')) {
         const rankedHits = rankRecords(records)
+
+        // A conversation can refine a vague query using the task inputs.
+        // Defer expansion only after a complete scan of a small store with
+        // no matches. Keep automatic retrieval for callers without a follow-up.
+        if (smallStore && canMatchNote && rankedHits.length === 0 &&
+            this.executionContext?.conversationSessionId && !options.semantic) {
+          return {
+            ...localResult(rankedHits, records.length, true),
+            semanticDeferred: true
+          }
+        }
 
         // An unrelated row need not trigger query expansion when a durable
         // fact matches. Weak discussion-only matches still need semantic recall.
@@ -963,8 +976,10 @@ export default class MemoryTool extends Tool {
     }
 
     const queryTokens = buildQueryTokenSet(normalizedQuery)
-    const { rankedHits, fitsInFull, retrievalStages, rewrittenQueries, secondPassSupportTokens, rescueSupportTokens } =
-      await this.retrieveHits(normalizedQuery, queryTokens, namespaces, options, topK, tokenBudget)
+    const {
+      rankedHits, fitsInFull, retrievalStages, rewrittenQueries,
+      secondPassSupportTokens, rescueSupportTokens, semanticDeferred
+    } = await this.retrieveHits(normalizedQuery, queryTokens, namespaces, options, topK, tokenBudget)
 
     const excerptQueryTokens = buildAdaptiveQueryTokenSet(
       queryTokens,
@@ -1081,6 +1096,9 @@ export default class MemoryTool extends Tool {
         usedTokenEstimate,
         hits: selected,
         candidateCount: candidates.length,
+        ...(semanticDeferred ? {
+          searchHint: 'No matching terms. If recall is needed, inspect the task inputs and retry with concrete names or fields. For a paraphrase without shared terms, retry with options.semantic=true.'
+        } : {}),
         omittedCandidateCount: candidates.length - selected.length,
         facts
       }

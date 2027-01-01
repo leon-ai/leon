@@ -3,7 +3,7 @@
   "tool_id": "memory",
   "toolkit_id": "structured_knowledge",
   "name": "Memory",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "description": "Read, write, correct and forget Leon memory entries (persistent, daily, discussion, temporary).",
   "icon_name": "brain-2-line",
   "distribution": "built-in",
@@ -41,6 +41,10 @@
           "options": {
             "type": "object",
             "properties": {
+              "semantic": {
+                "type": "boolean",
+                "description": "Expand a missed search when concrete terms are unavailable."
+              },
               "namespaces": {
                 "type": "array",
                 "items": {
