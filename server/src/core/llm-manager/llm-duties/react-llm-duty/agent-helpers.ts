@@ -1,12 +1,13 @@
 import { TOOLKIT_REGISTRY } from '@/core'
 import { LogHelper } from '@/helpers/log-helper'
 
-import { CHARS_PER_TOKEN, DUTY_NAME } from './agent-constants'
+import { CHARS_PER_TOKEN, DUTY_NAME, SHELL_COMMAND } from './agent-constants'
+import { completeCommandEvidence } from './agent-context-budget'
 import type {
   ExecutionRecord,
   LLMCaller
 } from './agent-types'
-import { parseToolCallArguments } from './agent-utils'
+import { asRecord, parseToolCallArguments } from './agent-utils'
 import type { AgentToolTranscriptMessage } from '@/core/llm-manager/types'
 
 const TOOLKIT_CONTEXT_SUMMARY_MAX_CHARS = 180
@@ -14,6 +15,7 @@ const ARTIFACT_PATH_INPUT_FIELD = 'outputLogPath'
 const ARTIFACT_OPTIONS_INPUT_FIELD = 'options'
 const ARTIFACT_OFFSET_INPUT_FIELD = 'offsetChars'
 const ARTIFACT_MAX_CHARS_INPUT_FIELD = 'maxChars'
+const SHELL_SUCCESS_CHAIN = '&&'
 
 interface DuplicateInputMatch {
   stepNumber: number
@@ -221,6 +223,47 @@ function artifactReadRangesOverlap(
   )
 }
 
+/**
+ * Appending a check to an already successful command runs the action again.
+ * Compare the entire original command literally, preserving quoting and arguments.
+ * Output capture and timeout options do not change the requested operation.
+ */
+function repeatsShellCommand(
+  previousInput: string,
+  candidateInput: string,
+  observation: string
+): boolean {
+  const previous = parseToolCallArguments(previousInput)
+  const candidate = parseToolCallArguments(candidateInput)
+  const command = previous?.['command']
+  const next = candidate?.['command']
+
+  if (typeof command !== 'string' || !command.trim() ||
+      typeof next !== 'string' || !next.startsWith(command)) {
+    return false
+  }
+
+  const cwd = asRecord(previous?.['options'])?.['cwd']
+  const nextCwd = asRecord(candidate?.['options'])?.['cwd']
+
+  if (cwd !== nextCwd) {
+    return false
+  }
+  if (next === command) {
+    return true
+  }
+  if (!next.slice(command.length).trimStart().startsWith(SHELL_SUCCESS_CHAIN)) {
+    return false
+  }
+
+  // Pending batch entries have no observation. Serialize them, then require
+  // a completed result so silent shell setup can still precede another command.
+  return !observation || Boolean(completeCommandEvidence(parseToolCallArguments(observation))?.stdout.trim())
+}
+
+/**
+ * Check both pending batch inputs and completed calls before issuing more work.
+ */
 export function findDuplicateToolInputMatch(
   history: ExecutionRecord[],
   functionName: string,
@@ -252,7 +295,9 @@ export function findDuplicateToolInputMatch(
 
       if (normalizedRequested && (
         normalizedRequested === normalizedCandidate ||
-        artifactReadRangesOverlap(requestedInput!, candidateToolInput)
+        (functionName === SHELL_COMMAND
+          ? repeatsShellCommand(requestedInput!, candidateToolInput, execution.observation)
+          : artifactReadRangesOverlap(requestedInput!, candidateToolInput))
       )) {
         // Concurrent results retain emitted order, not completion order. A read
         // overlapping an earlier-emitted mutation is not a reusable snapshot.

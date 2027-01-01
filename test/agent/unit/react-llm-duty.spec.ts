@@ -96,7 +96,8 @@ import {
   CHARS_PER_TOKEN,
   AGENT_MODEL_RESPONSE_TIMEOUT_MS,
   AGENT_COMPLETION_REVIEW_TIMEOUT_MS,
-  AGENT_MODEL_RESPONSE_MAX_DURATION_MS
+  AGENT_MODEL_RESPONSE_MAX_DURATION_MS,
+  SHELL_COMMAND
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import {
   LLMDuties,
@@ -6312,6 +6313,40 @@ describe('continuous agent loop', () => {
 
     expect(executeFunction.mock.calls.map(([entry]) => entry.qualifiedName))
       .toEqual(['test.lookup.run', 'test.lookup.change', 'test.lookup.run'])
+  })
+
+  it('keeps a successful shell action from running again with a follow-up check', () => {
+    const command = 'orders submit "A & B"'
+    const input = (text: string, cwd = '/shop'): string => {
+      return JSON.stringify({ command: text, options: { cwd, captureOutput: true } })
+    }
+    const receipt = (stdout: string): string => {
+      return JSON.stringify({
+        status: 'success',
+        data: { output: { result: { success: true, commandSucceeded: true, returncode: 0, stdout, stderr: '' } } }
+      })
+    }
+    const submitted = {
+      function: SHELL_COMMAND,
+      status: 'success',
+      observation: receipt('Order submitted.'),
+      requestedToolInput: JSON.stringify({ command, options: { cwd: '/shop' } })
+    }
+    const check = 'orders status'
+    const chain = input(`${command} && ${check}`)
+    const match = (candidate: string, previous = submitted): ReturnType<typeof findDuplicateToolInputMatch> => {
+      return findDuplicateToolInputMatch([previous], SHELL_COMMAND, SHELL_COMMAND, candidate)
+    }
+
+    expect(match(chain)).toMatchObject({ stepNumber: 1 })
+    expect(match(input(command))).toMatchObject({ stepNumber: 1 })
+    expect(match(input(check))).toBeNull()
+    expect(match(input(`${command} --preview && ${check}`))).toBeNull()
+    expect(match(input(command, '/warehouse'))).toBeNull()
+    expect(match(chain, { ...submitted, status: 'error' })).toBeNull()
+    expect(match(input('cd items && ls'), {
+      ...submitted, observation: receipt(''), requestedToolInput: input('cd items')
+    })).toBeNull()
   })
 
   it('blocks overlapping reads of the same tool artifact', () => {

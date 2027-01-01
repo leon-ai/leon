@@ -3882,7 +3882,9 @@ async function executeAgentToolCall(
   }
   if (duplicate) {
     return {
-      content: `Duplicate call blocked: ${callable.qualifiedName} already ran with the same or an overlapping input in step ${duplicate.stepNumber}. Reuse its result from the transcript or request only the unread range.`,
+      content: callable.qualifiedName === SHELL_COMMAND
+        ? `Duplicate call blocked: this would repeat the command from step ${duplicate.stepNumber}. Reuse its result and run independent checks separately.`
+        : `Duplicate call blocked: ${callable.qualifiedName} already ran with the same or an overlapping input in step ${duplicate.stepNumber}. Reuse its result from the transcript or request only the unread range.`,
       rejected: true,
       ...(callable.functionConfig.read_only === true
         ? { duplicateReadStepNumber: duplicate.stepNumber }
