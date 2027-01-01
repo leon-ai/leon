@@ -861,7 +861,8 @@ export class ReActLLMDuty extends LLMDuty {
         catalog = preloadLocalFileTools(
           catalog,
           this.estimateTokensFromText.bind(this),
-          hasWorkspace
+          hasWorkspace,
+          matchedSelection?.toolkitId === FILE_TOOLKIT ? matchedSelection.toolIds : undefined
         )
       }
 

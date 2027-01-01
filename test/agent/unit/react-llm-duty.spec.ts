@@ -7708,6 +7708,45 @@ describe('conversation protocol history', () => {
     expect(next?.[1].tools).toEqual(initial?.[1].tools)
   })
 
+  const toolNames = (tools: OpenAITool[]): string[] => tools.map((tool) => tool.function.name)
+
+  async function runFreshRequest(input: string): Promise<void> {
+    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
+    const duty = new ReActLLMDuty({ input })
+    Object.assign(duty, {
+      createLLMCaller: () => ({}),
+      buildAgentGrounding: async () => ({ local_workspace: 'Project folder' }),
+      writeAgentPromptLog: vi.fn()
+    })
+
+    await duty.execute()
+  }
+
+  it('offers content search immediately when the owner names the local search tool', async () => {
+    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'ripgrep', toolName: 'ripgrep' }
+    ])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    const search = { description: 'Search contents.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((_id: string, tool: string) =>
+      tool === 'ripgrep' ? { listFiles: search, search } : { read: fileTool.functions.read }
+    )
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+
+    for (const input of ['Read notes.txt.', 'Use ripgrep to find references to notes.txt.']) {
+      await runFreshRequest(input)
+    }
+
+    const [ordinary, requested] = coreMocks.prompt.mock.calls
+
+    expect(toolNames(ordinary?.[1].tools)).toContain('file_system__ripgrep__listFiles')
+    expect(toolNames(ordinary?.[1].tools)).not.toContain('file_system__ripgrep__search')
+    expect(toolNames(requested?.[1].tools)).toContain('file_system__ripgrep__search')
+    expect(requested?.[1].systemPrompt).toBe(ordinary?.[1].systemPrompt)
+  })
+
   it('keeps the same opening before and after the first saved fact', async () => {
     useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
     coreMocks.getFlattenedTools.mockReturnValue([
@@ -7724,23 +7763,14 @@ describe('conversation protocol history', () => {
     coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
 
     for (const input of ['I meet on Fridays.', 'When does the workshop meet?']) {
-      coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
-      const duty = new ReActLLMDuty({ input })
-      Object.assign(duty, {
-        createLLMCaller: () => ({}),
-        buildAgentGrounding: async () => ({ local_workspace: 'Project folder' }),
-        writeAgentPromptLog: vi.fn()
-      })
-
-      await duty.execute()
+      await runFreshRequest(input)
     }
 
     const [first, second] = coreMocks.prompt.mock.calls
     const read = 'structured_knowledge__memory__read'
-    const names = (tools: OpenAITool[]): string[] => tools.map((tool) => tool.function.name)
 
-    expect(names(first?.[1].tools)).not.toContain(read)
-    expect(names(second?.[1].tools)).toEqual([...names(first?.[1].tools), read])
+    expect(toolNames(first?.[1].tools)).not.toContain(read)
+    expect(toolNames(second?.[1].tools)).toEqual([...toolNames(first?.[1].tools), read])
     expect(second?.[1].systemPrompt).toBe(first?.[1].systemPrompt)
     expect(first?.[0][0]).toMatchObject({ runtimeContext: { local_workspace: 'Project folder' } })
     expect(second?.[0][0]).toEqual({ ...first?.[0][0], addedToolNames: [read] })
@@ -7774,15 +7804,7 @@ describe('conversation protocol history', () => {
       .mockResolvedValue({ output: answer.message })
 
     const input = 'Update my preferred editor in saved memory.'
-    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
-    const duty = new ReActLLMDuty({ input })
-    Object.assign(duty, {
-      createLLMCaller: () => ({}),
-      buildAgentGrounding: async () => ({}),
-      writeAgentPromptLog: vi.fn()
-    })
-
-    await duty.execute()
+    await runFreshRequest(input)
 
     const [initial, next] = coreMocks.prompt.mock.calls
     expect(opening).toContain('structured_knowledge__memory__read')
@@ -7820,15 +7842,7 @@ describe('conversation protocol history', () => {
       })]
     }).mockResolvedValue({ output: answer.message })
     const input = route === 'named' ? 'Check the calendar.' : 'Find the next meeting for the project in notes.txt.'
-    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
-    const duty = new ReActLLMDuty({ input })
-    Object.assign(duty, {
-      createLLMCaller: () => ({}),
-      buildAgentGrounding: async () => ({}),
-      writeAgentPromptLog: vi.fn()
-    })
-
-    await duty.execute()
+    await runFreshRequest(input)
 
     const initial = coreMocks.prompt.mock.calls[0]
     const loaded = coreMocks.prompt.mock.calls.at(-1)

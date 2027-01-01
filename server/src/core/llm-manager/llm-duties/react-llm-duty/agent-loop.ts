@@ -78,6 +78,7 @@ import {
 } from './agent-helpers'
 import {
   FILE_INVENTORY,
+  FILE_SEARCH_TOOL,
   FILE_TOOLKIT,
   KNOWLEDGE_TOOLKIT,
   MEMORY_TOOL,
@@ -148,7 +149,12 @@ const LOCAL_COMMAND = {
 }
 const RESULT_TOOLKIT = 'system_utilities'
 const RESULT_TOOL = 'tool_executions'
-const LOCAL_FILE_FUNCTIONS = [
+const FILE_CONTENT_SEARCH = {
+  toolkitId: FILE_TOOLKIT,
+  toolId: FILE_SEARCH_TOOL,
+  qualifiedName: `${FILE_TOOLKIT}.${FILE_SEARCH_TOOL}.search`
+}
+const DEFAULT_PRELOADED_FILE_FUNCTIONS = [
   FILE_INVENTORY,
   TEXT_FILE_READ,
   TEXT_FILE_WRITE,
@@ -892,10 +898,17 @@ export function hasOnlyCompactTools(catalog: AgentToolCatalog): boolean {
 export function preloadLocalFileTools(
   catalog: AgentToolCatalog,
   estimateTokens: (value: string) => number,
-  hasWorkspace = false
+  hasWorkspace = false,
+  namedFileTools: readonly string[] = []
 ): AgentToolCatalog {
-  let candidate = buildAgentToolkitPreload(catalog, FILE_TOOLKIT, LOCAL_FILE_FUNCTIONS)
+  let candidate = buildAgentToolkitPreload(catalog, FILE_TOOLKIT, DEFAULT_PRELOADED_FILE_FUNCTIONS)
   const entries = hasWorkspace ? [RECENT_FILE_LOOKUP, LOCAL_COMMAND] : [LOCAL_COMMAND]
+
+  // Prioritize explicitly requested content search when the tool budget
+  // cannot fit both search and shell commands alongside file operations.
+  if (namedFileTools.includes(FILE_SEARCH_TOOL)) {
+    entries.unshift(FILE_CONTENT_SEARCH)
+  }
 
   for (const { toolkitId, toolId, qualifiedName } of entries) {
     const toolkit = catalog.availableToolkitsById.get(toolkitId)
