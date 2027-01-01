@@ -128,7 +128,6 @@ export { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME, AGENT_TOOLKIT_LOADER_NAME 
 const AGENT_TOOL_NAME_SEPARATOR = '__'
 const DELIVERY_REPLY = 'answerOnSuccess'
 const FILE_CREATIONS = new Set([TEXT_FILE_WRITE, TEXT_FILE_COPY])
-const DELIVERY_FUNCTIONS = new Set([...FILE_CREATIONS, SHELL_COMMAND])
 const AGENT_LIMIT_RECOVERY_EXECUTION_LIMIT = 8
 const AGENT_LIMIT_RECOVERY_OBSERVATION_MAX_CHARS = 1_000
 const ANSWER_REVIEW_TOOL_COUNT = 10
@@ -136,7 +135,6 @@ const ANSWER_REVIEW_DURATION_MS = 17_000
 const AGENT_COMPLETION_REVIEW_ATTEMPTS = 2
 const AGENT_REVIEW_REFERENCE_BUDGET = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 2)
 const AGENT_REVIEW_OBSERVATION_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 4)
-const AGENT_REVIEW_INPUT_MAX_CHARS = Math.floor(AGENT_REVIEW_OBSERVATION_MAX_CHARS / 3)
 const MAX_CREATIVE_REVIEW_IMAGES = 3
 const AGENT_PLAN_REMINDER_INTERVAL = 4
 const AGENT_REPEATED_REJECTION_LIMIT = 3
@@ -779,11 +777,11 @@ export function localOpeningTool(
 
 /**
  * Keep delivery metadata in the model contract. The worker only accepts
- * registered arguments and cannot decide when to publish an answer.
+ * registered file arguments and cannot decide when to publish an answer.
  */
 function localToolParameters(callable: AgentCallableFunction): Record<string, unknown> {
   const { parameters } = callable.functionConfig
-  if (!DELIVERY_FUNCTIONS.has(callable.qualifiedName)) {
+  if (!FILE_CREATIONS.has(callable.qualifiedName)) {
     return parameters
   }
 
@@ -797,9 +795,7 @@ function localToolParameters(callable: AgentCallableFunction): Record<string, un
       ...asRecord(parameters['properties']),
       [DELIVERY_REPLY]: {
         type: 'string',
-        description: callable.qualifiedName === SHELL_COMMAND
-          ? 'If this last command verifies the remaining work, draft the final reply for review against its output. Leave empty if findings are unknown or work remains.'
-          : 'On the last write, give the final reply conditional on all creations succeeding. Use an empty string for earlier writes or if verification or any other action remains.'
+        description: 'On the last write, give the final reply conditional on all creations succeeding. Use an empty string for earlier writes or if verification or any other action remains.'
       }
     }
   }
@@ -1350,7 +1346,7 @@ export async function runAgentLoop(
     draft: Extract<AgentToolTranscriptMessage, { role: 'assistant' }>,
     needsReview: boolean,
     remainingIterations: number,
-    source?: 'lookup' | 'command'
+    routineLookup = false
   ): Promise<AgentLoopResult | null> => {
     if (needsReview) {
       const state = { executionHistory, trackedSteps }
@@ -1364,11 +1360,9 @@ export async function runAgentLoop(
         return null
       }
 
-      // A command draft predates its evidence. Never fall back to publishing
-      // that draft if the reviewer could not verify it against the result.
-      if (!review || (source === 'command' && review.status === null)) {
+      if (!review) {
         return createResumableAgentResult(
-          'review', transcript, executionHistory, trackedSteps, true, review?.diagnostics
+          'review', transcript, executionHistory, trackedSteps, true
         )
       }
       const revisionRequested = review.status === AgentCompletionStatus.Continue ||
@@ -1386,10 +1380,6 @@ export async function runAgentLoop(
       }
 
       if (review.status !== AgentCompletionStatus.Complete) {
-        if (source === 'command' && review.status !== AgentCompletionStatus.Revise) {
-          return createResumableAgentResult('review', transcript, executionHistory, trackedSteps, true)
-        }
-
         const result = await finalizeUnverifiedAgentAnswer(
           params,
           transcript,
@@ -1411,7 +1401,7 @@ export async function runAgentLoop(
     return {
       answer: draft.content,
       intent: 'answer',
-      ...(source === 'lookup' ? { routineLookup: true } : {}),
+      ...(routineLookup ? { routineLookup: true } : {}),
       transcript,
       executionHistory,
       trackedSteps
@@ -1756,7 +1746,7 @@ export async function runAgentLoop(
           { role: 'assistant', content: textContent, ...reasoning },
           shouldReviewAnswer && !modelResult.isInteractionAnswer && !(uninterrupted && canConfirmLocalDelivery()),
           remainingIterations,
-          routineLookup ? 'lookup' : undefined
+          routineLookup
         )
         if (result) {
           return result
@@ -1782,7 +1772,7 @@ export async function runAgentLoop(
     if (params.isLocalFileTurn) {
       toolCalls = toolCalls.map((call, index) => {
         const callable = params.catalog.functionsByToolName.get(call.function.name)
-        if (!callable || !DELIVERY_FUNCTIONS.has(callable.qualifiedName)) {
+        if (!callable || !FILE_CREATIONS.has(callable.qualifiedName)) {
           return call
         }
 
@@ -1795,11 +1785,6 @@ export async function runAgentLoop(
         // Keep both forms out of the worker and discard ambiguous drafts.
         const options = asRecord(input['options'])
         const reply = input[DELIVERY_REPLY] ?? options?.[DELIVERY_REPLY]
-        if (reply === undefined) {
-          return call
-        }
-
-        delete reasoning.compactionContext
         const ambiguous = DELIVERY_REPLY in input && options && DELIVERY_REPLY in options
         delete input[DELIVERY_REPLY]
         if (options) {
@@ -2071,20 +2056,10 @@ export async function runAgentLoop(
       executionHistory.slice(priorExecutions).every((record) => FILE_CREATIONS.has(record.function)) &&
       canConfirmLocalDelivery() ? deliveryReply : undefined
 
-    // A successful process exit alone cannot prove a service effect. Only
-    // propose a final reply to the reviewer when the whole result is visible.
-    const commandAnswer = deliveryReply && uninterrupted && params.isLocalFileTurn?.() &&
-      emittedToolCalls.length === 1 && executionHistory.length === priorExecutions + 1 &&
-      !hasRejectedCall && canReviewCommandAnswer(executionHistory.at(-1), toolCalls[0]!) &&
-      executionHistory.every((record) => record.status === 'success') &&
-      requiresAnswerReview()
-      ? deliveryReply : undefined
-
-    if ((fileAnswer || commandAnswer || planAnswer || modelResult.verifyToolAnswer) &&
+    if ((fileAnswer || planAnswer || modelResult.verifyToolAnswer) &&
         !terminalSignal && !wasSteered && !hasOwnerUpdates &&
         !finishingInstruction && !params.initialExecutionHistory && !reviewRevisionPending) {
-      const answer = fileAnswer ?? commandAnswer ?? planAnswer ??
-        (!trackedSteps.length && modelResult.verifyToolAnswer?.(transcript))
+      const answer = fileAnswer ?? planAnswer ?? (!trackedSteps.length && modelResult.verifyToolAnswer?.(transcript))
       if (answer) {
         params.signal?.throwIfAborted()
         if (await appendPendingOwnerMessages(params, transcript)) {
@@ -2097,9 +2072,8 @@ export async function runAgentLoop(
         // synthesis request would do before streaming an ordinary answer.
         const result = await finishAnswer(
           { role: 'assistant', content: answer },
-          Boolean(commandAnswer || (planAnswer && !desktopPlan && requiresAnswerReview())),
-          remainingIterations,
-          commandAnswer ? 'command' : undefined
+          Boolean(planAnswer && !desktopPlan && requiresAnswerReview()),
+          remainingIterations
         )
         if (result) {
           return result
@@ -2237,20 +2211,6 @@ async function appendPendingOwnerMessages(
   params.onOwnerMessagesApplied?.()
 
   return true
-}
-
-/**
- * The reviewer must see both the command and the result before verifying a
- * draft prepared without that result. Leave longer outputs to the acting model.
- */
-function canReviewCommandAnswer(execution: ExecutionRecord | undefined, call: OpenAIToolCall): boolean {
-  if (execution?.function !== SHELL_COMMAND || call.function.arguments.length > AGENT_REVIEW_INPUT_MAX_CHARS) {
-    return false
-  }
-
-  const output = completeCommandOutput(parseToolCallArguments(execution.observation))
-
-  return Boolean(output?.trim() && output.length <= AGENT_REVIEW_OBSERVATION_MAX_CHARS)
 }
 
 /**
@@ -2479,7 +2439,7 @@ function buildCompletionReviewEvidence(
     // the arguments, so give it the same preview space as a read.
     const inputLimit = isSuccessfulFileOperation(result, 'write')
       ? AGENT_REVIEW_OBSERVATION_MAX_CHARS
-      : AGENT_REVIEW_INPUT_MAX_CHARS
+      : Math.floor(AGENT_REVIEW_OBSERVATION_MAX_CHARS / 3)
     const input = requestedInput
       ? createAgentTextPreview(requestedInput, inputLimit)
       : undefined
