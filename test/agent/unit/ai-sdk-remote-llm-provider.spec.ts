@@ -1929,6 +1929,37 @@ describe('AISDKRemoteLLMProvider', () => {
     expect(JSON.stringify(changed)).not.toContain('first-account')
   })
 
+  it('identifies displaced tool and image evidence without logging their contents', () => {
+    const cache = new ProviderPromptCache()
+    const owner = { role: 'user', content: 'Check the preview.' }
+    const result = { type: 'function_call_output', output: 'Private résumé.' }
+    const image = { role: 'user', content: [{ type: 'input_image', image_url: 'private-image' }] }
+    const observe = (input: unknown[]): ReturnType<ProviderPromptCache['prepare']>['observation'] => {
+      return cache.prepare({ input }, 'account', { observeOnly: true }).observation
+    }
+
+    observe([owner, result, image])
+    const changed = observe([owner, image])
+    expect(changed).toMatchObject({
+      matchingPrefixItems: 1,
+      firstChangedItem: {
+        previous: { kind: 'tool_result', bytes: Buffer.byteLength(JSON.stringify(result)) },
+        current: { kind: 'image', bytes: Buffer.byteLength(JSON.stringify(image)) }
+      }
+    })
+    expect(JSON.stringify(changed)).not.toContain('résumé')
+    expect(JSON.stringify(changed)).not.toContain('private-image')
+    expect(observe([owner])?.firstChangedItem).toMatchObject({
+      previous: { kind: 'image' }, current: null
+    })
+    expect(observe([owner, result])?.firstChangedItem).toBeUndefined()
+
+    const changedRetention = cache.prepare({
+      input: [owner, result], prompt_cache_retention: '24h'
+    }, 'account', { observeOnly: true })
+    expect(changedRetention.observation?.changedInputs).toEqual(['options'])
+  })
+
   it('preserves the owner prompt prefix across Pulse research in the same conversation', () => {
     const cache = new ProviderPromptCache()
     const prepare = (...messages: string[]): ReturnType<ProviderPromptCache['prepare']> => {

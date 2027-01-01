@@ -206,12 +206,24 @@ export interface CompletionStreamEvent {
 }
 
 /**
+ * Describe a serialized history item without exposing its text or attachments.
+ */
+export interface PromptCacheItem {
+  kind: 'image' | 'tool_result' | 'tools' | 'compaction' | 'message' | 'other'
+  bytes: number
+}
+
+/**
  * Measures how a request's wire sections differ from a previous request.
  */
 export interface PromptCacheComparison {
   previousInputItems: number
   matchingPrefixItems: number
   changedInputs: string[]
+  firstChangedItem?: {
+    previous: PromptCacheItem
+    current: PromptCacheItem | null
+  }
   toolChanges?: {
     added: number
     removed: number
