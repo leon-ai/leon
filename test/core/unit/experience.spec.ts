@@ -230,7 +230,10 @@ describe('experience retention and adoption', () => {
     expect(manager.list()).toMatchObject([{ id: record.id, workspace: '/workspace/a', revision: 2, instructions }])
   })
 
-  it('keeps non-UI procedures out of UI simplification even on a name collision', async () => {
+  it.each([
+    { tool: 'computer_use.cua', query: 'Recover the service after a descriptor failure.' },
+    { tool: 'fixture.display', query: 'Change display density.' }
+  ])('protects unoffered procedures from name collisions during $tool learning', async ({ tool, query }) => {
     const record = save('recover-service')
     vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
     vi.mocked(runInference).mockResolvedValueOnce({
@@ -239,13 +242,40 @@ describe('experience retention and adoption', () => {
       } }), usedInputTokens: 1, usedOutputTokens: 1
     })
     const outcome = await manager.observeTurn({
-      query: record.description, output: 'Ready.', sourceRef: 'session:ui', workspace: '/workspace/a',
+      query, output: 'Ready.', sourceRef: 'session:display', workspace: '/workspace/a',
       executions: ['observe', 'act'].map((name) => ({
-        function: 'computer_use.cua.' + name, status: 'success', observation: 'Ready.'
+        function: tool + '.' + name, status: 'success', observation: 'Ready.'
       }))
     })
     expect(outcome.outcome).toBe('rejected')
     expect(JSON.parse(vi.mocked(runInference).mock.calls[0]![0].prompt).experiences).toEqual([])
+    expect(manager.list()).toEqual([record])
+  })
+
+  it('preserves a matching procedure when tool evidence crowds it out of the learning prompt', async () => {
+    const record = save('recover-service')
+    vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
+    vi.mocked(runInference).mockResolvedValueOnce({
+      output: JSON.stringify({ experience: {
+        id: 'existing', name: record.name, description: record.description,
+        instructions: 'Resume immediately.', workspaceOnly: false
+      } }),
+      usedInputTokens: 1,
+      usedOutputTokens: 1
+    })
+
+    const outcome = await manager.observeTurn({
+      query: record.description, output: 'Ready.', sourceRef: 'session:recovery',
+      workspace: '/workspace/a',
+      executions: Array.from({ length: 8 }, () => ({
+        function: 'fixture.recovery.run', status: 'success',
+        requestedToolInput: JSON.stringify({ command: 'echo "x"\n'.repeat(100) }),
+        observation: 'status,details\n' + '"ok",""\n'.repeat(120)
+      }))
+    })
+
+    expect(vi.mocked(runInference).mock.calls[0]![0].prompt).not.toContain(record.instructions)
+    expect(outcome.outcome).toBe('rejected')
     expect(manager.list()).toEqual([record])
   })
 
@@ -291,11 +321,22 @@ describe('experience retention and adoption', () => {
     const record = manager.list()[0]!
     vi.mocked(runInference).mockResolvedValueOnce({
       output: JSON.stringify({ experience: {
-        id: record.id, name: record.name, description: record.description,
-        instructions: `${record.instructions} Retain the verified status.`, workspaceOnly: true
+        id: 'existing', name: record.name, description: record.description,
+        instructions: `${record.instructions} Retain the verified status.`, workspaceOnly: false
       } }), usedInputTokens: 1, usedOutputTokens: 1
     })
     expect((await manager.observeTurn(input)).outcome).toBe('completed')
+    const request = vi.mocked(runInference).mock.calls.at(-1)![0]
+    expect(JSON.parse(request.prompt).experiences).toEqual([{
+      id: 'existing',
+      name: record.name,
+      description: record.description,
+      instructions: record.instructions,
+      workspaceOnly: true
+    }])
+    expect(manager.list()).toMatchObject([{
+      id: record.id, workspace: record.workspace, revision: 2
+    }])
     expect(onActivity).toHaveBeenCalledTimes(2)
     expect(onActivity.mock.calls[1]?.[0]).toMatchObject({
       content: 'Updated an experience', memory: { action: 'experience_updated' }

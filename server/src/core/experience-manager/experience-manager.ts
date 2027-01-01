@@ -30,7 +30,7 @@ import type { MaintenanceTaskResult } from '@/core/turn-lifecycle/observability/
 
 export const EXPERIENCE_PREFIX = 'experience:'
 export const EXPERIENCE_SEARCH_TOOL_NAME = 'search_experiences'
-const EXISTING_UI_NOTE = 'existing'
+const EXISTING_NOTE = 'existing'
 const EXPERIENCE_FILENAME = 'SKILL.md'
 const MAXIMUM_DESCRIPTION_CHARS = 240
 const MAXIMUM_PROCEDURE_BYTES = 1_500
@@ -460,10 +460,23 @@ export default class ExperienceManager {
     )
     // Only one note is offered. A local reference avoids copying a UUID
     // through the model or exposing unrelated archive metadata.
-    const reference = interfaceOnly && previous ? {
-      id: EXISTING_UI_NOTE, name: previous.name, description: previous.description,
-      instructions: previous.instructions, workspaceOnly: Boolean(previous.workspace)
-    } : previous
+    const reference = previous ? {
+      id: EXISTING_NOTE,
+      name: previous.name,
+      description: previous.description,
+      instructions: previous.instructions,
+      workspaceOnly: Boolean(previous.workspace)
+    } : null
+    const prompt = JSON.stringify({
+      query: StringHelper.redactSecrets(input.query).slice(0, 1_000),
+      output: StringHelper.redactSecrets(input.output).slice(0, 1_000),
+      evidence,
+      installedSkills: SkillDomainHelper.getAgentSkillCatalogContentSync().slice(0, 2_000),
+      experiences: reference ? [reference] : []
+    })
+    // The note follows the evidence. Only a complete note can be rewritten
+    // without losing verified steps that fell outside the prompt budget.
+    const editable = prompt.length <= MAXIMUM_REVIEW_CHARS ? previous : undefined
     const result = await runInference({
       usagePurpose: InferencePurpose.Experience,
       systemPrompt: [
@@ -472,24 +485,19 @@ export default class ExperienceManager {
         ...(interfaceOnly ? [
           'Write up to three short sentences covering preconditions, the shortest verified sequence and its success signal. Parameterize variable names, values and destinations by their role in the current request. Keep stable control labels and shortcuts exact. Omit failed detours. If the evidence does not show the effect, return null.',
           'A fresh returned control value is sufficient for a setting change. Do not require separate visual confirmation unless requested or the effect remains uncertain. The runtime handles targeting, permissions, capture, retries and recovery. Exclude these mechanics. Do not prescribe extra checks, closing windows, cleanup or actions on other targets beyond the request.',
-          `Use id "${EXISTING_UI_NOTE}" only to rewrite a matching note. Use null for a new method. Replace superseded steps and remove redundant checks, even if simplification is the only improvement. Preserve verified app-specific exceptions and safety conditions.`
+          'Replace superseded steps and remove redundant checks, even if simplification is the only improvement. Preserve verified app-specific exceptions and safety conditions.'
         ] : [
           'A verified service/device recovery or corrected multi-step operating method is useful experience even when short; generic installed skills do not already cover its concrete operating sequence.',
           'Preserve preconditions, diagnostic branches, complete observed commands, supported default choices and verification. Do not replace learned steps with directions merely to rediscover them in a source file.',
-          'Distinguish necessary execution prerequisites from documents originally used to discover the method. Within unchanged scope, retain verified source-defined defaults when that discovery document is unavailable. Current owner instructions and newer authoritative guidance still override them.',
-          'Prefer updating the matching existing experience by its exact id; strengthen it without losing still-valid steps.'
+          'Distinguish necessary execution prerequisites from documents originally used to discover the method. Within unchanged scope, retain verified source-defined defaults when that discovery document is unavailable. Current owner instructions and newer authoritative guidance still override them.'
         ]),
+        `Use id "${EXISTING_NOTE}" to update a match, preserving valid steps. Use null for a new method.`,
         'Use only observed commands and supported conclusions. For UI work, resolve controls from the current layout. Omit coordinates, element tokens, tab IDs and window IDs. Never carry forward permission for a sensitive action.',
         interfaceOnly ? 'Aim for under 60 words. Do not copy the old checklist.' : `Keep instructions under ${MAXIMUM_PROCEDURE_BYTES} UTF-8 bytes.`,
         'Describe applicability precisely. Set workspaceOnly only for workspace-dependent procedures.',
         'Return {"experience":{"id":null,"name":"lowercase-kebab-case","description":"when this applies","instructions":"Markdown procedure","workspaceOnly":false}}.'
       ].join('\n'),
-      prompt: JSON.stringify({
-        query: StringHelper.redactSecrets(input.query).slice(0, 1_000),
-        output: StringHelper.redactSecrets(input.output).slice(0, 1_000), evidence,
-        installedSkills: SkillDomainHelper.getAgentSkillCatalogContentSync().slice(0, 2_000),
-        experiences: reference ? [reference] : []
-      }).slice(0, MAXIMUM_REVIEW_CHARS),
+      prompt: prompt.slice(0, MAXIMUM_REVIEW_CHARS),
       jsonSchema: EXPERIENCE_SCHEMA,
       maxTokens: 700, temperature: 0, trackProviderErrors: false
     })
@@ -502,19 +510,19 @@ export default class ExperienceManager {
         return { outcome: 'skipped', reason: 'no-reusable-method' }
       }
       const candidate = parsed.experience
-      if (interfaceOnly && candidate.id) {
-        if (!previous || candidate.id !== EXISTING_UI_NOTE) {
+      if (candidate.id) {
+        if (!editable || candidate.id !== EXISTING_NOTE) {
           return { outcome: 'rejected', reason: 'invalid-experience-reference' }
         }
-        candidate.id = previous.id
-        candidate.workspaceOnly = Boolean(previous.workspace)
+        candidate.id = editable.id
+        candidate.workspaceOnly = Boolean(editable.workspace)
       }
       const existing = candidate.id
         ? this.list().find((record) => record.id === candidate.id)
         : this.list().find((record) => record.name.toLowerCase() === candidate.name?.trim().toLowerCase() &&
           record.workspace === (candidate.workspaceOnly ? this.resolveWorkspace(input.workspace) : null))
-      // A new note can collide by name with a procedure outside this UI task.
-      if (interfaceOnly && existing && existing.id !== previous?.id) {
+      // A name collision cannot authorize rewriting an unrelated procedure.
+      if (existing && existing.id !== editable?.id) {
         return { outcome: 'rejected', reason: 'invalid-experience-reference' }
       }
       // Identical prose can still add a verified tool or change applicability.
