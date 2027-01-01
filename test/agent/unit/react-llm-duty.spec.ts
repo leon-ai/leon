@@ -8084,6 +8084,30 @@ describe('conversation protocol history', () => {
     expect(unrelated?.[0][0].addedToolNames).toEqual([read])
   })
 
+  it('defers speculative recall on reference providers until there is a saved record', async () => {
+    useAgentModel(LLMProviders.DeepSeek, 'deepseek-flash')
+    coreMocks.getFlattenedTools.mockReturnValue([{
+      toolkitId: memoryTool.toolkit_id,
+      toolkitName: 'Knowledge',
+      toolId: memoryTool.tool_id,
+      toolName: memoryTool.name
+    }])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    coreMocks.getToolFunctions.mockReturnValue(memoryTool.functions)
+    coreMocks.hasRecallMemory.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+
+    await runFreshRequest('My rehearsal is on Friday.')
+    await runFreshRequest('When is my rehearsal?')
+
+    const [empty, populated] = coreMocks.prompt.mock.calls
+    const read = 'structured_knowledge__memory__read'
+
+    expect(toolNames(empty?.[1].tools)).not.toContain(read)
+    expect(toolNames(empty?.[1].tools)).toContain(AGENT_TOOLKIT_LOADER_NAME)
+    expect(toolNames(populated?.[1].tools)).toContain(read)
+  })
+
   it('offers a named memory read immediately and leaves writes available through discovery', async () => {
     vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
       provider: LLMProviders.OpenAI, model: 'gpt-6-sol'

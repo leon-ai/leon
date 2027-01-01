@@ -208,15 +208,16 @@ export async function preloadDefaultFunctions(
     )
   }
 
-  // Empty stores have no recall evidence. Defer mutations when the provider
-  // can add their schemas later without changing the shared opening.
-  const implicitRecall = Boolean(fileLoader && canChooseDefaults && !hasWorkspace &&
-    !namedFile && !selection && await MEMORY_MANAGER.hasRecallMemory())
+  // An empty store has no durable evidence for a speculative lookup.
+  // Explicit selections and ordinary discovery still support all scopes.
+  const references = loading === DeferredToolLoading.ToolReferences && !fileLoader
+  const implicitRecall = canChooseDefaults && !selection &&
+    (references || Boolean(fileLoader && !hasWorkspace && !namedFile)) &&
+    await MEMORY_MANAGER.hasRecallMemory()
   const directRead = canAppendDefaults && (namedMemory || implicitRecall)
-  const preloadReferences = loading === DeferredToolLoading.ToolReferences &&
-    (lookupToolName || (unbound && (namedMemory || !selection)))
+  const preloadReferences = references && (lookupToolName || (unbound && namedMemory) || implicitRecall)
 
-  if (canPreload && (directRead || (!fileLoader && preloadReferences)) &&
+  if (canPreload && (directRead || preloadReferences) &&
       canPreloadLocally(catalog, KNOWLEDGE_TOOLKIT, MEMORY_TOOL)) {
     const memory = buildAgentToolkitPreload(
       catalog,
