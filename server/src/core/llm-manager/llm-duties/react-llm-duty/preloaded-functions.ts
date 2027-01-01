@@ -1,0 +1,408 @@
+import path from 'node:path'
+
+import {
+  BROWSER_USE_DEVICE_TOOL, BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID,
+  COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION
+} from '@@/bridges/runtime/contracts/device-execution'
+import { MEMORY_MANAGER, TOOLKIT_REGISTRY } from '@/core'
+import { DeferredToolLoading } from '@/core/llm-manager/llm-model-catalog'
+import type { OpenAITool } from '@/core/llm-manager/types'
+import { FileHelper } from '@/helpers/file-helper'
+import { LogHelper } from '@/helpers/log-helper'
+import { ToolCompletionReview } from '@/types'
+
+import {
+  AGENT_TOOLKIT_LOADER_NAME,
+  FILE_INVENTORY,
+  FILE_SEARCH_TOOL,
+  FILE_TOOLKIT,
+  KNOWLEDGE_TOOLKIT,
+  MEMORY_TOOL,
+  OWNER_PROFILE_UPDATE,
+  RESULT_TOOL,
+  RESULT_TOOLKIT,
+  SHELL_COMMAND,
+  SHELL_TOOL,
+  SHELL_TOOLKIT,
+  TEXT_FILE_READ,
+  TEXT_FILE_WRITE
+} from './agent-constants'
+import { buildToolkitContextSection } from './agent-helpers'
+import {
+  type AgentToolCatalog,
+  type AgentToolSelection,
+  buildAgentToolCatalog,
+  buildAgentToolkitPreload,
+  evaluateAgentToolkitPreloadCost
+} from './agent-loop'
+import type { LLMCaller } from './agent-types'
+import { BROWSER_INSPECT } from './browser-evidence'
+import { DESKTOP_ENTRY_FUNCTIONS, DESKTOP_OPEN_APP, DESKTOP_WINDOW_FUNCTIONS } from './desktop-tools'
+
+// Preloaded Functions are available on the first model request. Both built-in
+// and installed extension tools must first be available in the agent catalog.
+// Select named capabilities before considering defaults for unbound requests.
+const DEFAULT_PRELOADED_FILE_FUNCTIONS = [
+  FILE_INVENTORY,
+  TEXT_FILE_READ,
+  TEXT_FILE_WRITE,
+  `${FILE_TOOLKIT}.file.patch`,
+  `${FILE_TOOLKIT}.file.attach`
+]
+export const MEMORY_READ = `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.read`
+const MEMORY_FUNCTIONS = [
+  MEMORY_READ,
+  `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.write`
+]
+export const COMPACT_MEMORY_FUNCTIONS = new Set([...MEMORY_FUNCTIONS, OWNER_PROFILE_UPDATE])
+
+// Budget these additions separately so an oversized command or search
+// cannot displace the default file functions.
+const SESSIONS_TOOL = 'sessions'
+const RECENT_FILE_LOOKUP = {
+  toolkitId: KNOWLEDGE_TOOLKIT,
+  toolId: SESSIONS_TOOL,
+  qualifiedName: `${KNOWLEDGE_TOOLKIT}.${SESSIONS_TOOL}.findFiles`
+}
+const LOCAL_COMMAND = {
+  toolkitId: SHELL_TOOLKIT, toolId: SHELL_TOOL, qualifiedName: SHELL_COMMAND
+}
+const FILE_CONTENT_SEARCH = {
+  toolkitId: FILE_TOOLKIT,
+  toolId: FILE_SEARCH_TOOL,
+  qualifiedName: `${FILE_TOOLKIT}.${FILE_SEARCH_TOOL}.search`
+}
+const WORKSPACE_PATH_TOKENS = /(?:^|\s)(?:(['"`])(.+?)\1|(\S+))/gu
+
+type EstimateTokens = (value: string) => number
+
+/**
+ * Select a named capability before building the owner request so it can
+ * carry the toolkit context. Preserve the saved tool order on later turns.
+ */
+export function preloadSelectedFunctions(
+  catalog: AgentToolCatalog,
+  selection: AgentToolSelection,
+  caller: LLMCaller,
+  hasConversation: boolean,
+  estimateTokens: EstimateTokens
+): { catalog: AgentToolCatalog, context: string, lookupToolName?: string } {
+  const { toolkitId, toolIds } = selection
+  const desktop = toolkitId === COMPUTER_USE_TOOLKIT_ID
+  const selectedFunctions = desktop
+    ? DESKTOP_ENTRY_FUNCTIONS
+    : toolIds?.flatMap((toolId) =>
+        Object.keys(TOOLKIT_REGISTRY.getToolFunctions(toolkitId, toolId, { forAgent: true }) || {})
+          .map((name) => `${toolkitId}.${toolId}.${name}`))
+  const candidate = hasConversation
+    ? buildAgentToolkitPreload(catalog, toolkitId, selectedFunctions)
+    : buildAgentToolCatalog(undefined, [toolkitId], true, selectedFunctions)
+  const context = [
+    `<preloaded_toolkit toolkit_id="${toolkitId}">`,
+    'Use available function schemas directly. Call load_toolkit to discover and select additional functions before constructing calls.',
+    buildToolkitContextSection(caller, toolkitId, desktop ? 'cached' : undefined),
+    '</preloaded_toolkit>'
+  ].join('\n')
+  const cost = evaluateAgentToolkitPreloadCost(catalog, candidate, context, estimateTokens)
+  const added = candidate.functionsByToolName.size - catalog.functionsByToolName.size
+
+  // A label in ordinary prose can match multiple functions. Only fresh
+  // desktop requests can select a bounded set of entry points together.
+  const accepted = cost.shouldPreload && candidate.loadedToolkitIds.has(toolkitId) &&
+    (desktop && !hasConversation ? added > 0 : added === 1)
+  const action = accepted ? 'Preloaded' : 'Skipped'
+  LogHelper.info(
+    `${action} high-confidence agent toolkit: ${toolkitId} | added_tokens=${cost.additionalPayloadTokens} | routing_budget=${cost.normalRoutingPayloadTokens}`
+  )
+
+  if (!accepted) {
+    return { catalog, context: '' }
+  }
+
+  // Optional review is reserved for complete, low-risk lookups.
+  if (candidate.functionsByToolName.size === 1) {
+    const [name, callable] = candidate.functionsByToolName.entries().next().value!
+    if (callable.functionConfig.completion_review === ToolCompletionReview.Optional) {
+      return { catalog: candidate, context, lookupToolName: name }
+    }
+  }
+
+  return { catalog: candidate, context }
+}
+
+interface DefaultPreloadOptions {
+  input: string
+  canOfferTools: boolean
+  selection: AgentToolSelection | null
+  fresh: boolean
+  hasWorkspace: boolean
+  restoreLocalFiles: boolean | undefined
+  restoreCompactTools: boolean | undefined
+  lookupToolName: string | undefined
+  selectedDevice: string | undefined
+  isLocalModel: boolean
+  loading: DeferredToolLoading | undefined
+  estimateTokens: EstimateTokens
+}
+
+/**
+ * Resolve the file and memory functions once the workspace and provider
+ * are known. A restored turn keeps its existing functions and permissions.
+ */
+export async function preloadDefaultFunctions(
+  catalog: AgentToolCatalog,
+  options: DefaultPreloadOptions
+): Promise<{
+  catalog: AgentToolCatalog
+  fileLoader?: OpenAITool
+  compactOpening: boolean
+  openingRead?: string
+  implicitRecall: boolean
+}> {
+  const {
+    input, selection, fresh, hasWorkspace, lookupToolName,
+    selectedDevice, isLocalModel, loading, estimateTokens
+  } = options
+
+  if (!options.canOfferTools || catalog.restricted) {
+    return { catalog, compactOpening: false, implicitRecall: false }
+  }
+
+  const unbound = catalog.loadedToolkitIds.size === 0
+  const followUp = options.restoreLocalFiles && hasOnlyCompactTools(catalog)
+  const localDevice = !selectedDevice || selectedDevice === CORE_DEVICE_SELECTION
+  const namedMemory = selection?.toolkitId === KNOWLEDGE_TOOLKIT &&
+    selection.toolIds?.length === 1 && selection.toolIds[0] === MEMORY_TOOL
+  const namedFile = fresh && (unbound || selection) && mentionsWorkspacePath(input, process.cwd())
+
+  // Only speculate when the provider can append specialist schemas without
+  // replacing the opening catalog. Leave other named tools to discovery.
+  const canPreload = fresh && !selectedDevice && !isLocalModel
+  const canChooseDefaults = canPreload && unbound
+  const canAppendDefaults = canChooseDefaults && (
+    loading === DeferredToolLoading.AdditionalTools || loading === DeferredToolLoading.InlineTools
+  )
+  const allowsFileTools = !selection || selection.toolkitId === FILE_TOOLKIT ||
+    (namedMemory && canAppendDefaults)
+  const fileLoader = allowsFileTools && localDevice && !lookupToolName &&
+    (followUp || namedFile || canAppendDefaults) ? localFileLoader(catalog) : undefined
+
+  if (fileLoader && unbound) {
+    catalog = preloadLocalFileTools(
+      catalog,
+      estimateTokens,
+      hasWorkspace,
+      selection?.toolkitId === FILE_TOOLKIT ? selection.toolIds : undefined
+    )
+  }
+
+  // Empty stores have no recall evidence. Defer mutations when the provider
+  // can add their schemas later without changing the shared opening.
+  const implicitRecall = Boolean(fileLoader && canChooseDefaults && !hasWorkspace &&
+    !namedFile && !selection && await MEMORY_MANAGER.hasRecallMemory())
+  const directRead = canAppendDefaults && (namedMemory || implicitRecall)
+  const preloadReferences = loading === DeferredToolLoading.ToolReferences &&
+    (lookupToolName || (unbound && (namedMemory || !selection)))
+
+  if (canPreload && (directRead || (!fileLoader && preloadReferences)) &&
+      canPreloadLocally(catalog, KNOWLEDGE_TOOLKIT, MEMORY_TOOL)) {
+    const memory = buildAgentToolkitPreload(
+      catalog,
+      KNOWLEDGE_TOOLKIT,
+      namedMemory && !directRead ? MEMORY_FUNCTIONS : [MEMORY_READ]
+    )
+    if (evaluateAgentToolkitPreloadCost(catalog, memory, '', estimateTokens).shouldPreload) {
+      catalog = memory
+    }
+  }
+
+  const openingRead = directRead
+    ? [...catalog.functionsByToolName].find(([, fn]) => fn.qualifiedName === MEMORY_READ)?.[0]
+    : undefined
+  const compactOpening = !hasWorkspace && (unbound || Boolean(followUp && options.restoreCompactTools))
+
+  return {
+    catalog,
+    compactOpening,
+    implicitRecall,
+    ...(fileLoader ? { fileLoader } : {}),
+    ...(openingRead ? { openingRead } : {})
+  }
+}
+
+/**
+ * Local defaults cannot assume a tool on a paired device shares the
+ * owner's workspace or memory store.
+ */
+function canPreloadLocally(catalog: AgentToolCatalog, toolkitId: string, toolId: string): boolean {
+  const toolkit = catalog.availableToolkitsById.get(toolkitId)
+
+  return Boolean(toolkit?.tools.some(({ id }) => id === toolId)) &&
+    !TOOLKIT_REGISTRY.getToolSatelliteDevice(toolkitId, toolId)
+}
+
+/**
+ * Make discovery, reading and delivery available together on local file turns.
+ * Use registered contracts and the same payload limit as ordinary routing.
+ */
+export function preloadLocalFileTools(
+  catalog: AgentToolCatalog,
+  estimateTokens: EstimateTokens,
+  hasWorkspace = false,
+  namedFileTools: readonly string[] = []
+): AgentToolCatalog {
+  let candidate = buildAgentToolkitPreload(catalog, FILE_TOOLKIT, DEFAULT_PRELOADED_FILE_FUNCTIONS)
+  const entries = hasWorkspace ? [RECENT_FILE_LOOKUP, LOCAL_COMMAND] : [LOCAL_COMMAND]
+
+  // Prioritize explicitly requested content search when the tool budget
+  // cannot fit both search and shell commands alongside file operations.
+  if (namedFileTools.includes(FILE_SEARCH_TOOL)) {
+    entries.unshift(FILE_CONTENT_SEARCH)
+  }
+
+  for (const { toolkitId, toolId, qualifiedName } of entries) {
+    if (!canPreloadLocally(catalog, toolkitId, toolId)) {
+      continue
+    }
+
+    const combined = buildAgentToolkitPreload(candidate, toolkitId, [qualifiedName])
+    if (evaluateAgentToolkitPreloadCost(catalog, combined, '', estimateTokens).shouldPreload) {
+      candidate = combined
+    }
+  }
+
+  const cost = evaluateAgentToolkitPreloadCost(catalog, candidate, '', estimateTokens)
+
+  return cost.shouldPreload ? candidate : catalog
+}
+
+/**
+ * Let the first local decision choose between passive inspection and visible
+ * interaction. Offering a schema never starts an app or reads the device.
+ */
+export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkitId?: string): void {
+  if (catalog.restricted) {
+    return
+  }
+
+  const offer = (toolkitId: string, toolId: string, functions: string[]): void => {
+    if ((selectedToolkitId && selectedToolkitId !== toolkitId) || catalog.loadedToolkitIds.has(toolkitId) ||
+        !catalog.availableToolkitsById.get(toolkitId)?.tools.some((tool) => tool.id === toolId) ||
+        TOOLKIT_REGISTRY.getToolDeviceSelection(toolkitId, toolId) !== CORE_DEVICE_SELECTION) {
+      return
+    }
+
+    const candidate = buildAgentToolkitPreload(catalog, toolkitId, functions)
+
+    for (const tool of candidate.tools.slice(catalog.tools.length)) {
+      const callable = candidate.functionsByToolName.get(tool.function.name)
+      if (callable && functions.includes(callable.qualifiedName)) {
+        // Explain automatic loading at the point where the model might
+        // otherwise spend a turn discovering actions before opening the app.
+        if (callable.qualifiedName === BROWSER_INSPECT || callable.qualifiedName === DESKTOP_OPEN_APP) {
+          const loader = catalog.tools.find((entry) => entry.function.name === AGENT_TOOLKIT_LOADER_NAME)
+          if (loader) {
+            const hint = callable.qualifiedName === DESKTOP_OPEN_APP
+              ? `For changes in a named native app, call ${tool.function.name} directly. Supply shortcut in that call to go straight to settings, search or another known view. Use observe for passive reads.`
+              : `For an open browser page, call ${tool.function.name} directly. It loads browser actions automatically.`
+            loader.function.description = `${hint}\n${loader.function.description}`
+          }
+        }
+        catalog.tools.push(tool)
+        catalog.functionsByToolName.set(tool.function.name, callable)
+      }
+    }
+  }
+
+  offer(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, DESKTOP_WINDOW_FUNCTIONS)
+  offer(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID, [BROWSER_INSPECT, `${BROWSER_USE_DEVICE_TOOL}.export_pdf`])
+}
+
+/**
+ * A path in owner text is a routing hint only. Check complete path components
+ * so sibling folders, URLs and parent traversal do not signal local work.
+ */
+export function mentionsWorkspacePath(input: string, workspace: string): boolean {
+  const platform = path.posix.isAbsolute(workspace) ? path.posix : path.win32
+  const root = platform.normalize(workspace)
+  if (!platform.isAbsolute(root) || root === platform.parse(root).root) {
+    return false
+  }
+
+  // Normalize quoted paths as a whole, including spaces and parent segments.
+  for (const [, , quoted, bare] of input.matchAll(WORKSPACE_PATH_TOKENS)) {
+    const token = quoted ?? bare
+    if (!token) {
+      continue
+    }
+
+    // A named source can be relative to the working directory. Keep URLs,
+    // drive paths and parent segments out of the bare filename case.
+    const name = bare?.endsWith('.') ? bare.slice(0, -1) : token
+    if (path.win32.basename(name) === name && !name.includes(':') &&
+        !name.includes('@') && FileHelper.hasTextFileExtension(name)) {
+      return true
+    }
+
+    if (!platform.isAbsolute(token) ||
+        (platform === path.win32 && platform.parse(token).root.length === 1)) {
+      continue
+    }
+
+    const relative = platform.relative(root, platform.normalize(token))
+
+    if (relative !== '..' && !relative.startsWith(`..${platform.sep}`) &&
+        !platform.isAbsolute(relative)) {
+      return true
+    }
+  }
+
+  return false
+}
+
+/**
+ * Local actions already have schemas. Keep every toolkit addressable by ID
+ * and let the model request the full index without guessing a capability.
+ */
+export function localFileLoader(catalog: AgentToolCatalog): OpenAITool | undefined {
+  const files = catalog.availableToolkitsById.get(FILE_TOOLKIT)
+  const loader = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
+  if (!loader || !files || catalog.restricted ||
+      files.tools.some(({ id }) => TOOLKIT_REGISTRY.getToolSatelliteDevice(FILE_TOOLKIT, id))) {
+    return undefined
+  }
+
+  return {
+    ...loader,
+    function: {
+      ...loader.function,
+      description: 'Load missing capabilities by toolkit ID or pass {} for the function index and tracked planning.',
+      parameters: { ...loader.function.parameters, required: [] }
+    }
+  }
+}
+
+/**
+ * Keep the compact prompt while its instructions cover every local function.
+ * Remote execution, persistent sessions and other tools require general guidance.
+ */
+export function hasOnlyCompactTools(catalog: AgentToolCatalog): boolean {
+  for (const name of catalog.loadedToolNames) {
+    if (name.startsWith(`${FILE_TOOLKIT}.`) || name === `${RESULT_TOOLKIT}.${RESULT_TOOL}`) {
+      continue
+    }
+
+    const functions = [...catalog.functionsByToolName.values()].filter(
+      (fn) => name === `${fn.toolkitId}.${fn.toolId}`
+    )
+    if (!functions.length || functions.some((fn) =>
+      TOOLKIT_REGISTRY.getToolSatelliteDevice(fn.toolkitId, fn.toolId) ||
+      !(COMPACT_MEMORY_FUNCTIONS.has(fn.qualifiedName) ||
+        fn.qualifiedName === RECENT_FILE_LOOKUP.qualifiedName ||
+        fn.qualifiedName === LOCAL_COMMAND.qualifiedName))) {
+      return false
+    }
+  }
+
+  return true
+}

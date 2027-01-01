@@ -58,13 +58,15 @@ import {
   buildAgentToolkitPreload,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
+  runAgentLoop as runAgentLoopWithCompletionReview
+} from '@/core/llm-manager/llm-duties/react-llm-duty/agent-loop'
+import {
   hasOnlyCompactTools,
   localFileLoader,
   preloadLocalFileTools,
   mentionsWorkspacePath,
-  offerInteractionTools,
-  runAgentLoop as runAgentLoopWithCompletionReview
-} from '@/core/llm-manager/llm-duties/react-llm-duty/agent-loop'
+  offerInteractionTools
+} from '@/core/llm-manager/llm-duties/react-llm-duty/preloaded-functions'
 import {
   AGENT_PLAN_GUIDANCE,
   createAgentPlanTool,

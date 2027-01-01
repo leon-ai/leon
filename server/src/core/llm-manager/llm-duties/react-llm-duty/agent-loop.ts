@@ -1,9 +1,7 @@
-import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { ToolCompletionReview, ToolConcurrency, SkillOrigin } from '@/types'
 import { ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
-import { FileHelper } from '@/helpers/file-helper'
 import { ConversationHistoryHelper } from '@/helpers/conversation-history-helper'
 import { TOOLKIT_REGISTRY } from '@/core'
 import {
@@ -15,8 +13,8 @@ import {
 import { CATALOG_SEARCH_TOOL_NAME, createCatalogSearchTool } from '@/core/tool-manager/catalog/agent-catalog'
 import { takeAssistedSetup } from '@/core/connections/connection-catalog'
 import {
-  BROWSER_USE_DEVICE_TOOL, BROWSER_USE_TOOL_ID, BROWSER_USE_TOOLKIT_ID,
-  COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION
+  BROWSER_USE_DEVICE_TOOL, BROWSER_USE_TOOLKIT_ID,
+  COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID
 } from '@@/bridges/runtime/contracts/device-execution'
 import {
   CONNECTION_SETUP_TOOL_NAME,
@@ -78,13 +76,10 @@ import {
 } from './agent-helpers'
 import {
   FILE_INVENTORY,
-  FILE_SEARCH_TOOL,
-  FILE_TOOLKIT,
-  KNOWLEDGE_TOOLKIT,
-  MEMORY_TOOL,
-  OWNER_PROFILE_UPDATE,
-  SHELL_TOOLKIT,
-  SHELL_TOOL,
+  TEXT_FILE_READ,
+  TEXT_FILE_WRITE,
+  RESULT_TOOLKIT,
+  RESULT_TOOL,
   SHELL_COMMAND,
   AGENT_MAX_PARALLEL_TOOL_CALLS,
   AGENT_MAX_ITERATIONS,
@@ -126,42 +121,7 @@ export const AGENT_CANCELLATION_TOOL_NAME = 'cancel_task'
 export { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME, AGENT_TOOLKIT_LOADER_NAME } from './agent-constants'
 
 const AGENT_TOOL_NAME_SEPARATOR = '__'
-export { FILE_TOOLKIT, KNOWLEDGE_TOOLKIT }
-const TEXT_FILE_WRITE = `${FILE_TOOLKIT}.file.write`
 const DELIVERY_REPLY = 'answerOnSuccess'
-const TEXT_FILE_READ = `${FILE_TOOLKIT}.file.read`
-export const MEMORY_READ = `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.read`
-export const MEMORY_FUNCTIONS = [
-  MEMORY_READ,
-  `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.write`
-]
-// Offer recent-file lookup only when there is an owner-selected workspace.
-// Other session operations and persistent shells require general guidance.
-const SESSIONS_TOOL = 'sessions'
-export const COMPACT_MEMORY_FUNCTIONS = new Set([...MEMORY_FUNCTIONS, OWNER_PROFILE_UPDATE])
-const RECENT_FILE_LOOKUP = {
-  toolkitId: KNOWLEDGE_TOOLKIT,
-  toolId: SESSIONS_TOOL,
-  qualifiedName: `${KNOWLEDGE_TOOLKIT}.${SESSIONS_TOOL}.findFiles`
-}
-const LOCAL_COMMAND = {
-  toolkitId: SHELL_TOOLKIT, toolId: SHELL_TOOL, qualifiedName: SHELL_COMMAND
-}
-const RESULT_TOOLKIT = 'system_utilities'
-const RESULT_TOOL = 'tool_executions'
-const FILE_CONTENT_SEARCH = {
-  toolkitId: FILE_TOOLKIT,
-  toolId: FILE_SEARCH_TOOL,
-  qualifiedName: `${FILE_TOOLKIT}.${FILE_SEARCH_TOOL}.search`
-}
-const DEFAULT_PRELOADED_FILE_FUNCTIONS = [
-  FILE_INVENTORY,
-  TEXT_FILE_READ,
-  TEXT_FILE_WRITE,
-  `${FILE_TOOLKIT}.file.patch`,
-  `${FILE_TOOLKIT}.file.attach`
-]
-const WORKSPACE_PATH_TOKENS = /(?:^|\s)(?:(['"`])(.+?)\1|(\S+))/gu
 const AGENT_LIMIT_RECOVERY_EXECUTION_LIMIT = 8
 const AGENT_LIMIT_RECOVERY_OBSERVATION_MAX_CHARS = 1_000
 const ANSWER_REVIEW_TOOL_COUNT = 10
@@ -494,6 +454,11 @@ export interface AgentToolCatalog extends AgentUICatalog {
   planTracking?: boolean
 }
 
+export interface AgentToolSelection {
+  toolkitId: string
+  toolIds?: string[]
+}
+
 export interface AgentToolkitPreloadCostEvaluation {
   shouldPreload: boolean
   normalRoutingPayloadTokens: number
@@ -666,8 +631,8 @@ export interface AgentLoopResult {
 }
 
 /**
- * Builds the initial agent catalog. Unforced turns progressively add exact
- * function schemas after the model selects a registry-backed toolkit.
+ * Builds the agent controls and restores any previously selected functions.
+ * Preloaded Functions use this same catalog and its profile and device limits.
  */
 export function buildAgentToolCatalog(
   forcedToolName?: string | null,
@@ -751,6 +716,8 @@ export function buildAgentToolCatalog(
     })
   }
 
+  // Agent controls belong to the loop. Their availability is independent
+  // of how tools are distributed or which functions are preloaded.
   if (progressiveToolkitLoading && availableToolkitsById.size > 0) {
     tools.unshift(createToolkitLoaderTool(availableToolkitsById))
   }
@@ -776,70 +743,6 @@ export function buildAgentToolCatalog(
   }
 
   return catalog
-}
-
-/**
- * A path in owner text is a routing hint only. Check complete path components
- * so sibling folders, URLs and parent traversal do not signal local work.
- */
-export function mentionsWorkspacePath(input: string, workspace: string): boolean {
-  const platform = path.posix.isAbsolute(workspace) ? path.posix : path.win32
-  const root = platform.normalize(workspace)
-  if (!platform.isAbsolute(root) || root === platform.parse(root).root) {
-    return false
-  }
-
-  // Normalize quoted paths as a whole, including spaces and parent segments.
-  for (const [, , quoted, bare] of input.matchAll(WORKSPACE_PATH_TOKENS)) {
-    const token = quoted ?? bare
-    if (!token) {
-      continue
-    }
-
-    // A named source can be relative to the working directory. Keep URLs,
-    // drive paths and parent segments out of the bare filename case.
-    const name = bare?.endsWith('.') ? bare.slice(0, -1) : token
-    if (path.win32.basename(name) === name && !name.includes(':') &&
-        !name.includes('@') && FileHelper.hasTextFileExtension(name)) {
-      return true
-    }
-
-    if (!platform.isAbsolute(token) ||
-        (platform === path.win32 && platform.parse(token).root.length === 1)) {
-      continue
-    }
-
-    const relative = platform.relative(root, platform.normalize(token))
-
-    if (relative !== '..' && !relative.startsWith(`..${platform.sep}`) &&
-        !platform.isAbsolute(relative)) {
-      return true
-    }
-  }
-
-  return false
-}
-
-/**
- * Local actions already have schemas. Keep every toolkit addressable by ID
- * and let the model request the full index without guessing a capability.
- */
-export function localFileLoader(catalog: AgentToolCatalog): OpenAITool | undefined {
-  const files = catalog.availableToolkitsById.get(FILE_TOOLKIT)
-  const loader = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
-  if (!loader || !files || catalog.restricted ||
-      files.tools.some(({ id }) => TOOLKIT_REGISTRY.getToolSatelliteDevice(FILE_TOOLKIT, id))) {
-    return undefined
-  }
-
-  return {
-    ...loader,
-    function: {
-      ...loader.function,
-      description: 'Load missing capabilities by toolkit ID or pass {} for the function index and tracked planning.',
-      parameters: { ...loader.function.parameters, required: [] }
-    }
-  }
 }
 
 /**
@@ -869,68 +772,6 @@ export function localToolParameters(callable: AgentCallableFunction): Record<str
 }
 
 /**
- * Keep the compact prompt while its instructions cover every local function.
- * Remote execution, persistent sessions and other tools require general guidance.
- */
-export function hasOnlyCompactTools(catalog: AgentToolCatalog): boolean {
-  for (const name of catalog.loadedToolNames) {
-    if (name.startsWith(`${FILE_TOOLKIT}.`) || name === `${RESULT_TOOLKIT}.${RESULT_TOOL}`) {
-      continue
-    }
-
-    const functions = [...catalog.functionsByToolName.values()].filter(
-      (fn) => name === `${fn.toolkitId}.${fn.toolId}`
-    )
-    if (!functions.length || functions.some((fn) =>
-      TOOLKIT_REGISTRY.getToolSatelliteDevice(fn.toolkitId, fn.toolId) ||
-      !(COMPACT_MEMORY_FUNCTIONS.has(fn.qualifiedName) ||
-        fn.qualifiedName === RECENT_FILE_LOOKUP.qualifiedName ||
-        fn.qualifiedName === LOCAL_COMMAND.qualifiedName))) {
-      return false
-    }
-  }
-
-  return true
-}
-
-/**
- * Make discovery, reading and delivery available together on local file turns.
- * Use registered contracts and the same payload limit as ordinary routing.
- */
-export function preloadLocalFileTools(
-  catalog: AgentToolCatalog,
-  estimateTokens: (value: string) => number,
-  hasWorkspace = false,
-  namedFileTools: readonly string[] = []
-): AgentToolCatalog {
-  let candidate = buildAgentToolkitPreload(catalog, FILE_TOOLKIT, DEFAULT_PRELOADED_FILE_FUNCTIONS)
-  const entries = hasWorkspace ? [RECENT_FILE_LOOKUP, LOCAL_COMMAND] : [LOCAL_COMMAND]
-
-  // Prioritize explicitly requested content search when the tool budget
-  // cannot fit both search and shell commands alongside file operations.
-  if (namedFileTools.includes(FILE_SEARCH_TOOL)) {
-    entries.unshift(FILE_CONTENT_SEARCH)
-  }
-
-  for (const { toolkitId, toolId, qualifiedName } of entries) {
-    const toolkit = catalog.availableToolkitsById.get(toolkitId)
-    if (!toolkit?.tools.some(({ id }) => id === toolId) ||
-        TOOLKIT_REGISTRY.getToolSatelliteDevice(toolkitId, toolId)) {
-      continue
-    }
-
-    const combined = buildAgentToolkitPreload(candidate, toolkitId, [qualifiedName])
-    if (evaluateAgentToolkitPreloadCost(catalog, combined, '', estimateTokens).shouldPreload) {
-      candidate = combined
-    }
-  }
-
-  const cost = evaluateAgentToolkitPreloadCost(catalog, candidate, '', estimateTokens)
-
-  return cost.shouldPreload ? candidate : catalog
-}
-
-/**
  * Stages a newly selected toolkit without changing the saved tool prefix or
  * the catalog used when the candidate exceeds the preload budget.
  */
@@ -956,43 +797,6 @@ export function buildAgentToolkitPreload(
   )
 
   return candidate
-}
-
-/**
- * Let the first local decision choose between passive inspection and visible
- * interaction. Offering a schema never starts an app or reads the device.
- */
-export function offerInteractionTools(catalog: AgentToolCatalog, selectedToolkitId?: string): void {
-  if (catalog.restricted) return
-
-  const offer = (toolkitId: string, toolId: string, functions: string[]): void => {
-    if ((selectedToolkitId && selectedToolkitId !== toolkitId) || catalog.loadedToolkitIds.has(toolkitId) ||
-        !catalog.availableToolkitsById.get(toolkitId)?.tools.some((tool) => tool.id === toolId) ||
-        TOOLKIT_REGISTRY.getToolDeviceSelection(toolkitId, toolId) !== CORE_DEVICE_SELECTION) return
-
-    const candidate = buildAgentToolkitPreload(catalog, toolkitId, functions)
-    for (const tool of candidate.tools.slice(catalog.tools.length)) {
-      const callable = candidate.functionsByToolName.get(tool.function.name)
-      if (callable && functions.includes(callable.qualifiedName)) {
-        // Explain automatic loading at the point where the model might
-        // otherwise spend a turn discovering actions before opening the app.
-        if (callable.qualifiedName === BROWSER_INSPECT || callable.qualifiedName === DESKTOP_OPEN_APP) {
-          const loader = catalog.tools.find((entry) => entry.function.name === AGENT_TOOLKIT_LOADER_NAME)
-          if (loader) {
-            const hint = callable.qualifiedName === DESKTOP_OPEN_APP
-              ? `For changes in a named native app, call ${tool.function.name} directly. Supply shortcut in that call to go straight to settings, search or another known view. Use observe for passive reads.`
-              : `For an open browser page, call ${tool.function.name} directly. It loads browser actions automatically.`
-            loader.function.description = `${hint}\n${loader.function.description}`
-          }
-        }
-        catalog.tools.push(tool)
-        catalog.functionsByToolName.set(tool.function.name, callable)
-      }
-    }
-  }
-
-  offer(COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, DESKTOP_WINDOW_FUNCTIONS)
-  offer(BROWSER_USE_TOOLKIT_ID, BROWSER_USE_TOOL_ID, [BROWSER_INSPECT, `${BROWSER_USE_DEVICE_TOOL}.export_pdf`])
 }
 
 /**
@@ -1070,10 +874,7 @@ function getToolkitRoutingLabels(toolkit: AgentToolkitSummary): string[][] {
 export function findHighConfidenceAgentToolSelection(
   input: string,
   availableToolkits?: ReadonlyMap<string, AgentToolkitSummary>
-): {
-  toolkitId: string
-  toolIds?: string[]
-} | null {
+): AgentToolSelection | null {
   const inputTokens = tokenizeAgentToolkitRoutingText(input)
   if (inputTokens.length === 0) {
     return null
