@@ -1076,6 +1076,12 @@ function loadToolkitFunctions(
     }
     // Remember discovery across pauses even when the schemas are deferred.
     catalog.loadedToolNames.add(`${toolkitId}.${tool.toolId}`)
+    // Specialized tools stay discoverable without spending the toolkit's
+    // direct-load budget until the agent selects a tool or its functions.
+    if (options.discover && !onlyToolId && tool.deferOnDiscovery) {
+      continue
+    }
+
     // Small tools cost less to expose once than a second discovery round trip.
     // Large contracts retain selective loading to bound the request prefix.
     const contractChars = JSON.stringify([functions, tool.toolProgressiveGuidance]).length +
@@ -4128,7 +4134,7 @@ function createToolkitLoaderTool(
     function: {
       name: AGENT_TOOLKIT_LOADER_NAME,
       description: [
-        'Select the functions needed for the expected workflow, including output and verification, together using indexed tool_id.function_name identifiers in your first load. Batch independent toolkit loads with skill loading, work or plan updates. Omit functions only when discovery is needed: small tools load directly, while large tools return summaries. Newly loaded schemas and guidance are available on the next turn, before constructing calls.',
+        'Select the functions needed for the expected workflow, including output and verification, together using indexed tool_id.function_name identifiers in your first load. Batch independent toolkit loads with skill loading, work or plan updates. Omit functions for discovery. Select any deferred functions from the returned summaries. Newly loaded schemas and guidance are available on the next turn, before constructing calls.',
         'Choose the most specific toolkit for the requested capability; use a general operating-system toolkit only when no dedicated toolkit fits.',
         'Available toolkits:',
         toolkitCatalog,

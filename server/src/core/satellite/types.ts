@@ -28,6 +28,7 @@ export interface SatelliteToolDefinition {
   description: string
   concurrency?: ToolConcurrency
   execution_target?: ToolExecutionTarget
+  defer_on_discovery?: boolean
   progressive_guidance?: string
   icon_name?: string
   execution?: {

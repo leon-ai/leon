@@ -6756,6 +6756,59 @@ describe('continuous agent loop', () => {
     expect(turn).toBe(2)
   })
 
+  it('keeps specialized tools discoverable until selected and restores only callable functions', async () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'files', toolkitName: 'Files', toolId: 'local', toolName: 'Local' },
+      {
+        toolkitId: 'files', toolkitName: 'Files', toolId: 'sharing', toolName: 'Sharing',
+        toolDescription: 'Share selected files.', deferOnDiscovery: true,
+        toolProgressiveGuidance: 'Keep the host online.'
+      }
+    ])
+    const config = { description: 'Inspect files.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((_id: string, tool: string) =>
+      tool === 'local' ? { read: config } : { list: config, stop: config }
+    )
+    const catalog = buildAgentToolCatalog()
+    let turn = 0
+
+    await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Check my active shares.' }],
+      catalog,
+      callModel: async (messages, tools) => {
+        turn += 1
+        if (turn === 1) {
+          return { toolCalls: [toolCall('discover', AGENT_TOOLKIT_LOADER_NAME, { toolkit_id: 'files' })] }
+        }
+
+        const names = tools.map((tool) => tool.function.name)
+        expect(names).toContain('files__local__read')
+        expect(names).not.toContain('files__sharing__stop')
+        if (turn === 2) {
+          expect(names).not.toContain('files__sharing__list')
+          expect(messages.at(-1)?.content).toContain('sharing.list')
+          expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).not.toContain('Keep the host online.')
+
+          return { toolCalls: [toolCall('select', AGENT_TOOLKIT_LOADER_NAME, {
+            toolkit_id: 'files', functions: ['sharing.list']
+          })] }
+        }
+
+        expect(names).toContain('files__sharing__list')
+        expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).toContain('Keep the host online.')
+
+        return { textContent: 'Ready.' }
+      },
+      executeFunction: vi.fn(),
+      loadAgentSkill: async () => null
+    })
+
+    expect(turn).toBe(3)
+    const selected = [...catalog.functionsByToolName.values()].map((fn) => fn.qualifiedName)
+    const resumed = buildAgentToolCatalog(null, catalog.loadedToolkitIds, true, selected, catalog.loadedToolNames)
+    expect([...resumed.functionsByToolName.keys()]).toEqual(['files__local__read', 'files__sharing__list'])
+  })
+
   it('selectively loads large function contracts and preserves the selection on resume', async () => {
     coreMocks.getFlattenedTools.mockReturnValue(['first', 'other'].map((toolId) => ({
       toolkitId: 'test', toolkitName: 'Test', toolkitDescription: 'Test discovery.',
