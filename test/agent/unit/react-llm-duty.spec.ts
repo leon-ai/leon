@@ -1841,7 +1841,7 @@ describe('continuous agent loop', () => {
 
   it.each([
     'optional', 'default', 'nondefault', 'required', 'failed', 'compacted', 'partial', 'retained',
-    'planned', 'resumed', 'recovered', 'steered', 'multiple', 'slow'
+    'planned', 'resumed', 'recovered', 'steered', 'multiple', 'slow', 'pending discovery'
   ])('applies the routine lookup policy to a %s result before streaming', async (scenario) => {
     const catalog = createCatalog()
     catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
@@ -1887,15 +1887,28 @@ describe('continuous agent loop', () => {
       callModel.mockResolvedValueOnce({ textContent: '' })
     }
     callModel.mockResolvedValueOnce({ toolCalls: calls })
+
+    if (scenario === 'pending discovery') {
+      catalog.tools.push(agentCatalog.createCatalogSearchTool())
+      vi.spyOn(agentCatalog, 'searchAgentCatalog').mockResolvedValue(JSON.stringify({ tools: [] }))
+      callModel.mockResolvedValueOnce({
+        toolCalls: [toolCall('discover', agentCatalog.CATALOG_SEARCH_TOOL_NAME, { query: 'handoff' })]
+      })
+    }
+
+    callModel
       .mockResolvedValueOnce({ textContent: 'The requested result.' })
       .mockResolvedValueOnce({ textContent: JSON.stringify({
         status: 'complete', reason: 'The result supports the answer.'
       }) })
     let delivered = false
     const result = await runAgentLoopWithCompletionReview({
-      transcript: [{ role: 'user', content: 'Look up the value.' }],
+      transcript: [{
+        role: 'user',
+        content: scenario === 'pending discovery' ? 'Look up the value and draft a handoff.' : 'Look up the value.'
+      }],
       catalog, callModel, executeFunction,
-      turnStartedAt: Date.now() - (scenario === 'optional' ? 0 : 20_000),
+      turnStartedAt: Date.now() - (['optional', 'pending discovery'].includes(scenario) ? 0 : 20_000),
       ...(scenario === 'planned' ? { initialTrackedSteps: [
         { label: 'Look up the value', status: 'completed' as const }
       ] } : {}),

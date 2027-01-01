@@ -1266,9 +1266,16 @@ export async function runAgentLoop(
   const previousExecutionCount = executionHistory.length
   let finishingInstruction: AgentToolTranscriptMessage | undefined
 
+  // A capability search after doing work can leave a requested action
+  // unresolved. A catalog result alone never proves the action occurred.
+  let catalogSearchAt: number | undefined
+  const hasPendingDiscovery = (): boolean =>
+    catalogSearchAt === executionHistory.length && catalogSearchAt > previousExecutionCount
+
   // Resumed evidence informs the reviewer, but only new executions count toward this turn.
   const requiresAnswerReview = (elapsedMs = Date.now() - startedAt): boolean => {
-    const due = executionHistory.length - previousExecutionCount >= ANSWER_REVIEW_TOOL_COUNT ||
+    const due = hasPendingDiscovery() ||
+      executionHistory.length - previousExecutionCount >= ANSWER_REVIEW_TOOL_COUNT ||
       elapsedMs > ANSWER_REVIEW_DURATION_MS
     // An action receipt or failure can require the full prompt for the next
     // decision. UI work still owns the answer across surface switches. Recheck on
@@ -1285,7 +1292,6 @@ export async function runAgentLoop(
   let hasUsedStallRecovery = false
   let retryStalledRequest = false
   let hasOwnerUpdates = false
-  let searchedCatalog = false
 
   const hasInteraction = (): boolean => executionHistory.some((entry) =>
     UI_TOOLKIT_IDS.some((id) => entry.function.startsWith(`${id}.`))
@@ -1294,7 +1300,7 @@ export async function runAgentLoop(
   // A file receipt cannot confirm a service action. Catalog lookups leave
   // no execution record, so keep the normal answer path after discovery.
   const canConfirmLocalDelivery = (): boolean =>
-    !searchedCatalog && Boolean(params.isLocalFileTurn?.()) && hasConfirmedLocalDelivery(executionHistory)
+    catalogSearchAt === undefined && Boolean(params.isLocalFileTurn?.()) && hasConfirmedLocalDelivery(executionHistory)
 
   const lastQueuedSource = transcript.findLastIndex((message) =>
     message.role !== 'assistant' && message.files?.some((file) => file.inspectionPending)
@@ -1484,7 +1490,8 @@ export async function runAgentLoop(
           !hasUsedOutputRecovery && !hasUsedContextRecovery && !hasUsedStallRecovery && !finishingInstruction &&
           params.initialExecutionHistory === undefined &&
           params.initialTrackedSteps === undefined && trackedSteps.length === 0
-        routineLookup = uninterrupted && isCompleteOptionalLookup(params.catalog, executionHistory)
+        routineLookup = uninterrupted && !hasPendingDiscovery() &&
+          isCompleteOptionalLookup(params.catalog, executionHistory)
         shouldReviewAnswer = !routineLookup && requiresAnswerReview(elapsedMs)
 
         modelResult = await params.callModel(
@@ -1928,7 +1935,7 @@ export async function runAgentLoop(
       for (const { call: toolCall, result: toolResult, records } of batch) {
         executionHistory.push(...records)
         if (toolCall.function.name === CATALOG_SEARCH_TOOL_NAME) {
-          searchedCatalog = true
+          catalogSearchAt = executionHistory.length
         }
 
         // A rejected call may leave no execution record. A later success
