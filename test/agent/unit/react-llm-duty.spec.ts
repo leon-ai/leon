@@ -7142,13 +7142,17 @@ describe('continuous agent loop', () => {
     ])
     const config = { description: 'Access facts.', parameters: { type: 'object', properties: {} } }
     coreMocks.getToolFunctions.mockImplementation((_id: string, tool: string) =>
-      tool === 'memory' ? { read: config, write: config } : { updateOwnerProfile: config, readContextFile: config }
+      tool === 'memory'
+        ? { read: config, write: config, forget: config }
+        : { updateOwnerProfile: config, readContextFile: config }
     )
     coreMocks.getToolSatelliteDevice.mockReturnValue(null)
     const local = buildAgentToolkitPreload(buildAgentToolCatalog(), 'structured_knowledge', [
-      'structured_knowledge.memory.write', 'structured_knowledge.context.updateOwnerProfile'
+      'structured_knowledge.memory.write',
+      'structured_knowledge.memory.forget',
+      'structured_knowledge.context.updateOwnerProfile'
     ])
-    expect(local.functionsByToolName.size).toBe(2)
+    expect(local.functionsByToolName.size).toBe(3)
     expect(hasOnlyCompactTools(local)).toBe(true)
     const broader = buildAgentToolkitPreload(local, 'structured_knowledge', [
       'structured_knowledge.context.readContextFile'

@@ -58,7 +58,12 @@ const MEMORY_FUNCTIONS = [
   MEMORY_READ,
   `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.write`
 ]
-export const COMPACT_MEMORY_FUNCTIONS = new Set([...MEMORY_FUNCTIONS, OWNER_PROFILE_UPDATE])
+// Removal uses the same record IDs and guidance, but stays on demand.
+export const COMPACT_MEMORY_FUNCTIONS = new Set([
+  ...MEMORY_FUNCTIONS,
+  `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.forget`,
+  OWNER_PROFILE_UPDATE
+])
 
 // Budget these additions separately so an oversized command or search
 // cannot displace the default file functions.
