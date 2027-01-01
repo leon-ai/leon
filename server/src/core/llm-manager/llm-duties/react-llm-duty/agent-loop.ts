@@ -76,6 +76,9 @@ import {
 } from './agent-helpers'
 import {
   FILE_INVENTORY,
+  KNOWLEDGE_TOOLKIT,
+  MEMORY_TOOL,
+  OWNER_PROFILE_UPDATE,
   TEXT_FILE_READ,
   TEXT_FILE_WRITE,
   RESULT_TOOLKIT,
@@ -261,10 +264,10 @@ const TOOL_SELECTION = `- Use only the provided tools.
 
 const SOURCE_READING = '- For focused questions, start with file.read options.head or a narrow line range. Batch independent reads. Stop once the facts are established, even on partial pages. Continue only for missing or conflicting facts. For exhaustive work, cover the entire scope without gaps or overlap. Aggregate structured records and verify calculations in tools. Reuse verified results while inputs are unchanged.'
 export const RECENT_FILES = 'When the owner refers to a recent file or previous attachment without naming a path, start with structured_knowledge.sessions.findFiles in the current workspace.'
-const MEMORY_OPERATIONS = `For personal recall, use sufficient relevant_facts directly. When explicitly asked to consult memory, call memory.read even for visible facts. Retry misses with a short query in the owner’s words.
-- Use OWNER.md facts for profile questions. For profile edits or core details like identity and residence, call structured_knowledge.context.updateOwnerProfile with the owner’s exact words and use its verified result.
-- Automatic extraction handles incidental facts, including short-lived changes, after your reply. Respect their time limits and permanent defaults. Never renew facts on recall.
-- For explicit saves, corrections or removals, load only the needed memory functions together. Write new facts directly, read before replacing, and use temporary scope with owner evidence for short-lived facts. A memory mutation disables extraction for the turn, so persist every change in its own scope. Never store guesses, assistant traits or one-turn instructions as owner facts.`
+const MEMORY_OPERATIONS = `Use sufficient relevant_facts directly. Explicit memory checks require ${MEMORY_TOOL}.read even for visible facts. Retry misses with a short query in the owner’s words.
+- Use OWNER.md for profile questions. For profile edits or core details like identity and residence, call ${OWNER_PROFILE_UPDATE} with the owner’s exact words and use its verified result.
+- Incidental facts are extracted after your reply. Respect time limits and permanent defaults. Never renew facts on recall.
+- For explicit memory changes, select missing functions together in the first ${AGENT_TOOLKIT_LOADER_NAME} (toolkit_id="${KNOWLEDGE_TOOLKIT}"). Write new facts directly with functions=["${MEMORY_TOOL}.write"]. Read before replacing. Use ${MEMORY_TOOL}.forget for removals. Memory mutations disable extraction this turn. Save every change in its own scope, using temporary with owner evidence for short-lived facts. Never save guesses, assistant traits or one-turn instructions as owner facts.`
 
 // Keep the first decision focused on execution. Specialist discovery restores the full
 // instructions when a capability needs guidance beyond files and memory.
