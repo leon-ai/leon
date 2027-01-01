@@ -392,11 +392,29 @@ export function localFileLoader(catalog: AgentToolCatalog): OpenAITool | undefin
     return undefined
   }
 
+  // Name the remaining functions of the default file tools so the agent
+  // can select them without loading an entire toolkit to learn their IDs.
+  const additional = files.tools.flatMap(({ id }) => {
+    const prefix = `${FILE_TOOLKIT}.${id}.`
+    if (!DEFAULT_PRELOADED_FILE_FUNCTIONS.some((name) => name.startsWith(prefix))) {
+      return []
+    }
+
+    const functions = TOOLKIT_REGISTRY.getToolFunctions(FILE_TOOLKIT, id, { forAgent: true })
+
+    return Object.keys(functions || {})
+      .filter((name) => !DEFAULT_PRELOADED_FILE_FUNCTIONS.includes(prefix + name))
+      .map((name) => `${id}.${name}`)
+  })
+
   return {
     ...loader,
     function: {
       ...loader.function,
-      description: 'Load missing capabilities by toolkit ID or pass {} for the function index and tracked planning.',
+      description: [
+        'Load by toolkit ID. Pass {} for the index and tracked planning.',
+        ...(additional.length ? [`${FILE_TOOLKIT}: ${additional.join(', ')}`] : [])
+      ].join('\n'),
       parameters: { ...loader.function.parameters, required: [] }
     }
   }

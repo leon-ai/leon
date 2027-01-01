@@ -7060,13 +7060,15 @@ describe('continuous agent loop', () => {
       { toolkitId: 'weather', toolkitName: 'Weather', toolId: 'forecast', toolName: 'Forecast' }
     ])
     const config = { description: 'File operation.', parameters: { type: 'object', properties: {} } }
-    coreMocks.getToolFunctions.mockReturnValue({ read: config, patch: config })
+    coreMocks.getToolFunctions.mockReturnValue({ read: config, patch: config, copyText: config })
     coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
     const catalog = buildAgentToolCatalog()
     const loader = localFileLoader(catalog)
     const general = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
 
     expect(loader?.function.parameters).toEqual({ ...general?.function.parameters, required: [] })
+    expect(loader?.function.description).toContain('file.copyText')
+    expect(loader?.function.description).not.toContain('file.read')
     expect(loader?.function.description).not.toContain('forecast.read')
     expect(general?.function.description).toContain('forecast.read')
     expect(general?.function.parameters['required']).toEqual(['toolkit_id'])
