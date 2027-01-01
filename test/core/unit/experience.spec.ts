@@ -165,6 +165,28 @@ describe('experience retention and adoption', () => {
     expect(manager.load(record.id, 'task', workspace)).not.toBeNull()
   })
 
+  it('skips procedure extraction for a single file lookup and keeps recovery and follow-up work', async () => {
+    vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
+    vi.mocked(runInference).mockResolvedValue({
+      output: JSON.stringify({ experience: null }), usedInputTokens: 1, usedOutputTokens: 1
+    })
+    const inventory = { function: 'file_system.ripgrep.listFiles', status: 'success', observation: 'notes.txt' }
+    const read = { function: 'file_system.file.read', status: 'success', observation: 'Meeting at noon.' }
+    const outcome = await manager.observeTurn({
+      query: 'When is the meeting?', output: 'At noon.', sourceRef: 'session:lookup',
+      executions: [inventory, read]
+    })
+
+    expect(outcome.outcome).toBe('skipped')
+    expect(runInference).not.toHaveBeenCalled()
+    expect(hasExperienceLearningEvidence([
+      { ...inventory, status: 'error', observation: 'Directory listing unavailable.' }, read
+    ])).toBe(true)
+    expect(hasExperienceLearningEvidence([
+      inventory, read, { function: 'file_system.file.patch', status: 'success', observation: 'Updated.' }
+    ])).toBe(true)
+  })
+
   it('skips procedure extraction for personal updates but retains workflows involving other tools', async () => {
     const executions = ['structured_knowledge.memory.write', 'structured_knowledge.context.updateOwnerProfile']
       .map((name) => ({

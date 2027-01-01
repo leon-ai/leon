@@ -14,7 +14,9 @@ import { MAXIMUM_EXPERIENCES } from '@/constants'
 import { getProfilePaths } from '@/core/profile-runtime/profile-paths'
 import { runInference } from '@/core/llm-manager/inference'
 import { InferencePurpose } from '@/core/llm-manager/types'
-import { KNOWLEDGE_TOOLKIT, MEMORY_TOOL, OWNER_PROFILE_UPDATE } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
+import {
+  FILE_INVENTORY, KNOWLEDGE_TOOLKIT, MEMORY_TOOL, OWNER_PROFILE_UPDATE, TEXT_FILE_READ
+} from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import type { AgentSkillContext, ExecutionRecord } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
 import { buildQueryTokenSet } from '@/core/memory-manager/qmd/qmd-retrieval'
 import { SkillDomainHelper } from '@/helpers/skill-domain-helper'
@@ -105,17 +107,30 @@ function isInterfaceFunction(name: string): boolean {
 }
 
 /**
- * Successful personal knowledge lookups and updates belong in memory.
- * Preserve mixed workflows and recovery attempts for procedure learning.
+ * Personal updates and routine file lookups provide facts. Keep mixed
+ * workflows and recovery attempts available for procedure learning.
  */
 export function hasExperienceLearningEvidence(executions: ExecutionRecord[]): boolean {
-  return executions.length >= MINIMUM_WORKFLOW_EXECUTIONS &&
-    executions.some((execution) => execution.status === 'success') &&
-    !executions.every((execution) =>
-      execution.status === 'success' && (
-        execution.function.startsWith(`${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.`) ||
-        execution.function === OWNER_PROFILE_UPDATE
-      ))
+  if (executions.length < MINIMUM_WORKFLOW_EXECUTIONS ||
+      !executions.some((execution) => execution.status === 'success')) {
+    return false
+  }
+
+  if (executions.some((execution) => execution.status !== 'success')) {
+    return true
+  }
+
+  // Finding and reading one file is ordinary discovery. Additional steps
+  // can establish a reusable method even if they are also read-only.
+  if (executions.length === 2 && executions[0]?.function === FILE_INVENTORY &&
+      executions[1]?.function === TEXT_FILE_READ) {
+    return false
+  }
+
+  return executions.some((execution) =>
+    !execution.function.startsWith(`${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.`) &&
+    execution.function !== OWNER_PROFILE_UPDATE
+  )
 }
 
 /**
