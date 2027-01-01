@@ -8107,16 +8107,23 @@ describe('conversation protocol history', () => {
     coreMocks.getToolFunctions.mockImplementation((toolkit: string) =>
       toolkit === memoryTool.toolkit_id ? memoryTool.functions : { read: fileTool.functions.read }
     )
-    coreMocks.hasRecallMemory.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    coreMocks.hasRecallMemory.mockResolvedValueOnce(false)
     const facts = [{ id: 'workshop', content: 'The workshop meets on Fridays.', source: 'explicit_user' }]
-    coreMocks.getOpeningFacts.mockResolvedValueOnce(facts).mockResolvedValueOnce([])
     coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
 
-    for (const input of ['I meet on Fridays.', 'When does the workshop meet?', 'What time is choir?']) {
+    await runFreshRequest('I meet on Fridays.')
+    for (const [input, matches] of [
+      ['When does the workshop meet?', facts],
+      ['What time is choir?', []],
+      ['Which dates in schedule.csv overlap my workshop?', facts],
+      ['Count the rows in schedule.csv.', []]
+    ] as const) {
+      coreMocks.hasRecallMemory.mockResolvedValueOnce(true)
+      coreMocks.getOpeningFacts.mockResolvedValueOnce(matches)
       await runFreshRequest(input)
     }
 
-    const [first, second, unrelated] = coreMocks.prompt.mock.calls
+    const [first, second, unrelated, personalFile, plainFile] = coreMocks.prompt.mock.calls
     const read = 'structured_knowledge__memory__read'
     const write = 'structured_knowledge__memory__write'
 
@@ -8130,6 +8137,10 @@ describe('conversation protocol history', () => {
     expect(second?.[0][2].runtimeContext.relevant_facts).toEqual(facts)
     expect(toolNames(unrelated?.[1].tools)).toEqual([...toolNames(first?.[1].tools), read])
     expect(unrelated?.[0][0].addedToolNames).toEqual([read])
+    expect(personalFile?.[0][2].runtimeContext.relevant_facts).toEqual(facts)
+    expect(toolNames(personalFile?.[1].tools)).toContain('file_system__file__read')
+    expect(toolNames(plainFile?.[1].tools)).toEqual(toolNames(first?.[1].tools))
+    expect(plainFile?.[0][2].runtimeContext.relevant_facts).toBeUndefined()
   })
 
   it('defers speculative recall on reference providers until there is a saved record', async () => {

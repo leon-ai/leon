@@ -211,10 +211,12 @@ export async function preloadDefaultFunctions(
   // Explicit selections and ordinary discovery still support all scopes.
   const references = loading === DeferredToolLoading.ToolReferences && !fileLoader
   const implicitRecall = canChooseDefaults && !selection &&
-    (references || Boolean(fileLoader && !hasWorkspace && !namedFile)) &&
+    (references || Boolean(canAppendDefaults && fileLoader && !hasWorkspace)) &&
     await MEMORY_MANAGER.hasRecallMemory()
   const directRead = canAppendDefaults && (namedMemory || implicitRecall)
   const preloadReferences = references && (lookupToolName || (unbound && namedMemory) || implicitRecall)
+  const openingMemory: string[] = []
+  let openingFacts: OpeningFact[] = []
 
   if (canPreload && (directRead || preloadReferences) &&
       canPreloadLocally(catalog, KNOWLEDGE_TOOLKIT, MEMORY_TOOL)) {
@@ -224,15 +226,24 @@ export async function preloadDefaultFunctions(
       namedMemory && !directRead ? MEMORY_FUNCTIONS : [MEMORY_READ]
     )
     if (evaluateAgentToolkitPreloadCost(catalog, memory, '', estimateTokens).shouldPreload) {
-      catalog = memory
+      const openingRead = directRead
+        ? [...memory.functionsByToolName].find(([, fn]) => fn.qualifiedName === MEMORY_READ)?.[0]
+        : undefined
+
+      if (implicitRecall && openingRead) {
+        openingFacts = await MEMORY_MANAGER.getOpeningFacts(input)
+      }
+
+      // A file can depend on an earlier choice. Keep file-only requests
+      // compact when no saved fact matches the owner's request.
+      if (!namedFile || !implicitRecall || openingFacts.length) {
+        catalog = memory
+        if (openingRead) {
+          openingMemory.push(openingRead)
+        }
+      }
     }
   }
-
-  const openingRead = directRead
-    ? [...catalog.functionsByToolName].find(([, fn]) => fn.qualifiedName === MEMORY_READ)?.[0]
-    : undefined
-  const openingMemory = openingRead ? [openingRead] : []
-  const openingFacts = implicitRecall && openingRead ? await MEMORY_MANAGER.getOpeningFacts(input) : []
 
   // Keep the shared file and recall prefix. Only append a write when the
   // owner can correct a known note without a discovery or lookup round.
