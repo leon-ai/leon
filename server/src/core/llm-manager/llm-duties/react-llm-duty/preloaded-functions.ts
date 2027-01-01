@@ -234,9 +234,9 @@ export async function preloadDefaultFunctions(
         openingFacts = await MEMORY_MANAGER.getOpeningFacts(input)
       }
 
-      // A file can depend on an earlier choice. Keep file-only requests
-      // compact when no saved fact matches the owner's request.
-      if (!namedFile || !implicitRecall || openingFacts.length) {
+      // A named file can depend on an earlier choice. Supply the fact
+      // and leave further lookups or edits to ordinary tool discovery.
+      if (!namedFile || !implicitRecall) {
         catalog = memory
         if (openingRead) {
           openingMemory.push(openingRead)
@@ -247,7 +247,8 @@ export async function preloadDefaultFunctions(
 
   // Keep the shared file and recall prefix. Only append a write when the
   // owner can correct a known note without a discovery or lookup round.
-  if (loading === DeferredToolLoading.AdditionalTools && openingFacts.some((fact) => fact.id)) {
+  if (openingMemory.length && loading === DeferredToolLoading.AdditionalTools &&
+      openingFacts.some((fact) => fact.id)) {
     const candidate = buildAgentToolkitPreload(catalog, KNOWLEDGE_TOOLKIT, MEMORY_FUNCTIONS)
     const added = candidate.tools.slice(catalog.tools.length)
     if (added.length && evaluateAgentToolkitPreloadCost(catalog, candidate, '', estimateTokens).shouldPreload) {
