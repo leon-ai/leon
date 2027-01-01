@@ -49,6 +49,7 @@ const fixture = vi.hoisted(() => ({
   releaseTitle: undefined as (() => void) | undefined,
   titleGate: undefined as Promise<void> | undefined,
   failExtraction: false,
+  proposedHome: undefined as string | undefined,
   rejectProfile: false,
   invalidVerification: false,
   fyiGate: undefined as Promise<void> | undefined,
@@ -174,7 +175,10 @@ async function providerResponse(params: CompletionParams): Promise<{ output: unk
         sourceSubject: 'owner', subject: 'owner',
         content: `The owner lives in ${profile}.`, evidence: `I live in ${profile}.`, scope: 'persistent',
         ...(batched ? { turnIndex: 0 } : {})
-      }] }
+      }, ...(fixture.proposedHome ? [{
+        sourceSubject: 'owner', subject: 'owner',
+        content: 'The owner lives on the coast.', evidence: fixture.proposedHome, scope: 'persistent'
+      }] : [])] }
     } else if (purpose === InferencePurpose.SelfModel) {
       output = JSON.stringify({ retrospection: 'Keep remembered owner facts grounded in their words.' })
     } else if (params.systemPrompt?.startsWith('Verify owner')) {
@@ -203,6 +207,7 @@ beforeEach(async () => {
   fixture.root = await fs.mkdtemp(path.join(os.tmpdir(), 'leon-turn-lifecycle-'))
   fixture.requests = []
   fixture.failExtraction = false
+  fixture.proposedHome = undefined
   fixture.titleGate = undefined
   fixture.releaseTitle = undefined
   fixture.rejectProfile = false
@@ -288,6 +293,67 @@ it('shares one pending extraction across owner turns while retaining every archi
         content: `The owner lives in ${profile}.`,
         sourceRef: expect.stringContaining(`session:${sessionId}:turn:`)
       })
+    ])
+  })
+})
+
+it('shares an explicit stay across chats while extracting only the separate permanent home', async () => {
+  const profile = randomUUID()
+  await createProfile(profile)
+
+  await runWithProfileContext({ profileName: profile }, async () => {
+    const { queue, memory, repository } = fixture.services.get(profile)!
+    const stay = 'I am visiting the coast.'
+    const query = `${stay} I live in ${profile}.`
+    const sessionId = CONVERSATION_SESSION_MANAGER.createSession().id
+    const gate = Promise.withResolvers<void>()
+    const expectedStay = [expect.objectContaining({ content: stay })]
+
+    // The extractor also proposes the stay as a home. Its evidence is
+    // already covered by the temporary save, so it must never become durable.
+    fixture.proposedHome = stay
+    queue.enqueue('occupied maintenance', () => gate.promise)
+
+    try {
+      await runTurnLifecycle({ sessionId, query }, async () => {
+        await memory.remember({
+          scope: 'temporary',
+          kind: 'note',
+          sourceType: 'explicit_user',
+          sourceRef: `session:${sessionId}`,
+          content: stay,
+          metadata: { evidence: stay }
+        })
+
+        return {
+          output: ACCEPTED_ANSWER,
+          data: {
+            finalIntent: 'answer',
+            hasExplicitMemoryWrite: true,
+            executionHistory: [{
+              function: 'structured_knowledge.memory.write',
+              status: 'success',
+              requestedToolInput: JSON.stringify({
+                content: stay, options: { scope: 'temporary', evidence: stay }
+              })
+            }]
+          }
+        } as unknown as LLMDutyResult
+      })
+
+      await completeTurn(profile, true, async (nextSession) => {
+        expect(nextSession).not.toBe(sessionId)
+        expect((await memory.getTemporaryContextSnapshot()).entries).toEqual(expectedStay)
+        expect(repository.listPersistentMirrorRecords()).toEqual([])
+      })
+    } finally {
+      gate.resolve()
+      await queue.whenIdle()
+    }
+
+    expect((await memory.getTemporaryContextSnapshot()).entries).toEqual(expectedStay)
+    expect(repository.listPersistentMirrorRecords()).toEqual([
+      expect.objectContaining({ content: `The owner lives in ${profile}.` })
     ])
   })
 })

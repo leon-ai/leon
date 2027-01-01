@@ -1,4 +1,13 @@
-import type { FinalResponseSignal } from './agent-types'
+import type { ExecutionRecord, FinalResponseSignal } from './agent-types'
+import { MEMORY_FORGET, MEMORY_WRITE } from './agent-constants'
+
+/**
+ * Only successful edits change which owner facts still need extraction.
+ */
+export function isMemoryMutation(execution: ExecutionRecord): boolean {
+  return execution.status === 'success' &&
+    (execution.function === MEMORY_WRITE || execution.function === MEMORY_FORGET)
+}
 
 /**
  * Reads fields from structured agent data when the value is a JSON object.

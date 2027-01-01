@@ -1844,7 +1844,12 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
           ? payload.items : []
       const candidatesByTurn = turns.map((turn, index) => this.parseMemoryCandidates({
         items: batched ? items.filter((item) => item?.['turnIndex'] === index) : items
-      }, turn.userMessage))
+      }, turn.userMessage).filter((candidate) =>
+        !turn.persistentEvidence || (
+          candidate.scope === 'persistent' &&
+          turn.persistentEvidence.some((text) => text.includes(candidate.evidence))
+        )
+      ))
 
       // If several turns correct the same existing record, only the latest
       // supported correction can replace it. Applying the oldest first would

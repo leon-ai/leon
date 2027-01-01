@@ -132,7 +132,7 @@ import {
   formatAgentInferencePolicyForLog,
   type AgentInferencePolicy
 } from './react-llm-duty/agent-policy'
-import { asRecord, parseToolCallArguments } from './react-llm-duty/agent-utils'
+import { asRecord, isMemoryMutation, parseToolCallArguments } from './react-llm-duty/agent-utils'
 import {
   runToolExecution,
   getToolDisplayContext,
@@ -1185,12 +1185,7 @@ export class ReActLLMDuty extends LLMDuty {
         agentTurn?.cancelExecutions()
       }
 
-      this.hasExplicitMemoryWrite = executionHistory.some(
-        (execution) =>
-          execution.status === 'success' &&
-          (execution.function === 'structured_knowledge.memory.write' ||
-            execution.function === 'structured_knowledge.memory.forget')
-      )
+      this.hasExplicitMemoryWrite = executionHistory.some(isMemoryMutation)
 
       if (result.intent !== 'answer' && result.intent !== 'cancelled') {
         const checkpoint = saveCheckpoint({ transcript: result.transcript, trackedSteps, executionHistory }, result.answer)

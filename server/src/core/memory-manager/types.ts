@@ -122,6 +122,8 @@ export interface RecallResult {
 }
 
 export interface MemoryExtractionTurn {
+  // After a temporary write, only these untouched passages may support durable facts.
+  persistentEvidence?: string[]
   onMemoryChange?: (change: MemoryChange) => void
   userMessage: string
   assistantMessage: string

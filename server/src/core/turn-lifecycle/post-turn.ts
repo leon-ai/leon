@@ -5,6 +5,9 @@ import type { MemoryChange } from '@/core/llm-manager/memory-activity-contract'
 import { MEMORY_MANAGER, SELF_MODEL_MANAGER, EXPERIENCE_MANAGER, POST_TURN_MAINTENANCE_QUEUE, PULSE_MANAGER } from '@/core'
 import type { ExecutionRecord, FinalPhaseIntent } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
 import { hasExperienceLearningEvidence } from '@/core/experience-manager/experience-manager'
+import { MEMORY_WRITE } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
+import { asRecord, isMemoryMutation, parseToolCallArguments } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-utils'
+import { buildQueryTokenSet } from '@/core/memory-manager/qmd/qmd-retrieval'
 import type { LLMDutyResult } from '@/core/llm-manager/llm-duty'
 import { normalizeOwnerProfileToolExecutions } from './turn-result'
 import type { PostTurnMaintenanceTaskPreparer } from './post-turn-maintenance-queue'
@@ -28,8 +31,43 @@ export function scheduleHistoryCompaction(prepare: PostTurnMaintenanceTaskPrepar
 }
 
 /**
+ * A temporary save may cover only part of the owner's message. Keep the
+ * original text for attribution, but accept durable evidence only outside
+ * the saved quotes. Never replay removals, corrections or unknown edits.
+ */
+function getRemainingPersistentEvidence(query: string, executions: ExecutionRecord[]): string[] {
+  const edits = executions.filter(isMemoryMutation)
+  if (!edits.length) {
+    return []
+  }
+
+  let parts = [query]
+  for (const edit of edits) {
+    if (edit.function !== MEMORY_WRITE || !edit.requestedToolInput) {
+      return []
+    }
+
+    const input = parseToolCallArguments(edit.requestedToolInput)
+    const options = asRecord(input?.['options'])
+    const quote = options?.['evidence']
+    if (options?.['scope'] !== 'temporary' || options['supersedesItemId'] ||
+        typeof quote !== 'string' || !quote.trim()) {
+      return []
+    }
+
+    const remaining = parts.flatMap((part) => part.split(quote))
+    if (remaining.length !== parts.length + 1) {
+      return []
+    }
+
+    parts = remaining
+  }
+
+  return parts.filter((part) => buildQueryTokenSet(part).size > 0)
+}
+
+/**
  * Schedules owner-turn maintenance after the answer has been persisted and delivered.
- * Explicit memory mutations must not be repeated by automatic extraction.
  */
 export function schedulePostTurn(
   { sessionId, responseId, query, result, onActivity }: CompletedAgentTurn
@@ -73,11 +111,15 @@ export function schedulePostTurn(
     toolExecutions
   }))
 
-  if (result?.data?.['hasExplicitMemoryWrite'] !== true && finalIntent !== 'cancelled' && finalIntent !== 'error') {
+  const persistentEvidence = result?.data?.['hasExplicitMemoryWrite'] === true
+    ? getRemainingPersistentEvidence(query, executions)
+    : undefined
+  if (persistentEvidence?.length !== 0 && finalIntent !== 'cancelled' && finalIntent !== 'error') {
     const changes: MemoryChange[] = []
     POST_TURN_MAINTENANCE_QUEUE.enqueueBatch('memory extraction', {
       changes, onActivity, onMemoryChange: (change: MemoryChange) => changes.push(change),
       userMessage: query, assistantMessage: output, sentAt, toolExecutions,
+      ...(persistentEvidence ? { persistentEvidence } : {}),
       sourceRef: `session:${sessionId}:turn:${getTurnTimingContext()?.turnId ?? sentAt}`
     }, MEMORY_EXTRACTION_MAX_BATCH_TURNS, async (turns) => {
       const startedAt = Date.now()
