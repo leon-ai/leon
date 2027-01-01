@@ -7018,6 +7018,30 @@ describe('continuous agent loop', () => {
     expect(localFileLoader(catalog)).toBeUndefined()
   })
 
+  it('budgets local reads by the guidance and parameters included in the opening', () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' }
+    ])
+    const guidance = 'Inspect the file before editing. '.repeat(500)
+    const read = {
+      description: 'Read a file.',
+      progressive_guidance: guidance,
+      parameters: { type: 'object', properties: {} }
+    }
+    coreMocks.getToolFunctions.mockReturnValue({ read })
+    const catalog = buildAgentToolCatalog()
+    const estimate = (value: string): number => value.length
+    const name = 'file_system__file__read'
+
+    expect(preloadLocalFileTools(catalog, estimate).functionsByToolName.has(name)).toBe(true)
+    expect(preloadLocalFileTools(catalog, estimate, true).functionsByToolName.has(name)).toBe(false)
+
+    coreMocks.getToolFunctions.mockReturnValue({
+      read: { ...read, parameters: { ...read.parameters, description: guidance } }
+    })
+    expect(preloadLocalFileTools(catalog, estimate).functionsByToolName.has(name)).toBe(false)
+  })
+
   it('keeps local memory updates compact and restores general guidance for wider profile access', () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'structured_knowledge', toolkitName: 'Knowledge', toolId: 'memory', toolName: 'Memory' },

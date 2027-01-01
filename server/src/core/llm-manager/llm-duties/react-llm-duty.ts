@@ -151,7 +151,7 @@ import {
   AGENT_INTERACTION_SYSTEM_PROMPT,
   LOCAL_FILE_SYSTEM_PROMPT,
   RECENT_FILES,
-  localToolParameters,
+  localOpeningTool,
   AgentModelProviderError,
   AgentModelResponseTimeoutError,
   buildAgentConnectionGuidance,
@@ -803,14 +803,7 @@ export class ReActLLMDuty extends LLMDuty {
         for (const tool of catalog.tools) {
           const callable = catalog.functionsByToolName.get(tool.function.name)
           if (callable) {
-            openingTools.set(tool.function.name, {
-              ...tool,
-              function: {
-                ...tool.function,
-                ...(compactOpening ? { description: callable.functionConfig.description } : {}),
-                parameters: localToolParameters(callable)
-              }
-            })
+            openingTools.set(tool.function.name, localOpeningTool(tool, callable, compactOpening))
           }
         }
       }

@@ -33,7 +33,8 @@ import {
   type AgentToolSelection,
   buildAgentToolCatalog,
   buildAgentToolkitPreload,
-  evaluateAgentToolkitPreloadCost
+  evaluateAgentToolkitPreloadCost,
+  localOpeningTool
 } from './agent-loop'
 import type { LLMCaller } from './agent-types'
 import { BROWSER_INSPECT } from './browser-evidence'
@@ -254,6 +255,27 @@ export function preloadLocalFileTools(
   let candidate = buildAgentToolkitPreload(catalog, FILE_TOOLKIT, DEFAULT_PRELOADED_FILE_FUNCTIONS)
   const entries = hasWorkspace ? [RECENT_FILE_LOOKUP, LOCAL_COMMAND] : [LOCAL_COMMAND]
 
+  // Workspace requests retain full guidance. Compact openings only send the
+  // local schemas, so charge those against the routing call they can save.
+  const routingBudget = estimateTokens(JSON.stringify(catalog.tools))
+  const fits = (preloaded: AgentToolCatalog): boolean => {
+    if (hasWorkspace) {
+      return evaluateAgentToolkitPreloadCost(catalog, preloaded, '', estimateTokens).shouldPreload
+    }
+
+    const added = preloaded.tools.slice(catalog.tools.length).map((tool) => {
+      const callable = preloaded.functionsByToolName.get(tool.function.name)
+
+      return callable ? localOpeningTool(tool, callable, true) : tool
+    })
+
+    return estimateTokens(JSON.stringify(added)) <= routingBudget
+  }
+
+  if (!fits(candidate)) {
+    return catalog
+  }
+
   // Prioritize explicitly requested content search when the tool budget
   // cannot fit both search and shell commands alongside file operations.
   if (namedFileTools.includes(FILE_SEARCH_TOOL)) {
@@ -266,14 +288,12 @@ export function preloadLocalFileTools(
     }
 
     const combined = buildAgentToolkitPreload(candidate, toolkitId, [qualifiedName])
-    if (evaluateAgentToolkitPreloadCost(catalog, combined, '', estimateTokens).shouldPreload) {
+    if (fits(combined)) {
       candidate = combined
     }
   }
 
-  const cost = evaluateAgentToolkitPreloadCost(catalog, candidate, '', estimateTokens)
-
-  return cost.shouldPreload ? candidate : catalog
+  return candidate
 }
 
 /**

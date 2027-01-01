@@ -748,10 +748,29 @@ export function buildAgentToolCatalog(
 }
 
 /**
+ * Budget and send the same local function contracts. Compact requests
+ * omit the progressive instructions supplied during general discovery.
+ */
+export function localOpeningTool(
+  tool: OpenAITool,
+  callable: AgentCallableFunction,
+  compact: boolean
+): OpenAITool {
+  return {
+    ...tool,
+    function: {
+      ...tool.function,
+      ...(compact ? { description: callable.functionConfig.description } : {}),
+      parameters: localToolParameters(callable)
+    }
+  }
+}
+
+/**
  * Keep delivery metadata in the model contract. The worker only accepts
  * registered file arguments and cannot decide when to publish an answer.
  */
-export function localToolParameters(callable: AgentCallableFunction): Record<string, unknown> {
+function localToolParameters(callable: AgentCallableFunction): Record<string, unknown> {
   const { parameters } = callable.functionConfig
   if (callable.qualifiedName !== TEXT_FILE_WRITE) {
     return parameters
