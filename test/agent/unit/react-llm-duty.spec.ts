@@ -6877,7 +6877,10 @@ describe('continuous agent loop', () => {
     expect(turn).toBe(2)
   })
 
-  it('shares the discovery budget across tools without function guidance and restores selected functions', async () => {
+  it.each([
+    { local: false, description: 'loads tools that fit the shared discovery budget' },
+    { local: true, description: 'keeps oversized local toolkit discovery selective' }
+  ])('$description and restores selected functions', async ({ local }) => {
     coreMocks.getFlattenedTools.mockReturnValue([
       {
         toolkitId: 'files', toolkitName: 'Files', toolId: 'local', toolName: 'Local',
@@ -6906,6 +6909,7 @@ describe('continuous agent loop', () => {
     await runAgentLoop({
       transcript: [{ role: 'user', content: 'Check my active shares.' }],
       catalog,
+      isLocalFileTurn: () => local,
       callModel: async (messages, tools) => {
         turn += 1
         if (turn === 1) {
@@ -6913,11 +6917,11 @@ describe('continuous agent loop', () => {
         }
 
         const names = tools.map((tool) => tool.function.name)
-        expect(names).toContain('files__local__read')
+        expect(names.includes('files__local__read')).toBe(!local)
         expect(names).not.toContain('files__sharing__stop')
         if (turn === 2) {
           expect(names).not.toContain('files__sharing__list')
-          expect(messages.at(-1)?.content).not.toContain('Inspect local files.')
+          expect(messages.at(-1)?.content?.includes('Inspect local files.')).toBe(local)
           expect(messages.at(-1)?.content).toContain('Share selected files.')
           expect(messages.at(-1)?.content).toContain('sharing.list')
           expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).not.toContain('Keep the host online.')
@@ -6939,7 +6943,9 @@ describe('continuous agent loop', () => {
     expect(turn).toBe(3)
     const selected = [...catalog.functionsByToolName.values()].map((fn) => fn.qualifiedName)
     const resumed = buildAgentToolCatalog(null, catalog.loadedToolkitIds, true, selected, catalog.loadedToolNames)
-    expect([...resumed.functionsByToolName.keys()]).toEqual(['files__local__read', 'files__sharing__list'])
+    expect([...resumed.functionsByToolName.keys()]).toEqual(
+      local ? ['files__sharing__list'] : ['files__local__read', 'files__sharing__list']
+    )
   })
 
   it('selectively loads large function contracts and preserves the selection on resume', async () => {

@@ -725,7 +725,7 @@ export function buildAgentToolCatalog(
         ? { functionNames: restoredFunctions }
         : {}),
       ...(progressiveToolkitLoading && restoredTools ? { toolNames: restoredTools } : {}),
-      discover: progressiveToolkitLoading && !restoredFunctions
+      ...(progressiveToolkitLoading && !restoredFunctions ? { discover: 'tools' } : {})
     })
   }
 
@@ -825,7 +825,7 @@ export function buildAgentToolkitPreload(
     candidate,
     toolkitId,
     undefined,
-    functionNames ? { functionNames: new Set(functionNames) } : { discover: true }
+    functionNames ? { functionNames: new Set(functionNames) } : { discover: 'tools' }
   )
 
   return candidate
@@ -1052,11 +1052,16 @@ function loadToolkitFunctions(
   catalog: AgentToolCatalog,
   toolkitId: string,
   onlyToolId?: string,
-  options: { discover?: boolean, functionNames?: ReadonlySet<string>, toolNames?: Set<string> } = {}
+  options: {
+    discover?: 'tools' | 'toolkit'
+    functionNames?: ReadonlySet<string>
+    toolNames?: Set<string>
+  } = {}
 ): number {
   let loadedFunctionCount = 0
   let remainingDirectLoadChars = AGENT_DIRECT_TOOL_LOAD_MAX_CHARS
   const callableToolIds = new Set<string>()
+  const directTools = []
 
   for (const tool of TOOLKIT_REGISTRY.getFlattenedTools({
     includeConnectionSetup: true
@@ -1096,13 +1101,24 @@ function loadToolkitFunctions(
           total + JSON.stringify(addToolCallTitleParameter(config.parameters)).length,
         0)
 
-      if (contractChars > remainingDirectLoadChars) {
+      if (options.discover === 'tools' && contractChars > remainingDirectLoadChars) {
         continue
       }
 
       remainingDirectLoadChars -= contractChars
     }
 
+    directTools.push({ tool, functions })
+  }
+
+  // For a broad local lookup, a partial toolkit can activate unrelated
+  // specialists just because their schemas fit first. Keep the index until
+  // the model selects a tool or functions that serve the request.
+  if (remainingDirectLoadChars < 0) {
+    directTools.length = 0
+  }
+
+  for (const { tool, functions } of directTools) {
     for (const [functionName, functionConfig] of Object.entries(functions)) {
       const qualifiedName = `${tool.toolkitId}.${tool.toolId}.${functionName}`
       if (options.functionNames && !options.functionNames.has(qualifiedName)) {
@@ -3679,7 +3695,9 @@ async function executeAgentToolCall(
       params.catalog,
       toolkitId,
       typeof toolId === 'string' ? toolId : undefined,
-      selected.length ? { functionNames: new Set(selected) } : { discover: true }
+      selected.length
+        ? { functionNames: new Set(selected) }
+        : { discover: !toolId && selectedTools.length > 1 && params.isLocalFileTurn?.() ? 'toolkit' : 'tools' }
     )
 
     // Selecting more functions must not repeatedly append full context files.
