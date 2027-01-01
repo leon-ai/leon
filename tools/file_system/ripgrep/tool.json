@@ -3,7 +3,7 @@
   "tool_id": "ripgrep",
   "toolkit_id": "file_system",
   "name": "ripgrep",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Fast, bounded, read-only local content search and file discovery with ripgrep. Prefer over shell rg/grep/find for filesystem search.",
   "icon_name": "file-search-line",
   "distribution": "built-in",
@@ -32,14 +32,14 @@
   "functions": {
     "search": {
       "read_only": true,
-      "description": "Search local file contents using ripgrep and return matching text with 1-based starting lines, paths and byte offsets.",
+      "description": "Search local file contents with ripgrep. Matches include text, paths, 1-based start lines and byte offsets.",
       "progressive_guidance": "Choose files for filenames only; rg stops at the first match in each file. Choose count for totals without collecting lines. Match records contain path, lines, line_number, absolute_offset and submatches. Use line_number with file.read for surrounding text. Offsets are in bytes. Enable multiline for patterns spanning line breaks. Use maxBytesPerFile only for prefix searches such as file headers. A complete result with summary.maxBytesPerFile covers only the requested prefixes, and the last line can be partial. Recursively encountered binary content is skipped. Check preview.truncated and query retained matches with tool_executions.read before repeating a search.",
       "parameters": {
         "type": "object",
         "properties": {
           "pattern": {
             "type": "string",
-            "description": "Literal text by default. Set options.regex=true for a Rust regex. Passed as data, never shell code."
+            "description": "Literal data by default, never shell code. Use options.regex for Rust regex."
           },
           "paths": {
             "type": "array",
@@ -49,7 +49,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Existing local file/directory paths. Prefer absolute paths; relative paths resolve against the tool process working directory."
+            "description": "Existing files or directories. Prefer absolute paths. Relative paths use the tool working directory."
           },
           "options": {
             "type": "object",
@@ -60,33 +60,33 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Include/exclude rg globs, e.g. *.ts or !vendor/**. Explicit include globs override ignore rules."
+                "description": "rg globs (*.ts, !vendor/**). Explicit includes override ignore rules."
               },
               "hidden": {
                 "type": "boolean",
-                "description": "Include hidden files and directories. Default false."
+                "description": "Include hidden files and folders. Default false."
               },
               "noIgnore": {
                 "type": "boolean",
-                "description": "Disable ignore rules. Default false; use only for an explicitly requested scope."
+                "description": "Bypass ignore rules only for explicit scope. Default false."
               },
               "ignoreCase": {
                 "type": "boolean",
-                "description": "Ignore case in file filters and content matching. Default false for search, true for listFiles."
+                "description": "Case-insensitive filters and content. Default false."
               },
               "regex": {
                 "type": "boolean",
-                "description": "Interpret pattern as a Rust regex. Default false (literal text)."
+                "description": "Use Rust regex. Default false (literal)."
               },
               "multiline": {
                 "type": "boolean",
-                "description": "Allow a literal or regex match to span lines. Default false. In regex mode use (?s) for dot to match newlines."
+                "description": "Match across lines. Default false. Regex dot needs (?s) to match newlines."
               },
               "maxBytesPerFile": {
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 9007199254740991,
-                "description": "Search only the first N bytes of each file. Omit to search whole files."
+                "description": "Search first N bytes per file. Omit for whole files."
               },
               "resultMode": {
                 "type": "string",
@@ -95,7 +95,7 @@
                   "files",
                   "count"
                 ],
-                "description": "matches (default) returns text and locations. files returns each matching file once. count returns matching lines, or individual occurrences when multiline is true."
+                "description": "matches (default) gives text and locations. files gives unique paths. count totals matching lines, or occurrences if multiline."
               }
             },
             "additionalProperties": false
