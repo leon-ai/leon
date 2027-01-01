@@ -258,7 +258,7 @@ export async function interpretIntroduction(step: IntroductionStep, input: strin
     callModel: async (messages, tools, call) => {
       const schema = call.isCompletionReview ? AGENT_COMPLETION_REVIEW_SCHEMA : RESULT
       const prompt = call.isCompletionReview
-        ? 'Review the proposed structured onboarding answer using the supplied review instructions. Return only the verdict.'
+        ? ['Review the proposed structured onboarding answer. Return only the verdict.', call.reviewInstructions].join('\n')
         : (search ? SEARCH_PROMPT : CONVERSATION_PROMPT) + '\n' + EXTRACTION_PROMPT
       const canSearch = search && refine && searches < MAX_SEARCH_CALLS && call.remainingIterations !== 1
       const firstSearch = search && searches === 0

@@ -3873,13 +3873,13 @@ describe('continuous agent loop', () => {
     ]
     const callModel = vi.fn()
       .mockResolvedValueOnce({ textContent: 'The revised graphic is ready.' })
-      .mockImplementationOnce(async (messages: AgentToolTranscriptMessage[]) => {
+      .mockImplementationOnce(async (messages: AgentToolTranscriptMessage[], _tools, options) => {
         const review = messages.at(-2)!
         const evidence = JSON.parse(review.content)
         expect(evidence.creative_preview).toMatchObject({ tool_call_id: 'current',
           function: preview.qualifiedName, image_count: mode === 'unavailable' ? 0 : 3 })
         expect(evidence.creative_appearance).toEqual({ colorScheme: 'dark', accentColor: '#1c75db' })
-        expect(evidence.review_instructions).toContain('<creative_direction>')
+        expect(options.reviewInstructions).toContain('<creative_direction>')
         expect(review.role === 'user' ? review.files ?? [] : []).toEqual(
           mode === 'unavailable' ? [] : [frames[0], frames[2], frames[4]]
         )
@@ -5169,8 +5169,10 @@ describe('continuous agent loop', () => {
     const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
 
     expect(review.review_intent).toBe('clarification')
-    expect(review.review_instructions).toContain('<clarification_review>')
-    expect(review.review_instructions).not.toContain(INTERACTION_APPROVAL)
+    const instructions = callModel.mock.calls[1]![2].reviewInstructions
+    expect(instructions).toContain('<clarification_review>')
+    expect(instructions).not.toContain(INTERACTION_APPROVAL)
+    expect(callModel.mock.calls[4]![2].reviewInstructions).toContain('<completion_review>')
 
     const answerReviewMessages = callModel.mock.calls[4]![0] as AgentToolTranscriptMessage[]
 
@@ -5196,8 +5198,8 @@ describe('continuous agent loop', () => {
         ],
         catalog: createCatalog(), callModel, executeFunction: vi.fn(), loadAgentSkill: async () => null
       })
-      const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
-      expect(review.review_instructions.includes(INTERACTION_APPROVAL)).toBe(name !== CALLABLE_TOOL_NAME)
+      const instructions = callModel.mock.calls[1]![2].reviewInstructions
+      expect(instructions.includes(INTERACTION_APPROVAL)).toBe(name !== CALLABLE_TOOL_NAME)
     }
   )
 
@@ -7838,6 +7840,14 @@ describe('conversation protocol history', () => {
 
     const initial = coreMocks.prompt.mock.calls[0]
     const next = coreMocks.prompt.mock.calls.at(-1)
+    if (paused) {
+      const [messages, params] = coreMocks.prompt.mock.calls[1]!
+      expect(params.systemPrompt).toContain('<clarification_review>')
+      expect(params.systemPrompt).not.toContain(reply.message)
+      expect(JSON.stringify(messages)).not.toContain('<clarification_review>')
+      expect(JSON.parse(messages.at(-1).content).proposed_ending).toBe(reply.message)
+    }
+
     expect(next?.[0].slice(0, initial?.[0].length)).toEqual(initial?.[0])
     expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
     expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
@@ -8195,7 +8205,8 @@ describe('agent automatic compaction', () => {
     })
     coreMocks.getAgentNativeModelCapabilities.mockResolvedValueOnce({ contextWindowTokens: 16_384 })
     const answer = 'The verified receipt is release-42.'
-    const review = JSON.stringify({ completion_review: true, review_instructions: 'Verify the exact receipt against the tool evidence.' })
+    const instructions = 'Verify the exact receipt against the tool evidence.'
+    const review = JSON.stringify({ completion_review: true, proposed_ending: answer })
     const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Report the verified receipt.' }]
     for (let index = 0; index < 8; index += 1) {
       transcript.push(
@@ -8214,7 +8225,7 @@ describe('agent automatic compaction', () => {
     const duty = new ReActLLMDuty({ input: 'Report the verified receipt.' })
     Object.assign(duty, { writeAgentPromptLog: vi.fn() })
 
-    await duty['callAgentModel'](transcript, 'Follow the review instructions.', tools, {
+    await duty['callAgentModel'](transcript, instructions, tools, {
       isRecoveryAttempt: false, isCompletionReview: true,
       isCompletionReviewRetry: true, isContextRecoveryAttempt: true
     }, {
@@ -8229,6 +8240,7 @@ describe('agent automatic compaction', () => {
     expect(messages).toContainEqual({ role: 'assistant', content: answer })
     expect(messages).toContainEqual({ role: 'user', content: review })
     expect(messages.at(-1)).toEqual({ role: 'user', content: review })
+    expect(params.systemPrompt).toContain(instructions)
     expect(JSON.stringify(messages)).toContain('/tmp/receipt.log')
     expect(params.tools).toEqual(tools)
     expect(params.toolChoice).toBe('none')

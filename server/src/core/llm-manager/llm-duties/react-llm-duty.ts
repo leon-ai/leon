@@ -887,6 +887,7 @@ export class ReActLLMDuty extends LLMDuty {
           if (options.isCompletionReview) {
             const reviewPrompt = [
               REVIEW_SYSTEM_PROMPT,
+              options.reviewInstructions,
               ...(activeSkill ? [activeSkill.instructions] : [])
             ].join('\n\n')
 

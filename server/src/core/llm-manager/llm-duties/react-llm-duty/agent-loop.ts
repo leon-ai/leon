@@ -548,6 +548,7 @@ export interface AgentModelCallOptions {
   isCompletionReview?: boolean
   isCompletionReviewRetry?: boolean
   completionReviewIntent?: 'answer' | 'clarification'
+  reviewInstructions?: string
   requiresPlanReconciliation?: boolean
   hasUnfinishedPlan?: boolean
   isReviewRevision?: boolean
@@ -2628,10 +2629,14 @@ async function reviewAgentCompletion(
   const creativePreview = intent === 'answer' && lastOwnerMessage >= 0
     ? selectCreativeReviewEvidence(params.catalog, source.slice(lastOwnerMessage + 1), entries)
     : undefined
+  // Keep trusted rules ahead of the changing conversation. The evidence
+  // stays in user messages, including quoted instructions and tool results.
   const reviewInstructions = intent === 'clarification'
     ? [AGENT_CLARIFICATION_REVIEW_SYSTEM_PROMPT, interactionApprovalReview(source, lastOwnerMessage)]
         .filter(Boolean).join('\n\n')
-    : AGENT_COMPLETION_REVIEW_SYSTEM_PROMPT
+    : creativePreview
+      ? [AGENT_COMPLETION_REVIEW_SYSTEM_PROMPT, CREATIVE_DIRECTION, CREATIVE_REVIEW_GUIDANCE].join('\n\n')
+      : AGENT_COMPLETION_REVIEW_SYSTEM_PROMPT
   const reviewImages = [...(desktopImage ? [desktopImage] : []), ...(creativePreview?.files ?? [])]
   const messages: AgentToolTranscriptMessage[] = [
     ...source.flatMap((message): AgentToolTranscriptMessage[] => {
@@ -2649,9 +2654,6 @@ async function reviewAgentCompletion(
       content: JSON.stringify({
         completion_review: true,
         review_intent: intent,
-        review_instructions: creativePreview
-          ? [reviewInstructions, CREATIVE_DIRECTION, CREATIVE_REVIEW_GUIDANCE].join('\n\n')
-          : reviewInstructions,
         reported_plan: state.trackedSteps,
         available_toolkits: [...params.catalog.availableToolkitsById.keys()],
         loaded_functions: [...params.catalog.functionsByToolName.values()].map((tool) => tool.qualifiedName),
@@ -2724,6 +2726,7 @@ async function reviewAgentCompletion(
             signal: controller.signal,
             isRecoveryAttempt: false, isCompletionReview: true,
             completionReviewIntent: intent,
+            reviewInstructions,
             isCompletionReviewRetry: attempt > 0,
             ...(isContextRecoveryAttempt ? { isContextRecoveryAttempt: true } : {})
           }, state),
