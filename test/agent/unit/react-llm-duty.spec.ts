@@ -8719,25 +8719,42 @@ describe('agent automatic compaction', () => {
     expect(params.data).toMatchObject({ type: 'object', required: expect.arrayContaining(['reason', 'status']) })
   })
 
-  it('keeps clock and mood changes outside reusable duty rules', () => {
-    const persona = Object.assign(Object.create(Persona.prototype), {
-      contextInfo: 'Clock one', whoYouAre: 'Owner facts', whatYouDo: 'Profile facts',
-      personalityRules: 'Style rules', _mood: { description: 'Calm' }
-    }) as Persona
-    const options = {
-      cacheFriendly: true, includeRuntimeContext: false, includeMood: true
-    }
-    const rules = persona.getCompactDutySystemPrompt('Complete the request.', options)
-    const context = persona.getDutyRuntimeContext({ includeMood: true })
-    Object.assign(persona, { contextInfo: 'Clock two', _mood: { description: 'Curious' } })
+  it.each(['lean', 'full'] as const)(
+    'keeps personality in the %s prompt while clock and mood change separately',
+    (profile) => {
+      const persona = Object.assign(Object.create(Persona.prototype), {
+        contextInfo: 'Clock one',
+        whoYouAre: 'Owner facts',
+        whatYouDo: 'Profile facts',
+        _mood: { description: 'Calm' }
+      }) as Persona
+      const options = {
+        profile,
+        cacheFriendly: true,
+        includeRuntimeContext: false,
+        includePersonality: true,
+        includeMood: true
+      }
+      const duty = 'Complete the request.'
+      const rules = persona.getCompactDutySystemPrompt(duty, options)
+      const context = persona.getDutyRuntimeContext({ includeMood: true })
 
-    expect(persona.getCompactDutySystemPrompt('Complete the request.', options)).toBe(rules)
-    expect(rules).not.toContain('Clock one')
-    expect(rules).not.toContain('Calm')
-    expect(context).toContain('Clock one')
-    expect(persona.getDutyRuntimeContext({ includeMood: true })).toContain('Clock two')
-    expect(persona.getDutyRuntimeContext({ includeMood: true })).toContain('Curious')
-  })
+      expect(rules).not.toBe(persona.getCompactDutySystemPrompt(duty, {
+        ...options,
+        includePersonality: false
+      }))
+      expect(rules).not.toContain('Clock one')
+      expect(rules).not.toContain('Calm')
+      expect(context).toContain('Clock one')
+      expect(context).toContain('Calm')
+
+      Object.assign(persona, { contextInfo: 'Clock two', _mood: { description: 'Curious' } })
+
+      expect(persona.getCompactDutySystemPrompt(duty, options)).toBe(rules)
+      expect(persona.getDutyRuntimeContext({ includeMood: true })).toContain('Clock two')
+      expect(persona.getDutyRuntimeContext({ includeMood: true })).toContain('Curious')
+    }
+  )
 
   it('appends only changed runtime state while preserving the complete reusable history', () => {
     const transcript: AgentToolTranscriptMessage[] = [

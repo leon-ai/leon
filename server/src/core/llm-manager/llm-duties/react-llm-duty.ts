@@ -809,6 +809,7 @@ export class ReActLLMDuty extends LLMDuty {
       const fileSystemPrompt = fileLoader
         ? PERSONA.getCompactDutySystemPrompt(localInstructions, {
             profile: 'lean',
+            includePersonality: true,
             cacheFriendly: true,
             includeRuntimeContext: false
           })
