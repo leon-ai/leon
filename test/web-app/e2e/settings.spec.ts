@@ -375,6 +375,30 @@ for (const theme of ['light', 'dark']) {
   })
 }
 
+test('navigates the same runs across evaluation charts and restores the full history', async ({ page, ui }) => {
+  const history = Array.from({ length: 40 }, (_, index): EvaluationRun => ({
+    id: String(index), sha: `commit-${index}`, recordedAt: Date.UTC(2030, 0, 1, index),
+    model: 'fixture', reasoning: 'medium',
+    cases: [{ scenario: 'lookup', status: 'Passed', baseline: null, measured: null, samples: 1 }]
+  }))
+  await page.route('**/api/v1/insights/evaluations**', async (route) => {
+    expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
+    await route.fulfill({ json: projectEvaluationHistory(history, {}) })
+  })
+  await page.goto('insights/evaluations')
+
+  const slider = page.getByRole('slider', { name: 'First run in charts' })
+  const outcomes = page.getByRole('figure', { name: 'Evaluation outcomes' })
+
+  await outcomes.getByText('View data').click()
+  await expect(outcomes.getByRole('rowheader').first()).toContainText('commit-10')
+  await slider.press('Home')
+  await expect(outcomes.getByRole('rowheader').last()).toContainText('commit-29')
+  await page.getByRole('button', { name: 'Chart range · 30 runs' }).click()
+  await page.getByRole('menuitemradio', { name: 'All runs' }).click()
+  await expect(outcomes.getByRole('rowheader')).toHaveCount(history.length)
+})
+
 test('shows evaluation medians and observed ranges alongside historical measurements', async ({ page, ui }) => {
   const measured = {
     inputTokens: 2_000, cachedInputTokens: 800, uncachedInputTokens: 1_200, peakInputTokens: 1_400,
@@ -402,7 +426,7 @@ test('shows evaluation medians and observed ranges alongside historical measurem
       speed: 'fast', tiers: ['priority'], served: ['fixture'], baselineSha: previous.sha,
       cases: [{ ...lookup, status: 'Failed', samples: observations.length, observations,
         details: observations.map((_, index) => ({
-          passed: index !== 0, wallMs: 1_200, toolCalls: 2, firstToolMs: 25, costUSD: null
+          passed: index !== 0, wallMs: 1_200, toolCalls: 2, firstToolMs: 25, costUSD: 0.01
         })) }]
     }
     const benchmark = new URL(route.request().url()).searchParams.get('benchmark') === 'mini' ? 'mini' : 'quick'
@@ -424,7 +448,17 @@ test('shows evaluation medians and observed ranges alongside historical measurem
   await expect(runs).toContainText('Baseline ' + previous.sha)
   await expect(runs).toContainText('fixture · priority')
   await expect(runs.getByRole('row')).toHaveCount(2)
-  await expect(page.getByRole('figure', { name: 'Task success', exact: true })).toBeVisible()
+  const figures = page.getByRole('figure')
+  const success = page.getByRole('figure', { name: 'Task success', exact: true })
+
+  for (const figure of await figures.all()) {
+    await figure.scrollIntoViewIfNeeded()
+    await expect(figure.locator('canvas')).toBeVisible()
+  }
+
+  await expect(success.locator('canvas')).toHaveCount(0)
+  await success.scrollIntoViewIfNeeded()
+  await expect(success.locator('canvas')).toBeVisible()
   await page.getByRole('button', { name: 'Benchmark · Mini Evals' }).click()
   await page.getByText('Quick Evals', { exact: true }).click()
   await expect(runs.getByRole('row')).toHaveCount(3)

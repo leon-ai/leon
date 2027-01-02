@@ -4,12 +4,15 @@ import { DialogSection, DialogSectionPagination, DialogSectionTable } from '@/co
 import { DelayedLoader } from '@/components/loader'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
 import { useInsightsEvaluations } from '@/data/insights'
+import { Range } from '../../../../../aurora/src/v2/components/range'
 import { EVALUATION_STATUSES, EVALUATION_UNKNOWN_SUITE, type EvaluationMetrics, type EvaluationQuery }
   from '../../../../../server/src/core/insights/insights-contract'
 
 import { formatMetric, INSIGHTS_DATE, InsightsChart, metricRatio, metricSeconds } from './insights-charts'
 import { filterOptions, InsightsFilters, InsightsPeriod } from './insights-controls'
 
+const DEFAULT_RUN_COUNT = 30
+const RUN_COUNTS = [15, DEFAULT_RUN_COUNT, 60]
 const BENCHMARKS = [{ label: 'Quick Evals', value: 'quick' }, { label: 'Mini Evals', value: 'mini' }] as const
 const SOURCE_LABELS = { maintainer: 'Published Mini Evals', development: 'Development', release: 'Published releases', local: 'Local files' } as const
 
@@ -21,27 +24,39 @@ function suiteLabel(suite: string): string {
  * Displays the selected suite or scenario and pages through its checkpoints.
  */
 export default function InsightsEvaluations() {
-  const [filters, setFilters] = useState<EvaluationQuery>({})
+  const [filters, updateQuery] = useState<EvaluationQuery>({})
+  const [count, setCount] = useState(DEFAULT_RUN_COUNT)
+  const [offset, setOffset] = useState(0)
   const { data, isFetching, isPending, isError } = useInsightsEvaluations(filters)
   const mini = filters.benchmark === 'mini'
-  const points = data?.points ?? []
+  const history = data?.points ?? []
+  const total = history.length
+  // Anchor at the newest run so the default view follows incoming reports.
+  const size = total <= DEFAULT_RUN_COUNT ? total : Math.min(count || total, total)
+  const start = Math.max(0, total - size - offset)
+  const points = history.slice(start, start + size)
+  const runRange = `Runs ${start + 1}–${start + size} of ${total}`
+  const setFilters = (next: EvaluationQuery) => {
+    setOffset(0)
+    updateQuery(next)
+  }
   const base = { benchmark: filters.benchmark, days: filters.days }
   const choices = (all: string, items: string[]) => mini
     ? items.map((value) => ({ value, label: value }))
     : filterOptions(all, items)
   const scenario = data?.scenario
-  const hasRanges = points.some((point) => point.range)
-  const byRun = new Map(points.map((point) => [point.id, point]))
+  const hasRanges = history.some((point) => point.range)
+  const byRun = new Map(history.map((point) => [point.id, point]))
   const runsPerCommit = new Map<string, number>()
-  for (const { sha } of points) {
+  for (const { sha } of history) {
     runsPerCommit.set(sha, (runsPerCommit.get(sha) ?? 0) + 1)
   }
   const commitRuns = new Map<string, number>()
-  const labels = points.map(({ sha }) => {
+  const labels = history.map(({ sha }) => {
     const number = (commitRuns.get(sha) ?? 0) + 1
     commitRuns.set(sha, number)
     return (runsPerCommit.get(sha) ?? 0) > 1 ? `${sha.slice(0, 12)} · ${number}` : sha.slice(0, 12)
-  })
+  }).slice(start, start + size)
   const details = points.map((point, index) =>
     `${INSIGHTS_DATE.format(point.date)} · ${labels[index]} · Suite ${suiteLabel(point.suite)} · ${point.model} / ${point.reasoning}${point.range ? ' · Median (min–max)' : ''}`)
   const series = (label: string, key: keyof EvaluationMetrics, baseline = false) => {
@@ -94,14 +109,29 @@ export default function InsightsEvaluations() {
           }] : []),
           { label: 'Scenario', value: data.scenario, options: filterOptions('All scenarios', data.scenarios),
             change: (value: string) => setFilters({ ...filters, scenario: value || undefined, page: undefined }) },
-          { label: 'Suite revision', value: data.suite, clearValue: mini ? data.suites[0] ?? '' : '', options: [
-            ...(mini ? [] : [{ value: '', label: 'All suite revisions' }]), ...data.suites.map((value) => ({ value, label: suiteLabel(value) }))
-          ], change: (value: string) => setFilters({
-            ...filters, suite: value || undefined, scenario: undefined, page: undefined
-          }) }
+          { label: 'Suite revision', value: data.suite,
+            options: filterOptions('All suite revisions', data.suites, suiteLabel),
+            change: (value: string) => setFilters({
+              ...filters, suite: value || undefined, scenario: undefined, page: undefined
+            }) }
         ] : [])
       ]} />
       {points.length === 0 ? <p className="insights-note">I found no matching evaluations.</p> : <>
+        {total > DEFAULT_RUN_COUNT && <div className="insights-actions insights-run-range">
+          <DropdownPicker label="Chart range" value={size === total ? 0 : size}
+            options={[
+              ...RUN_COUNTS.filter((value) => value < total).map((value) => ({ value, label: `${value} runs` })),
+              { value: 0, label: 'All runs' }
+            ]}
+            onChange={(value) => {
+              setCount(value)
+              setOffset(0)
+            }} />
+          {size < total && <Range aria-label="First run in charts" aria-valuetext={runRange}
+            min={1} max={total - size + 1} value={start + 1}
+            onChange={(event) => setOffset(total - size + 1 - event.currentTarget.valueAsNumber)} />}
+          <span>{runRange}</span>
+        </div>}
         {mini && <DialogSection title="Mini Evals">
           <p className="insights-note">{data.model} · {data.reasoning} reasoning · {data.speed} requested.
             I use all attempts for success, elapsed time and estimated cost.</p>
@@ -183,7 +213,7 @@ export default function InsightsEvaluations() {
             })}</tbody>
           </DialogSectionTable>
           <DialogSectionPagination label="Evaluation run" page={data.page} pages={data.pages} disabled={isFetching}
-            onPageChange={(page) => setFilters({ ...filters, page })} />
+            onPageChange={(page) => updateQuery({ ...filters, page })} />
         </DialogSection>
       </>}
     </>}

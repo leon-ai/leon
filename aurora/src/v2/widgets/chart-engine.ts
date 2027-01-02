@@ -14,6 +14,8 @@ type ChartScope = keyof typeof CHART_LIMITS
 const instances = new Map<EChartsType, { observer: ResizeObserver, option: Record<string, unknown>, scope: ChartScope }>()
 const PALETTE_TOKENS = ['--color-accent', '--color-accent-pink', '--color-purple', '--color-success', '--color-yellow']
 const MAXIMUM_CHART_WIDTH = 2_048
+const LINE_SMOOTHING = 0.32
+const GRID_LINE_OPACITY = 0.09
 
 function chartSize(element: HTMLElement): { width: number, height: number } {
   return { width: Math.min(MAXIMUM_CHART_WIDTH, Math.max(1, element.clientWidth)),
@@ -34,7 +36,10 @@ function themedAxes(value: unknown, text: string, border: string, fontSize: numb
   return { ...axis,
     axisLabel: { ...(axis['axisLabel'] as object), color: text, fontSize },
     axisLine: { ...axisLine, lineStyle: { ...(axisLine?.['lineStyle'] as object), color: border } },
-    splitLine: { ...splitLine, lineStyle: { ...(splitLine?.['lineStyle'] as object), color: border } },
+    splitLine: {
+      ...splitLine,
+      lineStyle: { color: text, opacity: GRID_LINE_OPACITY, ...(splitLine?.['lineStyle'] as object) }
+    },
     nameTextStyle: { ...(axis['nameTextStyle'] as object), color: text, fontSize }
   }
 }
@@ -44,7 +49,8 @@ function themed(option: Record<string, unknown>, scope: ChartScope): Record<stri
   const text = styles.getPropertyValue('--color-text-secondary').trim()
   const border = styles.getPropertyValue('--color-border-secondary').trim()
   const fontSize = Number.parseFloat(styles.getPropertyValue('--font-size-sm'))
-  const radius = Number.parseFloat(styles.getPropertyValue('--border-radius-sm'))
+  const radius = Number.parseFloat(styles.getPropertyValue('--border-radius-md'))
+  const stackedRadius = Number.parseFloat(styles.getPropertyValue('--border-radius-sm'))
   const legend = option['legend']
   const palette = PALETTE_TOKENS.map((name) => styles.getPropertyValue(name).trim())
   const legendStyle = (value: object): object => ({ ...value, textStyle: { color: text, fontSize } })
@@ -60,8 +66,16 @@ function themed(option: Record<string, unknown>, scope: ChartScope): Record<stri
     // data, deliberate series styles or the chart's numerical scale.
     return {
       ...(series['type'] === 'bar' ? { barMaxWidth: 40 } : {}),
-      ...(series['type'] === 'line' ? { symbolSize: 6, showSymbol: false } : {}),
+      ...(series['type'] === 'line' ? {
+        symbolSize: 6, showSymbol: false,
+        // Keep curves between adjacent measurements on category timelines.
+        ...(!series['step'] && !series['coordinateSystem'] && !('smooth' in series) && !('smoothMonotone' in series)
+          ? { smooth: LINE_SMOOTHING, smoothMonotone: 'x' } : {})
+      } : {}),
       ...series,
+      ...(series['type'] === 'line' ? {
+        lineStyle: { cap: 'round', join: 'round', ...(series['lineStyle'] as object) }
+      } : {}),
       ...(scope === 'insights' && area && !area.color && seriesColor ? {
         areaStyle: { ...area, color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
           colorStops: [
@@ -73,7 +87,7 @@ function themed(option: Record<string, unknown>, scope: ChartScope): Record<stri
       // Transparent chart surfaces cannot provide a matching automatic text halo.
       label: { textBorderColor: 'transparent', ...(series['label'] as object) },
       ...(series['type'] === 'bar'
-        ? { itemStyle: { borderRadius: radius, ...(series['itemStyle'] as object) } }
+        ? { itemStyle: { borderRadius: series['stack'] ? stackedRadius : radius, ...(series['itemStyle'] as object) } }
         : {})
     }
   }

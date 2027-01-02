@@ -111,7 +111,7 @@ export function projectEvaluationHistory(
 ): EvaluationHistoryView {
   const selectedSeries = history.filter((run) => (run.benchmark ?? 'quick') === (query.benchmark ?? 'quick'))
   const runs = query.source ? selectedSeries.filter((run) => (run.source ?? 'local') === query.source) : selectedSeries
-  // A changed model, speed or panel starts a new series for local comparisons.
+  // Keep Mini Evals inference settings consistent across suite revisions.
   const select = (options: string[], requested?: string): string =>
     option(options, requested) || (query.benchmark === 'mini' ? options[0] ?? '' : '')
   const models = [...new Set(runs.map((run) => run.model))]
@@ -124,7 +124,7 @@ export function projectEvaluationHistory(
   const speed = select(speeds, query.speed)
   const matchedSpeed = speed ? matchedReasoning.filter((run) => run.speed === speed) : matchedReasoning
   const suites = [...new Set(matchedSpeed.map((run) => run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE))]
-  const suite = select(suites, query.suite)
+  const suite = option(suites, query.suite)
   const matchedSuite = suite
     ? matchedSpeed.filter((run) => (run.suiteRevision ?? EVALUATION_UNKNOWN_SUITE) === suite)
     : matchedSpeed

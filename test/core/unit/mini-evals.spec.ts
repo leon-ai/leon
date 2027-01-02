@@ -52,6 +52,26 @@ it('counts genuine failures and weights cache share by observed input across all
   expect(view.points[0]?.quality?.cachePercent).toBeCloseTo(100 / 6)
 })
 
+it('shows Mini Evals across suite revisions until a revision is selected', () => {
+  const current = makeReport(metadata, batch())
+  const previous = makeReport({
+    ...metadata,
+    sha: 'c'.repeat(40),
+    suiteRevision: 'd'.repeat(64),
+    committedAt: metadata.committedAt - 1_000
+  }, batch())
+  const history = [current, previous]
+
+  const all = projectEvaluationHistory(history, { benchmark: 'mini' })
+  const selected = projectEvaluationHistory(history, {
+    benchmark: 'mini',
+    suite: previous.suiteRevision
+  })
+
+  expect(all.points.map((point) => point.sha)).toEqual([previous.sha, current.sha])
+  expect(selected.rows.map((row) => row.sha)).toEqual([previous.sha])
+})
+
 it('rejects incomplete panels, incompatible references and private report fields', () => {
   const report = makeReport(metadata, batch())
   const partial = batch()

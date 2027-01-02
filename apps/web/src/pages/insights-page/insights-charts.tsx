@@ -71,10 +71,12 @@ export function InsightsChart({
   title, description, labels, details, series, unit = '', kind = 'line', stacked = false, percent = false,
   horizontal = false, dataTable = true, activePoint, selectPoint, renderPeriod
 }: InsightsChartProps) {
-  const { ref: figure, visible } = useNearViewport<HTMLElement>()
+  const { ref: figure, visible } = useNearViewport<HTMLElement>({ once: false })
   const root = useRef<HTMLDivElement>(null)
   const chart = useRef<ChartInstance>(null)
   const [failed, setFailed] = useState(false)
+  // Keep legend choices when scrolling releases and recreates the canvas.
+  const [selected, setSelected] = useState<Record<string, boolean>>()
   const hasValues = series.some(({ values }) => values.some((value) => value !== null))
   const pieValues = kind === 'pie' ? series[0]?.values : undefined
   const pieTotal = pieValues?.reduce<number>((total, value) => total + (value ?? 0), 0) ?? 0
@@ -82,7 +84,7 @@ export function InsightsChart({
     if (kind === 'pie') {
       return {
         tooltip: { trigger: 'item', formatter: '{b}\n{c} calls ({d}%)' },
-        legend: { type: 'scroll', bottom: 0 },
+        legend: { type: 'scroll', bottom: 0, selected },
         series: [{
           type: 'pie', radius: ['40%', '68%'], center: ['50%', '45%'], label: { show: false },
           data: labels.map((name, index) => ({ name, value: pieValues?.[index] ?? 0 }))
@@ -106,7 +108,7 @@ export function InsightsChart({
               `${seriesName}  ${formatMetric(value, unit)} ${formatRange(series[seriesIndex]?.ranges?.[dataIndex], unit)}`
             )].join('\n') } : {})
       },
-      legend: { show: showLegend, type: 'scroll', bottom: 0 },
+      legend: { show: showLegend, type: 'scroll', bottom: 0, selected },
       grid: { left: 10, right: 18, top: 12, bottom: showLegend ? 36 : 12, containLabel: true },
       xAxis: horizontal ? valueAxis : categoryAxis,
       yAxis: horizontal ? categoryAxis : valueAxis,
@@ -115,12 +117,14 @@ export function InsightsChart({
           index === activePoint && value !== null ? { value, symbolSize: 13 } : value), type: kind,
         ...(horizontal ? { barMaxWidth: 18 } : {}),
         ...(stacked ? { stack: 'total' } : {}),
-        ...(kind === 'line' ? { symbol: 'circle', symbolSize: 7, showSymbol: true, showAllSymbol: true } : {}),
+        ...(kind === 'line' ? {
+          symbol: 'circle', symbolSize: 6, showSymbol: true, showAllSymbol: selectPoint ? true : 'auto'
+        } : {}),
         ...(kind === 'line' && !item.previous ? { areaStyle: {} } : {}),
         ...(item.previous ? { lineStyle: { type: 'dashed' }, itemStyle: { opacity: 0.65 } } : {})
       }))
     }
-  }, [activePoint, dataTable, details, horizontal, kind, labels, percent, pieValues, series, stacked, unit])
+  }, [activePoint, dataTable, details, horizontal, kind, labels, percent, pieValues, selected, selectPoint, series, stacked, unit])
 
   const optionRef = useRef(option)
   const pointSelection = useRef(selectPoint)
@@ -154,6 +158,11 @@ export function InsightsChart({
 
         chart.current = instance
         instance.setOption(optionRef.current)
+        instance.on('legendselectchanged', (event) => {
+          if (event && typeof event === 'object' && 'selected' in event) {
+            setSelected(event.selected as Record<string, boolean>)
+          }
+        })
         if (selectable) {
           instance.on('click', (event) => {
             if (event && typeof event === 'object' && 'dataIndex' in event && typeof event.dataIndex === 'number') {
