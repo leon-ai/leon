@@ -329,7 +329,10 @@ export default class MemoryTool extends Tool {
       )
     }
 
-    const rankRecords = (records: Record<string, unknown>[]): RankedMemoryHit[] => {
+    const rankRecords = (
+      records: Record<string, unknown>[],
+      terms = queryTokens
+    ): RankedMemoryHit[] => {
       const hits: QMDHit[] = []
 
       for (const record of records) {
@@ -345,7 +348,7 @@ export default class MemoryTool extends Tool {
           content: String(record['content_md']), score: 0,
           namespace: requestedNamespace, authoritative: true
         }
-        if (extractOverlapCount(queryTokens, hit, COLLECTIONS, BRIDGE_SOURCE_CONTENT_CAP) > 0) {
+        if (extractOverlapCount(terms, hit, COLLECTIONS, BRIDGE_SOURCE_CONTENT_CAP) > 0) {
           hits.push(hit)
         }
       }
@@ -361,6 +364,11 @@ export default class MemoryTool extends Tool {
       secondPassSupportTokens: [],
       rescueSupportTokens: []
     })
+
+    // Account for rounding each record separately, just like final selection.
+    const fitsResultBudget = (hits: RankedMemoryHit[]): boolean =>
+      hits.length <= topK && hits.reduce((sum, { hit }) =>
+        sum + Math.ceil(hit.content.length / CHARS_PER_TOKEN), 0) <= tokenBudget
 
     const scanRecords = (limit: number, includeEvents = false): Record<string, unknown>[] =>
       this.getDb().prepare(`SELECT id, scope, title, kind, day_key, updated_at,
@@ -389,8 +397,6 @@ export default class MemoryTool extends Tool {
         record['scope'] === 'persistent' && record['content_md'] === normalizedQuery
       )
 
-      // Short notes can leave room for a longer summary. Round each record
-      // separately, just as the final selection charges it to the budget.
       if (records.length > 0 && records.length <= scanLimit && (smallStore || exactNote) &&
           new Set(daily.map((record) => record['day_key'])).size === daily.length &&
           records.every((record) => typeof record['content_md'] === 'string')) {
@@ -412,12 +418,7 @@ export default class MemoryTool extends Tool {
         const strongMatch = rankedHits.some(({ hit }) => hit.scope === 'persistent' &&
             matchingMemoryTerms(queryTokens, hit.content).length > 0) ||
           !shouldRunAdaptiveSecondPass(rankedHits)
-        const tokens = rankedHits.reduce((total, { hit }) =>
-          total + Math.ceil(hit.content.length / CHARS_PER_TOKEN), 0)
-
-        // When every document is a candidate, ranking and clipping can
-        // enforce the requested limits without another retrieval pass.
-        const fitsInFull = rankedHits.length <= topK && tokens <= tokenBudget
+        const fitsInFull = fitsResultBudget(rankedHits)
         const resolvedNote = fitsInFull && rankedHits.some(({ hit }) =>
           hit.scope === 'persistent' && hit.content === normalizedQuery
         )
@@ -430,23 +431,27 @@ export default class MemoryTool extends Tool {
           databaseHits = rankedHits
         }
 
-        // A short name may match a note but miss a later correction. Include
-        // current events before relying on a bounded scan of the owner's notes.
+        // A weak match can identify a person without matching their later
+        // correction. Reuse indexed search's related terms over a complete
+        // local snapshot before asking the model to refine an interactive read.
         if (smallStore && fitsInFull && (supplemental ||
-            (canMatchNote && this.hasCorroboratedNotes(records, rankedHits, queryTokens)))) {
+            (canMatchNote && (canRefine || this.hasCorroboratedNotes(records, rankedHits, queryTokens))))) {
           const recent = scanRecords(smallStoreLimit, true)
           if (recent.length <= smallStoreLimit && recent.every((row) => typeof row['content_md'] === 'string')) {
             recent.sort((a, b) => Number(b['updated_at']) - Number(a['updated_at']))
-            const rescued = rankRecords(recent)
+            const support = canRefine && !strongMatch
+              ? buildHydratedRescueBridgeTokens(queryTokens, rankedHits, COLLECTIONS, BRIDGE_SOURCE_CONTENT_CAP)
+              : []
+            const rescued = rankRecords(recent, new Set([...queryTokens, ...support]))
             if (supplemental) {
               databaseHits = rescued
-            } else {
-              const candidates = this.uniqueHits(rescued)
-              const perHit = Math.floor(tokenBudget / Math.max(1, candidates.length)) * CHARS_PER_TOKEN
-
-              if (candidates.length && candidates.length <= topK &&
-                  candidates.every(({ hit }) => hit.content.length <= perHit)) {
-                return localResult(rescued, recent.length, false)
+            } else if (rescued.length && fitsResultBudget(this.uniqueHits(rescued))) {
+              return {
+                ...localResult(rescued, recent.length, true),
+                rescueSupportTokens: support,
+                ...(canRefine ? {
+                  searchHint: 'Weak matches. Check owner evidence and refine with concrete names or options.semantic=true if needed.'
+                } : {})
               }
             }
           }
