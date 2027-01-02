@@ -2860,7 +2860,7 @@ test('accounts for tool selection and intermediate model requests alongside exec
 
 test('keeps thoughts separate and closes completed work with categorized model requests', async ({ page, ui }) => {
   const categories = [
-    { goal: TurnPhase.ToolSchemas, label: 'Loaded tool schemas in', icon: 'stack-line' },
+    { goal: TurnPhase.ToolSchemas, label: 'Selected tools in', icon: 'stack-line' },
     { goal: TurnPhase.ToolRequest, label: 'Prepared tool calls in', icon: 'wrench-line' },
     { goal: TurnPhase.Skill, label: 'Loaded skills in', icon: 'book-open-line' },
     { goal: TurnPhase.Plan, label: 'Updated plan in', icon: 'list-check-3' },

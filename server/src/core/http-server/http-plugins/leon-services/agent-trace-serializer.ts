@@ -94,6 +94,7 @@ export function deserializeAgentTrace(
             id: message.id,
             content: message.content,
             createdAt: message.created_at,
+            ...(message.loaded_functions ? { loadedFunctions: message.loaded_functions } : {}),
             ...(message.skill ? { skill: message.skill } : {}),
             ...(message.memory ? { memory: message.memory } : {}),
             ...(message.icon_name ? { iconName: message.icon_name } : {}),
@@ -161,6 +162,7 @@ export function serializeProgressMessage(message: AgentProgressMessage): NonNull
   return {
     id: message.id, content: message.content, created_at: message.createdAt,
     ...(message.iconName ? { icon_name: message.iconName } : {}),
+    ...(message.loadedFunctions ? { loaded_functions: message.loadedFunctions } : {}),
     ...(message.skill ? { skill: message.skill } : {}),
     ...(message.memory ? { memory: message.memory } : {}),
     ...(message.planStepId === undefined ? {} : { plan_step_id: message.planStepId })

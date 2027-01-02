@@ -109,6 +109,8 @@ function ExecutionActivity({ activity, isCurrent, isWaiting }: ExecutionActivity
   )
   const hasVisibleToolCalls = activity.toolCalls.some(isToolCallVisible)
   const toolCount = activity.toolCalls.length
+  const preparingTool = !hasVisibleToolCalls && toolCount === 1 ? activity.toolCalls[0]?.toolName : undefined
+  const preparationLabel = preparingTool ? `Preparing ${preparingTool}...` : 'Preparing tool calls...'
   const duration = formatToolDuration(getToolGroupDuration(activity.toolCalls), DurationFormat.Compact)
 
   return (
@@ -117,7 +119,7 @@ function ExecutionActivity({ activity, isCurrent, isWaiting }: ExecutionActivity
         active={toolsAreActive}
         animationId={activity.id}
         animateWhileActive={!hasVisibleToolCalls}
-        activeLabel={toolsAreRunning ? 'Using tools...' : 'Preparing tool calls...'}
+        activeLabel={toolsAreRunning ? 'Using tools...' : preparationLabel}
         ariaLabel="Leon’s tool usage"
         className="activity-timeline-parent"
         completedLabel={`Used ${toolCount} ${
@@ -368,10 +370,25 @@ function renderActivity(activity: LeonFeedActivity, isCurrent: boolean, isWaitin
           activeLabel={label}
           completedLabel={label}
           ariaLabel="Leon’s activity"
+          className={clsx(activity.loadedFunctions && 'activity-timeline-parent')}
           startedAt={activity.startedAt}
           indicator={<Icon name={`${activity.iconName}`} />}
         >
-          {activity.memory || activity.skill ? (
+          {activity.loadedFunctions ? (
+            <div className="leon-message-activities activity-timeline">
+              {activity.loadedFunctions.map((name) => (
+                <ProcessGroup
+                  key={name}
+                  active={false}
+                  animationId={`${activity.id}:${name}`}
+                  activeLabel={name}
+                  completedLabel={name}
+                  ariaLabel="Loaded function"
+                  indicator={<Icon name="function-line" />}
+                />
+              ))}
+            </div>
+          ) : activity.memory || activity.skill ? (
             <>
               {activity.memory && <MemoryDetails memory={activity.memory} title={activity.content} />}
               {activity.skill && <SkillDetails skill={activity.skill} />}

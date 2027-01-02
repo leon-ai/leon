@@ -18,14 +18,15 @@ const DEFAULT_CATEGORY: ProcessingCategory = {
 const CATEGORIES: Readonly<Partial<Record<string, ProcessingCategory>>> = {
   // Older traces combine schema loading and execution under the same goal.
   [TurnPhase.Tools]: { label: 'Processed tool request in', iconName: 'wrench-line', retainsToolGroup: true },
-  [TurnPhase.ToolSchemas]: { label: 'Loaded tool schemas in', iconName: 'stack-line', retainsToolGroup: true },
+  [TurnPhase.ToolSchemas]: { label: 'Selected tools in', iconName: 'stack-line', retainsToolGroup: true },
   [TurnPhase.ToolRequest]: { label: 'Prepared tool calls in', iconName: 'wrench-line', retainsToolGroup: true },
   [TurnPhase.Skill]: { label: 'Loaded skills in', iconName: 'book-open-line' },
   [TurnPhase.Plan]: { label: 'Updated plan in', iconName: 'list-check-3' },
   [TurnPhase.Clarification]: { label: 'Requested clarification in', iconName: 'question-mark' },
   [TurnPhase.Cancellation]: { label: 'Acknowledged cancellation in', iconName: 'close-circle-line' },
   [TurnPhase.Connection]: { label: 'Requested connection setup in', iconName: 'plug-line' },
-  [TurnPhase.CatalogSearch]: { label: 'Checked tool catalog in', iconName: 'search-line', retainsToolGroup: true },
+  [TurnPhase.CatalogSearch]: { label: 'Prepared catalog search in', iconName: 'search-line', retainsToolGroup: true },
+  [TurnPhase.ExperienceSearch]: { label: 'Prepared experience search in', iconName: 'search-line' },
   [TurnPhase.VisualSetup]: { label: 'Prepared visual guidance in', iconName: 'layout-4-line' },
   [TurnPhase.Visual]: { label: 'Prepared visual source in', iconName: 'layout-4-line' },
   [TurnPhase.VisualPresentation]: { label: 'Prepared visual presentation in', iconName: 'layout-4-line' },

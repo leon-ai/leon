@@ -92,6 +92,7 @@ export interface FeedSummaryActivity extends FeedActivityTime {
   type: 'summary'
   content: string
   iconName?: string
+  loadedFunctions?: string[]
   skill?: AgentSkillSnapshot
   memory?: MemoryActivitySnapshot
 }

@@ -125,6 +125,18 @@ export function createFeedPreviewExamples(now: number): FeedPreviewExample[] {
       }])]
     },
     {
+      id: 'tool-discovery', title: 'Tool discovery', kind: 'activity',
+      description: 'Expand a toolkit to see the functions made available during the turn.',
+      entries: [response('discovery-example', [
+        { id: 'catalog', type: 'summary', content: 'Checked tool catalog', iconName: 'search-line', startedAt },
+        {
+          id: 'toolkit', type: 'summary', content: 'Loaded File System toolkit', iconName: 'stack-line',
+          loadedFunctions: ['file.read', 'ripgrep.listFiles'], startedAt: startedAt + 500
+        },
+        { id: 'experience-search', type: 'summary', content: 'Searched past experiences', iconName: 'search-line', startedAt: startedAt + 900 }
+      ])]
+    },
+    {
       id: 'plan', title: 'Plan steps', kind: 'activity',
       description: 'Completed, in-progress, pending and failed steps, with nested thoughts and tool calls.',
       entries: [response('plan-example', [plan])]

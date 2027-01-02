@@ -25,6 +25,7 @@ import { runWithConversationSession } from '@/core/session-manager/session-conte
 import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { ConversationSessionManager } from '@/core/session-manager'
 import { ReActLLMDuty } from '@/core/llm-manager/llm-duties/react-llm-duty'
+import type { AgentRunProgressEvent } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
 import Persona from '@/core/llm-manager/persona'
 import { normalizeDesktopAction } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-tools'
 import { DesktopInteractionLoop, INTERACTION_APPROVAL } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
@@ -6984,6 +6985,7 @@ describe('continuous agent loop', () => {
     expect(JSON.stringify(catalog.tools)).not.toContain('Detailed')
     expect(JSON.stringify(catalog.tools)).not.toContain('Summary for read')
     let turn = 0
+    const onDiscovery = vi.fn()
     const loadToolkitContext = vi.fn(() => 'Toolkit context files.')
     await runAgentLoop({
       transcript: [{ role: 'user', content: 'Read something.' }], catalog,
@@ -7049,9 +7051,20 @@ describe('continuous agent loop', () => {
       },
       executeFunction: async () => { throw new Error('Discovery must not execute functions') },
       loadToolkitContext,
+      onDiscovery,
       loadAgentSkill: async () => null
     })
     expect(turn).toBe(5)
+    expect(onDiscovery.mock.calls.map(([message]) => message)).toEqual([
+      expect.objectContaining({ content: 'Checked Test toolkit' }),
+      expect.objectContaining({ content: 'Could not load toolkit' }),
+      expect.objectContaining({
+        content: 'Loaded Test toolkit',
+        loadedFunctions: ['first.read', 'first.inspect']
+      }),
+      expect.objectContaining({ content: 'Checked Test toolkit' })
+    ])
+    expect(onDiscovery.mock.calls.filter(([message]) => message.loadedFunctions)).toHaveLength(1)
     expect(loadToolkitContext).toHaveBeenCalledTimes(1)
     const selected = [...catalog.functionsByToolName.values()].map((fn) => fn.qualifiedName)
     catalog.tools.reverse()
@@ -8163,9 +8176,12 @@ describe('conversation protocol history', () => {
 
   const toolNames = (tools: OpenAITool[]): string[] => tools.map((tool) => tool.function.name)
 
-  async function runFreshRequest(input: string): Promise<void> {
+  async function runFreshRequest(
+    input: string,
+    onProgressEvent?: (event: AgentRunProgressEvent) => void
+  ): Promise<void> {
     coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
-    const duty = new ReActLLMDuty({ input })
+    const duty = new ReActLLMDuty({ input, ...(onProgressEvent ? { onProgressEvent } : {}) })
     Object.assign(duty, {
       createLLMCaller: () => ({}),
       buildAgentGrounding: async () => ({ local_workspace: 'Project folder' }),
@@ -8375,13 +8391,27 @@ describe('conversation protocol history', () => {
       })]
     }).mockResolvedValue({ output: answer.message })
     const input = route === 'named' ? 'Check the calendar.' : 'Find the next meeting for the project in notes.txt.'
-    await runFreshRequest(input)
+    const onProgressEvent = vi.fn<(event: AgentRunProgressEvent) => void>()
+
+    await runFreshRequest(input, onProgressEvent)
 
     const initial = coreMocks.prompt.mock.calls[0]
     const loaded = coreMocks.prompt.mock.calls.at(-1)
     const read = expect.objectContaining({ function: expect.objectContaining({ name: 'file_system__file__read' }) })
 
     expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
+    if (route !== 'named') {
+      const discoveries = onProgressEvent.mock.calls
+        .map(([event]) => event)
+        .filter((event) => event.type === 'progress_message')
+
+      expect(discoveries.map((event) => event.message)).toMatchObject([
+        { content: route === 'discovered' ? 'Checked tool catalog' : 'Checked available tools' },
+        { content: 'Loaded Calendar toolkit', loadedFunctions: ['events.list'] }
+      ])
+      expect(JSON.stringify(loaded?.[0])).not.toContain('Loaded Calendar toolkit')
+    }
+
     if (route === 'discovered') {
       const afterSearch = coreMocks.prompt.mock.calls[1]
 

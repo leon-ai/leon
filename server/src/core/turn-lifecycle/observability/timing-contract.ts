@@ -39,6 +39,7 @@ export enum TurnPhase {
   MCPConnection = 'mcp-connection',
   MCPDiscovery = 'mcp-discovery',
   CatalogSearch = 'catalog-search',
+  ExperienceSearch = 'experience-search',
   VisualSetup = 'visual-setup',
   Visual = 'visual-generation',
   VisualPresentation = 'visual-presentation',

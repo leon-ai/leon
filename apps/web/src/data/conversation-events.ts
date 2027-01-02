@@ -229,10 +229,12 @@ export function applyConversationEvent(messages: ConversationRecord[], event: Co
       created_at: number
       plan_step_id?: string | null
       icon_name?: string
+      loaded_functions?: string[]
       skill?: NonNullable<ConversationTrace['progressMessages']>[number]['skill']
       memory?: NonNullable<ConversationTrace['progressMessages']>[number]['memory']
     }
     const progress = { id: message.id, content: message.content, createdAt: message.created_at,
+      ...(message.loaded_functions ? { loadedFunctions: message.loaded_functions } : {}),
       ...(message.skill ? { skill: message.skill } : {}),
       ...(message.memory ? { memory: message.memory } : {}),
       ...(message.icon_name ? { iconName: message.icon_name } : {}),

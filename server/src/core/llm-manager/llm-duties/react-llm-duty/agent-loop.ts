@@ -4,6 +4,7 @@ import { ToolCompletionReview, ToolConcurrency, SkillOrigin } from '@/types'
 import { ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
 import { ConversationHistoryHelper } from '@/helpers/conversation-history-helper'
 import { TOOLKIT_REGISTRY } from '@/core'
+import type { AgentProgressMessage } from '@/core/llm-manager/agent-progress-contract'
 import {
   EXPERIENCE_SEARCH_TOOL_NAME,
   ExperienceLoadLimit,
@@ -606,6 +607,7 @@ export interface AgentLoopParams {
   searchExperiences?: (query: string) => ExperienceCard[]
   loadToolkitContext?: (toolkitId: string, mode?: 'cached') => string
   onAgentSkillLoaded?: (context: AgentSkillContext) => void | Promise<void>
+  onDiscovery?: (message: AgentProgressMessage) => void
   onPlanUpdated?: (steps: TrackedPlanStep[]) => void
   onProgressMessage?: (message: string) => Promise<void> | void
   onCompletionReview?: (decision: AgentCompletionReviewDecision) => void
@@ -1047,13 +1049,17 @@ function getAvailableToolkitSummaries(): Map<string, AgentToolkitSummary> {
   return summaries
 }
 
+/**
+ * Return only the names added to the model's catalog. Discovery receipts
+ * and the session feed must agree about which functions became callable.
+ */
 function loadToolkitFunctions(
   catalog: AgentToolCatalog,
   toolkitId: string,
   onlyToolId?: string,
   options: { discover?: boolean, functionNames?: ReadonlySet<string>, toolNames?: Set<string> } = {}
-): number {
-  let loadedFunctionCount = 0
+): string[] {
+  const addedToolNames: string[] = []
   let remainingDirectLoadChars = AGENT_DIRECT_TOOL_LOAD_MAX_CHARS
   const callableToolIds = new Set<string>()
 
@@ -1141,7 +1147,7 @@ function loadToolkitFunctions(
             : functionConfig.parameters)
         }
       })
-      loadedFunctionCount += 1
+      addedToolNames.push(toolName)
     }
   }
 
@@ -1168,7 +1174,7 @@ function loadToolkitFunctions(
     }
   }
 
-  return loadedFunctionCount
+  return addedToolNames
 }
 
 /**
@@ -3485,6 +3491,23 @@ async function executeAgentToolBatch(
     }
 
     const { call, result, records } = outcome.value
+
+    // Discovery changes what the agent can call. Report its actual outcome
+    // separately from the time the model spent choosing the operation.
+    if (params.onDiscovery && !params.signal?.aborted && !params.catalog.restricted) {
+      const discovery = result.discovery ?? (call.function.name === AGENT_TOOLKIT_LOADER_NAME && result.rejected
+        ? { content: 'Could not load toolkit', iconName: 'close-circle-line' }
+        : undefined)
+
+      if (discovery) {
+        params.onDiscovery({
+          id: `discovery:${call.id}`,
+          createdAt: Date.now(),
+          ...discovery
+        })
+      }
+    }
+
     if (records.length === 0) {
       params.onToolCallSkipped?.(call.id, result.content)
     }
@@ -3504,6 +3527,7 @@ async function executeAgentToolCall(
   content: string
   files?: NonNullable<ToolExecutionResult['modelFiles']>
   addedToolNames?: string[]
+  discovery?: Pick<AgentProgressMessage, 'content' | 'iconName' | 'loadedFunctions'>
   trackedSteps: TrackedPlanStep[]
   signal?: FinalResponseSignal
   rejected?: boolean
@@ -3550,9 +3574,15 @@ async function executeAgentToolCall(
     params.catalog.tools.some((tool) => tool.function.name === CATALOG_SEARCH_TOOL_NAME)
   ) {
     const { searchAgentCatalog } = await import('@/core/tool-manager/catalog/agent-catalog')
+    const content = await searchAgentCatalog(
+      parseToolCallArguments(toolCall.function.arguments) || {}
+    )
 
     return {
-      content: await searchAgentCatalog(parseToolCallArguments(toolCall.function.arguments) || {}),
+      content,
+      discovery: Array.isArray(parseToolCallArguments(content)?.['tools'])
+        ? { content: 'Checked tool catalog', iconName: 'search-line' }
+        : { content: 'Could not search tool catalog', iconName: 'close-circle-line' },
       trackedSteps
     }
   }
@@ -3570,7 +3600,11 @@ async function executeAgentToolCall(
         if (index?.function.description) {
           enableAgentPlanTracking(params.catalog)
 
-          return { content: index.function.description, trackedSteps }
+          return {
+            content: index.function.description,
+            discovery: { content: 'Checked available tools', iconName: 'stack-line' },
+            trackedSteps
+          }
         }
       }
 
@@ -3669,7 +3703,6 @@ async function executeAgentToolCall(
 
     const wasToolkitLoaded = params.catalog.loadedToolkitIds.has(toolkitId)
     const previousLoadedTools = params.catalog.loadedToolNames.size
-    const previouslyCallable = new Set(params.catalog.functionsByToolName.keys())
     // A broad native load gets the entry points. Honor exact selections so
     // inspection alone does not pull every input schema into the next turn.
     const selected = names === undefined ? [] : (names as string[]).map((name) => `${toolkitId}.${name}`)
@@ -3677,12 +3710,14 @@ async function executeAgentToolCall(
       toolkitId === COMPUTER_USE_TOOLKIT_ID && selectedTools.some((tool) => tool.id === COMPUTER_USE_TOOL_ID)
     const windowContext = desktopEntry || selected.some((name) => DESKTOP_WINDOW_FUNCTIONS.includes(name))
     if (desktopEntry) selected.push(...DESKTOP_ENTRY_FUNCTIONS)
-    const loadedFunctionCount = loadToolkitFunctions(
+    const addedToolNames = loadToolkitFunctions(
       params.catalog,
       toolkitId,
       typeof toolId === 'string' ? toolId : undefined,
       selected.length ? { functionNames: new Set(selected) } : { discover: true }
     )
+
+    const loadedFunctionCount = addedToolNames.length
 
     // Selecting more functions must not repeatedly append full context files.
     const toolkitContext = !wasToolkitLoaded
@@ -3723,11 +3758,20 @@ async function executeAgentToolCall(
       enableAgentPlanTracking(params.catalog)
     }
 
+    const loadedFunctions = addedToolNames.map((name) => {
+      const fn = params.catalog.functionsByToolName.get(name)!
+
+      return `${fn.toolId}.${fn.functionName}`
+    })
+
     return {
       content: receipt.join('\n'),
-      ...(loadedFunctionCount > 0 ? {
-        addedToolNames: [...params.catalog.functionsByToolName.keys()].filter((name) => !previouslyCallable.has(name))
-      } : {}),
+      ...(loadedFunctionCount > 0 ? { addedToolNames } : {}),
+      discovery: {
+        content: `${loadedFunctions.length ? 'Loaded' : 'Checked'} ${toolkit.name} toolkit`,
+        iconName: 'stack-line',
+        ...(loadedFunctions.length ? { loadedFunctions } : {})
+      },
       madeProgress: loadedFunctionCount > 0 || params.catalog.loadedToolNames.size > previousLoadedTools,
       rejected: loadedFunctionCount === 0 && params.catalog.loadedToolNames.size === previousLoadedTools,
       trackedSteps
@@ -3785,6 +3829,7 @@ async function executeAgentToolCall(
     const query = parseStringArgument(toolCall.function.arguments, 'query')
     return {
       content: JSON.stringify(params.searchExperiences(query ?? '')),
+      discovery: { content: 'Searched past experiences', iconName: 'search-line' },
       trackedSteps
     }
   }
@@ -3968,13 +4013,11 @@ async function executeAgentToolCall(
       if (functions.length > 0) {
         // Deferred providers can add controls beside the handle without
         // changing the tools that preceded the command.
-        const start = params.catalog.tools.length
-        loadToolkitFunctions(params.catalog, RESULT_TOOLKIT, RESULT_TOOL, {
+        addedToolNames = loadToolkitFunctions(params.catalog, RESULT_TOOLKIT, RESULT_TOOL, {
           functionNames: new Set(functions.map((name) =>
             `${RESULT_TOOLKIT}.${RESULT_TOOL}.${name}`
           ))
         })
-        addedToolNames = params.catalog.tools.slice(start).map((tool) => tool.function.name)
       }
     }
 

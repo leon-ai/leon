@@ -270,6 +270,7 @@ function toActivities(
     items.push({ timestamp: message.createdAt, activity: {
       id: message.id, type: 'summary', content: message.content, startedAt: message.createdAt,
       ...(message.iconName ? { iconName: message.iconName } : {}),
+      ...(message.loadedFunctions ? { loadedFunctions: message.loadedFunctions } : {}),
       ...(message.skill ? { skill: message.skill } : {}),
       ...(message.memory ? { memory: message.memory } : {}),
       planStepId: message.planStepId

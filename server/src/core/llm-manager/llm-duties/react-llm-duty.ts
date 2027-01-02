@@ -43,7 +43,11 @@ import {
   TOOL_CALL_LOGGER
 } from '@/core'
 import { scheduleHistoryCompaction } from '@/core/turn-lifecycle/post-turn'
-import { createExperienceSearchTool, EXPERIENCE_PREFIX } from '@/core/experience-manager/experience-manager'
+import {
+  createExperienceSearchTool,
+  EXPERIENCE_PREFIX,
+  EXPERIENCE_SEARCH_TOOL_NAME
+} from '@/core/experience-manager/experience-manager'
 import {
   LLMDuties,
   LLMProviders,
@@ -227,6 +231,7 @@ const TOOL_REQUEST_GOALS: ReadonlyMap<string, TurnPhase> = new Map([
   [AGENT_CANCELLATION_TOOL_NAME, TurnPhase.Cancellation],
   [CONNECTION_SETUP_TOOL_NAME, TurnPhase.Connection],
   [CATALOG_SEARCH_TOOL_NAME, TurnPhase.CatalogSearch],
+  [EXPERIENCE_SEARCH_TOOL_NAME, TurnPhase.ExperienceSearch],
   [AURORA_LOADER_NAME, TurnPhase.VisualSetup],
   [AURORA_PREVIEW_NAME, TurnPhase.Visual],
   [AURORA_PRESENT_NAME, TurnPhase.VisualPresentation]
@@ -1132,6 +1137,9 @@ export class ReActLLMDuty extends LLMDuty {
         loadToolkitContext: (toolkitId, mode) => {
           this.prepareInteractionWorker(toolkitId)
           return buildToolkitContextSection(caller, toolkitId, mode)
+        },
+        onDiscovery: (message) => {
+          this.reportProgressEvent({ type: 'progress_message', message })
         },
         searchExperiences: (query) => EXPERIENCE_MANAGER.search(query),
         loadAgentSkill: async (id) => id.startsWith(EXPERIENCE_PREFIX)

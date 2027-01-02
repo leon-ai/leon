@@ -203,7 +203,7 @@ describe('AgentResponseTraceCollector', () => {
     const started = collector.record({ type: 'inference_activity', activity: inference })
     const preparation = { ...inference, id: 'runtime', kind: 'phase' as const, goal: 'mcp-connection', subject: 'Workspace' }
     collector.record({ type: 'inference_activity', activity: preparation })
-    const progress = { id: 'progress', content: 'Checking the result.', createdAt: 1_000 }
+    const progress = { id: 'progress', content: 'Checking available tools', createdAt: 1_000 }
     collector.record({ type: 'progress_message', message: progress })
     collector.record({ type: 'tool_call', toolCall: { id: 'tool', name: 'test.lookup', status: 'preparing' } })
     collector.record({ type: 'tool_call', toolCall: {
@@ -220,7 +220,9 @@ describe('AgentResponseTraceCollector', () => {
       .toMatchObject({ activity: { planStepId: 'first', kind: 'phase', subject: 'Workspace' } })
     vi.spyOn(turnTiming, 'getTurnTimings').mockReturnValue([{ ...preparation, durationMs: 500, outcome: 'completed' }])
     collector.record({ type: 'tool_call', toolCall: { id: 'tool', name: 'test.lookup', status: 'success' } })
-    collector.record({ type: 'progress_message', message: { ...progress, createdAt: 2_000, content: 'Checked the result.' } })
+    collector.record({ type: 'progress_message', message: {
+      ...progress, createdAt: 2_000, content: 'Loaded Test toolkit', loadedFunctions: ['test.lookup']
+    } })
     expect(unowned).toMatchObject({ activity: { planStepId: null } })
     expect(started).toMatchObject({ activity: { planStepId: 'first' } })
     expect(completed).toMatchObject({ activity: { planStepId: 'first' } })

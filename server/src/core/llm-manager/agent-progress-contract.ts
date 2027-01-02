@@ -17,6 +17,7 @@ export interface AgentProgressMessage {
   createdAt: number
   planStepId?: string | null
   iconName?: string
+  loadedFunctions?: string[]
   skill?: AgentSkillSnapshot
   memory?: MemoryActivitySnapshot
 }

@@ -1189,6 +1189,71 @@ test('keeps brief replies footer-free for saved history and late background even
   await expect(footer).toHaveCount(0)
 })
 
+for (const [theme, reducedMotion, width] of [
+  ['light', 'no-preference', 1_250],
+  ['dark', 'reduce', 390]
+] as const) {
+  test(`keeps toolkit discovery separate from execution live and in history (${theme})`, async ({ page, ui }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 })
+    await page.emulateMedia({ reducedMotion })
+    await page.goto(SESSION_URL)
+    await setFixtureTheme(page, theme)
+
+    const createdAt = Date.now()
+    const responseId = 'discovery-response'
+    const progress = {
+      id: 'discovery:one', content: 'Loaded Operating System Control toolkit',
+      icon_name: 'stack-line', created_at: createdAt,
+      loaded_functions: ['shell.executeCommand', 'shell.startSession']
+    }
+    let sequence = 0
+    const emit = (type: string, data: Record<string, unknown>): Promise<void> => ui.emit([{
+      type, data, sequence: ++sequence, session_id: SESSION_ID,
+      turn_id: 'discovery-task', response_id: responseId, created_at: createdAt + sequence
+    }])
+
+    await emit('turn_status', { status: 'accepted' })
+    await emit('progress_message', { message: progress })
+    await emit('progress_message', { message: progress })
+
+    const disclosure = page.getByRole('button', { name: progress.content, exact: true })
+    const functions = page.getByRole('region', { name: 'Loaded function', exact: true })
+    const checkDiscovery = async (): Promise<void> => {
+      await expect(disclosure).toHaveCount(1)
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+      await disclosure.press('Enter')
+      await expect(functions.locator('.activity-wave-content .process-group-title')).toHaveText(progress.loaded_functions)
+      await expect(page.getByRole('region', { name: 'Leon’s tool usage', exact: true })).toHaveCount(0)
+    }
+
+    await checkDiscovery()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    await expect(page.locator('html')).not.toHaveAttribute('data-theme-transition')
+    await page.screenshot({ path: testInfo.outputPath(`discovery-${theme}.png`), animations: 'disabled' })
+
+    const saved: ConversationRecord = {
+      who: 'leon', messageId: responseId, message: 'The shell is available.',
+      sentAt: createdAt + 1_000, isAddedToHistory: true,
+      agentResponseTrace: {
+        id: responseId, planSteps: [], toolCalls: [],
+        progressMessages: [{
+          id: progress.id, content: progress.content, iconName: progress.icon_name,
+          createdAt, loadedFunctions: progress.loaded_functions
+        }]
+      }
+    }
+    ui.history.get(SESSION_ID)!.push(saved)
+    await emit('final_answer', { content: saved.message, response_trace: saved.agentResponseTrace })
+    await emit('turn_status', { status: 'completed' })
+    const work = page.getByRole('region', { name: 'Leon’s completed work', exact: true }).last()
+
+    await expect(work.getByRole('button').first()).toHaveAttribute('aria-expanded', 'false')
+    await page.reload()
+    await work.getByRole('button').first().click()
+    await checkDiscovery()
+  })
+}
+
 for (const kind of ['skill', 'experience'] as const) {
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     test(`updates, inspects and restores one ${kind} activity (${reducedMotion})`, async ({ page, ui }, testInfo) => {
@@ -1981,7 +2046,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       type, data, sequence: ++sequence, session_id: SESSION_ID,
       turn_id: 'title-owner', response_id: 'title-response', created_at: startedAt + sequence
     }])
-    const tool = { id: 'weather-preview', name: 'weather.openmeteo.getWeather' }
+    const tool = { id: 'weather-preview', name: 'weather.openmeteo.getWeather', tool_name: 'Open-Meteo' }
     const group = page.getByRole('region', { name: 'Leon’s tool usage', exact: true })
     await emit('turn_status', { status: 'accepted' })
     for (const title of [undefined, '', ' ', tool.name]) {
@@ -1989,7 +2054,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         ...tool, status: 'preparing', input: '{"location":',
         ...(title === undefined ? {} : { tool_call_title: title })
       } })
-      await expect(group).toContainText('Preparing tool calls...')
+      await expect(group).toContainText('Preparing Open-Meteo...')
       await expect(group.locator('.activity-wave-active')).toHaveCount(reducedMotion === 'reduce' ? 0 : 1)
       await expect(group.locator('.tool-call')).toHaveCount(0)
       await expect(group.getByRole('button')).toHaveCount(0)
@@ -2896,7 +2961,7 @@ test('replaces one standalone processing row in place and retains completed requ
     [TurnPhase.Request, initialWorkingLabel, undefined],
     [TurnPhase.Request, initialWorkingLabel, undefined],
     ['unclassified-purpose', initialWorkingLabel, undefined],
-    [TurnPhase.ToolSchemas, 'Loading tools...', 'stack-line'],
+    [TurnPhase.ToolSchemas, 'Choosing tools...', 'stack-line'],
     [TurnPhase.Tools, 'Choosing tools...', 'wrench-line'],
     [TurnPhase.ToolRequest, 'Preparing tool calls...', 'wrench-line'],
     [TurnPhase.Skill, 'Loading skills...', 'book-open-line'],
@@ -2910,7 +2975,9 @@ test('replaces one standalone processing row in place and retains completed requ
     [TurnPhase.Answer, 'Generating an answer...', 'pencil-ai-line'],
     [TurnPhase.Inspection, 'Inspecting images...', 'eye-2-line'],
     [TurnPhase.Compaction, 'Compacting context...', 'file-reduce-line'],
-    [TurnPhase.Review, 'Reviewing...', 'search-eye-line']
+    [TurnPhase.Review, 'Reviewing...', 'search-eye-line'],
+    [TurnPhase.CatalogSearch, 'Checking tool catalog...', 'search-line'],
+    [TurnPhase.ExperienceSearch, 'Searching past experiences...', 'search-line']
   ] as const
   const timings = phases.map(([goal], index) => ({
     id: 'd'.repeat((index + 1) * 3), goal, startedAt: startedAt + index * 200,

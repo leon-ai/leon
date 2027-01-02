@@ -46,19 +46,6 @@ const VISUAL_PRESENTATION_LABELS = [
   'Preparing visual display...'
 ] as const
 
-const TOOL_SCHEMA_LABELS = [
-  'Loading tools...',
-  'Loading tool guides...',
-  'Loading tool details...',
-  'Reading tool guides...',
-  'Reading tool details...',
-  'Reading tool instructions...',
-  'Getting tool details...',
-  'Opening tool guides...',
-  'Checking tool instructions...',
-  'Getting tools ready...'
-] as const
-
 const TOOL_SELECTION_LABELS = [
   'Choosing tools...',
   'Choosing a tool...',
@@ -212,7 +199,7 @@ const PREFILL_LABELS = [
 const PHASE_LABELS: Readonly<Partial<Record<TurnPhase, readonly string[]>>> = {
   [TurnPhase.Reasoning]: EARLY_REASONING_LABELS,
   [TurnPhase.Tools]: TOOL_SELECTION_LABELS,
-  [TurnPhase.ToolSchemas]: TOOL_SCHEMA_LABELS,
+  [TurnPhase.ToolSchemas]: TOOL_SELECTION_LABELS,
   [TurnPhase.ToolRequest]: TOOL_REQUEST_LABELS,
   [TurnPhase.Skill]: SKILL_LABELS,
   [TurnPhase.Plan]: PLAN_LABELS,
@@ -267,6 +254,9 @@ export function getProcessingLabel(
   }
   if (goal === TurnPhase.CatalogSearch) {
     return 'Checking tool catalog...'
+  }
+  if (goal === TurnPhase.ExperienceSearch) {
+    return 'Searching past experiences...'
   }
   const labels = Object.hasOwn(PHASE_LABELS, goal) ? PHASE_LABELS[goal as TurnPhase] : undefined
 

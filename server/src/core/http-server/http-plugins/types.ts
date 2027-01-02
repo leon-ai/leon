@@ -92,6 +92,7 @@ export interface HTTPPluginAgentTrace {
     created_at: number
     plan_step_id?: string | null
     icon_name?: string
+    loaded_functions?: string[]
     skill?: AgentSkillSnapshot
     memory?: MemoryActivitySnapshot
   }[]
