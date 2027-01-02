@@ -112,8 +112,6 @@ export async function runSample(directory: string, scenario: string, settings: S
     const data = path.join(home, 'data')
     const target = 'openai/' + settings.model
     const config = YAML.parseDocument(await fs.readFile(path.join(directory, 'config.sample.yml'), 'utf8'))
-    config.setIn(['runtime', 'pulse_enabled'], false)
-    config.setIn(['telemetry_enabled'], false)
     config.setIn(['llm', 'providers', 'openai', 'account'], 'openai.mini')
     config.setIn(['llm', 'model_settings', target], { reasoning: settings.reasoning, speed: settings.speed })
     await fs.mkdir(data)

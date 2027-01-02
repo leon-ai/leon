@@ -201,14 +201,12 @@ async function runCase(scenario: QuickEvalCase, jqPath: string): Promise<Scenari
   return withAgentScenarioHome(async (home) => {
     const configPath = path.join(home, 'config.yml')
     const config = YAML.parseDocument(await fs.readFile('config.sample.yml', 'utf8'))
-    config.setIn(['runtime', 'pulse_enabled'], false)
     config.setIn(['llm', 'model_settings', MODEL_TARGET, 'reasoning'], REASONING)
-    config.setIn(['telemetry_enabled'], false)
     await fs.writeFile(configPath, String(config), { mode: 0o600 })
 
     const child = execa(process.execPath, [
       '--import', '@oxc-node/core/register', 'test/agent/e2e/run-agent-provider-scenario.ts',
-      PROVIDER, `${scenario.suite}/${scenario.name}`, '--real-scenario', '--runtime', 'tool'
+      PROVIDER, `${scenario.suite}/${scenario.name}`, '--real-scenario', '--quick-eval', '--runtime', 'tool'
     ], {
       all: true, reject: false, timeout: CASE_TIMEOUT_MS, detached: process.platform !== 'win32',
       env: {

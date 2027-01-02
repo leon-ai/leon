@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import YAML from 'yaml'
 import { resolveAgentScenario } from '../../../scripts/agent-scenarios'
@@ -27,6 +28,9 @@ import {
 const RESULT_PREFIX = '__AGENT_RESULT__'
 const PROGRESS_PREFIX = '__AGENT_PROGRESS__'
 const TEST_PROFILE_PREFIX = 'agent-e2e'
+const IS_MINI_EVAL = process.argv.includes('--mini-eval')
+const IS_EVALUATION = IS_MINI_EVAL || process.argv.includes('--quick-eval')
+const FOLLOW_UP_INTERVAL_MS = 5_000
 const SOURCE_CONFIG_PATH_ENV = 'LEON_AGENT_E2E_SOURCE_CONFIG_PATH'
 const SOURCE_JQ_PATH_ENV = 'LEON_AGENT_E2E_SOURCE_JQ_PATH'
 const EMPTY_PROFILE_DISABLED_CONFIG = {
@@ -270,6 +274,12 @@ async function prepareTestProfileConfig(
   document.setIn(['llm', 'default'], llmTarget)
   document.setIn(['llm', 'workflow'], null)
   document.setIn(['llm', 'agent'], null)
+
+  if (IS_EVALUATION) {
+    document.setIn(['mood', 'mode'], 'default')
+    document.setIn(['runtime', 'pulse_enabled'], false)
+    document.setIn(['telemetry_enabled'], false)
+  }
 
   if (useProfileModel && llmTarget.split('/')[0] === LLMProviders.LlamaCPP) {
     // The inference service must stay separate from the owner's warm runtime.
@@ -600,7 +610,7 @@ async function main(): Promise<void> {
     )
     await generateProfileToken()
 
-    if (realScenario && process.argv.includes('--mini-eval')) {
+    if (realScenario && IS_MINI_EVAL) {
       const { connectMiniEval } = await import('./mini-transport')
       await connectMiniEval()
     }
@@ -638,9 +648,16 @@ async function main(): Promise<void> {
     if (realScenario) {
       const { CONVERSATION_SESSION_MANAGER } = await import('../../../server/src/core/session-manager')
       let turnNumber = 0
+      let nextInputAt = 0
+
       const evidence = await realScenario.run({
         profilePath: testProfilePath,
         runTurn: async (ownerInput, existingSessionId, options = {}) => {
+          // Count maintenance toward owner think time, even when the next turn opens a new chat.
+          while (performance.now() < nextInputAt) {
+            await delay(Math.ceil(nextInputAt - performance.now()))
+          }
+
           const sessionId = existingSessionId || CONVERSATION_SESSION_MANAGER.createSession().id
           return runWithConversationSession({ sessionId }, async () => {
             const historyBeforeTurn = (await CONVERSATION_LOGGER.loadAll({ sessionId })).length
@@ -694,6 +711,10 @@ async function main(): Promise<void> {
               toolCalls: turn.responseTrace.toolCalls?.length,
               firstToolInputMs: turn.responseTrace.inferences?.find((entry) => entry.firstToolInputMs !== undefined)?.firstToolInputMs
             } })
+            if (IS_EVALUATION) {
+              nextInputAt = performance.now() + FOLLOW_UP_INTERVAL_MS
+            }
+
             return turn
           })
         }
