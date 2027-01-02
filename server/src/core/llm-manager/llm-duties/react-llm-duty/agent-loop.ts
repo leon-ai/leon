@@ -586,6 +586,11 @@ export interface AgentLoopParams {
   isLocalFileTurn?: () => boolean
   videoInspectionTool?: string
   turnStartedAt?: number
+  /**
+   * A caller can accept the acting model's answer directly. Questions
+   * that pause the owner's task still require independent review.
+   */
+  reviewAnswers?: boolean
   onPresentUI?: PresentAgentUI | undefined
   signal?: AbortSignal
   runBudget?: AgentRunBudget
@@ -1279,6 +1284,10 @@ export async function runAgentLoop(
 
   // Resumed evidence informs the reviewer, but only new executions count toward this turn.
   const requiresAnswerReview = (elapsedMs = Date.now() - startedAt): boolean => {
+    if (params.reviewAnswers === false) {
+      return false
+    }
+
     const due = hasPendingDiscovery() ||
       executionHistory.length - previousExecutionCount >= ANSWER_REVIEW_TOOL_COUNT ||
       elapsedMs > ANSWER_REVIEW_DURATION_MS

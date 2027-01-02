@@ -4499,8 +4499,8 @@ describe('continuous agent loop', () => {
     }
   )
 
-  it.each(['complete', 'revise', 'blocked'])(
-    'reviews a final plan draft against the saved outcomes before delivery (%s)', async (verdict) => {
+  it.each(['direct', 'complete', 'revise', 'blocked'])(
+    'handles a final plan draft against the saved outcomes before delivery (%s)', async (verdict) => {
       const catalog = createCatalog()
       const label = 'Check the shipment'
       const draft = verdict === 'blocked' ? 'The carrier withheld the location.' : 'The shipment arrived.'
@@ -4533,6 +4533,7 @@ describe('continuous agent loop', () => {
       catalog.tools.push(createAgentPlanTool(AGENT_PLAN_TOOL_NAME))
       const result = await runLongAgentTurn({
         transcript: [{ role: 'user', content: 'Where is my shipment?' }],
+        reviewAnswers: verdict !== 'direct',
         catalog, callModel, loadAgentSkill: async () => null,
         executeFunction: async () => ({ execution: {
           function: callable.qualifiedName, status: 'success', observation: verdict === 'revise' ? correction : draft
@@ -4541,6 +4542,14 @@ describe('continuous agent loop', () => {
           checkpoint(structuredClone(transcript), trackedSteps)
         }
       })
+
+      if (verdict === 'direct') {
+        expect(result.answer).toBe(draft)
+        expect(result.intent).toBe('answer')
+        expect(callModel).toHaveBeenCalledTimes(2)
+
+        return
+      }
 
       const [saved, steps] = checkpoint.mock.calls.at(-1)!
       const [review, tools, options] = callModel.mock.calls[2]!
@@ -5290,6 +5299,26 @@ describe('continuous agent loop', () => {
     }
   )
 
+  it.each([false, true])('delivers a direct answer without a second inference at the iteration limit=%s', async (atLimit) => {
+    const answer = 'The carrier has the package.'
+    const callModel = vi.fn<AgentLoopParams['callModel']>().mockResolvedValue({ textContent: answer })
+    const result = await runLongAgentTurn({
+      transcript: [{ role: 'user', content: 'Summarize the shipment status.' }],
+      catalog: createCatalog(),
+      reviewAnswers: false,
+      maxIterations: atLimit ? 0 : 1,
+      callModel,
+      executeFunction: vi.fn(),
+      loadAgentSkill: async () => null
+    })
+
+    expect(result.intent).toBe('answer')
+    expect(result.answer).toBe(answer)
+    expect(callModel).toHaveBeenCalledOnce()
+    expect(Boolean(callModel.mock.calls[0]?.[2].deferAnswerStream)).toBe(false)
+    expect(Boolean(callModel.mock.calls[0]?.[2].isFinalizationAttempt)).toBe(atLimit)
+  })
+
   it.each([false, true])('accepts a reviewed clarification with unfinished work at the iteration limit=%s', async (atLimit) => {
     const callModel = vi.fn()
       .mockResolvedValueOnce({
@@ -5304,6 +5333,7 @@ describe('continuous agent loop', () => {
       transcript: [{ role: 'user', content: 'Send the document.' }],
       catalog: createCatalog(),
       initialTrackedSteps: [{ label: 'Send the document', status: 'pending' }],
+      reviewAnswers: false,
       maxIterations: atLimit ? 0 : 1,
       callModel,
       executeFunction: vi.fn(),

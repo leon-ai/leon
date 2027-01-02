@@ -831,6 +831,7 @@ export class ReActLLMDuty extends LLMDuty {
           ? device : undefined
       })
       const result = await runAgentLoop({
+        reviewAnswers: false,
         ...(native?.videoInspectionTool ? { videoInspectionTool: native.videoInspectionTool } : {}),
         turnStartedAt: this.executionStartedAt,
         ...(fileLoader ? { isLocalFileTurn: (): boolean => localFileTurn } : {}),
