@@ -102,14 +102,6 @@ export function schedulePostTurn(
     route: 'react',
     toolExecutions
   }))
-  POST_TURN_MAINTENANCE_QUEUE.enqueue('react self-model reflection', () => SELF_MODEL_MANAGER.observeTurn({
-    userMessage: query,
-    assistantMessage: output,
-    sentAt,
-    route: 'react',
-    finalIntent: finalIntent ?? 'answer',
-    toolExecutions
-  }))
 
   const persistentEvidence = result?.data?.['hasExplicitMemoryWrite'] === true
     ? getRemainingPersistentEvidence(query, executions)
@@ -138,4 +130,14 @@ export function schedulePostTurn(
       }
     })
   }
+
+  // Make new facts available to follow-up chats before spending time on reflection.
+  POST_TURN_MAINTENANCE_QUEUE.enqueue('react self-model reflection', () => SELF_MODEL_MANAGER.observeTurn({
+    userMessage: query,
+    assistantMessage: output,
+    sentAt,
+    route: 'react',
+    finalIntent: finalIntent ?? 'answer',
+    toolExecutions
+  }))
 }

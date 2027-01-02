@@ -391,6 +391,8 @@ it('returns verified profile sections during the turn while independent maintena
     expect(await fs.readFile(path.join(context, 'OWNER.md'), 'utf8')).toContain(`Lives in ${profile}.`)
     expect(JSON.parse(await fs.readFile(path.join(context, '.owner-profile.json'), 'utf8')).owner_current_city).toBe(profile)
     expect(await fs.readFile(fixture.services.get(profile)!.self.getDiaryPath(), 'utf8')).toContain('grounded in their words')
+    const requests = fixture.requests.map((request) => request.purpose)
+    expect(requests.indexOf(InferencePurpose.Memory)).toBeLessThan(requests.indexOf(InferencePurpose.SelfModel))
     const history = []
     for await (const row of readTurnHistory({ turnId })) {
       history.push(row)
