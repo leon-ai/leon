@@ -123,15 +123,11 @@ export function hasExperienceLearningEvidence(executions: ExecutionRecord[]): bo
     return true
   }
 
-  // Reading more sources can establish facts without teaching a new procedure.
-  // Failed lookups and workflows that act on the files still reach learning.
-  if (executions.every((execution) =>
-    execution.function === FILE_INVENTORY || execution.function === TEXT_FILE_READ
-  )) {
-    return false
-  }
-
+  // Combining personal facts and file lookups still answers a factual
+  // question. Look for a separate action before extracting a procedure.
   return executions.some((execution) =>
+    execution.function !== FILE_INVENTORY &&
+    execution.function !== TEXT_FILE_READ &&
     !execution.function.startsWith(`${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.`) &&
     execution.function !== OWNER_PROFILE_UPDATE
   )

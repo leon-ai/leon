@@ -182,6 +182,12 @@ describe('experience retention and adoption', () => {
     const correction = { ...read, observation: 'Meeting moved to 14:00.' }
     expect(hasExperienceLearningEvidence([read, correction])).toBe(false)
     expect(hasExperienceLearningEvidence([inventory, read, correction])).toBe(false)
+
+    const recall = {
+      function: 'structured_knowledge.memory.read', status: 'success', observation: 'Prefers online meetings.'
+    }
+
+    expect(hasExperienceLearningEvidence([inventory, read, recall])).toBe(false)
     expect(hasExperienceLearningEvidence([
       { ...inventory, status: 'error', observation: 'Directory listing unavailable.' }, read
     ])).toBe(true)
