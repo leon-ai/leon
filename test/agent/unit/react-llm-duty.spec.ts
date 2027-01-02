@@ -9,6 +9,7 @@ import { APICallError } from '@ai-sdk/provider'
 import { saveConnection } from '@/core/connections/connection-service'
 import { ConnectionStatus } from '@/core/connections/connection-store'
 import { AuroraMode } from '@/core/aurora/agent-ui-contract'
+import * as agentConstants from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import * as agentCatalog from '@/core/tool-manager/catalog/agent-catalog'
 import { ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
 import { TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
@@ -597,8 +598,15 @@ function toolCall(
   }
 }
 
-function runLongAgentTurn(params: AgentLoopParams): ReturnType<typeof runAgentLoopWithCompletionReview> {
-  return runAgentLoopWithCompletionReview({ ...params, turnStartedAt: Date.now() - 20_000 })
+// Exercise review without filling each transcript with unrelated tool calls.
+async function runLongAgentTurn(params: AgentLoopParams): ReturnType<typeof runAgentLoopWithCompletionReview> {
+  const threshold = vi.spyOn(agentConstants, 'AGENT_ANSWER_REVIEW_TOOL_COUNT', 'get').mockReturnValue(0)
+
+  try {
+    return await runAgentLoopWithCompletionReview(params)
+  } finally {
+    threshold.mockRestore()
+  }
 }
 
 // Protocol fixtures accept any review that the loop requests.
@@ -1903,13 +1911,13 @@ describe('continuous agent loop', () => {
         status: 'complete', reason: 'The result supports the answer.'
       }) })
     let delivered = false
-    const result = await runAgentLoopWithCompletionReview({
+    const run = scenario === 'pending discovery' ? runAgentLoopWithCompletionReview : runLongAgentTurn
+    const result = await run({
       transcript: [{
         role: 'user',
         content: scenario === 'pending discovery' ? 'Look up the value and draft a handoff.' : 'Look up the value.'
       }],
       catalog, callModel, executeFunction,
-      turnStartedAt: Date.now() - (['optional', 'pending discovery'].includes(scenario) ? 0 : 20_000),
       ...(scenario === 'planned' ? { initialTrackedSteps: [
         { label: 'Look up the value', status: 'completed' as const }
       ] } : {}),
@@ -1936,7 +1944,8 @@ describe('continuous agent loop', () => {
 
   it.each([
     'confirmed', 'draft', 'batch', 'rejected', 'ambiguous', 'empty', 'retained', 'expanded', 'replacement', 'steered',
-    'attached', 'unregistered', 'wrong-size', 'catalog', 'copy', 'mismatch', 'missing-hashes'
+    'attached', 'unregistered', 'wrong-size', 'catalog', 'copy', 'mismatch', 'missing-hashes',
+    'complete command', 'command warning'
   ])(
     'only releases a prepared reply after every requested file is created (%s)',
     async (outcome) => {
@@ -1982,6 +1991,12 @@ describe('continuous agent loop', () => {
 
       const callModel = vi.fn()
 
+      const command = outcome === 'complete command' || outcome === 'command warning'
+      if (command) {
+        callModel.mockResolvedValueOnce({
+          toolCalls: [toolCall('scan', CALLABLE_TOOL_NAME, { query: 'manifest' })]
+        })
+      }
       if (outcome === 'catalog') {
         catalog.tools.push(agentCatalog.createCatalogSearchTool())
         vi.spyOn(agentCatalog, 'searchAgentCatalog').mockResolvedValue(JSON.stringify({ tools: [] }))
@@ -2008,6 +2023,22 @@ describe('continuous agent loop', () => {
         },
         executeFunction: async (_, input) => {
           const request = JSON.parse(input)
+          if (command && request.query) {
+            return {
+              execution: {
+                function: SHELL_COMMAND,
+                status: 'success',
+                observation: JSON.stringify({
+                  status: 'success',
+                  data: { output: { result: {
+                    success: true, commandSucceeded: true, returncode: 0, stdout: '7',
+                    stderr: outcome === 'command warning' ? 'Partial archive' : ''
+                  } } }
+                })
+              }
+            }
+          }
+
           expect(request).not.toHaveProperty('answerOnSuccess')
           expect(request).not.toHaveProperty('options.answerOnSuccess')
           written = true
@@ -2047,20 +2078,20 @@ describe('continuous agent loop', () => {
       })
 
       expect(result.intent).toBe('answer')
-      const released = ['draft', 'batch', 'attached', 'copy'].includes(outcome)
-      const discoveryCalls = outcome === 'catalog' ? 1 : 0
+      const released = ['draft', 'batch', 'attached', 'copy', 'complete command'].includes(outcome)
+      const priorCalls = outcome === 'catalog' || command ? 1 : 0
       expect(result.answer).toBe(released ? answerOnSuccess : 'I saved the report.')
       expect(callModel.mock.calls.filter(([, , options]) => !options.isCompletionReview))
-        .toHaveLength(discoveryCalls + (released ? 1 : 2))
+        .toHaveLength(priorCalls + (released ? 1 : 2))
       expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview))
         .toBe(!released && !['confirmed', 'ambiguous'].includes(outcome))
     }
   )
 
   it.each([
-    { calls: 9, elapsed: 17_000, review: false },
+    { calls: 9, elapsed: 60_000, review: false },
     { calls: 10, elapsed: 0, review: true },
-    { calls: 0, elapsed: 17_001, review: true }
+    { calls: 0, elapsed: 30_000, review: false }
   ])('decides answer review before streaming after $calls executions and $elapsed ms', async ({ calls, elapsed, review }) => {
     const clock = vi.spyOn(Date, 'now')
     const turnStartedAt = 50_000
@@ -2103,55 +2134,19 @@ describe('continuous agent loop', () => {
     }
   })
 
-  it.each(['', 'Partial archive'])('uses a complete local command result before streaming (stderr=%s)', async (stderr) => {
-    const catalog = createCatalog()
-    const callModel = vi.fn()
-      .mockResolvedValueOnce({ toolCalls: [toolCall('scan', CALLABLE_TOOL_NAME, { query: 'manifest' })] })
-      .mockResolvedValueOnce({ textContent: 'Seven records.' })
-      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
-    const observation = JSON.stringify({
-      status: 'success',
-      data: { output: { result: {
-        success: true, commandSucceeded: true, returncode: 0, stdout: '7', stderr
-      } } }
-    })
-
-    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, { ...callable, qualifiedName: SHELL_COMMAND })
-    await runLongAgentTurn({
-      transcript: [{ role: 'user', content: 'Count the records in this archive.' }],
-      catalog, callModel,
-      isLocalFileTurn: () => true,
-      executeFunction: async () => ({
-        execution: { function: SHELL_COMMAND, status: 'success', observation }
-      }),
-      loadAgentSkill: async () => null
-    })
-
-    expect(Boolean(callModel.mock.calls[1]?.[2].deferAnswerStream)).toBe(Boolean(stderr))
-    expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview)).toBe(Boolean(stderr))
-  })
-
-  it('reviews a synthesis retry that starts after the duration threshold', async () => {
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+  it('keeps a synthesis retry under the same review policy', async () => {
     const callModel = vi.fn<AgentLoopParams['callModel']>()
-      .mockImplementationOnce(async () => {
-        clock.mockReturnValue(18_000)
-        return { isTruncated: true, textContent: '' }
-      })
+      .mockResolvedValueOnce({ isTruncated: true, textContent: '' })
       .mockResolvedValueOnce({ textContent: 'Verified.' })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
 
-    try {
-      const result = await runAgentLoopWithCompletionReview({
-        maxIterations: 0, transcript: [], catalog: createCatalog(), callModel,
-        executeFunction: vi.fn(), loadAgentSkill: async () => null
-      })
+    const result = await runLongAgentTurn({
+      maxIterations: 0, transcript: [], catalog: createCatalog(), callModel,
+      executeFunction: vi.fn(), loadAgentSkill: async () => null
+    })
 
-      expect(result.answer).toBe('Verified.')
-      expect(callModel.mock.calls[2]?.[2].isCompletionReview).toBe(true)
-    } finally {
-      clock.mockRestore()
-    }
+    expect(result.answer).toBe('Verified.')
+    expect(callModel.mock.calls[2]?.[2].isCompletionReview).toBe(true)
   })
 
   it.each(['context', 'truncated'])('recovers a %s completion review without repeating completed tools', async (failure) => {

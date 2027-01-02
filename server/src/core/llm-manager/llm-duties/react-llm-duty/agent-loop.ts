@@ -87,6 +87,7 @@ import {
   SHELL_COMMAND,
   AGENT_MAX_PARALLEL_TOOL_CALLS,
   AGENT_MAX_ITERATIONS,
+  AGENT_ANSWER_REVIEW_TOOL_COUNT,
   AGENT_COMPLETION_REVIEW_TIMEOUT_MS,
   AGENT_PLAN_TOOL_NAME,
   AGENT_SKILL_TOOL_NAME,
@@ -132,8 +133,6 @@ const DELIVERY_REPLY = 'answerOnSuccess'
 const FILE_CREATIONS = new Set([TEXT_FILE_WRITE, TEXT_FILE_COPY])
 const AGENT_LIMIT_RECOVERY_EXECUTION_LIMIT = 8
 const AGENT_LIMIT_RECOVERY_OBSERVATION_MAX_CHARS = 1_000
-const ANSWER_REVIEW_TOOL_COUNT = 10
-const ANSWER_REVIEW_DURATION_MS = 17_000
 const AGENT_COMPLETION_REVIEW_ATTEMPTS = 2
 const AGENT_REVIEW_REFERENCE_BUDGET = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 2)
 const AGENT_REVIEW_OBSERVATION_MAX_CHARS = Math.floor(TOOL_RESULT_INLINE_MAX_CHARS / 4)
@@ -1277,11 +1276,11 @@ export async function runAgentLoop(
   const hasPendingDiscovery = (): boolean =>
     catalogSearchAt === executionHistory.length && catalogSearchAt > previousExecutionCount
 
-  // Resumed evidence informs the reviewer, but only new executions count toward this turn.
-  const requiresAnswerReview = (elapsedMs = Date.now() - startedAt): boolean => {
+  // Count only work since resuming. Slow tools and model latency alone
+  // do not give a reviewer any additional evidence to check.
+  const requiresAnswerReview = (): boolean => {
     const due = hasPendingDiscovery() ||
-      executionHistory.length - previousExecutionCount >= ANSWER_REVIEW_TOOL_COUNT ||
-      elapsedMs > ANSWER_REVIEW_DURATION_MS
+      executionHistory.length - previousExecutionCount >= AGENT_ANSWER_REVIEW_TOOL_COUNT
     // An action receipt or failure can require the full prompt for the next
     // decision. UI work still owns the answer across surface switches. Recheck on
     // each call so switching to another tool restores the normal review.
@@ -1302,11 +1301,10 @@ export async function runAgentLoop(
     UI_TOOLKIT_IDS.some((id) => entry.function.startsWith(`${id}.`))
   )
 
-  // The clock includes model and tool latency. A short local workflow can
-  // finish directly once the model has complete results for every operation.
-  const hasLocalEvidence = (): boolean =>
+  // A confirmed file delivery already has the receipts needed to finish.
+  const hasConfirmedDelivery = (): boolean =>
     catalogSearchAt === undefined && Boolean(params.isLocalFileTurn?.()) &&
-    hasCompleteLocalEvidence(executionHistory)
+    hasConfirmedLocalDelivery(executionHistory)
 
   const lastQueuedSource = transcript.findLastIndex((message) =>
     message.role !== 'assistant' && message.files?.some((file) => file.inspectionPending)
@@ -1501,8 +1499,8 @@ export async function runAgentLoop(
           params.initialTrackedSteps === undefined && trackedSteps.length === 0
         routineLookup = uninterrupted && !hasPendingDiscovery() &&
           isCompleteOptionalLookup(params.catalog, executionHistory)
-        shouldReviewAnswer = !routineLookup && requiresAnswerReview(elapsedMs) &&
-          !(uninterrupted && hasLocalEvidence())
+        shouldReviewAnswer = !routineLookup && requiresAnswerReview() &&
+          !(uninterrupted && hasConfirmedDelivery())
 
         modelResult = await params.callModel(
           imageBatch
@@ -2058,7 +2056,7 @@ export async function runAgentLoop(
     const fileAnswer = deliveryReply && uninterrupted &&
       executionHistory.length === priorExecutions + emittedToolCalls.length &&
       executionHistory.slice(priorExecutions).every((record) => FILE_CREATIONS.has(record.function)) &&
-      hasLocalEvidence() ? deliveryReply : undefined
+      hasConfirmedDelivery() ? deliveryReply : undefined
 
     if ((fileAnswer || planAnswer || modelResult.verifyToolAnswer) &&
         !terminalSignal && !wasSteered && !hasOwnerUpdates &&
@@ -2221,7 +2219,7 @@ async function appendPendingOwnerMessages(
  * Local results must be complete and all source reads must precede delivery.
  * Edits, incomplete observations and specialist workflows keep full review.
  */
-function hasCompleteLocalEvidence(executions: ExecutionRecord[]): boolean {
+function hasConfirmedLocalDelivery(executions: ExecutionRecord[]): boolean {
   let written = false
   for (const execution of executions) {
     if (execution.status !== 'success') {
@@ -2291,7 +2289,7 @@ function hasCompleteLocalEvidence(executions: ExecutionRecord[]): boolean {
     written = true
   }
 
-  return written || (executions.length > 0 && executions.length < ANSWER_REVIEW_TOOL_COUNT)
+  return written
 }
 
 /**
