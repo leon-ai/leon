@@ -2,6 +2,8 @@ import { Button } from '@/components/button'
 import { DelayedLoader } from '@/components/loader'
 import { TELEMETRY_GUIDE } from '@/config'
 import { useTelemetrySetting } from '@/data/insights'
+import { Switch } from '../../../../../aurora/src/v2/components/switch'
+
 import { SettingRow, SettingSection } from './setting-section'
 
 /**
@@ -22,10 +24,10 @@ export function PrivacySettings() {
       Share setup and usage data without sending your messages, files or API keys.{' '}
       <a className="inline-link" href={TELEMETRY_GUIDE} target="_blank" rel="noreferrer">See what I share</a>
     </>}>
-      <Button disabled={change.isPending}
-        onClick={() => change.mutate(!enabled)}>
-        {enabled ? 'Stop sharing usage' : 'Share usage'}
-      </Button>
+      <Switch standalone label="Share anonymous metrics" checked={enabled} disabled={change.isPending}
+        onChange={(event) => {
+          change.mutate(event.currentTarget.checked)
+        }} />
     </SettingRow>
   </SettingSection>
 }

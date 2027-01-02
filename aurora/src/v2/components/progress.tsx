@@ -20,10 +20,14 @@ export function Progress({ label, showLabel = true, value, max = 100 }: Progress
   const current = measured ? Math.min(maximum, Math.max(0, value)) : undefined
 
   // Native values stay immediate; the decorative fill animates consistently across engines.
-  return <div className="aurora-progress">
+  return <div className="aurora-progress" aria-live={measured ? undefined : 'polite'}>
     <div className={showLabel ? 'aurora-progress-label' : 'aurora-progress-label aurora-progress-label-unlabeled'}>
       {showLabel && <span id={id}>{label}</span>}
-      {current === undefined ? <Loader size="sm" /> : <span>{Math.floor(current / maximum * 100)}%</span>}
+      {current === undefined ? (
+        <span role={showLabel ? undefined : 'status'} aria-label={showLabel ? undefined : label}>
+          <Loader size="sm" />
+        </span>
+      ) : <span>{Math.floor(current / maximum * 100)}%</span>}
     </div>
     {current !== undefined && <div className="aurora-progress-track">
       <progress aria-label={showLabel ? undefined : label} aria-labelledby={showLabel ? id : undefined} value={current} max={maximum} />

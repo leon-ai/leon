@@ -66,7 +66,7 @@ export function FormWidget({ title, description, fields, submitLabel = 'Save', o
           <span>{field.label}</span>
           {field.type === 'select' ? (
             <select name={field.name} required={field.required} defaultValue={initialValues?.[field.name] ?? field.initialValue ?? ''}>
-              <option value="" disabled>Choose an option</option>
+              <option value="" disabled={field.required}>Choose an option</option>
               {field.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           ) : field.type === 'textarea' ? (

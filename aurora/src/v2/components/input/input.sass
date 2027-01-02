@@ -1,4 +1,5 @@
 .input
+  --input-padding: var(--space-md)
   position: relative
   display: block
   width: 100%
@@ -6,7 +7,7 @@
 .input-icon
   position: absolute
   top: 50%
-  inset-inline-start: var(--space-lg)
+  inset-inline-start: var(--input-padding)
   z-index: 1
   color: var(--color-text-secondary)
   font-size: var(--font-size-lg)
@@ -15,32 +16,37 @@
   transform: translateY(-50%)
   transition: color var(--transition-duration-main) var(--transition-timing-main)
 
-.input-field
+.input-field,
+.input-with-action
   box-sizing: border-box
-  display: block
-  width: 100%
-  min-height: 40px
-  padding: 0 var(--space-lg)
+  min-height: var(--input-height, var(--input-md-height))
   border: 1px solid var(--color-input-border)
   border-radius: var(--border-radius-md)
+  background-color: var(--input-background, var(--color-surface-elevated))
+  transition: background-color var(--transition-duration-main) var(--transition-timing-main), border-color var(--transition-duration-main) var(--transition-timing-main)
+
+.input-field:hover:where(:not(:disabled)),
+.input-with-action:hover:where(:has(> .input-field:enabled))
+  border-color: var(--color-border-strong)
+
+.input-field:focus,
+.input-field:active,
+.input-with-action:focus-within
+  border-color: var(--color-accent)
+
+.input-field
+  display: block
+  width: 100%
+  padding: 0 var(--input-padding, var(--space-md))
   outline: 0
-  background-color: var(--color-surface-elevated)
   color: var(--input-native-text-color, var(--color-text))
   caret-color: var(--color-accent)
   font-family: var(--font-family)
   font-size: var(--font-size-md)
   line-height: var(--line-height-md)
-  transition: background-color var(--transition-duration-main) var(--transition-timing-main), border-color var(--transition-duration-main) var(--transition-timing-main)
 
   &::placeholder
     color: var(--color-text-secondary)
-
-  &:hover
-    border-color: var(--color-border-strong)
-
-  &:focus,
-  &:active
-    border-color: var(--color-accent)
 
   &[type='search']
     appearance: textfield
@@ -50,44 +56,48 @@
       appearance: none
 
 .input-small
-  .input-field
-    min-height: var(--control-md-height, 34px)
-    padding-inline: var(--space-md)
-
-  .input-icon
-    inset-inline-start: var(--space-md)
+  --input-height: var(--control-sm-height)
+  --input-padding: var(--space-sm)
 
 .input-large
-  .input-field
-    min-height: 56px
+  --input-height: 56px
+  --input-padding: var(--space-lg)
 
 .input-with-icon
-  &.input-small .input-field
-    padding-inline-start: calc((var(--space-md) * 2) + var(--font-size-lg))
-
-  &.input-medium .input-field,
-  &.input-large .input-field
-    padding-inline-start: calc((var(--space-lg) * 2) + var(--font-size-lg))
+  .input-field
+    padding-inline-start: calc((var(--input-padding) * 2) + var(--font-size-lg))
 
   &:focus-within
     .input-icon
       color: var(--color-accent)
 
+// Reserve the action's natural width so long values scroll before reaching it.
 .input-with-action
+  --action-inset: 3px
+  --action-height: calc(var(--input-height, var(--input-md-height)) - 2 * var(--action-inset))
   display: grid
   grid-template-columns: minmax(0, 1fr) auto
+  align-items: center
+  padding-inline-end: calc(var(--action-inset) - 1px)
+  border-radius: var(--border-radius-pill)
 
   .input-field
+    align-self: stretch
     min-width: 0
-    border-inline-end: 0
-    border-start-end-radius: 0
-    border-end-end-radius: 0
+    min-height: 0
+    padding-inline-end: var(--space-sm)
+    border: 0
+    background-color: transparent
 
   > .button
-    align-self: stretch
-    border-radius: var(--border-radius-md)
-    border-start-start-radius: 0
-    border-end-start-radius: 0
+    min-height: var(--action-height)
+    border-radius: var(--border-radius-pill)
+
+  &.input-small > .button
+    line-height: var(--line-height-sm)
+
+  > .button.button-icon-only
+    --button-icon-only-size: var(--action-height)
 
 .input-header
   .input-field

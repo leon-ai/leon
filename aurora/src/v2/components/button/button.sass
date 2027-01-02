@@ -9,7 +9,7 @@
 // Each icon gets the same breathing room. Resolve the size again on the button
 // so an inherited glyph override also sizes the control.
 \:root, .button
-  --button-icon-only-size: var(--control-md-height, calc(var(--button-icon-font-size, var(--font-size-md)) + var(--space-md)))
+  --button-icon-only-size: calc(var(--button-icon-font-size, var(--font-size-md)) + var(--space-md))
 
 .button-icon-only.button-tone-default
   color: var(--color-text)

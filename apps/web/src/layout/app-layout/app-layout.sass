@@ -168,12 +168,14 @@
   display: none
 
 .routed-dialog-content
-  --control-md-height: var(--button-md-icon-only-size)
   min-width: 0
   min-height: 0
   padding: var(--space-xl)
   scroll-padding-block: var(--scroll-container-mask-height)
   background-color: var(--color-surface-elevated)
+
+  .button-icon-only
+    --button-icon-only-size: var(--control-md-height)
 
 @media (max-width: 680px)
   .routed-dialog

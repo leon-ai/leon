@@ -164,12 +164,20 @@
     text-decoration: none
     cursor: default
 
+@media (min-width: 681px)
+  #provider-api-key .setting-row-controls > form
+    max-width: 224px
+
+  .tools-settings-form .input
+    max-width: 320px
+
 #provider-api-key
   .setting-row-controls
     min-width: 0
 
   .setting-row-controls > form
     flex: 1 1 auto
+    min-width: 0
 
 #provider-local-models
   grid-template-columns: minmax(0, 1fr)

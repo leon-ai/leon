@@ -53,7 +53,7 @@ export default function LlamaCPPConfiguration() {
   const changed = (Object.keys(draft) as (keyof LlamaCPPSettings)[]).some((key) => values[key] !== saved[key])
 
   function limit(key: 'context_size' | 'memory_reserve_mib', label: string) {
-    return <Input size="small" type="number" ariaLabel={label} min={1} max={Number.MAX_SAFE_INTEGER} placeholder="Auto"
+    return <Input type="number" ariaLabel={label} min={1} max={Number.MAX_SAFE_INTEGER} placeholder="Auto"
       disabled={busy} value={values[key] ?? ''} onChange={({ currentTarget }) => {
         // An empty field omits the override from the request and restores automatic sizing.
         setDraft({ ...draft, [key]: currentTarget.value ? currentTarget.valueAsNumber : undefined })
@@ -87,7 +87,7 @@ export default function LlamaCPPConfiguration() {
         {limit('memory_reserve_mib', 'Memory reserve')}
       </SettingRow>
       <SettingRow id="llamacpp-base-url" label="Base URL" description="Local address of the llama.cpp API.">
-        <Input size="small" ariaLabel="Base URL" type="url" required disabled={busy} value={values.base_url}
+        <Input ariaLabel="Base URL" type="url" required disabled={busy} value={values.base_url}
           onChange={(event) => setDraft({ ...draft, base_url: event.currentTarget.value })} />
       </SettingRow>
     </SettingSection>

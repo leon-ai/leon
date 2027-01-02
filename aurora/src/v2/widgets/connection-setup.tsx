@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Button } from '../components/button/button'
 import { Status, type StatusProps } from '../components/status/status'
 import { Input } from '../components/input/input'
@@ -29,7 +29,7 @@ export interface ConnectionSetupWidgetProps {
   error?: string | undefined
   cancelAuthorization?: (() => void) | undefined
   icon?: ReactNode
-  inlineSubmit?: boolean
+  inlineSubmit?: boolean | ReactElement
   renderCredentials?: (fields: ReactNode, submit: ReactNode) => ReactNode
   onRefresh: () => void
   onAction: (action: ConnectionSetupAction, state: ConnectionSetupView['state'], credentials: Record<string, string>) => Promise<void>
@@ -124,13 +124,13 @@ export function ConnectionSetupWidget({ title, description, view, busy, loading,
     }
   }
 
-  function actionButton(action: ConnectionSetupAction, secondary = false): ReactNode {
+  function actionButton(action: ConnectionSetupAction, secondary = false, actionIcon?: ReactElement): ReactNode {
     const loading = loadingAction === action.id
     const label = loading ? ACTION_LOADING_LABELS[action.id as Action] ?? 'Loading…'
       : secondary ? action.label : primaryLabel ?? action.label
 
     return <Button key={`${action.id}:${action.method ?? ''}`} variant={secondary ? 'secondary' : 'primary'}
-      type={action.submit ? 'submit' : 'button'}
+      type={action.submit ? 'submit' : 'button'} icon={actionIcon}
       {...(action.submit ? { form: formId } : {})}
       disabled={working || Boolean(action.submit && !formValid)} loading={loading}
       ariaLabel={loading ? label : action.label}
@@ -139,7 +139,7 @@ export function ConnectionSetupWidget({ title, description, view, busy, loading,
         if (!action.submit) {
           void act(action)
         }
-      }}>{label}</Button>
+      }}>{actionIcon ? undefined : label}</Button>
   }
 
   function setupLink(link: ConnectionSetupView['links'][number]): ReactNode {
@@ -148,7 +148,7 @@ export function ConnectionSetupWidget({ title, description, view, busy, loading,
 
   // Keep the submit button outside the label so it remains a separate keyboard target.
   const embeddedAction = inlineSubmit && view?.state.step === Step.Credentials && view.fields.length === 1 &&
-    primary?.submit ? actionButton(primary) : undefined
+    primary?.submit ? actionButton(primary, false, inlineSubmit === true ? undefined : inlineSubmit) : undefined
   const fields = view && expanded && <form key={view.state.method} id={formId} ref={formRef} autoComplete="off" className="aurora-fields"
     onInput={updateFormValidity}
     onSubmit={(event) => {
@@ -160,7 +160,7 @@ export function ConnectionSetupWidget({ title, description, view, busy, loading,
     }}>
     <fieldset className="aurora-fields" disabled={working} aria-label={`${name} fields`}>
       {view.fields.map((field) => {
-        const input = <Input size={embeddedAction ? 'small' : 'medium'} action={embeddedAction}
+        const input = <Input action={embeddedAction}
           ariaLabel={field.label} name={field.name} type={field.type} required={field.required}
           maxLength={field.maxLength} autoComplete="off" spellCheck={false}
           defaultValue={field.type === 'password' ? '' : field.value} />

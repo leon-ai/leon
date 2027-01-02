@@ -1,6 +1,5 @@
 import { hashKey, keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from '@tanstack/react-query'
 
-import { useToast } from '@/components/toast'
 import { prefetchDialogQuery } from '@/query-client'
 import type { InsightsTab } from '@/layout/app-layout/dialog-navigation'
 import { DEFAULT_INSIGHTS_DAYS } from '../../../../server/src/core/insights/insights-contract'
@@ -10,7 +9,7 @@ import type {
 } from '../../../../server/src/core/insights/insights-contract'
 
 import { requestAPI } from './api'
-import { PROFILE_AUTH_QUERY_KEY, useProfile } from './profile'
+import { useProfile } from './profile'
 
 const INSIGHTS_STALE_MS = 60_000
 const EVALUATION_STALE_MS = 5 * 60_000
@@ -188,7 +187,6 @@ export function useTelemetrySetting(): {
 } {
   const profile = useProfile()
   const client = useQueryClient()
-  const { showToast } = useToast()
   const options = telemetryOptions(profile)
   const setting = useQuery(options)
   const change = useMutation({
@@ -199,13 +197,6 @@ export function useTelemetrySetting(): {
     }),
     onSuccess: (result) => {
       client.setQueryData(options.queryKey, result)
-      if (client.getQueryData<{ profile_name: string | null }>(PROFILE_AUTH_QUERY_KEY)?.profile_name !== profile) {
-        return
-      }
-      showToast({
-        title: result.enabled ? 'Usage sharing enabled' : 'Usage sharing disabled',
-        type: 'success', description: ''
-      })
     },
     retry: false, meta: { profile, errorTitle: 'Could not change usage sharing' }
   })

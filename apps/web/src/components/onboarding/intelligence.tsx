@@ -16,6 +16,7 @@ import { ConnectionSetupWidget } from '../../../../../aurora/src/v2/widgets/conn
 import { getAnimationVisibility, subscribeAnimationVisibility } from '@/utils/animation-visibility'
 import { Button } from '@/components/button'
 import { CopyButton } from '@/components/copy-button'
+import { Icon } from '@/components/icon'
 import { LLMProviderIcon } from '@/components/llm-provider-icon'
 import { modelProviders, type ModelProvider } from '@/data/model-catalog'
 import { SetupPlan } from './setup-plan'
@@ -110,7 +111,7 @@ export function ConnectionPanel({
   const icon = <LLMProviderIcon provider={provider} />
   if (screen.stage === 'credentials') {
     return <ConnectionSetupWidget title={name} view={screen.view} busy={checkingKey} loading={false}
-      inlineSubmit={Boolean(embedded)}
+      inlineSubmit={embedded ? <Icon name="arrow-right-line" /> : false}
       renderCredentials={(fields, submit) => <>
         <h2 className="configuration-provider">{icon}{screen.view.title}</h2>
         <p>{name}</p>

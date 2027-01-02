@@ -76,6 +76,9 @@ const IconsPreview = lazy(() => import('./icons-preview'))
 const LogoPreview = lazy(() => import('./logo-preview'))
 const FilesPreview = lazy(() => import('./files-preview'))
 const MarkdownPreview = lazy(() => import('./markdown-preview'))
+const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => ({
+  value: String(index + 1), label: `Day ${index + 1}`
+}))
 const CHOICES = [
   { value: 'quiet', label: 'A quiet morning', description: 'A little room to think.' },
   { value: 'creative', label: 'Something creative', description: 'Try an idea and see where it goes.' },
@@ -333,6 +336,9 @@ function formExample(submit: (value: unknown) => Promise<void>) {
     { name: 'pace', label: 'Pace', type: 'select', required: true, options: [
       { value: 'gentle', label: 'A gentle pace' }, { value: 'focused', label: 'A focused afternoon' }
     ] },
+    { name: 'time', label: 'Time of day', type: 'select', options: [
+      { value: 'morning', label: 'Morning' }, { value: 'evening', label: 'Evening' }
+    ] },
     { name: 'notes', label: 'Anything else?', type: 'textarea', placeholder: 'There is no rush.' }
   ]} />
 }
@@ -381,10 +387,10 @@ function Example({ id }: { id: string }) {
           event.preventDefault()
           event.currentTarget.reset()
         }}>
-          <Input size="small" ariaLabel="A short title" placeholder="Give it a title"
+          <Input ariaLabel="A short title" placeholder="Give it a title"
             action={<Button variant="primary" type="submit">Clear</Button>} />
         </form>
-        <Input ariaLabel="A small idea" placeholder="What’s on your mind?" />
+        <Input size="small" ariaLabel="A small idea" placeholder="What’s on your mind?" />
         <Input ariaLabel="A longer note" multiline placeholder="A little more room…" /><InputDropdownDemo /></div>
     case 'selection':
       return <SelectionDemo />
@@ -410,6 +416,7 @@ function Example({ id }: { id: string }) {
       return <NumberStepper label="Reading minutes" defaultValue="30" min={0} max={60} step={5} />
     case 'search-select':
       return <div className="demo-stack"><SearchSelect label="Choose a moment" options={CHOICES} />
+        <SearchSelect label="Day of the month" options={MONTH_DAYS} />
         <SearchSelect label="Make room for" multiple options={CHOICES} value={selected} onValueChange={setSelected} />
         <output aria-label="Selected moments">{selected.join(', ')}</output></div>
     case 'loader':

@@ -2,6 +2,8 @@ import { useId, type InputHTMLAttributes, type ReactNode } from 'react'
 
 import type { ButtonProps } from './button/button'
 
+import { useChoiceDrag } from './use-choice-drag'
+
 import './controls.sass'
 
 export interface SegmentedProps {
@@ -20,9 +22,10 @@ export interface SegmentedProps {
  */
 export function Segmented({ label, size = 'md', options, value, defaultValue, name, disabled, onValueChange }: SegmentedProps) {
   const id = useId()
+  const drag = useChoiceDrag()
 
   return <fieldset className={`aurora-segmented aurora-segmented-${size}`} disabled={disabled} aria-label={label}>
-    <div className="aurora-segments">
+    <div className="aurora-segments" {...drag}>
       {options.map((option) => {
         const selection: InputHTMLAttributes<HTMLInputElement> = value === undefined
           ? { defaultChecked: option.value === defaultValue } : { checked: option.value === value }

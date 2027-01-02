@@ -1,11 +1,11 @@
 .toast-region
   --toast-stack-gap: var(--space-sm)
-  --toast-stack-item-height: 96px
+  --toast-border-width: 1px
   position: fixed
   top: var(--space-xl)
   left: 50%
   z-index: 120
-  height: 152px
+  height: var(--toast-front-height)
   width: min(396px, calc(100vw - 32px))
   pointer-events: none
   transform: translateX(-50%)
@@ -18,7 +18,8 @@
     .toast
       pointer-events: auto
       opacity: 1
-      transform: translate3d(0, calc((var(--toast-stack-item-height) + var(--toast-stack-gap)) * var(--toast-index)), 0) scale(1)
+      height: var(--toast-height)
+      transform: translate3d(0, var(--toast-offset), 0) scale(1)
 
 .toast
   --toast-close-button-size: var(--button-icon-only-size)
@@ -26,23 +27,39 @@
   position: absolute
   top: 0
   left: 0
-  display: flex
-  align-items: flex-start
-  justify-content: space-between
-  gap: var(--space-lg)
   box-sizing: border-box
   width: 100%
-  height: var(--toast-stack-item-height)
-  padding: var(--space-md)
+  height: var(--toast-front-height)
+  overflow: clip
   background: linear-gradient(var(--color-surface-elevated), var(--color-surface-elevated)) padding-box, var(--gradient-border) border-box
-  border: 1px solid transparent
+  border: var(--toast-border-width) solid transparent
   border-radius: var(--border-radius-lg)
   color: var(--color-text)
   opacity: 0
   pointer-events: none
   transform-origin: top center
-  transition: opacity var(--transition-duration-sidebar) var(--transition-timing-sidebar), transform var(--transition-duration-sidebar) var(--transition-timing-sidebar)
+  transition: height var(--transition-duration-sidebar) var(--transition-timing-sidebar), opacity var(--transition-duration-sidebar) var(--transition-timing-sidebar), transform var(--transition-duration-sidebar) var(--transition-timing-sidebar)
   will-change: transform, opacity
+
+.toast-body
+  display: flex
+  align-items: flex-start
+  justify-content: space-between
+  gap: var(--space-lg)
+  box-sizing: border-box
+  height: calc(96px - 2 * var(--toast-border-width))
+  padding: var(--space-md)
+
+.toast-title-only
+  .toast-body
+    height: auto
+    align-items: center
+
+  .toast-close-button
+    margin-top: 0
+
+.toast-region:not(.toast-region-expanded):not(:focus-within) .toast:not(.toast-stack-0) .toast-body
+  opacity: 0
 
 .toast-stack-0
   z-index: 3

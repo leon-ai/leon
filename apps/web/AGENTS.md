@@ -9,6 +9,7 @@ Root instructions apply; these are web-specific additions.
 - Inspect installed TanStack packages before routing, server-state, long-list, form, shortcut, debounce/throttle or interaction-heavy work. Prefer Router for routing, Query for server state/request lifecycle, Virtual for long/dynamic lists. Reuse suitable installed facilities; propose missing TanStack packages with avoided complexity and maintainability/performance benefits before installing, never by default.
 - Distinguish filesystem paths, URLs and bundler module IDs: use Node path utilities, URL utilities and Vite normalization respectively where needed. Never split filesystem paths on hardcoded separators; verify build-tool changes on Windows and POSIX.
 - Use shared request/toast facilities for explicit owner actions: confirm management mutations after server acceptance, report actionable failures once. Preserve profile isolation; never duplicate cache-owned errors or toast background fetches, streaming updates or optimistic success.
+- In Settings, let switches and other immediate preferences show their saved state silently. Report failures once through the shared error handler. Reserve success toasts for explicit actions such as verifying an API key or applying a form.
 
 ## Design intent
 
@@ -19,6 +20,7 @@ Root instructions apply; these are web-specific additions.
 
 - Treat design-system consistency as a requirement for every UI change. Reuse the actual Aurora and shared web components for equivalent jobs. Routed dialog sections share Settings' section structure, 600-weight section headings, 400-weight row titles, borders and spacing. Dropdowns and nested menus share the same rows, item spacing, selection indicators and interaction states. Extend the shared component when a behavior is missing and keep its existing callers consistent.
 - Use `SidebarMenu` with `MenuItem` or `DialogMenuItem` for sidebar navigation. Keep spacing and sizing in the shared menu styles. Use `list-row.interactions` for instant hover, focus and press feedback on interactive lists. Keep preload delays independent of visual feedback.
+- Use Aurora’s shared control sizes for desktop and touch. For menus, preserve press-slide-release selection, tap and keyboard access, and cancellation without an action. Keep editable field suggestions separate so typing and scrolling stay native.
 - Use the shared scroll container’s top and bottom fades for vertically scrolling panels and dialog bodies. Fade an edge only when more content is available in that direction, and keep headers and actions outside the scroll area.
 - Compare the rendered UI side by side with the canonical component in both themes before calling it complete. Check typography, spacing, borders, controls, hover, selection and focus. Verify narrow screens and long labels with the same shared defaults.
 - Use sentence case for authored titles, headings, labels, tooltips and toasts; preserve proper names, acronyms, filenames and user/model-authored content.

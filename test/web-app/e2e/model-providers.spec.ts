@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, finishFiniteAnimations } from './fixtures'
 
 test('an unconnected model opens its provider without changing the draft or default', async ({ page, ui }) => {
   const current = { ...ui.models.providers[0]!, connected: true, inUse: true }
@@ -30,15 +30,49 @@ test('an unconnected model opens its provider without changing the draft or defa
   const keyRow = page.getByRole('group', { name: 'API key', exact: true })
   const input = keyRow.getByLabel('API key', { exact: true })
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const field = (await input.locator('..').boundingBox())!
+  const submit = keyRow.getByRole('button', { name: 'Connect', exact: true })
+  const connect = (await submit.boundingBox())!
+  await expect(submit).toHaveText('')
+  await expect(submit.locator('svg')).toBeVisible()
+  expect(connect.width).toEqual(connect.height)
+  expect(field.width).toBeLessThanOrEqual(224)
+  expect(connect.height).toBeGreaterThanOrEqual(24)
   await input.fill('invalid-key')
   await input.press('Enter')
-  await expect(page.locator('.toast-error')).toHaveCount(1)
-  await expect(page.locator('.toast-error')).toContainText('I couldn’t access this model.')
+  const notifications = page.getByRole('region', { name: 'Notifications' })
+  const error = notifications.getByRole('article').filter({ hasText: 'I couldn’t access this model.' })
+  await expect(error).toHaveCount(1)
+  await finishFiniteAnimations(notifications)
+  const initial = (await error.boundingBox())!
+  expect(initial.height).toBe(96)
   await expect(settings.getByRole('alert')).toHaveCount(0)
   await expect(input).toHaveValue('')
   await input.fill('fixture-key')
-  await keyRow.getByRole('button', { name: 'Connect', exact: true }).click()
-  await expect(page.locator('.toast-success')).toHaveText('Anthropic API key verified')
+  await submit.click()
+  const success = notifications.getByRole('article').filter({ hasText: 'Anthropic API key verified' })
+  await expect(success).toHaveText('Anthropic API key verified')
+  await finishFiniteAnimations(notifications)
+  const compact = (await success.boundingBox())!
+  const behind = (await error.boundingBox())!
+  expect(compact.height).toBeLessThan(96)
+  expect(compact.y).toBe(initial.y)
+  expect(behind.y - compact.y).toBeCloseTo(16)
+  expect(behind.height / compact.height).toBeCloseTo(behind.width / compact.width)
+  expect(behind.y + behind.height).toBeGreaterThan(compact.y + compact.height)
+  await success.hover()
+  await finishFiniteAnimations(notifications)
+  const expanded = (await error.boundingBox())!
+  expect(expanded.height).toBe(96)
+  expect(expanded.y - compact.y - compact.height).toBeCloseTo(8)
+  await error.hover()
+  await page.mouse.move(0, 0)
+  await finishFiniteAnimations(notifications)
+  expect(await error.boundingBox()).toEqual(behind)
+  await success.getByRole('button', { name: 'Close notification' }).click()
+  await expect(success).toHaveCount(0)
+  await finishFiniteAnimations(notifications)
+  expect(await error.boundingBox()).toEqual(initial)
   await expect(keyRow.getByText('Connected')).toBeVisible()
   await expect(input).toHaveValue('')
   await settings.getByRole('button', { name: 'Back to model providers' }).click()
@@ -132,6 +166,7 @@ for (const theme of ['light', 'dark']) {
       base_url: 'http://localhost:8081/v1', vision_enabled: false, kv_cache_type: 'q4_0',
       context_size: 32_768, memory_reserve_mib: 1_024
     })
+    await expect(page.locator('.toast-success')).toContainText('llama.cpp settings saved')
     await context.clear()
     await reserve.clear()
     await apply.click()
@@ -153,6 +188,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('option', { name: local.label, exact: true }).click()
     await page.getByRole('option', { name: names[1]!, exact: true }).click()
     await expect(defaults.getByRole('button', { name: /current: llama.cpp/ })).toBeEnabled()
+    await expect(page.getByText('Default model updated', { exact: true })).toHaveCount(0)
 
     local.models = []
     await page.getByRole('button', { name: 'llama.cpp', exact: true }).click()
@@ -345,9 +381,16 @@ test('opens an unconfigured provider on account sign-in from its settings row', 
   await key.fill('fixture-key')
   const connect = section.getByRole('button', { name: 'Connect', exact: true })
   await expect(connect).toBeEnabled()
-  const [fieldBox, buttonBox] = await Promise.all([key.boundingBox(), connect.boundingBox()])
-  expect(fieldBox!.x + fieldBox!.width).toBeCloseTo(buttonBox!.x)
-  expect(buttonBox!.height).toEqual(fieldBox!.height)
+  const [fieldBox, inputBox, buttonBox] = await Promise.all([
+    key.locator('..').boundingBox(),
+    key.boundingBox(),
+    connect.boundingBox()
+  ])
+  const inset = buttonBox!.y - fieldBox!.y
+  expect(inset).toBeGreaterThan(0)
+  expect(fieldBox!.height - buttonBox!.height).toBeCloseTo(2 * inset)
+  expect(fieldBox!.x + fieldBox!.width - buttonBox!.x - buttonBox!.width).toBeCloseTo(inset)
+  expect(inputBox!.x + inputBox!.width).toBeLessThanOrEqual(buttonBox!.x)
   await section.screenshot({ path: '/tmp/leon-provider-key-light.png', animations: 'disabled' })
 
   await page.goto('settings/appearance')

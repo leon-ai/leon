@@ -72,6 +72,9 @@
 
   @include list-row.interactions
 
+  &[data-drag-over]
+    background-color: var(--list-row-hover-background, var(--color-surface-hover))
+
 .dropdown-item-danger
   --list-row-hover-background: var(--color-danger-soft)
   --list-row-pressed-background: var(--color-danger-active)
@@ -115,7 +118,7 @@
   .button.dropdown-picker-trigger
     justify-content: space-between
     width: 100%
-    min-height: var(--button-md-icon-only-size)
+    min-height: var(--control-md-height)
 
 .dropdown-picker-stretch
   display: grid

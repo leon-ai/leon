@@ -10,12 +10,14 @@ import { SessionListItem } from '@/layout/sidebar/session-list-item'
 import { Icon } from '@/components/icon'
 import { Loader } from '@/components/loader'
 import { Button } from '@/components/button'
-import { WorkspaceDialog } from '@/components/workspace-dialog/workspace-dialog'
 import { getListNavigationIndex } from '@/utils/list-navigation'
 import { formatRelativeDate } from '@/utils/format-date'
 
 import './session-list.sass'
 
+const WorkspaceDialog = lazy(async () => ({
+  default: (await import('@/components/workspace-dialog/workspace-dialog')).WorkspaceDialog
+}))
 const ExportLogsDialog = lazy(() => import('./export-logs-dialog'))
 const ROW_HEIGHT = 41
 const OVERSCAN = 5
@@ -390,7 +392,9 @@ function SessionCatalog({ active, collapsed = false, prefetchHistory, scrollElem
     {exportSessionId && <Suspense fallback={null}>
       <ExportLogsDialog sessionId={exportSessionId} onClose={() => setExportSessionId(null)} />
     </Suspense>}
-    {editing && <WorkspaceDialog key={editing === 'new' ? 'new' : editing.id}
-      {...(editing === 'new' ? {} : { workspace: editing })} onClose={() => setEditing(null)} />}
+    {editing && <Suspense fallback={null}>
+      <WorkspaceDialog key={editing === 'new' ? 'new' : editing.id}
+        {...(editing === 'new' ? {} : { workspace: editing })} onClose={() => setEditing(null)} />
+    </Suspense>}
   </nav>
 }

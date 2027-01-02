@@ -10,7 +10,6 @@ import { CopyButton } from '@/components/copy-button'
 import { LLMProviderIcon } from '@/components/llm-provider-icon'
 import { DelayedLoader } from '@/components/loader'
 import { ModelSelector } from '@/components/model-selector'
-import { useToast } from '@/components/toast'
 import { requestAPI } from '@/data/api'
 import { useModelCatalog } from '@/data/composer-model'
 import type { ModelChoice, ModelSettings } from '@/data/model-catalog'
@@ -31,16 +30,12 @@ export default function ModelProviders({ target, navigate }: {
 }) {
   const profile = useProfile()
   const client = useQueryClient()
-  const { showToast } = useToast()
   const catalog = useModelCatalog(profile)
   const save = useMutation({
     meta: { profile, errorTitle: 'I couldn’t update the default model' },
     mutationFn: (input: { provider: string, model: string } & Partial<ModelSettings>) =>
       requestAPI('sessions/models', { method: 'PATCH', body: JSON.stringify(input) }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['models', profile] })
-      showToast({ type: 'success', title: 'Default model updated', description: '' })
-    }
+    onSuccess: () => client.invalidateQueries({ queryKey: ['models', profile] })
   })
   const { refetch } = catalog
   const selected = catalog.data?.providers.find((provider) => provider.id === target)

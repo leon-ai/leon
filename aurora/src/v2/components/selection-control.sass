@@ -81,6 +81,7 @@
     height: 20px
 
     > input
+      touch-action: pan-y
       border-radius: var(--border-radius-pill)
       background: var(--color-surface-active)
 
@@ -102,8 +103,12 @@
       pointer-events: none
       transition: transform var(--transition-duration-main) var(--transition-timing-main)
 
+    &:has(> input:active)::after
+      transform: translateX(calc(var(--switch-drag, 0) * 100%))
+      transition: none
+
     &:has(> input:checked)::after
-      transform: translateX(14px)
+      transform: translateX(calc(var(--switch-drag, 1) * 100%))
       background: var(--color-accent-contrast)
 
 @media (forced-colors: active)

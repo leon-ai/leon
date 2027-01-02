@@ -14,6 +14,48 @@ const CONNECTIONS = [...fs.globSync('tools/*/*/tool.json')].flatMap((file) => {
 })
 
 for (const [theme, reducedMotion] of [['light', 'reduce'], ['dark', 'no-preference']] as const) {
+  test(`styles searchable selections like medium inputs (${theme})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/aurora.html')
+    if (theme === 'light') {
+      await page.getByRole('button', { name: 'Apply light theme', exact: true }).click()
+    }
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    const medium = page.getByLabel('A short title', { exact: true }).locator('..')
+    await expect(medium).toHaveCSS('height', '30px')
+    await expect(page.getByLabel('A small idea', { exact: true })).toHaveCSS('height', '26px')
+    const background = await medium.evaluate((field) => getComputedStyle(field).backgroundColor)
+    for (const name of ['Choose a moment', 'Day of the month', 'Make room for']) {
+      const search = page.getByRole('combobox', { name, exact: true })
+      await expect(search).toHaveCSS('height', '30px')
+      await expect(search).toHaveCSS('background-color', background)
+      await expect(search).not.toHaveCSS('border-radius', '0px')
+    }
+  })
+
+  test(`keeps Clear inside the input without covering text (${theme})`, async ({ page }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/aurora.html')
+    if (theme === 'light') {
+      await page.getByRole('button', { name: 'Apply light theme', exact: true }).click()
+    }
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    const input = page.getByLabel('A short title', { exact: true })
+    const control = input.locator('..')
+    const clear = control.getByRole('button', { name: 'Clear', exact: true })
+    await input.fill('A long title that scrolls past the end of the input '.repeat(3))
+    const field = (await control.boundingBox())!
+    const text = (await input.boundingBox())!
+    const button = (await clear.boundingBox())!
+    expect(text.x + text.width).toBeLessThanOrEqual(button.x)
+    expect(button.y - field.y).toBeCloseTo(3)
+    expect(field.y + field.height - button.y - button.height).toBeCloseTo(3)
+    expect(field.x + field.width - button.x - button.width).toBeCloseTo(3)
+    await control.screenshot({ path: testInfo.outputPath('clear.png'), animations: 'disabled' })
+    await clear.click()
+    await expect(input).toHaveValue('')
+  })
+
   test(`matches primary button and owner message borders when the accent changes (${theme})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/aurora.html')
@@ -911,6 +953,10 @@ test('validates fields, preserves failed drafts and locks pending or accepted su
   await expect(form.getByLabel('Submitted values')).toHaveCount(0)
   await form.getByRole('textbox', { name: 'Project name' }).fill('A small garden')
   await form.getByRole('combobox', { name: 'Pace', exact: true }).selectOption('gentle')
+  const time = form.getByRole('combobox', { name: 'Time of day' })
+  await time.selectOption('evening')
+  await time.selectOption('')
+  await expect(time).toHaveValue('')
   await form.getByRole('textbox', { name: 'Anything else?' }).fill('Leave time to explore.')
   await form.getByRole('combobox', { name: 'Preview result' }).selectOption('failure')
     await form.getByRole('textbox', { name: 'Project name' }).press('Enter')
@@ -1537,4 +1583,48 @@ test('Home previews editable first messages without contacting a provider', asyn
   await view.getByRole('button', { name: 'Send message' }).click()
   await expect(view.locator('.owner-message').last()).toContainText('Obsidian note')
   await expect(view.getByText(/I haven’t sent your message/)).toBeVisible()
+})
+
+test('commits slides on release and repeats a held stepper up to its bound', async ({ page }) => {
+  await page.goto('/aurora.html')
+  const toggle = page.getByRole('switch', { name: 'A little background music' })
+  const gentle = page.getByRole('radio', { name: 'Gentle', exact: true })
+  const focused = page.getByRole('radio', { name: 'Focused', exact: true })
+
+  await toggle.scrollIntoViewIfNeeded()
+  const track = (await toggle.boundingBox())!
+  await page.mouse.move(track.x + track.width - 6, track.y + track.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(track.x + 6, track.y + track.height / 2)
+  await expect(toggle).toBeChecked()
+  await page.mouse.up()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+
+  await gentle.hover()
+  await page.mouse.down()
+  await focused.hover()
+  await expect(gentle).toBeChecked()
+  await page.mouse.up()
+  await expect(focused).toBeChecked()
+
+  const number = page.getByRole('spinbutton', { name: 'Reading minutes' })
+  const increase = page.getByRole('button', { name: 'Increase Reading minutes' })
+  await increase.hover()
+  await page.mouse.down()
+  await expect(number).toHaveValue('60')
+  await expect(increase).toBeDisabled()
+  await page.mouse.up()
+})
+
+test('keeps a filtered selection available when returning to a long list', async ({ page }) => {
+  await page.goto('/aurora.html')
+  const day = page.getByRole('combobox', { name: 'Day of the month' })
+
+  await day.fill('31')
+  await page.getByRole('option', { name: 'Day 31' }).click()
+  await expect(day).toHaveValue('Day 31')
+  await day.press('ArrowDown')
+  await expect(page.getByRole('option', { name: 'Day 31' })).toBeVisible()
 })

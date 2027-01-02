@@ -1,10 +1,11 @@
 import { Icon } from '@/components/icon'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -23,7 +24,7 @@ type ToastType = 'success' | 'info' | 'warning' | 'error'
 interface ToastInput {
   type?: ToastType
   title: string
-  description: string
+  description?: string
 }
 
 interface ToastItem extends Required<ToastInput> {
@@ -88,33 +89,31 @@ function ToastCard({
         `toast-${toast.type}`,
         `toast-stack-${stackIndex}`,
         { 'toast-hidden-stack': stackIndex >= MAX_STACKED_TOASTS },
+        { 'toast-title-only': !toast.description },
         { 'toast-exiting': toast.exiting }
       )}
-      style={{
-        '--toast-index': stackIndex,
-        zIndex: toastCount - stackIndex
-      } as CSSProperties}
+      style={{ zIndex: toastCount - stackIndex }}
       onPointerEnter={onActivate}
       onFocus={onActivate}
     >
-      <div className="toast-content-container">
-        <div className="toast-header">
-          <span className="toast-icon" aria-hidden="true">
-            <Icon name={`${TOAST_ICONS[toast.type]}`} className="toast-icon-symbol" />
-          </span>
-          <strong className="toast-title">{toast.title}</strong>
+      <div className="toast-body">
+        <div className="toast-content-container">
+          <div className="toast-header">
+            <span className="toast-icon" aria-hidden="true">
+              <Icon name={`${TOAST_ICONS[toast.type]}`} className="toast-icon-symbol" />
+            </span>
+            <strong className="toast-title">{toast.title}</strong>
+          </div>
+          {toast.description && <p className="toast-description">{toast.description}</p>}
         </div>
-        <p className="toast-description">{toast.description}</p>
-      </div>
-      <div
-        className="toast-close-button"
-      >
-        <Button
-          iconName="close"
-          tone="muted"
-          ariaLabel="Close notification"
-          onClick={() => onClose(toast.id)}
-        />
+        <div className="toast-close-button">
+          <Button
+            iconName="close"
+            tone="muted"
+            ariaLabel="Close notification"
+            onClick={() => onClose(toast.id)}
+          />
+        </div>
       </div>
     </article>
   )
@@ -143,6 +142,45 @@ export function ToastProvider({
       currentToasts.filter((toast) => toast.id !== toastId)
     )
   }, [])
+
+  useLayoutEffect(() => {
+    const region = regionRef.current
+    if (!region) {
+      return
+    }
+
+    // Measure the contents independently of the animated stack so a card can
+    // slide forward from behind a shorter toast without stretching its text.
+    const bodies = Array.from(region.querySelectorAll<HTMLElement>('.toast-body'))
+    const updateStack = (): void => {
+      const cards = bodies.map((body) => {
+        const card = body.parentElement!
+
+        return { card, height: body.offsetHeight + 2 * card.clientTop }
+      })
+      let total = 0
+
+      for (const [index, { card, height }] of cards.entries()) {
+        card.style.setProperty('--toast-height', `${height}px`)
+        card.style.setProperty('--toast-offset', `calc(${total}px + ${index} * var(--toast-stack-gap))`)
+        total += height
+      }
+
+      region.style.setProperty('--toast-front-height', `${cards[0]!.height}px`)
+      region.style.setProperty('--toast-region-expanded-height',
+        `calc(${total}px + ${cards.length - 1} * var(--toast-stack-gap))`)
+    }
+
+    updateStack()
+    const observer = new ResizeObserver(updateStack)
+    for (const body of bodies) {
+      observer.observe(body, { box: 'border-box' })
+    }
+
+    return () => {
+      observer.disconnect()
+    }
+  }, [toasts])
 
   useEffect(() => {
     if (!expanded) {
@@ -184,7 +222,7 @@ export function ToastProvider({
           exiting: false,
           type: toast.type ?? 'info',
           title: toast.title,
-          description: toast.description
+          description: toast.description?.trim() ?? ''
         },
         ...currentToasts
       ])
@@ -202,9 +240,6 @@ export function ToastProvider({
           })}
           aria-label="Notifications"
           aria-live="polite"
-          style={{
-            '--toast-region-expanded-height': `calc((var(--toast-stack-item-height) * ${toasts.length}) + (var(--toast-stack-gap) * ${Math.max(toasts.length - 1, 0)}))`
-          } as CSSProperties}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) {
               setExpanded(false)

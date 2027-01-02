@@ -7,6 +7,7 @@ import { clsx } from 'clsx'
 import { useExitCleanup } from '@/hooks/use-exit-cleanup'
 import { getListNavigationIndex } from '@/utils/list-navigation'
 import { restoreOverlayFocus } from '@/utils/overlay-focus'
+import { useDropdownPress } from './use-dropdown-press'
 import { DropdownItem, type DropdownItemVariant } from './dropdown-item'
 
 import './dropdown.sass'
@@ -42,6 +43,7 @@ interface DropdownProps {
 }
 
 const MENU_ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]'
+const TYPEAHEAD_RESET_MS = 700
 const DROPDOWN_OFFSET = 6
 const DROPDOWN_WIDTH = 180
 const DROPDOWN_ESTIMATED_ITEM_HEIGHT = 40
@@ -131,6 +133,7 @@ export function Dropdown({
   const triggerRef = externalTrigger ?? internalTrigger
   const positionRef = anchorRef ?? triggerRef
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const typeahead = useRef({ text: '', time: 0 })
   const openedWithPointerRef = useRef(false)
   const pendingMenuFocusRef = useRef<'first' | 'last' | 'selected' | null>(null)
   const [mounted, setMounted] = useState(false)
@@ -149,6 +152,13 @@ export function Dropdown({
 
     onOpenChange?.(next)
   }, [controlled, onOpenChange])
+
+  const press = useDropdownPress(contentId, open, (next) => {
+    openedWithPointerRef.current = true
+    pendingMenuFocusRef.current = null
+    setIsPointerFocusRestored(false)
+    setOpen(next)
+  }, disabled || openOnFocus)
 
   useExitCleanup(dropdownRef, mounted && !open, () => setMounted(false))
 
@@ -221,7 +231,7 @@ export function Dropdown({
     pendingMenuFocusRef.current = null
   }, [isMenu, items, mounted, open])
 
-  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLElement>): void {
     if (!isMenu) {
       return
     }
@@ -229,10 +239,26 @@ export function Dropdown({
       closeDropdown()
       return
     }
-    const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(MENU_ITEM_SELECTOR))
-    const next = getListNavigationIndex(event, {
-      count: options.length, currentIndex: options.indexOf(document.activeElement as HTMLButtonElement), loop: true
-    })
+    const options = Array.from(dropdownRef.current?.querySelectorAll<HTMLButtonElement>(MENU_ITEM_SELECTOR) ?? [])
+    const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement)
+    let next = getListNavigationIndex(event, { count: options.length, currentIndex, loop: true })
+    if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.altKey &&
+      !event.metaKey && !event.nativeEvent.isComposing) {
+      const key = event.key.toLocaleLowerCase()
+      const prior = typeahead.current
+      const text = event.timeStamp - prior.time > TYPEAHEAD_RESET_MS || prior.text === key ? key : prior.text + key
+      typeahead.current = { text, time: event.timeStamp }
+
+      // Repeated letters cycle matches. A longer prefix can keep the current option.
+      const start = Math.max(0, currentIndex + Number(text === key))
+      for (let offset = 0; offset < options.length; offset++) {
+        const index = (start + offset) % options.length
+        if (items[index]?.label.toLocaleLowerCase().startsWith(text)) {
+          next = index
+          break
+        }
+      }
+    }
     if (next !== undefined) {
       event.preventDefault()
       options[next]?.focus({ preventScroll: true })
@@ -261,6 +287,7 @@ export function Dropdown({
 
   useEffect(() => {
     if (!open) {
+      typeahead.current.text = ''
       return undefined
     }
 
@@ -344,6 +371,7 @@ export function Dropdown({
     <>
       {!externalTrigger && <span
         ref={internalTrigger}
+        {...press}
         onFocusCapture={() => {
           if (openOnFocus && !disabled) {
             setOpen(true)
@@ -357,6 +385,10 @@ export function Dropdown({
         onKeyDownCapture={(event) => {
           if (event.key !== 'Escape') {
             setIsPointerFocusRestored(false)
+          }
+          if (open && isMenu && event.key.length === 1) {
+            handleMenuKeyDown(event)
+            return
           }
           if (isMenu && !disabled &&
             (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
@@ -393,6 +425,7 @@ export function Dropdown({
         <div
           ref={dropdownRef}
           id={contentId}
+          data-dropdown-owner={contentId}
           className={clsx(
             'dropdown-content',
             { 'list-items': isMenu },

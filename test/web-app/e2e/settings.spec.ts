@@ -68,8 +68,24 @@ test('honors data saving on hover and loads a section on demand', async ({ page,
   await page.clock.runFor(500)
   expect(reads).toBe(0)
   await privacy.click()
-  await expect(page.getByRole('button', { name: 'Share usage', exact: true })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Share anonymous metrics' })).toBeVisible()
   expect(reads).toBe(1)
+})
+
+test('keeps the saved sharing preference and reports a failed change once', async ({ page, ui }) => {
+  void ui
+  await page.route('**/api/v1/insights/telemetry', (route) => {
+    if (route.request().method() === 'PUT') {
+      return route.fulfill({ status: 500, json: { message: 'Could not save the preference.' } })
+    }
+    return route.fulfill({ json: { enabled: false } })
+  })
+  await page.goto('settings/privacy')
+  const sharing = page.getByRole('switch', { name: 'Share anonymous metrics' })
+  await sharing.click()
+  await expect(page.locator('.toast-title')).toHaveText(['Could not change usage sharing'])
+  await expect(sharing).toBeEnabled()
+  await expect(sharing).not.toBeChecked()
 })
 
 test('keeps invalid settings targets on the not-found page', async ({ page, ui }) => {
@@ -94,7 +110,7 @@ test('keeps failed hover requests silent and retries when the section opens', as
   await failed
   await page.getByRole('link', { name: 'General', exact: true }).hover()
   await privacy.click()
-  await expect(page.getByRole('button', { name: 'Share usage', exact: true })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Share anonymous metrics' })).toBeVisible()
   await expect(page.locator('.toast-error')).toHaveCount(0)
   expect(reads).toBe(2)
 })
@@ -565,9 +581,11 @@ test('compares measured turns and controlled evaluations while sharing is off', 
         chartSessions: [session], sessionCount: 8 } })
     }
   })
+  const releaseSharing = Promise.withResolvers<void>()
   await page.route('**/api/v1/insights/telemetry', async (route) => {
     if (route.request().method() === 'PUT') {
       expect(route.request().headers()['x-leon-insights-profile']).toBe(ui.profile)
+      await releaseSharing.promise
       sharing = Boolean(route.request().postDataJSON().enabled)
     }
     await route.fulfill({ json: { enabled: sharing } })
@@ -1015,10 +1033,18 @@ test('compares measured turns and controlled evaluations while sharing is off', 
   const settingCopy = page.getByRole('group', { name: 'Share anonymous metrics' }).locator('.dialog-section-row-copy')
   const settingSpacing = await copySpacing(settingCopy)
   expect(metricSpacing).toEqual(metricSpacing.map(() => settingSpacing))
-  await page.getByRole('button', { name: 'Share usage', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Stop sharing usage' })).toBeVisible()
-  await page.getByRole('button', { name: 'Stop sharing usage' }).click()
-  await expect(page.getByRole('button', { name: 'Share usage', exact: true })).toBeVisible()
+  const sharingSwitch = page.getByRole('switch', { name: 'Share anonymous metrics' })
+  await expect(sharingSwitch).not.toBeChecked()
+  await sharingSwitch.click()
+  await expect(sharingSwitch).toBeDisabled()
+  releaseSharing.resolve()
+  await expect(sharingSwitch).toBeEnabled()
+  await expect(sharingSwitch).toBeChecked()
+  await expect(page.locator('.toast')).toHaveCount(0)
+  await sharingSwitch.press('Space')
+  await expect(sharingSwitch).toBeEnabled()
+  await expect(sharingSwitch).not.toBeChecked()
+  await expect(page.locator('.toast')).toHaveCount(0)
   await page.getByRole('link', { name: 'Appearance', exact: true }).click()
   await page.getByRole('radio', { name: 'Light', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
@@ -1278,4 +1304,66 @@ test('disables new session suggestions and their generation across reloads', asy
   await toggle.click()
   await close.click()
   await expect(list).toBeVisible()
+})
+
+test('slides from a pressed picker to a section and supports typeahead without selecting early', async ({ page, ui }) => {
+  void ui
+  await page.setViewportSize({ width: 540, height: 850 })
+  await page.goto('settings/general')
+  const trigger = page.getByRole('button', { name: /Settings section/ })
+  const menu = page.getByRole('menu', { name: 'Settings section' })
+  const appearance = menu.getByRole('menuitemradio', { name: 'Appearance' })
+
+  await trigger.hover()
+  await page.mouse.down()
+  await expect(menu).toBeVisible()
+  await appearance.hover()
+  await expect(page).toHaveURL(/settings\/general$/)
+  await page.mouse.up()
+  await expect(page).toHaveURL(/settings\/appearance$/)
+  await expect(menu).toBeHidden()
+
+  await trigger.hover()
+  await page.mouse.down()
+  await page.mouse.move(1, 1)
+  await page.mouse.up()
+  await expect(menu).toBeHidden()
+  await expect(page).toHaveURL(/settings\/appearance$/)
+
+  await trigger.click()
+  await expect(menu).toBeVisible()
+  await page.keyboard.type('gen')
+  await expect(menu.getByRole('menuitemradio', { name: 'General' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(page).toHaveURL(/settings\/appearance$/)
+})
+
+test.describe('touch pickers', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('opens on hold, selects on release and keeps ordinary taps working', async ({ page, ui }) => {
+    void ui
+    await page.goto('settings/general')
+    const trigger = page.getByRole('button', { name: /Settings section/ })
+    const menu = page.getByRole('menu', { name: 'Settings section' })
+    const input = await page.context().newCDPSession(page)
+    const start = (await trigger.boundingBox())!
+
+    await input.send('Input.dispatchTouchEvent', { type: 'touchStart',
+      touchPoints: [{ x: start.x + start.width / 2, y: start.y + start.height / 2 }] })
+    await expect(menu).toBeVisible()
+    const appearance = menu.getByRole('menuitemradio', { name: 'Appearance' })
+    const end = (await appearance.boundingBox())!
+    await input.send('Input.dispatchTouchEvent', { type: 'touchMove',
+      touchPoints: [{ x: end.x + end.width / 2, y: end.y + end.height / 2 }] })
+    await expect(page).toHaveURL(/settings\/general$/)
+    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(page).toHaveURL(/settings\/appearance$/)
+    await expect(menu).toBeHidden()
+    await trigger.tap()
+    await expect(menu).toBeVisible()
+    await menu.getByRole('menuitemradio', { name: 'General' }).tap()
+    await expect(page).toHaveURL(/settings\/general$/)
+  })
 })

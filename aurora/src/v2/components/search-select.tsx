@@ -30,8 +30,18 @@ export function SearchSelect({ label, options, value, defaultValue, multiple, di
   const selected = value ?? localValue
   const { contains } = useFilter({ sensitivity: 'base' })
   const matches = useMemo(() => options.filter((option) => contains(option.label, query)), [options, contains, query])
-  const visible = matches.slice(0, MAXIMUM_VISIBLE_OPTIONS)
-  const filtered = useMemo(() => createListCollection({ items: [...visible] }), [visible])
+  // Keep the selected label available to Ark after a filtered selection clears the query.
+  const filtered = useMemo(() => {
+    const items = matches.slice(0, MAXIMUM_VISIBLE_OPTIONS)
+    if (!multiple && selected.length && !items.some((option) => option.value === selected[0])) {
+      const current = matches.find((option) => option.value === selected[0])
+      if (current) {
+        items[items.length - 1] = current
+      }
+    }
+
+    return createListCollection({ items })
+  }, [matches, multiple, selected])
 
   return <Combobox.Root className="aurora-search-select" collection={filtered}
     value={selected} multiple={multiple} disabled={disabled} name={name}
@@ -55,13 +65,13 @@ export function SearchSelect({ label, options, value, defaultValue, multiple, di
     <Combobox.Control><Combobox.Input className="input-field" placeholder="Search options…" /></Combobox.Control>
     <Combobox.Content className="aurora-select-popup">
       <ScrollContainer className="aurora-select-options">
-        {visible.map((option) => <Combobox.Item key={option.value} item={option} className="aurora-select-option">
+        {filtered.items.map((option) => <Combobox.Item key={option.value} item={option} className="aurora-select-option">
           <Combobox.ItemText>{option.label}</Combobox.ItemText>
           <Combobox.ItemIndicator aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
             <path d={SELECTION_CHECK_PATH} />
           </svg></Combobox.ItemIndicator>
         </Combobox.Item>)}
-        {visible.length === 0 && <p className="aurora-feedback">No matching options.</p>}
+        {filtered.items.length === 0 && <p className="aurora-feedback">No matching options.</p>}
       </ScrollContainer>
       {matches.length > MAXIMUM_VISIBLE_OPTIONS && <p className="aurora-feedback">Type more to narrow the results.</p>}
     </Combobox.Content>
