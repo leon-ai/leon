@@ -1,6 +1,6 @@
 > Routing and tool execution, client and profile runtimes, Satellite and computer use, agent loop, context, memory, and reliability. Leon-native skills are layered as Skills -> Actions -> Tools -> Functions (-> Binaries).
 # ARCHITECTURE
-- Generated at: 2027-01-02T09:23:55+08:00
+- Generated at: 2027-01-02T09:28:16+08:00
 - Leon-native layer model: `Skills -> Actions -> Tools -> Functions (-> Binaries)`.
 - Routing model: agent mode is the default and runs the continuous agent loop, optionally following selected agent skills; smart mode auto-selects the best path; controlled mode runs deterministic Leon-native skills/actions.
 - Server runtime: `core/brain/brain.ts`, `llm-duties/react-llm-duty.ts`, `tool-manager/toolkit-registry.ts`, `tool-manager/tool-executor.ts`.
@@ -75,7 +75,7 @@
 - FYI footers run independently after final-answer delivery with separate usage accounting. Profile-local conversation storage persists each footer and atomically rotates mindset lines; durable events update the originating answer without reopening the turn or adding footer text to model context.
 - Clarification pauses preserve the transcript, plan and execution state so the owner reply can resume the same task.
 - Profiles can limit agent iterations or run time; callers can supply a fixed deadline. Model calls, retries, tools and review share the deadline and reserve time for required writes, checks and the answer. Exhaustion preserves progress and reports incomplete work without renewed approval.
-- General work triggers answer review after 10 new tool executions or when a catalog search leaves an action unresolved. Completed focused answers, native-only turns, confirmed local file deliveries and complete routine lookups marked optional skip this review. Clarification requests have their own review.
+- General work triggers answer review after 10 new rounds of tool use or when a catalog search leaves an action unresolved. Completed focused answers, native-only turns, confirmed local file deliveries and complete routine lookups marked optional skip this review. Clarification requests have their own review.
 - Model failures use bounded recovery before reporting an unresolved blocker.
 - Leon has a living personality and a changing mood that influence its tone and behavior.
 - The private self-model records turn summaries and reviews routine tool successes together. Failures and non-answer outcomes trigger earlier reflection. Only stable service principles guide agent turns. Pulse can also use the private reflection snapshot.

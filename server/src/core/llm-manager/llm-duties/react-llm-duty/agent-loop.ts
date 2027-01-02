@@ -87,7 +87,7 @@ import {
   SHELL_COMMAND,
   AGENT_MAX_PARALLEL_TOOL_CALLS,
   AGENT_MAX_ITERATIONS,
-  AGENT_ANSWER_REVIEW_TOOL_COUNT,
+  AGENT_ANSWER_REVIEW_TOOL_ROUNDS,
   AGENT_COMPLETION_REVIEW_TIMEOUT_MS,
   AGENT_PLAN_TOOL_NAME,
   AGENT_SKILL_TOOL_NAME,
@@ -1267,20 +1267,18 @@ export async function runAgentLoop(
   let trackedSteps = structuredClone(params.initialTrackedSteps || [])
   const iterationLimit = params.maxIterations ?? AGENT_MAX_ITERATIONS
   const startedAt = params.turnStartedAt ?? Date.now()
-  const previousExecutionCount = executionHistory.length
+  let toolRounds = 0
   let finishingInstruction: AgentToolTranscriptMessage | undefined
 
   // A capability search after doing work can leave a requested action
   // unresolved. A catalog result alone never proves the action occurred.
   let catalogSearchAt: number | undefined
   const hasPendingDiscovery = (): boolean =>
-    catalogSearchAt === executionHistory.length && catalogSearchAt > previousExecutionCount
+    toolRounds > 0 && catalogSearchAt === executionHistory.length
 
-  // Count only work since resuming. Slow tools and model latency alone
-  // do not give a reviewer any additional evidence to check.
   const requiresAnswerReview = (): boolean => {
-    const due = hasPendingDiscovery() ||
-      executionHistory.length - previousExecutionCount >= AGENT_ANSWER_REVIEW_TOOL_COUNT
+    const due = hasPendingDiscovery() || toolRounds >= AGENT_ANSWER_REVIEW_TOOL_ROUNDS
+
     // An action receipt or failure can require the full prompt for the next
     // decision. UI work still owns the answer across surface switches. Recheck on
     // each call so switching to another tool restores the normal review.
@@ -2015,6 +2013,12 @@ export async function runAgentLoop(
       }
     }
 
+    // Count decisions made since resuming. A batch of independent reads
+    // gives the acting model one set of results to reason about.
+    if (executionHistory.length > priorExecutions) {
+      toolRounds += 1
+    }
+
     if (planUpdated) operationalTurnsSincePlanUpdate = 0
     else if (trackedSteps.length > 0 && toolCalls.some((call) =>
       params.catalog.functionsByToolName.has(call.function.name))) {
@@ -2070,8 +2074,7 @@ export async function runAgentLoop(
           continue
         }
 
-        // Recheck elapsed time after the plan settles, just as the next
-        // synthesis request would do before streaming an ordinary answer.
+        // Include the final batch when checking a settled plan.
         const result = await finishAnswer(
           { role: 'assistant', content: answer },
           Boolean(planAnswer && !desktopPlan && requiresAnswerReview()),

@@ -600,7 +600,7 @@ function toolCall(
 
 // Exercise review without filling each transcript with unrelated tool calls.
 async function runLongAgentTurn(params: AgentLoopParams): ReturnType<typeof runAgentLoopWithCompletionReview> {
-  const threshold = vi.spyOn(agentConstants, 'AGENT_ANSWER_REVIEW_TOOL_COUNT', 'get').mockReturnValue(0)
+  const threshold = vi.spyOn(agentConstants, 'AGENT_ANSWER_REVIEW_TOOL_ROUNDS', 'get').mockReturnValue(0)
 
   try {
     return await runAgentLoopWithCompletionReview(params)
@@ -2089,10 +2089,10 @@ describe('continuous agent loop', () => {
   )
 
   it.each([
-    { calls: 9, elapsed: 60_000, review: false },
-    { calls: 10, elapsed: 0, review: true },
-    { calls: 0, elapsed: 30_000, review: false }
-  ])('decides answer review before streaming after $calls executions and $elapsed ms', async ({ calls, elapsed, review }) => {
+    { calls: 9, batch: 1, elapsed: 60_000, review: false },
+    { calls: 10, batch: 1, elapsed: 0, review: true },
+    { calls: 10, batch: 5, elapsed: 60_000, review: false }
+  ])('decides review before streaming for $calls calls in batches of $batch', async ({ calls, batch, elapsed, review }) => {
     const clock = vi.spyOn(Date, 'now')
     const turnStartedAt = 50_000
     const executeFunction = vi.fn(async () => ({ execution: {
@@ -2105,7 +2105,7 @@ describe('continuous agent loop', () => {
 
       const executed = executeFunction.mock.calls.length
       if (executed < calls) {
-        const batchSize = Math.min(5, calls - executed)
+        const batchSize = Math.min(batch, calls - executed)
         return { toolCalls: Array.from({ length: batchSize }, (_, index) => {
           const id = String(executed + index)
           return toolCall(id, CALLABLE_TOOL_NAME, { query: id })
