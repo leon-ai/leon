@@ -162,6 +162,21 @@ describe('memory lifecycle', () => {
     expect(state.prompt).not.toHaveBeenCalled()
   })
 
+  it('uses a short exact term with corroborating inflections only for a unique preference', async () => {
+    const current = await remember('Show Luna dates in lists.')
+    const query = 'List each Luna date.'
+
+    expect(await manager.getOpeningFacts('Showing a Nova date as a list.')).toEqual([])
+    expect(await manager.getOpeningFacts('Show a Nova date.')).toEqual([])
+    expect(await manager.getOpeningFacts(query)).toEqual([
+      { id: current.id, content: current.content, source: 'explicit_user' }
+    ])
+
+    await remember('For Luna, sort lists of dates by venue.')
+    expect(await manager.getOpeningFacts(query)).toEqual([])
+    expect(state.prompt).not.toHaveBeenCalled()
+  })
+
   it('uses older notes only for an unambiguous match missing from recent context', async () => {
     const location = await remember('My ceramics workshop meets at Linden Hall.')
     await remember('The visiting ceramics workshop meets at River Hall.')

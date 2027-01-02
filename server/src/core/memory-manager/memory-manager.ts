@@ -30,8 +30,8 @@ import MemoryRepository from './memory-repository'
 import QMDBackend from './qmd-backend'
 import { buildDailyMarkdownSummary } from './summarizer'
 import {
-  DISTINCTIVE_TERM_LENGTH, buildQueryTokenSet, containsHan, extractOverlapCount, matchingMemoryTerms, rankRetrievedHits,
-  tokenizeQuery, tokenLength
+  DISTINCTIVE_TERM_LENGTH, SHARED_TERM_LENGTH, buildQueryTokenSet, containsHan, extractOverlapCount,
+  matchingMemoryTerms, rankRetrievedHits, tokenizeQuery, tokenLength
 } from './qmd/qmd-retrieval'
 import type {
   KnowledgeNamespace,
@@ -60,6 +60,7 @@ const MEMORY_CORRECTION_CANDIDATE_LIMIT = 6
 const MEMORY_CORRECTION_CANDIDATE_MAX_CHARS = 800
 const OPENING_MEMORY_CANDIDATES = 32
 const OLDER_FACT_MIN_MATCHES = 2
+const SHORT_TERM_MIN_STEMS = 3
 const OPENING_MEMORY_BYTES = 1_200
 const MEMORY_EXTRACTION_MAX_USER_CHARS = 1_600
 const MEMORY_EXTRACTION_MAX_ASSISTANT_CHARS = 1_200
@@ -177,12 +178,17 @@ export interface OpeningFact {
 }
 
 /**
- * After an exact miss, SQLite's Porter tokenizer can connect inflected
- * words. Only a distinctive stem unique to one recent note is useful.
+ * Prefer a unique distinctive stem. A short exact word needs two other
+ * shared stems to avoid applying a preference based on a generic verb.
  * Keep the vocabulary transient so deleted facts leave no search index.
  */
 function uniqueStemMatch(query: Set<string>, facts: OpeningFact[]): OpeningFact | undefined {
-  if (!facts.length || ![...query].some((term) => tokenLength(term) >= DISTINCTIVE_TERM_LENGTH)) {
+  const words = [...query]
+  const minimumLength = words.length >= SHORT_TERM_MIN_STEMS
+    ? SHARED_TERM_LENGTH
+    : DISTINCTIVE_TERM_LENGTH
+
+  if (!facts.length || !words.some((term) => tokenLength(term) >= minimumLength)) {
     return
   }
 
@@ -191,15 +197,32 @@ function uniqueStemMatch(query: Set<string>, facts: OpeningFact[]): OpeningFact 
     db.exec(`CREATE VIRTUAL TABLE notes USING fts5(text, tokenize='porter', content='');
       CREATE VIRTUAL TABLE stems USING fts5vocab(notes, 'instance')`)
     const insert = db.prepare('INSERT INTO notes(rowid, text) VALUES (?, ?)')
-    insert.run(0, [...query].join(' '))
+    insert.run(0, words.join(' '))
     for (const [index, fact] of facts.entries()) {
       insert.run(index + 1, fact.content)
     }
 
-    const matches = db.prepare(`SELECT DISTINCT doc FROM stems WHERE doc > 0
-      AND length(term) >= ? AND term IN (SELECT term FROM stems WHERE doc = 0)
-      LIMIT 2`).all(DISTINCTIVE_TERM_LENGTH)
-    return matches.length === 1 ? facts[Number(matches[0]?.['doc']) - 1] : undefined
+    const matches = db.prepare(`
+      SELECT doc, max(length(term)) >= ? AS distinctive
+      FROM stems WHERE doc > 0 AND term IN (SELECT term FROM stems WHERE doc = 0)
+      GROUP BY doc HAVING distinctive OR count(DISTINCT term) >= ?`)
+      .all(DISTINCTIVE_TERM_LENGTH, SHORT_TERM_MIN_STEMS)
+    const hasDistinctive = matches.some((row) => row['distinctive'])
+    const candidates = matches.flatMap((row) => {
+      const fact = facts[Number(row['doc']) - 1]
+      if (!fact) {
+        return []
+      }
+      if (hasDistinctive) {
+        return row['distinctive'] ? [fact] : []
+      }
+
+      const terms = buildQueryTokenSet(fact.content)
+      const anchored = words.some((term) => tokenLength(term) >= SHARED_TERM_LENGTH && terms.has(term))
+      return anchored ? [fact] : []
+    })
+
+    return candidates.length === 1 ? candidates[0] : undefined
   } finally {
     db.close()
   }
