@@ -20,11 +20,12 @@ function waitForDisplayPathToUnwind(): Promise<void> {
 }
 
 /**
- * Serializes post-turn maintenance and owns independent turn-start tasks.
- * Both paths retain isolated attribution and can be drained during shutdown.
+ * Keeps updates to each profile store ordered and drains all scheduled work
+ * during shutdown, including independent turn-start tasks.
  */
 export default class PostTurnMaintenanceQueue {
   private queue: Promise<void> = Promise.resolve()
+  private learning: Promise<void> = Promise.resolve()
   private ownerUpdates: Promise<void> = Promise.resolve()
   private pendingCount = 0
   private readonly concurrent = new Set<Promise<void>>()
@@ -83,9 +84,26 @@ export default class PostTurnMaintenanceQueue {
     label: string,
     prepareTask: PostTurnMaintenanceTaskPreparer
   ): void {
+    this.queue = this.schedule(this.queue, label, prepareTask)
+  }
+
+  /**
+   * Updating a learned method depends on earlier procedure revisions,
+   * but should not delay saving owner facts for the next turn.
+   */
+  public enqueueExperience(task: PostTurnMaintenanceTask): void {
+    this.learning = this.schedule(this.learning, 'experience learning', () => task)
+  }
+
+  private schedule(
+    previous: Promise<void>,
+    label: string,
+    prepareTask: PostTurnMaintenanceTaskPreparer
+  ): Promise<void> {
     const execute = this.createTask(label, prepareTask, TurnStage.PostTurn)
+
     this.pendingCount += 1
-    this.queue = this.queue.then(execute).finally(() => {
+    return previous.then(execute).finally(() => {
       this.pendingCount = Math.max(0, this.pendingCount - 1)
     })
   }
@@ -159,10 +177,16 @@ export default class PostTurnMaintenanceQueue {
   public async whenIdle(): Promise<void> {
     let pending: Promise<void>
     let ownerUpdates: Promise<void>
+    let learning: Promise<void>
+
     do {
       pending = this.queue
       ownerUpdates = this.ownerUpdates
-      await Promise.all([pending, ownerUpdates, ...this.concurrent])
-    } while (pending !== this.queue || ownerUpdates !== this.ownerUpdates || this.concurrent.size > 0)
+      learning = this.learning
+      await Promise.all([pending, ownerUpdates, learning, ...this.concurrent])
+    } while (
+      pending !== this.queue || ownerUpdates !== this.ownerUpdates ||
+      learning !== this.learning || this.concurrent.size > 0
+    )
   }
 }
