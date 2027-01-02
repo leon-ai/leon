@@ -372,7 +372,9 @@ export default class MemoryTool extends Tool {
     // A small requested result count should not force an index search over
     // a handful of notes. One extra row detects overflow of the scan budget.
     const canRefine = this.executionContext?.conversationSessionId && !options.semantic
-    let databaseHits: RankedMemoryHit[] = []
+    const supplemental = canRefine && options.includeContext && namespaces.includes('memory_persistent') &&
+      !options.namespaces?.includes('context') && !options.contextFilenames?.length
+    let databaseHits: RankedMemoryHit[] | undefined
     if (queryTokens.size > 0) {
       const smallStoreLimit = Math.max(topK, DEFAULT_TOP_K)
       const canMatchNote = namespaces.includes('memory_persistent') && !namespaces.includes('context')
@@ -420,25 +422,32 @@ export default class MemoryTool extends Tool {
           hit.scope === 'persistent' && hit.content === normalizedQuery
         )
         const resolved = smallStore ? completeScan || (strongMatch && fitsInFull) : resolvedNote
-        if (resolved && namespaces.includes('context')) {
-          databaseHits = rankedHits
-        } else if (resolved) {
+        if (resolved && !namespaces.includes('context')) {
           return localResult(rankedHits, records.length, fitsInFull)
-        } else if (smallStore && canMatchNote && fitsInFull &&
-            this.hasCorroboratedNotes(records, rankedHits, queryTokens)) {
-          // Preserve the original conversation evidence and ranking of the
-          // database fallback. Incomplete scans still need indexed search.
+        }
+
+        if (resolved) {
+          databaseHits = rankedHits
+        }
+
+        // A short name may match a note but miss a later correction. Include
+        // current events before relying on a bounded scan of the owner's notes.
+        if (smallStore && fitsInFull && (supplemental ||
+            (canMatchNote && this.hasCorroboratedNotes(records, rankedHits, queryTokens)))) {
           const recent = scanRecords(smallStoreLimit, true)
           if (recent.length <= smallStoreLimit && recent.every((row) => typeof row['content_md'] === 'string')) {
-            // Sort only the bounded rows, in the same order as the fallback.
             recent.sort((a, b) => Number(b['updated_at']) - Number(a['updated_at']))
             const rescued = rankRecords(recent)
-            const candidates = this.uniqueHits(rescued)
-            const perHit = Math.floor(tokenBudget / Math.max(1, candidates.length)) * CHARS_PER_TOKEN
+            if (supplemental) {
+              databaseHits = rescued
+            } else {
+              const candidates = this.uniqueHits(rescued)
+              const perHit = Math.floor(tokenBudget / Math.max(1, candidates.length)) * CHARS_PER_TOKEN
 
-            if (candidates.length && candidates.length <= topK &&
-                candidates.every(({ hit }) => hit.content.length <= perHit)) {
-              return localResult(rescued, recent.length, false)
+              if (candidates.length && candidates.length <= topK &&
+                  candidates.every(({ hit }) => hit.content.length <= perHit)) {
+                return localResult(rescued, recent.length, false)
+              }
             }
           }
         }
@@ -731,17 +740,12 @@ export default class MemoryTool extends Tool {
 
     // Use terms confirmed by local evidence to find the corresponding context
     // document. Keep semantic search available for missing or ambiguous context.
-    if (databaseHits.length) {
-      const terms = matchingMemoryTerms(queryTokens, databaseHits[0]!.hit.content)
-      if (terms.length) {
-        // Supplemental context can miss even when a saved note answers the
-        // question. Try shorter phrases before returning that note. Explicit
-        // context searches and index errors keep the full retrieval path.
-        const supplemental = canRefine && options.includeContext && !options.namespaces?.includes('context') &&
-          !allowedContextFilenames.size && databaseHits.some(({ hit }) =>
-            hit.scope === 'persistent' && matchingMemoryTerms(queryTokens, hit.content).length > 0
-          )
-        const query = terms.join(' ')
+    if (databaseHits) {
+      const terms = databaseHits.length ? matchingMemoryTerms(queryTokens, databaseHits[0]!.hit.content) : []
+      if (terms.length || supplemental) {
+        // Supplemental files should not force model expansion after a complete
+        // scan. Keep deeper search for explicit requests and failed lookups.
+        const query = terms.length ? terms.join(' ') : normalizedQuery
         const strict = buildLexicalSearchQuery(query)
         const queries = supplemental ? [strict, ...buildLexicalFallbackQueries(query, strict)] : [strict]
 
