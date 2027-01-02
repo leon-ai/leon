@@ -1160,14 +1160,32 @@ export default class MemoryTool extends Tool {
       LIMIT ?`).all(Date.now(), MAX_DATABASE_RESCUE_ITEMS + 1)
     const queryTokens = buildQueryTokenSet(query)
     const collections = { temporary: { name: 'temporary', dir: '' } }
-    const ranked = rankRetrievedHits(records.slice(0, MAX_DATABASE_RESCUE_ITEMS).map((record) => ({
+    const pool = records.slice(0, MAX_DATABASE_RESCUE_ITEMS).map((record) => ({
       id: String(record['id']), title: String(record['title'] || ''),
       content: String(record['content_md']), namespace: 'temporary' as const,
       path: '', score: 0, authoritative: true
-    })), queryTokens, collections)
-    // Original query terms establish relevance even when reranking suppresses common terms.
+    }))
+
+    let terms = queryTokens
+    let ranked = rankRetrievedHits(pool, terms, collections)
+    const strongest = Math.max(0, ...ranked.map(({ overlapCount }) => overlapCount))
+
+    // Preserve combinations that narrow the results, even when individual
+    // words are common. Break broad partial ties using more specific terms.
+    if (strongest < terms.size &&
+        ranked.filter(({ overlapCount }) => overlapCount === strongest).length > topK) {
+      terms = buildAdaptiveQueryTokenSet(
+        queryTokens, pool, collections, BRIDGE_SOURCE_CONTENT_CAP, topK
+      )
+      if (terms.size < queryTokens.size) {
+        ranked = rankRetrievedHits(pool, terms, collections)
+      }
+    }
+
     const matching = ranked.filter(({ hit }) =>
-      extractOverlapCount(queryTokens, hit, collections, BRIDGE_SOURCE_CONTENT_CAP) > 0)
+      extractOverlapCount(terms, hit, collections, BRIDGE_SOURCE_CONTENT_CAP) > 0)
+    // If no specific terms match, preserve bounded, priority-ordered evidence
+    // for paraphrases without claiming that it answered the query.
     const candidates = matching.length > 0 ? matching : ranked
     const hits = []
     let usedTokenEstimate = 0

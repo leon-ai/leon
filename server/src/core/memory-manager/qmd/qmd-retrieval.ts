@@ -716,7 +716,8 @@ export function buildAdaptiveQueryTokenSet<TNamespace extends string>(
   queryTokens: Set<string>,
   hits: RetrievedHit<TNamespace>[],
   collections: Record<TNamespace, QMDCollectionSpec>,
-  bridgeSourceContentCap: number
+  bridgeSourceContentCap: number,
+  maxDocumentsPerTerm = Infinity
 ): Set<string> {
   if (queryTokens.size === 0 || hits.length === 0) {
     return queryTokens
@@ -745,7 +746,7 @@ export function buildAdaptiveQueryTokenSet<TNamespace extends string>(
   const adaptiveTokens = new Set<string>()
   for (const token of queryTokens) {
     const frequency = tokenDocumentFrequency.get(token) || 0
-    if (frequency / hitCount >= 0.85) {
+    if (frequency > maxDocumentsPerTerm || frequency / hitCount >= 0.85) {
       continue
     }
 
