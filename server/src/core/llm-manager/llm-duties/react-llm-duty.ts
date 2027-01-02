@@ -806,7 +806,13 @@ export class ReActLLMDuty extends LLMDuty {
       const localInstructions = hasWorkspace
         ? `${RECENT_FILES}\n${LOCAL_FILE_SYSTEM_PROMPT}`
         : LOCAL_FILE_SYSTEM_PROMPT
-      const fileSystemPrompt = fileLoader ? getAgentSystemPrompt(localInstructions) : undefined
+      const fileSystemPrompt = fileLoader
+        ? PERSONA.getCompactDutySystemPrompt(localInstructions, {
+            profile: 'lean',
+            cacheFriendly: true,
+            includeRuntimeContext: false
+          })
+        : undefined
       let localFileTurn = Boolean(fileLoader)
 
       // Preserve the first tool contracts across discovery. The provider

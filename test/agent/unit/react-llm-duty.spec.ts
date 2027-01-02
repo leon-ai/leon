@@ -8722,7 +8722,7 @@ describe('agent automatic compaction', () => {
   it('keeps clock and mood changes outside reusable duty rules', () => {
     const persona = Object.assign(Object.create(Persona.prototype), {
       contextInfo: 'Clock one', whoYouAre: 'Owner facts', whatYouDo: 'Profile facts',
-      _mood: { description: 'Calm' }
+      personalityRules: 'Style rules', _mood: { description: 'Calm' }
     }) as Persona
     const options = {
       cacheFriendly: true, includeRuntimeContext: false, includeMood: true
