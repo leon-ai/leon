@@ -1,6 +1,6 @@
 > Routing and tool execution, client and profile runtimes, Satellite and computer use, agent loop, context, memory, and reliability. Leon-native skills are layered as Skills -> Actions -> Tools -> Functions (-> Binaries).
 # ARCHITECTURE
-- Generated at: 2027-01-01T15:45:14+08:00
+- Generated at: 2027-01-02T09:23:55+08:00
 - Leon-native layer model: `Skills -> Actions -> Tools -> Functions (-> Binaries)`.
 - Routing model: agent mode is the default and runs the continuous agent loop, optionally following selected agent skills; smart mode auto-selects the best path; controlled mode runs deterministic Leon-native skills/actions.
 - Server runtime: `core/brain/brain.ts`, `llm-duties/react-llm-duty.ts`, `tool-manager/toolkit-registry.ts`, `tool-manager/tool-executor.ts`.
@@ -75,7 +75,7 @@
 - FYI footers run independently after final-answer delivery with separate usage accounting. Profile-local conversation storage persists each footer and atomically rotates mindset lines; durable events update the originating answer without reopening the turn or adding footer text to model context.
 - Clarification pauses preserve the transcript, plan and execution state so the owner reply can resume the same task.
 - Profiles can limit agent iterations or run time; callers can supply a fixed deadline. Model calls, retries, tools and review share the deadline and reserve time for required writes, checks and the answer. Exhaustion preserves progress and reports incomplete work without renewed approval.
-- General work triggers answer review after at least 10 tool executions or more than 17 seconds. Completed focused answers, native-only turns, confirmed local file deliveries and complete routine lookups marked optional skip this review. Clarification requests have their own review.
+- General work triggers answer review after 10 new tool executions or when a catalog search leaves an action unresolved. Completed focused answers, native-only turns, confirmed local file deliveries and complete routine lookups marked optional skip this review. Clarification requests have their own review.
 - Model failures use bounded recovery before reporting an unresolved blocker.
 - Leon has a living personality and a changing mood that influence its tone and behavior.
 - The private self-model records turn summaries and reviews routine tool successes together. Failures and non-answer outcomes trigger earlier reflection. Only stable service principles guide agent turns. Pulse can also use the private reflection snapshot.
@@ -96,15 +96,15 @@
 - Memory is layered into persistent, daily, and discussion stores, with context files available as a separate grounding source.
 - `OWNER.md` is a canonical curated owner-profile document updated from owner-relevant turns; `.owner-profile.json` is derived from it, while memory remains the broader layered recall system.
 - Conversation turns feed daily and discussion memory; background extraction reconciles durable corrections against a bounded set of relevant active records, rejecting stale replacements.
-- Pending memory extraction batches up to three turns per conversation; explicit memory writes finish before the reply.
+- Pending memory extraction batches up to three turns per conversation. Explicit memory writes finish before the reply. Procedure learning runs independently, with writes ordered per profile. Shutdown waits for both queues.
 - Memory content is mirrored into QMD collections for retrieval, and embeddings are refreshed on demand when QMD reports pending vectors.
 - Fresh personal conversations can open with a bounded selection of relevant owner and persistent facts. Explicit recall still uses memory.read.
-- Small memory stores can answer strong matches directly from SQLite, with lexical search for requested context files. Broader searches use QMD with adaptive retries and coverage signals. The agent can page selected records by ID.
+- Small memory stores can answer from SQLite. Interactive lookups can follow related terms across current records, flag weak matches for refinement and search supplemental context by keyword. Broader searches use QMD with adaptive retries and coverage signals. The agent can page selected records by ID.
 - Read priority stays grounded: context for environment/runtime facts, memory for personal history/preferences, raw session search for exact prior evidence, and shell as a last resort.
 - Runtime maintenance keeps memory lean: indexing is throttled, only dirty namespaces are refreshed, and older short-term memory is compacted or pruned.
 ## Learning & Experience
 - Leon learns through memory for facts, the self-model for service habits, and experiences for reusable procedures.
-- Post-turn maintenance learns verified procedures and stores them under each profile's skills/agent/experiences as SKILL.md files with a SQLite index, separate from built-in and owner-installed skills.
+- Post-turn maintenance skips procedure learning for successful file listings and text reads alone. It learns verified procedures and stores them under each profile's skills/agent/experiences as SKILL.md files with a SQLite index, separate from built-in and owner-installed skills.
 - UI procedures separate stable controls from task-specific values and omit failed detours. The agent checks preconditions against live evidence and skips experience lookup and reuse when the owner opts out.
 - Local matching builds a shortlist without QMD or an extra LLM call. Full procedures load on demand.
 - The limit is 196 experiences. Retention uses last use, or creation time when unused, and protects active procedures. Loading and use have separate counters.
