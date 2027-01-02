@@ -586,11 +586,6 @@ export interface AgentLoopParams {
   isLocalFileTurn?: () => boolean
   videoInspectionTool?: string
   turnStartedAt?: number
-  /**
-   * A caller can accept the acting model's answer directly. Questions
-   * that pause the owner's task still require independent review.
-   */
-  reviewAnswers?: boolean
   onPresentUI?: PresentAgentUI | undefined
   signal?: AbortSignal
   runBudget?: AgentRunBudget
@@ -1284,10 +1279,6 @@ export async function runAgentLoop(
 
   // Resumed evidence informs the reviewer, but only new executions count toward this turn.
   const requiresAnswerReview = (elapsedMs = Date.now() - startedAt): boolean => {
-    if (params.reviewAnswers === false) {
-      return false
-    }
-
     const due = hasPendingDiscovery() ||
       executionHistory.length - previousExecutionCount >= ANSWER_REVIEW_TOOL_COUNT ||
       elapsedMs > ANSWER_REVIEW_DURATION_MS
@@ -2007,10 +1998,9 @@ export async function runAgentLoop(
           }
         }
         trackedSteps = toolResult.trackedSteps
-        // Bind planning to successful discovery so deferred providers
-        // can retain the opening prefix without advertising unavailable tools.
-        const addedToolNames = params.isLocalFileTurn?.() &&
-          toolCall.function.name === AGENT_TOOLKIT_LOADER_NAME && !toolResult.rejected
+        // The compact opening omits the planning schema. Bind it to
+        // discovery so deferred providers can retain the opening prefix.
+        const addedToolNames = params.isLocalFileTurn?.() && toolCall.function.name === AGENT_TOOLKIT_LOADER_NAME
           ? [AGENT_PLAN_TOOL_NAME, ...(toolResult.addedToolNames ?? [])]
           : toolResult.addedToolNames
         transcript.push({
