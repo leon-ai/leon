@@ -87,7 +87,7 @@
   align-items: center
   justify-content: space-between
   gap: var(--space-lg)
-  padding: var(--space-lg) var(--space-xl) 0
+  padding: var(--space-sm) var(--space-xl) 0
 
   .button
     color: var(--color-text-secondary)
@@ -111,18 +111,23 @@
 .dialog-title
   margin: 0
   color: var(--color-text)
-  font-size: var(--font-size-xl)
+  font-size: var(--font-size-lg)
   font-weight: var(--font-weight-semi-bold)
-  line-height: var(--line-height-xl)
+  line-height: var(--line-height-lg)
 
 .dialog-body
   min-height: 0
   overflow-y: auto
   overscroll-behavior: contain
-  padding: var(--space-lg) var(--space-xl) var(--space-lg)
+  padding: var(--space-lg) var(--space-xl)
   color: var(--color-text-secondary)
   font-size: var(--font-size-md)
   line-height: var(--line-height-md)
+
+// The body supplies the gap below the header, including inside a scroll container.
+.dialog-header + .dialog-body,
+.dialog-header + .scroll-container > .dialog-body
+  padding-block-start: var(--space-sm)
 
 .dialog,
 .dialog *
@@ -150,7 +155,7 @@
   display: flex
   justify-content: flex-end
   gap: var(--space-lg)
-  padding: var(--space-lg) var(--space-xl)
+  padding: var(--space-sm) var(--space-xl)
   border-top: 1px solid var(--color-border)
   background-color: var(--color-surface)
 
