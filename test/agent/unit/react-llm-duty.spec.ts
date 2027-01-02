@@ -8175,6 +8175,38 @@ describe('conversation protocol history', () => {
     await duty.execute()
   }
 
+  it('offers local files and commands alongside desktop controls without assuming a paired device is local', async () => {
+    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: 'operating_system_control', toolkitName: 'OS', toolId: 'shell', toolName: 'Shell' },
+      { toolkitId: 'computer_use', toolkitName: 'Computer Use', toolId: 'cua', toolName: 'Cua' }
+    ])
+    const config = { description: 'Run.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((id: string) => {
+      if (id === 'computer_use') {
+        return { observe: config }
+      }
+
+      return id === 'file_system' ? { read: fileTool.functions.read } : { executeCommand: config }
+    })
+    coreMocks.getToolSatelliteDevice.mockReturnValue(null)
+    coreMocks.getToolDeviceSelection.mockReturnValue(CORE_DEVICE_SELECTION)
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+
+    for (const device of [undefined, CORE_DEVICE_SELECTION, 'paired']) {
+      await runWithSelectedDevice(device, () => runFreshRequest('Count the items in my folders.'))
+    }
+
+    const [ordinary, desktop, paired] = coreMocks.prompt.mock.calls
+    const defaults = ['file_system__file__read', 'operating_system_control__shell__executeCommand']
+    expect(toolNames(ordinary?.[1].tools)).toEqual(expect.arrayContaining(defaults))
+    expect(toolNames(desktop?.[1].tools)).toEqual(expect.arrayContaining([...defaults, 'computer_use__cua__observe']))
+    for (const name of defaults) {
+      expect(toolNames(paired?.[1].tools)).not.toContain(name)
+    }
+  })
+
   it('offers content search immediately when the owner names the local search tool', async () => {
     useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
     coreMocks.getFlattenedTools.mockReturnValue([

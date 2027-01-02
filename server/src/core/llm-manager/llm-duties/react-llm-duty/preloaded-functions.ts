@@ -188,7 +188,7 @@ export async function preloadDefaultFunctions(
 
   // Only speculate when the provider can append specialist schemas without
   // replacing the opening catalog. Leave other named tools to discovery.
-  const canPreload = fresh && !selectedDevice && !isLocalModel
+  const canPreload = fresh && localDevice && !isLocalModel
   const canChooseDefaults = canPreload && unbound
   const canAppendDefaults = canChooseDefaults && (
     loading === DeferredToolLoading.AdditionalTools || loading === DeferredToolLoading.InlineTools
