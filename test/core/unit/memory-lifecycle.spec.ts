@@ -532,6 +532,32 @@ describe('memory lifecycle', () => {
     expect(repository.getActiveMemoryItem(current.id)?.content).toBe('Caldera contact is Nora.')
   })
 
+  it('orders inferred corrections by the owner turns when both saves finish later', async () => {
+    const first = Date.now() - 2_000
+    const saveContact = async (
+      name: string,
+      sentAt: number,
+      supersedesItemId?: string
+    ): Promise<number> => {
+      const message = `Caldera contact is ${name}.`
+      state.prompt.mockResolvedValueOnce({ output: { items: [{
+        sourceSubject: 'owner', subject: 'owner', content: message,
+        evidence: message, supersedesItemId
+      }] } })
+
+      return manager.saveMemoryCandidatesFromTurn(message, 'Noted.', sentAt)
+    }
+
+    expect(await saveContact('Mira', first)).toBe(1)
+    const original = repository.listPersistentMirrorRecords()[0]!
+    expect(await saveContact('Nora', first + 1_000, original.id)).toBe(1)
+
+    const current = repository.listPersistentMirrorRecords()[0]!
+    expect(await saveContact('Tomas', first + 500, current.id)).toBe(0)
+    expect(repository.listPersistentMirrorRecords().map((record) => record.content))
+      .toEqual(['Caldera contact is Nora.'])
+  })
+
   it('validates the correction version inside its write transaction', async () => {
     const old = await remember('Caldera contact is Mira.')
     await expect(remember('Caldera contact is Nora.', {

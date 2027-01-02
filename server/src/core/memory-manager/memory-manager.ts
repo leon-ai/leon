@@ -1540,12 +1540,23 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
       const targetId = candidate.supersedesItemId
       const snapshot = correctionTargets.find((record) => record.id === targetId)
       const target = targetId ? this.repository.getActiveMemoryItem(targetId) : null
+
       // Never append a stale correction as an unrelated, contradictory fact.
-      if (targetId && (
-        !snapshot || !target || target.scope !== 'persistent' ||
-        target.updatedAt !== snapshot.updatedAt || target.updatedAt > nowTs
-      )) {
-        continue
+      if (targetId) {
+        if (!snapshot || !target || target.scope !== 'persistent' || target.updatedAt !== snapshot.updatedAt) {
+          continue
+        }
+
+        // An earlier turn can finish extraction after the next owner message.
+        // Compare evidence times while keeping the write version for concurrency.
+        const savedAt = target.metadata['saved_at']
+        const evidenceAt = target.sourceType === 'inferred' &&
+          typeof savedAt === 'number' && Number.isSafeInteger(savedAt) && savedAt > 0
+          ? savedAt : target.updatedAt
+
+        if (evidenceAt > nowTs) {
+          continue
+        }
       }
 
       if (
