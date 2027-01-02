@@ -63,6 +63,31 @@ describe('PostTurnMaintenanceQueue', () => {
     expect(drained).toBe(true)
   })
 
+  it('saves owner facts while procedure updates wait in order and drains both stores', async () => {
+    const queue = new PostTurnMaintenanceQueue()
+    const first = Promise.withResolvers<void>()
+    const second = vi.fn()
+    const saved = vi.fn()
+    const drained = vi.fn()
+
+    queue.enqueueExperience(() => first.promise)
+    queue.enqueueExperience(second)
+    queue.enqueue('turn memory observation', saved)
+    const idle = queue.whenIdle().then(drained)
+
+    try {
+      await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce())
+      expect(second).not.toHaveBeenCalled()
+      expect(drained).not.toHaveBeenCalled()
+    } finally {
+      first.resolve()
+      await idle
+    }
+
+    expect(second).toHaveBeenCalledOnce()
+    expect(drained).toHaveBeenCalledOnce()
+  })
+
   it('applies profile edits in order while unrelated maintenance is pending', async () => {
     const queue = new PostTurnMaintenanceQueue()
     const maintenance = Promise.withResolvers<void>()

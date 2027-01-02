@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto'
 import { getActiveProfileName } from '@/core/profile-runtime/profile-context'
 import { getActiveConversationSessionId } from '@/core/session-manager/session-context'
 import { getActiveInferencePurpose } from '@/core/llm-manager/llm-usage/usage-context'
-import { InferencePurpose, type PromptCacheComparison, type PromptCacheObservation } from '@/core/llm-manager/types'
+import {
+  InferencePurpose,
+  type PromptCacheComparison,
+  type PromptCacheItem,
+  type PromptCacheObservation
+} from '@/core/llm-manager/types'
 
 const MAXIMUM_TRACKED_SCOPES = 32
 const CACHE_KEY_HASH_LENGTH = 48
@@ -13,7 +18,7 @@ interface RequestSnapshot {
   systemHash: string
   toolsHash: string
   optionsHash: string
-  items: string[]
+  items: Array<{ hash: string, summary: PromptCacheItem }>
   tools: Map<string, string>
 }
 
@@ -22,8 +27,12 @@ interface RequestSnapshots {
   byPhase: Map<string, RequestSnapshot>
 }
 
+function hashSerialized(serialized: string): string {
+  return createHash('sha256').update(serialized).digest('hex')
+}
+
 function fingerprint(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(value) ?? '').digest('hex')
+  return hashSerialized(JSON.stringify(value) ?? '')
 }
 
 /**
@@ -42,6 +51,34 @@ function hasAdditionalTools(item: Record<string, unknown>): boolean {
 }
 
 /**
+ * Use fixed categories because provider fields can contain owner data.
+ */
+function historyItemKind(item: Record<string, unknown>): PromptCacheItem['kind'] {
+  if (hasAdditionalTools(item)) {
+    return 'tools'
+  }
+  if (item['type'] === 'compaction') {
+    return 'compaction'
+  }
+
+  const content = item['content'] ?? item['output']
+  if (Array.isArray(content)) {
+    if (content.some((part) => part?.type === 'input_image' || part?.type === 'image' || part?.type === 'image_url')) {
+      return 'image'
+    }
+    if (content.some((part) => part?.type === 'tool_result')) {
+      return 'tool_result'
+    }
+  }
+
+  if (item['type'] === 'function_call_output' || item['role'] === 'tool') {
+    return 'tool_result'
+  }
+
+  return item['role'] ? 'message' : 'other'
+}
+
+/**
  * Compares wire sections without treating a matching prefix as a cache hit.
  */
 function compareSnapshots(
@@ -51,11 +88,12 @@ function compareSnapshots(
   let matchingPrefixItems = 0
 
   while (previous && matchingPrefixItems < previous.items.length &&
-    previous.items[matchingPrefixItems] === snapshot.items[matchingPrefixItems]) {
+    previous.items[matchingPrefixItems]!.hash === snapshot.items[matchingPrefixItems]?.hash) {
     matchingPrefixItems += 1
   }
 
   const changedInputs: string[] = []
+  const displaced = previous?.items[matchingPrefixItems]
 
   if (previous) {
     if (previous.systemHash !== snapshot.systemHash) {
@@ -67,7 +105,7 @@ function compareSnapshots(
     if (previous.optionsHash !== snapshot.optionsHash) {
       changedInputs.push('options')
     }
-    if (matchingPrefixItems < previous.items.length) {
+    if (displaced) {
       changedInputs.push('history')
     }
   }
@@ -76,6 +114,12 @@ function compareSnapshots(
     previousInputItems: previous?.items.length ?? 0,
     matchingPrefixItems,
     changedInputs,
+    ...(displaced ? {
+      firstChangedItem: {
+        previous: displaced.summary,
+        current: snapshot.items[matchingPrefixItems]?.summary ?? null
+      }
+    } : {}),
     ...(previous ? { toolChanges: {
       added: [...snapshot.tools.keys()].filter((name) => !previous.tools.has(name)).length,
       removed: [...previous.tools.keys()].filter((name) => !snapshot.tools.has(name)).length,
@@ -142,7 +186,15 @@ export class ProviderPromptCache {
     )
     const head = input.slice(0, firstHistoryIndex < 0 ? input.length : firstHistoryIndex)
     const compactionIndex = input.findLastIndex((item) => item?.['type'] === 'compaction')
-    const additionalToolItems = input.filter(hasAdditionalTools).length
+    const items = input.map((item) => {
+      const serialized = JSON.stringify(item)
+
+      return {
+        hash: hashSerialized(serialized),
+        summary: { kind: historyItemKind(item), bytes: Buffer.byteLength(serialized) }
+      }
+    })
+    const additionalToolItems = items.filter((item) => item.summary.kind === 'tools').length
     const tools = new Map<string, string>()
 
     for (const tool of (Array.isArray(body['tools']) ? body['tools'] : [])) {
@@ -159,9 +211,10 @@ export class ProviderPromptCache {
       optionsHash: fingerprint([
         body['reasoning'], body['reasoning_effort'], body['thinking'],
         body['chat_template_kwargs'], body['tool_choice'], body['text'],
-        body['context_management'], body['service_tier'], body['response_format']
+        body['context_management'], body['service_tier'], body['response_format'],
+        body['prompt_cache_options'], body['prompt_cache_retention'], body['cache_control']
       ]),
-      items: input.map(fingerprint),
+      items,
       tools
     }
     // Pulse can share a session and provider cache key without sharing the owner transcript.

@@ -10,6 +10,7 @@ import { writeAtomicJSON } from './atomic-json'
 import type { DownloadFileOptions } from '@/helpers/network-helper'
 
 const execFileAsync = promisify(execFile)
+export const PDF_FILE_EXTENSION = '.pdf'
 const DEFAULT_FILE_ICON_NAME = 'file-line'
 const FOLDER_ICON_NAME = 'folder-3-line'
 const ZIP_ARCHIVE_EXTENSIONS = new Set(['.zip', '.whl'])
@@ -92,6 +93,7 @@ const CODE_FILE_EXTENSIONS = [
   '.yml',
   '.zig'
 ]
+const MARKDOWN_FILE_EXTENSIONS = ['.md', '.mdx']
 const TEXT_FILE_EXTENSIONS = ['.csv', '.log', '.rtf', '.txt']
 const ARCHIVE_FILE_EXTENSIONS = [
   '.7z',
@@ -119,12 +121,11 @@ const FILE_EXTENSION_REMIX_ICON_NAMES = new Map<string, string>([
   ...mapExtensionsToIcon(ARCHIVE_FILE_EXTENSIONS, 'file-zip-line'),
   ['.doc', 'file-word-line'],
   ['.docx', 'file-word-line'],
-  ['.md', 'markdown-line'],
-  ['.mdx', 'markdown-line'],
+  ...mapExtensionsToIcon(MARKDOWN_FILE_EXTENSIONS, 'markdown-line'),
   ['.odp', 'file-ppt-line'],
   ['.ods', 'file-excel-line'],
   ['.odt', 'file-word-line'],
-  ['.pdf', 'file-pdf-2-line'],
+  [PDF_FILE_EXTENSION, 'file-pdf-2-line'],
   ['.ppt', 'file-ppt-line'],
   ['.pptx', 'file-ppt-line'],
   ['.xls', 'file-excel-line'],
@@ -138,7 +139,8 @@ export class FileHelper {
   public static hasTextFileExtension(filename: string): boolean {
     const extension = path.extname(filename).toLowerCase()
 
-    return TEXT_FILE_EXTENSIONS.includes(extension) || CODE_FILE_EXTENSIONS.includes(extension)
+    return TEXT_FILE_EXTENSIONS.includes(extension) || MARKDOWN_FILE_EXTENSIONS.includes(extension) ||
+      CODE_FILE_EXTENSIONS.includes(extension)
   }
 
   /**

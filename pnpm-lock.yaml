@@ -9,6 +9,9 @@ overrides:
 
 pnpmfileChecksum: sha256-zIVf3jTlYJmqtP8RNwTQ/gARG9ZNKJgFtpB0+QkOwFY=
 
+patchedDependencies:
+  '@tobilu/qmd@2.9.0': c2ce572faa710abc25140cc54a5f8778d2df138b731eccc8b2da270b61f1e0bd
+
 importers:
 
   .:
@@ -111,7 +114,7 @@ importers:
         version: 3.14.26(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@tobilu/qmd':
         specifier: 2.9.0
-        version: 2.9.0(@typescript/typescript6@6.0.2)(supports-color@5.5.0)
+        version: 2.9.0(patch_hash=c2ce572faa710abc25140cc54a5f8778d2df138b731eccc8b2da270b61f1e0bd)(@typescript/typescript6@6.0.2)(supports-color@5.5.0)
       ai:
         specifier: 7.1.15
         version: 7.1.15(zod@4.6.7)
@@ -6415,7 +6418,7 @@ snapshots:
 
   '@tinyhttp/content-disposition@2.2.2': {}
 
-  '@tobilu/qmd@2.9.0(@typescript/typescript6@6.0.2)(supports-color@5.5.0)':
+  '@tobilu/qmd@2.9.0(patch_hash=c2ce572faa710abc25140cc54a5f8778d2df138b731eccc8b2da270b61f1e0bd)(@typescript/typescript6@6.0.2)(supports-color@5.5.0)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
       better-sqlite3: 13.2.0

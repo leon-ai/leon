@@ -16,14 +16,21 @@ import {
 } from '@/core/llm-manager/model-context-windows'
 
 import {
+  completeCommandOutput, completeFileEvidence, completeFileInventory, isSuccessfulCommand
+} from './agent-evidence'
+import {
   AGENT_CONTEXT_RECOVERY_BUDGET_RATIO,
   AGENT_LOCAL_CONTEXT_SAFETY_MARGIN_RATIO,
   AGENT_RECENT_TOOLKIT_SCHEMA_LIMIT,
   AGENT_RECENT_TOOL_IMAGE_LIMIT,
+  AGENT_SKILL_TOOL_NAME,
   AGENT_TOOLKIT_LOADER_NAME,
   AGENT_TOOL_IMAGE_REMOVAL_BATCH_SIZE,
   AGENT_MODEL_IMAGE_ESTIMATED_TOKENS,
   FILE_INVENTORY,
+  MEMORY_READ,
+  MEMORY_WRITE,
+  TEXT_FILE_WRITE,
   SHELL_COMMAND,
   CHARS_PER_TOKEN
 } from './agent-constants'
@@ -31,6 +38,12 @@ import {
 const TOOL_NAME_SEPARATOR = '__'
 const COMMAND_TOOL_NAME = SHELL_COMMAND.replaceAll('.', TOOL_NAME_SEPARATOR)
 const FILE_INVENTORY_TOOL_NAME = FILE_INVENTORY.replaceAll('.', TOOL_NAME_SEPARATOR)
+const MEMORY_READ_TOOL_NAME = MEMORY_READ.replaceAll('.', TOOL_NAME_SEPARATOR)
+const RECEIPT_TOOLS = new Set([
+  MEMORY_READ_TOOL_NAME,
+  MEMORY_WRITE.replaceAll('.', TOOL_NAME_SEPARATOR),
+  TEXT_FILE_WRITE.replaceAll('.', TOOL_NAME_SEPARATOR)
+])
 export const UI_TOOLKIT_IDS = [COMPUTER_USE_TOOLKIT_ID, BROWSER_USE_TOOLKIT_ID] as const
 const SUMMARY_RECENT_EXCHANGES = 8
 const RETAINED_RESULT_PREVIEW_MAX_CHARS = 4_096
@@ -694,8 +707,26 @@ export function projectSettledAgentEvidence(
     return transcript
   }
 
-  return transcript.map((message) =>
+  const projected = transcript.map((message) =>
     message.role === 'tool' ? replacements.get(message) ?? message : message
+  )
+
+  // Removing a source can expand later references back into full results.
+  // Check the actual text saving before rewriting an active request prefix.
+  if (!atTurnBoundary &&
+      visibleToolChars(transcript) - visibleToolChars(projected) < RETAINED_RESULT_PREVIEW_MAX_CHARS) {
+    return transcript
+  }
+
+  return projected
+}
+
+/**
+ * Measure both views with the same context reuse rules used for inference.
+ */
+function visibleToolChars(transcript: AgentToolTranscriptMessage[]): number {
+  return reuseToolContext(transcript).reduce((total, message) =>
+    message.role === 'tool' ? total + message.content.length : total, 0
   )
 }
 
@@ -822,75 +853,6 @@ function findRecentToolkitIds(
 }
 
 /**
- * Only project settled file operations. Failures and retained executions
- * need their original diagnostics and handles.
- */
-export function isSuccessfulFileOperation(
-  observation: Record<string, unknown> | null,
-  operation: 'read' | 'write'
-): boolean {
-  const data = readRecord(observation?.['data'])
-
-  return observation?.['status'] === 'success' && !observation['execution'] &&
-    !observation['observed_tool_failure'] && !observation['observation_compacted'] &&
-    data?.['toolkit_id'] === 'file_system' && data['tool_id'] === 'file' &&
-    data['function_name'] === operation
-}
-
-/**
- * A complete file needs its source, text and edit safeguards in the model
- * view. Keep paging and recovery metadata in the original execution record.
- */
-export function completeFileEvidence(
-  observation: Record<string, unknown> | null
-): Record<string, unknown> | null {
-  if (!observation || !isSuccessfulFileOperation(observation, 'read')) {
-    return null
-  }
-
-  const data = readRecord(observation['data'])
-  const output = readRecord(data?.['output'])
-  const result = readRecord(output?.['result'])
-  const page = readRecord(result?.['data'])
-
-  if (
-    result?.['success'] !== true || !page || typeof page['path'] !== 'string' ||
-    page['truncated'] !== false || page['offsetChars'] !== 0 ||
-    typeof page['totalChars'] !== 'number' || page['returnedChars'] !== page['totalChars'] ||
-    (typeof page['content'] !== 'string' && typeof page['contentReference'] !== 'string') ||
-    typeof page['modelContextId'] !== 'string'
-  ) {
-    return null
-  }
-
-  const evidence = { ...page }
-  delete evidence['modelContextId']
-  delete evidence['returnedChars']
-  delete evidence['totalChars']
-  delete evidence['offsetChars']
-  delete evidence['nextOffsetChars']
-
-  return { status: observation['status'], ...evidence }
-}
-
-/**
- * A retained search may be complete on disk while only its first page is
- * visible to the agent. Require the full inventory for local delivery.
- */
-export function isCompleteFileInventory(observation: Record<string, unknown> | null): boolean {
-  const output = readRecord(readRecord(observation?.['data'])?.['output'])
-  const result = readRecord(output?.['result'])
-  const summary = readRecord(result?.['summary'])
-  const execution = readRecord(observation?.['execution']) ?? readRecord(output?.['execution'])
-
-  return observation?.['status'] === 'success' && !observation['observed_tool_failure'] &&
-    !observation['observation_compacted'] && (!execution || execution['state'] === ToolExecutionState.Completed) &&
-    result?.['truncated'] === false && summary?.['complete'] === true && !result['skippedPaths'] &&
-    readRecord(result['preview'])?.['truncated'] === false &&
-    Array.isArray(result['files']) && result['files'].length === summary['returnedRecords']
-}
-
-/**
  * Share directory prefixes across adjacent paths in complete inventories.
  * Keep the original order and literal separators, including on Satellites.
  * Retained queries and the saved transcript still use the raw file records.
@@ -930,8 +892,14 @@ function projectFileInventory(
 
   // Completed listings carry the same progress receipt twice. Keep the
   // handle for follow-up queries and preserve all paths and coverage details.
-  const complete = isCompleteFileInventory(observation)
+  const complete = completeFileInventory(observation)
   const execution = readRecord(observation['execution']) ?? readRecord(output['execution'])
+  // The completed handle opens the full inventory. Its private storage
+  // path adds no evidence when every file is already visible.
+  if (complete && execution?.['id']) {
+    delete result['retainedOutput']
+  }
+
   delete result['files']
   result['filesByDirectory'] = groups
   const content = JSON.stringify(complete ? {
@@ -941,59 +909,6 @@ function projectFileInventory(
   } : observation)
 
   return content.length < message.content.length ? { ...message, content } : message
-}
-
-/**
- * A finite command can replace its receipt with stdout only if no warnings,
- * failures, omitted output or retained work require the model's attention.
- */
-export function completeCommandOutput(
-  observation: Record<string, unknown> | null
-): string | null {
-  const output = readRecord(readRecord(observation?.['data'])?.['output'])
-  if (observation?.['execution'] || output?.['execution']) {
-    return null
-  }
-
-  const command = completeCommandEvidence(observation)
-  return command?.stderr === '' ? command.stdout : null
-}
-
-/**
- * A retained command may still expose both final streams in the transcript.
- * Keep warnings and the retrieval handle visible when assessing delivery.
- */
-export function completeCommandEvidence(
-  observation: Record<string, unknown> | null
-): { stdout: string, stderr: string } | null {
-  const output = readRecord(readRecord(observation?.['data'])?.['output'])
-  const command = readRecord(output?.['result'])
-
-  if (observation?.['status'] !== 'success' || observation['observed_tool_failure'] ||
-      observation['observation_compacted'] || !isSuccessfulCommand(command)) {
-    return null
-  }
-
-  for (const handle of [observation['execution'], output?.['execution']]) {
-    if (handle && readRecord(handle)?.['state'] !== ToolExecutionState.Completed) {
-      return null
-    }
-  }
-
-  return command
-}
-
-/**
- * A successful command can still have warnings. Keep both streams together
- * for the model and require a clean stderr before using stdout on its own.
- */
-function isSuccessfulCommand(
-  command: Record<string, unknown> | null
-): command is Record<string, unknown> & { stdout: string, stderr: string } {
-  return command?.['commandSucceeded'] === true &&
-    command['returncode'] === 0 && command['success'] === true &&
-    !command['output_truncated'] && typeof command['stderr'] === 'string' &&
-    typeof command['stdout'] === 'string'
 }
 
 /**
@@ -1021,6 +936,55 @@ function commandText(stdout: string): string {
 }
 
 /**
+ * Keep the complete skill in saved tool results so a checkpoint can resume
+ * before the host has supplied its next runtime update.
+ */
+export function buildAgentSkillObservation(
+  name: string,
+  path: string,
+  instructions: string
+): string {
+  return `Agent Skill loaded: ${name}\nSkill path: ${path}\n\n${instructions}`
+}
+
+/**
+ * Show the result of a completed lookup or write without the worker envelope.
+ * The saved observation keeps the log path, execution metadata and search budget.
+ */
+function projectReceipt(
+  message: ToolTranscriptMessage,
+  observation: Record<string, unknown>,
+  output: Record<string, unknown>
+): ToolTranscriptMessage {
+  const result = readRecord(output['result'])
+  const data = readRecord(result?.['data'])
+  if (observation['status'] !== 'success' || observation['observed_tool_failure'] ||
+      observation['observation_compacted'] || observation['execution'] ||
+      observation['toolkit_context'] || observation['computer_use_convergence'] ||
+      Object.keys(output).length !== 1 || result?.['success'] !== true || !data) {
+    return message
+  }
+
+  if (message.toolName === MEMORY_READ_TOOL_NAME && Array.isArray(data['hits'])) {
+    delete data['query']
+    delete data['topK']
+    delete data['tokenBudget']
+    delete data['usedTokenEstimate']
+
+    // Preserve external sources and every correction ID. A database URI
+    // containing only the same ID provides no additional provenance.
+    for (const hit of data['hits']) {
+      const record = readRecord(hit)
+      if (record?.['id'] && record['sourcePath'] === `memory-db://${record['id']}`) {
+        delete record['sourcePath']
+      }
+    }
+  }
+
+  return { ...message, content: JSON.stringify(result) }
+}
+
+/**
  * References identical tool-owned context only when its latest full version is
  * still in this request. Rebuilding from raw history restores it after compaction
  * without sharing state across conversations or changing saved evidence.
@@ -1030,10 +994,34 @@ export function reuseToolContext(
 ): AgentToolTranscriptMessage[] {
   let visible = new Map<string, { content: string, callId: string }>()
 
-  return transcript.map((message) => {
+  return transcript.map((message, index) => {
+    if (message.role === 'tool' && message.toolName === AGENT_SKILL_TOOL_NAME) {
+      // Only the active skill is repeated after a batch. Keep other loads,
+      // failures and partial updates intact, even when their names match.
+      let next = index + 1
+      while (transcript[next]?.role === 'tool') {
+        next += 1
+      }
+
+      const update = transcript[next]
+      const skill = update?.role === 'user' && readRecord(update.runtimeContext?.['active_skill'])
+      if (!skill) {
+        return message
+      }
+
+      const { name, path, instructions } = skill
+      if (typeof name !== 'string' || typeof path !== 'string' ||
+          typeof instructions !== 'string' ||
+          message.content !== buildAgentSkillObservation(name, path, instructions)) {
+        return message
+      }
+
+      return { ...message, content: 'Agent Skill loaded. See active_skill.' }
+    }
+
     if (message.role !== 'tool' ||
         (message.toolName !== FILE_INVENTORY_TOOL_NAME && message.toolName !== COMMAND_TOOL_NAME &&
-          !message.content.includes('"modelContextId"'))) {
+          !RECEIPT_TOOLS.has(message.toolName) && !message.content.includes('"modelContextId"'))) {
       return message
     }
 
@@ -1084,6 +1072,10 @@ export function reuseToolContext(
 
       if (!observation || !data || !output) {
         return message
+      }
+
+      if (RECEIPT_TOOLS.has(message.toolName)) {
+        return projectReceipt(message, observation, output)
       }
 
       if (message.toolName === FILE_INVENTORY_TOOL_NAME) {

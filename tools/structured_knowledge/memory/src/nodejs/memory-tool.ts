@@ -12,9 +12,17 @@ import {
   PROFILE_SESSIONS_PATH
 } from '@bridge/constants'
 import { upgradeMemoryScope } from '@@/scripts/setup/migrations/2026102907370753-add-temporary-memory-scope.js'
-import { getTemporaryContextSize, normalizeTemporaryLocation, resolveTemporaryExpiration, resolveTemporaryMemoryPolicy, TEMPORARY_LOCATION_QUERY } from '@@/bridges/runtime/nodejs/temporary-memory'
+import {
+  getTemporaryContextSize,
+  normalizeTemporaryLocation,
+  parseMemoryExpiration,
+  resolveTemporaryExpiration,
+  resolveTemporaryMemoryPolicy,
+  TEMPORARY_LOCATION_QUERY
+} from '@@/bridges/runtime/nodejs/temporary-memory'
 import {
   type QMDCollectionDefinition,
+  type QMDSearchMode,
   type QMDStoreRow,
   QMDWriteLockTimeoutError,
   runQMDStoreSearch,
@@ -30,6 +38,7 @@ import {
   buildFinalSupportTokens,
   buildFocusedHitContent,
   buildHydratedRescueBridgeTokens,
+  buildLexicalFallbackQueries,
   buildLexicalSearchQuery,
   buildQueryTokenSet,
   DEFAULT_QMD_NAMESPACE_WEIGHTS,
@@ -87,6 +96,7 @@ type KnowledgeNamespace =
   | 'context'
 
 interface MemoryReadOptions {
+  semantic?: boolean
   scope?: 'temporary'
   namespaces?: string[]
   topK?: number
@@ -108,7 +118,7 @@ interface MemoryWriteOptions {
   confidence?: number
   tags?: string[]
   dayKey?: string
-  expiresAt?: number
+  expiresAt?: number | string
   isPinned?: boolean
   metadata?: Record<string, unknown>
   supersedesItemId?: string
@@ -134,6 +144,7 @@ interface QMDHit {
 interface RankedMemoryHit { hit: QMDHit, rankingScore: number, overlapCount: number }
 
 interface MemoryRetrieval {
+  searchHint?: string
   rankedHits: RankedMemoryHit[]
   fitsInFull?: boolean
   retrievalStages: string[]
@@ -154,8 +165,6 @@ const MEMORY_SCHEMA_PATH = path.join(
   'sql',
   'schema.sql'
 )
-
-type QMDSearchMode = 'query' | 'search'
 
 const COLLECTIONS: Record<KnowledgeNamespace, { name: string, dir: string }> = {
   context: {
@@ -252,6 +261,49 @@ export default class MemoryTool extends Tool {
   }
 
   /**
+   * Identical evidence in daily logs and discussions consumes one result slot.
+   */
+  private uniqueHits(rankedHits: RankedMemoryHit[]): RankedMemoryHit[] {
+    const seenIds = new Set<string>()
+    const seenContents = new Set<string>()
+    return rankedHits.filter(({ hit }) => {
+      const contentKey = normalizeContent(hit.content).toLowerCase()
+      if (seenIds.has(hit.id) || seenContents.has(contentKey)) {
+        return false
+      }
+      seenIds.add(hit.id)
+      seenContents.add(contentKey)
+      return true
+    })
+  }
+
+  /**
+   * A paraphrased fact may match weakly. Only rely on local evidence when
+   * all durable notes match and conversations corroborate each of them.
+   */
+  private hasCorroboratedNotes(
+    records: Record<string, unknown>[],
+    rankedHits: RankedMemoryHit[],
+    queryTokens: Set<string>
+  ): boolean {
+    const notes = records.filter((row) => row['scope'] === 'persistent')
+    const supporting = rankedHits.filter(({ hit }) =>
+      hit.scope !== 'persistent' && matchingMemoryTerms(queryTokens, hit.content).length > 0
+    )
+
+    return notes.length > 0 && notes.every((note) => {
+      const terms = buildQueryTokenSet(String(note['content_md']))
+
+      for (const token of queryTokens) {
+        terms.delete(token)
+      }
+
+      return rankedHits.some(({ hit }) => hit.id === note['id']) &&
+        supporting.some(({ hit }) => matchingMemoryTerms(terms, hit.content).length > 0)
+    })
+  }
+
+  /**
    * Use the same ranking and output budgets for database and indexed evidence.
    */
   private async retrieveHits(
@@ -277,7 +329,10 @@ export default class MemoryTool extends Tool {
       )
     }
 
-    const rankRecords = (records: Record<string, unknown>[]): RankedMemoryHit[] => {
+    const rankRecords = (
+      records: Record<string, unknown>[],
+      terms = queryTokens
+    ): RankedMemoryHit[] => {
       const hits: QMDHit[] = []
 
       for (const record of records) {
@@ -293,7 +348,7 @@ export default class MemoryTool extends Tool {
           content: String(record['content_md']), score: 0,
           namespace: requestedNamespace, authoritative: true
         }
-        if (extractOverlapCount(queryTokens, hit, COLLECTIONS, BRIDGE_SOURCE_CONTENT_CAP) > 0) {
+        if (extractOverlapCount(terms, hit, COLLECTIONS, BRIDGE_SOURCE_CONTENT_CAP) > 0) {
           hits.push(hit)
         }
       }
@@ -301,18 +356,38 @@ export default class MemoryTool extends Tool {
       return rankHitsByQuery(hits)
     }
 
+    const localResult = (rankedHits: RankedMemoryHit[], count: number, fitsInFull: boolean): MemoryRetrieval => ({
+      rankedHits,
+      fitsInFull,
+      retrievalStages: [`database:${rankedHits.length}/${count}`],
+      rewrittenQueries: [],
+      secondPassSupportTokens: [],
+      rescueSupportTokens: []
+    })
+
+    // Account for rounding each record separately, just like final selection.
+    const fitsResultBudget = (hits: RankedMemoryHit[]): boolean =>
+      hits.length <= topK && hits.reduce((sum, { hit }) =>
+        sum + Math.ceil(hit.content.length / CHARS_PER_TOKEN), 0) <= tokenBudget
+
+    const scanRecords = (limit: number, includeEvents = false): Record<string, unknown>[] =>
+      this.getDb().prepare(`SELECT id, scope, title, kind, day_key, updated_at,
+          CASE WHEN length(CAST(content_md AS BLOB)) <= ? THEN content_md END AS content_md
+        FROM active_memory_items
+        WHERE scope != 'temporary' AND (? OR scope != 'daily' OR kind = 'summary')
+        LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, Number(includeEvents), limit + 1)
+
     // A small requested result count should not force an index search over
     // a handful of notes. One extra row detects overflow of the scan budget.
-    let databaseHits: RankedMemoryHit[] = []
+    const canRefine = this.executionContext?.conversationSessionId && !options.semantic
+    const supplemental = canRefine && options.includeContext && namespaces.includes('memory_persistent') &&
+      !options.namespaces?.includes('context') && !options.contextFilenames?.length
+    let databaseHits: RankedMemoryHit[] | undefined
     if (queryTokens.size > 0) {
       const smallStoreLimit = Math.max(topK, DEFAULT_TOP_K)
       const canMatchNote = namespaces.includes('memory_persistent') && !namespaces.includes('context')
       const scanLimit = canMatchNote ? MAX_DATABASE_RESCUE_ITEMS : smallStoreLimit
-      const records = this.getDb().prepare(`SELECT id, scope, title, kind, day_key,
-          CASE WHEN length(CAST(content_md AS BLOB)) <= ? THEN content_md END AS content_md
-        FROM active_memory_items
-        WHERE scope != 'temporary' AND (scope != 'daily' OR kind = 'summary')
-        LIMIT ?`).all(tokenBudget * CHARS_PER_TOKEN, scanLimit + 1)
+      const records = scanRecords(scanLimit)
       const daily = records.filter((record) => record['scope'] === 'daily')
 
       // A quoted record can be resolved locally when every eligible row
@@ -322,12 +397,20 @@ export default class MemoryTool extends Tool {
         record['scope'] === 'persistent' && record['content_md'] === normalizedQuery
       )
 
-      // Short notes can leave room for a longer summary. Round each record
-      // separately, just as the final selection charges it to the budget.
       if (records.length > 0 && records.length <= scanLimit && (smallStore || exactNote) &&
           new Set(daily.map((record) => record['day_key'])).size === daily.length &&
           records.every((record) => typeof record['content_md'] === 'string')) {
         const rankedHits = rankRecords(records)
+
+        // A conversation can refine a vague query using the task inputs.
+        // Defer expansion only after a complete scan of a small store with
+        // no matches. Keep automatic retrieval for callers without a follow-up.
+        if (smallStore && canMatchNote && rankedHits.length === 0 && canRefine) {
+          return {
+            ...localResult(rankedHits, records.length, true),
+            searchHint: 'No matching terms. If recall is needed, inspect the task inputs and retry with concrete names or fields. For a paraphrase without shared terms, retry with options.semantic=true.'
+          }
+        }
 
         // An unrelated row need not trigger query expansion when a durable
         // fact matches. Weak discussion-only matches still need semantic recall.
@@ -335,33 +418,55 @@ export default class MemoryTool extends Tool {
         const strongMatch = rankedHits.some(({ hit }) => hit.scope === 'persistent' &&
             matchingMemoryTerms(queryTokens, hit.content).length > 0) ||
           !shouldRunAdaptiveSecondPass(rankedHits)
-        const tokens = rankedHits.reduce((total, { hit }) =>
-          total + Math.ceil(hit.content.length / CHARS_PER_TOKEN), 0)
-
-        // When every document is a candidate, ranking and clipping can
-        // enforce the requested limits without another retrieval pass.
-        const fitsInFull = rankedHits.length <= topK && tokens <= tokenBudget
+        const fitsInFull = fitsResultBudget(rankedHits)
         const resolvedNote = fitsInFull && rankedHits.some(({ hit }) =>
           hit.scope === 'persistent' && hit.content === normalizedQuery
         )
-        if (smallStore ? completeScan || (strongMatch && fitsInFull) : resolvedNote) {
-          if (!namespaces.includes('context')) {
-            return {
-              rankedHits,
-              fitsInFull,
-              retrievalStages: [`database:${rankedHits.length}/${records.length}`],
-              rewrittenQueries: [],
-              secondPassSupportTokens: [],
-              rescueSupportTokens: []
+        const resolved = smallStore ? completeScan || (strongMatch && fitsInFull) : resolvedNote
+        if (resolved && !namespaces.includes('context')) {
+          return localResult(rankedHits, records.length, fitsInFull)
+        }
+
+        if (resolved) {
+          databaseHits = rankedHits
+        }
+
+        // A weak match can identify a person without matching their later
+        // correction. Reuse indexed search's related terms over a complete
+        // local snapshot before asking the model to refine an interactive read.
+        if (smallStore && fitsInFull && (supplemental ||
+            (canMatchNote && (canRefine || this.hasCorroboratedNotes(records, rankedHits, queryTokens))))) {
+          const recent = scanRecords(smallStoreLimit, true)
+          if (recent.length <= smallStoreLimit && recent.every((row) => typeof row['content_md'] === 'string')) {
+            recent.sort((a, b) => Number(b['updated_at']) - Number(a['updated_at']))
+            const support = canRefine && !strongMatch
+              ? buildHydratedRescueBridgeTokens(queryTokens, rankedHits, COLLECTIONS, BRIDGE_SOURCE_CONTENT_CAP)
+              : []
+            const rescued = rankRecords(recent, new Set([...queryTokens, ...support]))
+            if (supplemental) {
+              databaseHits = rescued
+            } else if (rescued.length && fitsResultBudget(this.uniqueHits(rescued))) {
+              return {
+                ...localResult(rescued, recent.length, true),
+                rescueSupportTokens: support,
+                ...(canRefine ? {
+                  searchHint: 'Weak matches. Check owner evidence and refine with concrete names or options.semantic=true if needed.'
+                } : {})
+              }
             }
           }
-          databaseHits = rankedHits
         }
       }
     }
 
+    const indexStartedAt = performance.now()
     await this.ensureCollections()
+    const updateStartedAt = performance.now()
     await this.updateIndex()
+    const retrievalStages = [
+      `open:${Math.round(updateStartedAt - indexStartedAt)}ms`,
+      `update:${Math.round(performance.now() - updateStartedAt)}ms`
+    ]
 
     const allowedContextFilenames = new Set(
       (options.contextFilenames || []).map((filename) =>
@@ -393,7 +498,7 @@ export default class MemoryTool extends Tool {
             namespace: 'context'
           }]),
           fitsInFull: true,
-          retrievalStages: ['context:document'],
+          retrievalStages: [...retrievalStages, 'context:document'],
           rewrittenQueries: [],
           secondPassSupportTokens: [],
           rescueSupportTokens: []
@@ -430,8 +535,100 @@ export default class MemoryTool extends Tool {
       topK,
       perNamespaceLimit * Math.max(1, collectionNames.length)
     )
-    const retrievalStages: string[] = []
     const rewrittenQueries: string[] = []
+
+    // Enrichment can repeat the lexical fallback, and a single collection can
+    // repeat the whole search. Reuse successful results only for this read.
+    const completedSearches = new Map<string, QMDStoreRow[]>()
+    const populatedCollections = new Set<string>()
+    let searchFailed = false
+
+    const runSearchMode = async (
+      mode: QMDSearchMode,
+      query: string,
+      collections: string[],
+      limit: number
+    ): Promise<QMDStoreRow[]> => {
+      if (!query.trim()) {
+        return []
+      }
+
+      const searchKey = (names: string[], count: number): string => JSON.stringify([
+        MemoryTool.lastIndexUpdateAt, mode, query, names, count
+      ])
+      const key = searchKey(collections, limit)
+      const previous = completedSearches.get(key)
+      if (previous) {
+        return previous
+      }
+
+      const stage = `${mode}:${collections.join(',')}`
+
+      // A narrower search can recover hits displaced by other collections,
+      // but a completed hybrid search with no candidates displaced nothing.
+      // Keep the scoped lexical lookup and retry hybrid search on errors.
+      if (mode === 'query' && collections.length < collectionNames.length &&
+          completedSearches.get(searchKey(collectionNames, globalLimit))?.length === 0) {
+        retrievalStages.push(`${stage}:covered`)
+
+        return []
+      }
+
+      // Remember populated collections only. Another writer may populate an
+      // empty collection between the broad search and a scoped retry.
+      if (mode === 'query' && !collections.some((name) => populatedCollections.has(name))) {
+        const countsStartedAt = performance.now()
+
+        try {
+          const store = await getQMDStore(QMD_INDEX_NAME, SDK_COLLECTIONS)
+          const counts = await store.listCollections()
+          retrievalStages.push(`collections:${Math.round(performance.now() - countsStartedAt)}ms`)
+
+          for (const collection of counts) {
+            if (collection.active_count > 0) {
+              populatedCollections.add(collection.name)
+            }
+          }
+
+          if (collections.every((name) =>
+            counts.some((collection) => collection.name === name && collection.active_count === 0)
+          )) {
+            retrievalStages.push(`${stage}:empty`)
+
+            return []
+          }
+        } catch {
+          // Unavailable counts must leave semantic recall enabled.
+          retrievalStages.push('collections:error')
+        }
+      }
+
+      const startedAt = performance.now()
+
+      try {
+        const rows = await runQMDStoreSearch({
+          indexName: QMD_INDEX_NAME,
+          collections: SDK_COLLECTIONS,
+          mode,
+          query,
+          collectionNames: collections,
+          limit
+        })
+
+        completedSearches.set(key, rows)
+        retrievalStages.push(`${stage}:${rows.length}:${Math.round(performance.now() - startedAt)}ms`)
+
+        return rows
+      } catch (error) {
+        searchFailed = true
+        retrievalStages.push(`${stage}:error:${Math.round(performance.now() - startedAt)}ms`)
+        if (mode === 'query' && String(error).toLowerCase().includes('not found')) {
+          return runSearchMode('search', query, collections, limit)
+        }
+
+        return []
+      }
+    }
 
     const runPreferredSearchModes = async (
       bridgeTerms: string[],
@@ -442,7 +639,7 @@ export default class MemoryTool extends Tool {
       modeUsed: QMDSearchMode
     }> => {
       const lexicalQuery = buildLexicalSearchQuery(normalizedQuery, bridgeTerms)
-      let rows = await this.runSearchMode(
+      let rows = await runSearchMode(
         'query',
         buildExpansionQuery(normalizedQuery, bridgeTerms),
         scopedCollectionNames,
@@ -455,7 +652,7 @@ export default class MemoryTool extends Tool {
         }
       }
 
-      rows = await this.runSearchMode(
+      rows = await runSearchMode(
         'search',
         lexicalQuery,
         scopedCollectionNames,
@@ -558,18 +755,35 @@ export default class MemoryTool extends Tool {
 
     // Use terms confirmed by local evidence to find the corresponding context
     // document. Keep semantic search available for missing or ambiguous context.
-    if (databaseHits.length) {
-      const terms = matchingMemoryTerms(queryTokens, databaseHits[0]!.hit.content)
-      if (terms.length) {
-        const contextRows = await this.runSearchMode(
-          'search', buildLexicalSearchQuery(terms.join(' ')), [COLLECTIONS.context.name], perNamespaceLimit
-        )
-        appendRows(contextRows, 'search')
-        if (rawHits.length) {
+    if (databaseHits) {
+      const terms = databaseHits.length ? matchingMemoryTerms(queryTokens, databaseHits[0]!.hit.content) : []
+      if (terms.length || supplemental) {
+        // Supplemental files should not force model expansion after a complete
+        // scan. Keep deeper search for explicit requests and failed lookups.
+        const query = terms.length ? terms.join(' ') : normalizedQuery
+        const strict = buildLexicalSearchQuery(query)
+        const queries = supplemental ? [strict, ...buildLexicalFallbackQueries(query, strict)] : [strict]
+
+        for (const phrase of queries) {
+          const rows = await runSearchMode('search', phrase, [COLLECTIONS.context.name], perNamespaceLimit)
+          appendRows(rows, 'search')
+          if (rawHits.length || searchFailed) {
+            break
+          }
+        }
+
+        if (rawHits.length || (supplemental && !searchFailed && completedSearches.size > 0)) {
           const rankedHits = rankHitsByQuery([...rawHits, ...databaseHits.map(({ hit }) => hit)])
           return {
             rankedHits,
-            retrievalStages: [`database:${databaseHits.length}`, `context:search:${rawHits.length}`],
+            ...(!rawHits.length ? {
+              searchHint: 'No matching terms in supplemental context files. If needed, name the file or retry with options.semantic=true.'
+            } : {}),
+            retrievalStages: [
+              ...retrievalStages,
+              `database:${databaseHits.length}`,
+              `context:search:${rawHits.length}`
+            ],
             rewrittenQueries: [],
             secondPassSupportTokens: [],
             rescueSupportTokens: []
@@ -598,7 +812,7 @@ export default class MemoryTool extends Tool {
       !hasQmdPersistentHit() || shouldRunAdaptiveSecondPass(rankedHits)
 
     if (shouldEnrichWithFullSearch) {
-      const searchRows = await this.runSearchMode(
+      const searchRows = await runSearchMode(
         'search',
         buildLexicalSearchQuery(normalizedQuery),
         collectionNames,
@@ -754,11 +968,12 @@ export default class MemoryTool extends Tool {
     // Long lexical queries can miss every indexed document. Reuse the same ranker
     // over a bounded set of current rows before declaring the owner's memory empty.
     if (rankedHits.length === 0 && queryTokens.size > 0) {
+      const startedAt = performance.now()
       const records = this.getDb().prepare(
         'SELECT * FROM active_memory_items WHERE scope != \'temporary\' ORDER BY updated_at DESC LIMIT ?'
       ).all(MAX_DATABASE_RESCUE_ITEMS)
       rankedHits = rankRecords(records)
-      retrievalStages.push(`rescue:database:${rankedHits.length}`)
+      retrievalStages.push(`rescue:database:${rankedHits.length}:${Math.round(performance.now() - startedAt)}ms`)
     }
 
     return { rankedHits, retrievalStages, rewrittenQueries, secondPassSupportTokens, rescueSupportTokens }
@@ -808,8 +1023,10 @@ export default class MemoryTool extends Tool {
     }
 
     const queryTokens = buildQueryTokenSet(normalizedQuery)
-    const { rankedHits, fitsInFull, retrievalStages, rewrittenQueries, secondPassSupportTokens, rescueSupportTokens } =
-      await this.retrieveHits(normalizedQuery, queryTokens, namespaces, options, topK, tokenBudget)
+    const {
+      rankedHits, fitsInFull, retrievalStages, rewrittenQueries,
+      secondPassSupportTokens, rescueSupportTokens, searchHint
+    } = await this.retrieveHits(normalizedQuery, queryTokens, namespaces, options, topK, tokenBudget)
 
     const excerptQueryTokens = buildAdaptiveQueryTokenSet(
       queryTokens,
@@ -846,17 +1063,7 @@ export default class MemoryTool extends Tool {
     }
 
     // Reserve space for complementary records instead of seeding each storage namespace.
-    const seenIds = new Set<string>()
-    const seenContents = new Set<string>()
-    const candidates = rankedHits.filter(({ hit }) => {
-      const contentKey = normalizeContent(hit.content).toLowerCase()
-      if (seenIds.has(hit.id) || seenContents.has(contentKey)) {
-        return false
-      }
-      seenIds.add(hit.id)
-      seenContents.add(contentKey)
-      return true
-    })
+    const candidates = this.uniqueHits(rankedHits)
     const selected: Array<{
       id: string
       content: string
@@ -936,6 +1143,7 @@ export default class MemoryTool extends Tool {
         usedTokenEstimate,
         hits: selected,
         candidateCount: candidates.length,
+        ...(searchHint ? { searchHint } : {}),
         omittedCandidateCount: candidates.length - selected.length,
         facts
       }
@@ -1058,6 +1266,11 @@ export default class MemoryTool extends Tool {
     const db = this.getDb()
     const now = Date.now()
     const newItemId = randomUUID()
+    let expiresAt = parseMemoryExpiration(options.expiresAt)
+    if (expiresAt !== null && !Number.isFinite(expiresAt)) {
+      return { success: false, error: 'Use an ISO 8601 expiry with a timezone offset or Unix milliseconds.' }
+    }
+
     const scope = this.normalizeScope(options.scope)
     const kind = this.normalizeKind(options.kind)
     let sourceType = scope === 'temporary' && options.sourceType === undefined
@@ -1108,9 +1321,9 @@ export default class MemoryTool extends Tool {
         return { success: false, error: 'Temporary memory must be a concise fact; shorten its content without losing qualifications.' }
       }
       sourceRef = `session:${sessionId}:message:${owner.messageId || owner.sentAt}`
+      expiresAt = resolveTemporaryExpiration(now, expiresAt, policy)
       options = {
         ...options,
-        expiresAt: resolveTemporaryExpiration(now, options.expiresAt, policy),
         isPinned: false,
         metadata: {
           ...options.metadata, evidence, evidenceAt: owner.sentAt,
@@ -1119,7 +1332,7 @@ export default class MemoryTool extends Tool {
       }
       if (getTemporaryContextSize([{
         id: newItemId, content: normalizedContent, source: sourceRef, sourceType,
-        expiresAt: new Date(options.expiresAt as number).toISOString(),
+        expiresAt: new Date(expiresAt).toISOString(),
         ...(currentLocation ? { currentLocation } : {})
       }]) > policy.tokenBudget) {
         return { success: false, error: 'This fact and its source exceed the temporary context budget. Shorten the content while preserving its meaning.' }
@@ -1220,7 +1433,7 @@ export default class MemoryTool extends Tool {
           this.normalizeScore(options.confidence, 0.7),
           dayKey,
           now,
-          typeof options.expiresAt === 'number' ? options.expiresAt : null,
+          expiresAt,
           options.isPinned ? 1 : 0,
           options.supersedesItemId !== itemId ? options.supersedesItemId || null : null,
           JSON.stringify(options.metadata || {}),
@@ -1248,7 +1461,7 @@ export default class MemoryTool extends Tool {
           dayKey,
           now,
           now,
-          typeof options.expiresAt === 'number' ? options.expiresAt : null,
+          expiresAt,
           options.isPinned ? 1 : 0,
           options.supersedesItemId || null,
           dedupeHash,
@@ -1589,35 +1802,6 @@ export default class MemoryTool extends Tool {
       }
 
       throw error
-    }
-  }
-
-  private async runSearchMode(
-    mode: QMDSearchMode,
-    query: string,
-    collectionNames: string[],
-    limit: number
-  ): Promise<QMDStoreRow[]> {
-    if (!query.trim()) {
-      return []
-    }
-
-    try {
-      return await runQMDStoreSearch({
-        indexName: QMD_INDEX_NAME,
-        collections: SDK_COLLECTIONS,
-        mode,
-        query,
-        collectionNames,
-        limit
-      })
-    } catch (error) {
-      const message = String(error).toLowerCase()
-      if (mode === 'query' && message.includes('not found')) {
-        return this.runSearchMode('search', query, collectionNames, limit)
-      }
-
-      return []
     }
   }
 

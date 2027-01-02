@@ -3,8 +3,8 @@ import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
 const LEXICAL_FALLBACK_QUERY_LIMIT = 2
-const DISTINCTIVE_TERM_LENGTH = 6
-const SHARED_TERM_LENGTH = 4
+export const DISTINCTIVE_TERM_LENGTH = 6
+export const SHARED_TERM_LENGTH = 4
 const HAN_CHARACTER_PATTERN = /\p{Script=Han}/u
 const LETTER_NUMBER_PATTERN = /\p{L}\p{N}/u
 const HAN_WORD_SEGMENTER = new Intl.Segmenter('zh', { granularity: 'word' })

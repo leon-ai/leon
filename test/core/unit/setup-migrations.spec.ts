@@ -9,6 +9,9 @@ import { parse, stringify } from 'yaml'
 import SQLite from 'better-sqlite3'
 
 import { getProfilePaths, type ProfilePaths } from '@/core/profile-runtime/profile-paths'
+import { isCatalogInstalled, setCatalogInstalled } from '@/core/catalog/activation'
+import { CatalogDistribution } from '@/schemas/catalog-metadata-schemas'
+import preserveMediaExtensions from '@@/scripts/setup/migrations/2027010107214147-preserve-configured-media-extensions'
 import { runProfileMigrations } from '@@/scripts/setup/setup-migrations'
 import migrateMediaToolSettings from '@@/scripts/setup/migrations/2026100812124300-migrate-media-tool-settings'
 import migrateInferenceUsage from '@@/scripts/setup/migrations/2026100823413300-backfill-inference-usage'
@@ -479,16 +482,40 @@ it('requires UTC timestamp filenames and a callable migration entry point', asyn
   expect(await fs.stat(path.join(profile.root, RECEIPTS_FILENAME)).catch(() => null)).toBeNull()
 })
 
+async function writeSettings(owner: string, toolkit: string, tool: string, settings: object): Promise<void> {
+  const target = path.join(owner, 'tools', toolkit, tool, 'settings.json')
+
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  await fs.writeFile(target, JSON.stringify(settings))
+}
+
+it('keeps selected media extensions installed and respects removal on setup retry', async () => {
+  await fixture()
+  const profile = pathsFor('a')
+  const editor = path.join(profile.tools, 'media_production', 'lightcraft')
+  const installed = (directory: string): boolean => isCatalogInstalled(CatalogDistribution.Extension, directory)
+
+  await fs.writeFile(profile.config, stringify({ availability: { tools: { allowed: ['music_audio.ecapa'] } } }))
+  await writeSettings(profile.root, 'media_production', 'lightcraft', { timeout_ms: 60_000 })
+  await writeSettings(profile.root, 'media_production', 'figcraft', { timeout_ms: 120_000 })
+  await writeSettings(profile.root, 'music_audio', 'ecapa', {})
+  await writeSettings(profile.root, 'music_audio', 'chatterbox_onnx', {})
+
+  await preserveMediaExtensions(profile)
+  expect(installed(editor)).toBe(true)
+  expect(installed(path.join(profile.tools, 'media_production', 'figcraft'))).toBe(false)
+  expect(installed(path.join(profile.tools, 'music_audio', 'ecapa'))).toBe(true)
+  expect(installed(path.join(profile.tools, 'music_audio', 'chatterbox_onnx'))).toBe(false)
+
+  await setCatalogInstalled(editor, false)
+  await preserveMediaExtensions(profile)
+  expect(installed(editor)).toBe(false)
+})
+
 it('preserves destination preferences and profile access restrictions when tools move', async () => {
   await fixture()
   const profile = path.join(directory, 'a')
   const otherProfile = path.join(directory, 'b')
-  const writeSettings = async (owner: string, toolkit: string, tool: string, settings: object): Promise<void> => {
-    const target = path.join(owner, 'tools', toolkit, tool, 'settings.json')
-
-    await fs.mkdir(path.dirname(target), { recursive: true })
-    await fs.writeFile(target, JSON.stringify(settings))
-  }
 
   await writeSettings(profile, 'media_production', 'document', { provider: 'openai' })
   await writeSettings(profile, 'media_generation', 'document', { provider: 'anthropic' })

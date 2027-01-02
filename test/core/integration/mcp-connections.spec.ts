@@ -108,6 +108,29 @@ it('keeps suggestions offline and profile installations distinct from enablement
   })
 })
 
+it('distinguishes built-in skill dependencies from tools the agent can call', async () => {
+  await owner('mcp-owner-a', async () => {
+    const { searchAgentCatalog } = await import('@/core/tool-manager/catalog/agent-catalog')
+    const dependency = 'communication.inference'
+    const callable = 'file_system.file'
+
+    await core.TOOLKIT_REGISTRY.reload()
+    const installed = await catalog.TOOL_CATALOG.list()
+    expect(installed.find((entry) => entry.id === dependency)).toMatchObject({
+      installed: true, enabled: true, distribution: 'built-in'
+    })
+
+    const result = JSON.parse(await searchAgentCatalog({ query: dependency }))
+    expect(result.tools[0]).toMatchObject({
+      id: dependency, state: 'unavailable', reason: expect.any(String)
+    })
+    expect(result).not.toHaveProperty('setup_card')
+    expect(JSON.parse(await searchAgentCatalog({ query: callable })).tools[0]).toMatchObject({
+      id: callable, state: 'ready'
+    })
+  })
+})
+
 it('finds native catalog connections without activation and requires separate owner Add, Enable and Connect actions', async () => {
   await owner('mcp-owner-a', async () => {
     const { searchAgentCatalog } = await import('@/core/tool-manager/catalog/agent-catalog')

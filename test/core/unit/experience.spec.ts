@@ -165,6 +165,81 @@ describe('experience retention and adoption', () => {
     expect(manager.load(record.id, 'task', workspace)).not.toBeNull()
   })
 
+  it('skips procedure extraction for file lookups and keeps recovery and follow-up work', async () => {
+    vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
+    vi.mocked(runInference).mockResolvedValue({
+      output: JSON.stringify({ experience: null }), usedInputTokens: 1, usedOutputTokens: 1
+    })
+    const inventory = { function: 'file_system.ripgrep.listFiles', status: 'success', observation: 'notes.txt' }
+    const read = { function: 'file_system.file.read', status: 'success', observation: 'Meeting at noon.' }
+    const outcome = await manager.observeTurn({
+      query: 'When is the meeting?', output: 'At noon.', sourceRef: 'session:lookup',
+      executions: [inventory, read]
+    })
+
+    expect(outcome.outcome).toBe('skipped')
+    expect(runInference).not.toHaveBeenCalled()
+    const correction = { ...read, observation: 'Meeting moved to 14:00.' }
+    expect(hasExperienceLearningEvidence([read, correction])).toBe(false)
+    expect(hasExperienceLearningEvidence([inventory, read, correction])).toBe(false)
+
+    const recall = {
+      function: 'structured_knowledge.memory.read', status: 'success', observation: 'Prefers online meetings.'
+    }
+
+    expect(hasExperienceLearningEvidence([inventory, read, recall])).toBe(false)
+    expect(hasExperienceLearningEvidence([
+      { ...inventory, status: 'error', observation: 'Directory listing unavailable.' }, read
+    ])).toBe(true)
+    expect(hasExperienceLearningEvidence([
+      inventory, read, { function: 'file_system.file.patch', status: 'success', observation: 'Updated.' }
+    ])).toBe(true)
+  })
+
+  it('retains the verified source, command outcome and warnings when learning a procedure', async () => {
+    vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
+    vi.mocked(runInference).mockResolvedValue({
+      output: JSON.stringify({ experience: null }), usedInputTokens: 1, usedOutputTokens: 1
+    })
+    const commands = ['Missing dependency.', ''].map((stderr) => ({
+      function: 'operating_system_control.shell.executeCommand',
+      status: 'success' as const,
+      observation: JSON.stringify({
+        status: 'success',
+        data: { output: { result: {
+          success: true, commandSucceeded: true, returncode: 0, stdout: 'Verified.', stderr,
+          command: '/tmp/generated-script'
+        } } }
+      })
+    }))
+    const file = {
+      path: 'build.txt', content: 'release', contentHash: 'edit-token', modelContextId: 'read-1',
+      returnedChars: 7, totalChars: 7, offsetChars: 0, truncated: false
+    }
+
+    await manager.observeTurn({
+      query: 'Check the release.', output: 'Verified.', sourceRef: 'session:verify',
+      executions: [
+        {
+          function: 'file_system.file.read', status: 'success',
+          observation: JSON.stringify({
+            status: 'success',
+            data: {
+              toolkit_id: 'file_system', tool_id: 'file', function_name: 'read',
+              output: { result: { success: true, data: file } }
+            }
+          })
+        },
+        ...commands
+      ]
+    })
+
+    const { evidence } = JSON.parse(vi.mocked(runInference).mock.calls[0]![0].prompt)
+    expect(JSON.parse(evidence[0].observation)).toEqual({ path: file.path, content: file.content })
+    expect(evidence[1].observation).toContain('Missing dependency.')
+    expect(JSON.parse(evidence[2].observation)).toBe('Verified.')
+  })
+
   it('skips procedure extraction for personal updates but retains workflows involving other tools', async () => {
     const executions = ['structured_knowledge.memory.write', 'structured_knowledge.context.updateOwnerProfile']
       .map((name) => ({
@@ -208,7 +283,10 @@ describe('experience retention and adoption', () => {
     expect(manager.list()).toMatchObject([{ id: record.id, workspace: '/workspace/a', revision: 2, instructions }])
   })
 
-  it('keeps non-UI procedures out of UI simplification even on a name collision', async () => {
+  it.each([
+    { tool: 'computer_use.cua', query: 'Recover the service after a descriptor failure.' },
+    { tool: 'fixture.display', query: 'Change display density.' }
+  ])('protects unoffered procedures from name collisions during $tool learning', async ({ tool, query }) => {
     const record = save('recover-service')
     vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
     vi.mocked(runInference).mockResolvedValueOnce({
@@ -217,13 +295,40 @@ describe('experience retention and adoption', () => {
       } }), usedInputTokens: 1, usedOutputTokens: 1
     })
     const outcome = await manager.observeTurn({
-      query: record.description, output: 'Ready.', sourceRef: 'session:ui', workspace: '/workspace/a',
+      query, output: 'Ready.', sourceRef: 'session:display', workspace: '/workspace/a',
       executions: ['observe', 'act'].map((name) => ({
-        function: 'computer_use.cua.' + name, status: 'success', observation: 'Ready.'
+        function: tool + '.' + name, status: 'success', observation: 'Ready.'
       }))
     })
     expect(outcome.outcome).toBe('rejected')
     expect(JSON.parse(vi.mocked(runInference).mock.calls[0]![0].prompt).experiences).toEqual([])
+    expect(manager.list()).toEqual([record])
+  })
+
+  it('preserves a matching procedure when tool evidence crowds it out of the learning prompt', async () => {
+    const record = save('recover-service')
+    vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
+    vi.mocked(runInference).mockResolvedValueOnce({
+      output: JSON.stringify({ experience: {
+        id: 'existing', name: record.name, description: record.description,
+        instructions: 'Resume immediately.', workspaceOnly: false
+      } }),
+      usedInputTokens: 1,
+      usedOutputTokens: 1
+    })
+
+    const outcome = await manager.observeTurn({
+      query: record.description, output: 'Ready.', sourceRef: 'session:recovery',
+      workspace: '/workspace/a',
+      executions: Array.from({ length: 8 }, () => ({
+        function: 'fixture.recovery.run', status: 'success',
+        requestedToolInput: JSON.stringify({ command: 'echo "x"\n'.repeat(100) }),
+        observation: 'status,details\n' + '"ok",""\n'.repeat(120)
+      }))
+    })
+
+    expect(vi.mocked(runInference).mock.calls[0]![0].prompt).not.toContain(record.instructions)
+    expect(outcome.outcome).toBe('rejected')
     expect(manager.list()).toEqual([record])
   })
 
@@ -269,11 +374,22 @@ describe('experience retention and adoption', () => {
     const record = manager.list()[0]!
     vi.mocked(runInference).mockResolvedValueOnce({
       output: JSON.stringify({ experience: {
-        id: record.id, name: record.name, description: record.description,
-        instructions: `${record.instructions} Retain the verified status.`, workspaceOnly: true
+        id: 'existing', name: record.name, description: record.description,
+        instructions: `${record.instructions} Retain the verified status.`, workspaceOnly: false
       } }), usedInputTokens: 1, usedOutputTokens: 1
     })
     expect((await manager.observeTurn(input)).outcome).toBe('completed')
+    const request = vi.mocked(runInference).mock.calls.at(-1)![0]
+    expect(JSON.parse(request.prompt).experiences).toEqual([{
+      id: 'existing',
+      name: record.name,
+      description: record.description,
+      instructions: record.instructions,
+      workspaceOnly: true
+    }])
+    expect(manager.list()).toMatchObject([{
+      id: record.id, workspace: record.workspace, revision: 2
+    }])
     expect(onActivity).toHaveBeenCalledTimes(2)
     expect(onActivity.mock.calls[1]?.[0]).toMatchObject({
       content: 'Updated an experience', memory: { action: 'experience_updated' }

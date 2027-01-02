@@ -1929,6 +1929,37 @@ describe('AISDKRemoteLLMProvider', () => {
     expect(JSON.stringify(changed)).not.toContain('first-account')
   })
 
+  it('identifies displaced tool and image evidence without logging their contents', () => {
+    const cache = new ProviderPromptCache()
+    const owner = { role: 'user', content: 'Check the preview.' }
+    const result = { type: 'function_call_output', output: 'Private résumé.' }
+    const image = { role: 'user', content: [{ type: 'input_image', image_url: 'private-image' }] }
+    const observe = (input: unknown[]): ReturnType<ProviderPromptCache['prepare']>['observation'] => {
+      return cache.prepare({ input }, 'account', { observeOnly: true }).observation
+    }
+
+    observe([owner, result, image])
+    const changed = observe([owner, image])
+    expect(changed).toMatchObject({
+      matchingPrefixItems: 1,
+      firstChangedItem: {
+        previous: { kind: 'tool_result', bytes: Buffer.byteLength(JSON.stringify(result)) },
+        current: { kind: 'image', bytes: Buffer.byteLength(JSON.stringify(image)) }
+      }
+    })
+    expect(JSON.stringify(changed)).not.toContain('résumé')
+    expect(JSON.stringify(changed)).not.toContain('private-image')
+    expect(observe([owner])?.firstChangedItem).toMatchObject({
+      previous: { kind: 'image' }, current: null
+    })
+    expect(observe([owner, result])?.firstChangedItem).toBeUndefined()
+
+    const changedRetention = cache.prepare({
+      input: [owner, result], prompt_cache_retention: '24h'
+    }, 'account', { observeOnly: true })
+    expect(changedRetention.observation?.changedInputs).toEqual(['options'])
+  })
+
   it('preserves the owner prompt prefix across Pulse research in the same conversation', () => {
     const cache = new ProviderPromptCache()
     const prepare = (...messages: string[]): ReturnType<ProviderPromptCache['prepare']> => {
@@ -2067,6 +2098,23 @@ describe('AISDKRemoteLLMProvider', () => {
         type: 'additional_tools', tools: [{ name: TOOL.function.name, parameters: TOOL.function.parameters }]
       })
       expect(body.input.at(-1).tools).toHaveLength(1)
+
+      const environment = { role: 'user' as const, runtimeContext: {}, content: 'Local environment.' }
+      const request = { role: 'user' as const, content: 'Read the retained source.' }
+      for (const additions of [[], [TOOL.function.name, 'retired_tool']]) {
+        await provider.runChatCompletion([
+          { ...environment, addedToolNames: additions }, request
+        ], {
+          ...PARAMS, shouldStream: false, tools: additions.length ? [loader, TOOL] : [loader]
+        })
+      }
+
+      const empty = JSON.parse(fetch.mock.calls[1]![1].body)
+      const populated = JSON.parse(fetch.mock.calls[2]![1].body)
+      expect(populated.tools).toEqual(empty.tools)
+      expect(populated.input.slice(0, -2)).toEqual(empty.input.slice(0, -1))
+      expect(populated.input.at(-2)).toEqual(body.input.at(-1))
+      expect(populated.input.at(-1)).toEqual(empty.input.at(-1))
     } finally {
       provider.dispose()
     }

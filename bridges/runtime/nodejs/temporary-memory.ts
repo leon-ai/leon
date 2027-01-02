@@ -76,6 +76,32 @@ export function resolveTemporaryMemoryPolicy(settings: Record<string, unknown>):
 }
 
 /**
+ * Convert an owner-specified end to the shared storage timestamp. Only a
+ * missing end allows the default lifetime. Reject implicit host timezones
+ * and calendar dates that JavaScript would roll into the following month.
+ */
+export function parseMemoryExpiration(value: unknown): number | null {
+  if (value == null || typeof value === 'number') {
+    return value ?? null
+  }
+  if (typeof value !== 'string') {
+    return Number.NaN
+  }
+
+  const [day, time] = value.split('T')
+  if (!day || !time || !(time.endsWith('Z') || time.includes('+') || time.includes('-'))) {
+    return Number.NaN
+  }
+
+  const date = new Date(day)
+  if (!Number.isFinite(date.getTime()) || date.toISOString().split('T')[0] !== day) {
+    return Number.NaN
+  }
+
+  return Date.parse(value)
+}
+
+/**
  * Temporary state always expires; explicit dates cannot exceed its retention cap.
  */
 export function resolveTemporaryExpiration(now: number, expiresAt: number | null | undefined, policy: TemporaryMemoryPolicy): number {

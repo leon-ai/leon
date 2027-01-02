@@ -4,6 +4,8 @@ import path from 'node:path'
 
 import SQLite from 'better-sqlite3'
 
+import { StringHelper } from '@/helpers/string-helper'
+
 import type { RealAgentScenario, RealScenarioTurn } from '../../../e2e/run-agent-provider-scenario'
 import { inScenarioWorkspace, scenarioWeather } from '../../scenario-fixture'
 
@@ -15,8 +17,15 @@ function checkCity(turn: RealScenarioTurn, city: string): void {
   assert.equal(turn.historyBeforeTurn, 0)
   const calls = turn.toolCalls.filter((call) => call.functionName === 'getWeather')
   assert.ok(calls.length)
+
   for (const call of calls) {
-    assert.ok(String(call.parsedInput?.['location']).toLowerCase().includes(city.toLowerCase()))
+    const location = String(call.parsedInput?.['location'] ?? '')
+    const actual = StringHelper.removeAccents(location).toLowerCase()
+
+    assert.ok(
+      actual.includes(StringHelper.removeAccents(city).toLowerCase()),
+      `Expected weather for ${city}, received ${JSON.stringify(location)}`
+    )
   }
 }
 

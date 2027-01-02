@@ -86,6 +86,8 @@ export type AgentToolTranscriptMessage =
       files?: AgentModelFile[]
       // Host-owned state deltas preserve append-only provider history.
       runtimeContext?: Record<string, unknown>
+      // The host can introduce optional capabilities after the shared prefix.
+      addedToolNames?: string[]
       // llama.cpp can replay tool declarations without rewriting its tool header.
       localToolDefinitions?: Record<string, OpenAIToolFunction | null>
     }
@@ -204,12 +206,24 @@ export interface CompletionStreamEvent {
 }
 
 /**
+ * Describe a serialized history item without exposing its text or attachments.
+ */
+export interface PromptCacheItem {
+  kind: 'image' | 'tool_result' | 'tools' | 'compaction' | 'message' | 'other'
+  bytes: number
+}
+
+/**
  * Measures how a request's wire sections differ from a previous request.
  */
 export interface PromptCacheComparison {
   previousInputItems: number
   matchingPrefixItems: number
   changedInputs: string[]
+  firstChangedItem?: {
+    previous: PromptCacheItem
+    current: PromptCacheItem | null
+  }
   toolChanges?: {
     added: number
     removed: number

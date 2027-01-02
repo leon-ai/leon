@@ -4,7 +4,7 @@
   "toolkit_id": "file_system",
   "concurrency": "serial",
   "name": "File",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Download files with measured progress, read PDF text and visuals, prepare searchable document batches, OCR images, and read, write, append or patch local text files.",
   "icon_name": "file-text-line",
   "distribution": "built-in",
@@ -139,8 +139,8 @@
     },
     "readImage": {
       "read_only": true,
-      "description": "Read image text with local multilingual OCR, including for text-only models. Models are downloaded on first use and reused. Optionally attach a bounded image for a vision model.",
-      "progressive_guidance": "OCR returns text, not chart data or semantic formatting. Request layout for text regions and confidence; coordinates refer to the returned image dimensions. Follow nextLayoutOffset using layoutOffset. For visual interpretation use ocr=false, render=true with the selected vision-capable model; otherwise state the limitation.",
+      "description": "Read image text with local multilingual OCR (one-time model download). Optionally attach a bounded preview.",
+      "progressive_guidance": "OCR works with text-only models but cannot interpret charts or formatting. Use layout for regions and confidence. Coordinates match the returned image. Pass nextLayoutOffset as layoutOffset. For visuals use ocr=false, render=true with a vision model or state the limitation. Request related images in one batch. Older previews leave context, so record findings by source before moving on.",
       "parameters": {
         "type": "object",
         "properties": { "path": { "type": "string" }, "options": {
@@ -288,8 +288,8 @@
       }
     },
     "copyText": {
-      "description": "Copy existing UTF-8 text by path without regenerating it; return source and destination hashes. Existing destinations require overwrite=true and preserve original bytes in a backup.",
-      "progressive_guidance": "Inspect source context before copying same-host text. Matching hashes verify the copy, not content accuracy or completeness. Replacement follows write's backup and alias safeguards.",
+      "description": "For an exact UTF-8 copy, call directly with both paths. Verifies matching hashes. Rejects existing destinations unless overwrite=true, which preserves a backup.",
+      "progressive_guidance": "Inspect the source when its contents affect the decision. Matching hashes verify only the copy. Replacement follows write's backup and alias safeguards.",
       "parameters": {
         "type": "object",
         "properties": {

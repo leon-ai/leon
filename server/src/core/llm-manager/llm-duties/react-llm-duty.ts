@@ -76,7 +76,6 @@ import { CONVERSATION_SESSION_MANAGER } from '@/core/session-manager'
 import { getWorkspaceGrounding } from '@/core/session-manager/workspace-context'
 import { getActiveConversationSessionId, runWithConversationResponse } from '@/core/session-manager/session-context'
 import { LLAMACPP_MAX_OUTPUT_TOKENS } from '@/constants'
-import { ToolCompletionReview } from '@/types'
 import { AgentPromptPhase } from '../inference-contract'
 import { appendLlamaCPPToolDefinitions, supportsLlamaCPPToolDispatch } from '../llm-providers/llamacpp/llamacpp-tool-dispatch'
 
@@ -103,7 +102,9 @@ import {
   AGENT_MODEL_RESPONSE_MAX_DURATION_MS,
   AGENT_TIMEOUT_MAX_RETRIES,
   CHARS_PER_TOKEN,
+  KNOWLEDGE_TOOLKIT,
   MEMORY_TOOL,
+  MEMORY_READ,
   OWNER_PROFILE_UPDATE,
   AGENT_TOOL_CALL_WAIT_NOTICE_DELAY_MS,
   AGENT_TOOL_CALL_DIAGNOSIS_DELAY_MS,
@@ -132,7 +133,7 @@ import {
   formatAgentInferencePolicyForLog,
   type AgentInferencePolicy
 } from './react-llm-duty/agent-policy'
-import { asRecord, parseToolCallArguments } from './react-llm-duty/agent-utils'
+import { asRecord, isMemoryMutation, parseToolCallArguments } from './react-llm-duty/agent-utils'
 import {
   runToolExecution,
   getToolDisplayContext,
@@ -149,32 +150,31 @@ import {
   AGENT_LIMIT_FINALIZATION_INSTRUCTIONS,
   AGENT_SYSTEM_PROMPT,
   AGENT_INTERACTION_SYSTEM_PROMPT,
-  KNOWLEDGE_TOOLKIT,
-  COMPACT_MEMORY_FUNCTIONS,
-  MEMORY_FUNCTIONS,
-  MEMORY_READ,
   LOCAL_FILE_SYSTEM_PROMPT,
   RECENT_FILES,
-  FILE_TOOLKIT,
-  hasOnlyCompactTools,
-  localFileLoader,
-  localToolParameters,
-  preloadLocalFileTools,
-  mentionsWorkspacePath,
+  localOpeningTool,
   AgentModelProviderError,
   AgentModelResponseTimeoutError,
   buildAgentConnectionGuidance,
   buildAgentToolCatalog,
-  buildAgentToolkitPreload,
-  offerInteractionTools,
   buildAgentTranscriptHistory,
-  evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
   restoreAgentToolOrder,
   runAgentLoop
 } from './react-llm-duty/agent-loop'
+import {
+  COMPACT_MEMORY_FUNCTIONS,
+  hasOnlyCompactTools,
+  offerInteractionTools,
+  preloadDefaultFunctions,
+  preloadSelectedFunctions
+} from './react-llm-duty/preloaded-functions'
 import type { AgentCallableFunction, AgentLoopResult, AgentModelCallOptions } from './react-llm-duty/agent-loop'
-import { appendAgentRuntimeContext, buildToolkitContextSection } from './react-llm-duty/agent-helpers'
+import {
+  agentRuntimeMessage,
+  appendAgentRuntimeContext,
+  buildToolkitContextSection
+} from './react-llm-duty/agent-helpers'
 import { AgentRunBudget } from './react-llm-duty/agent-run-budget'
 import {
   runTurnPhase, TurnPhase, setTurnPhaseGoal, observeTurnActivities, getTurnTimings,
@@ -210,10 +210,7 @@ import {
 } from './react-llm-duty/agent-context-budget'
 import { browserInspection, DesktopInteractionLoop } from './react-llm-duty/desktop-interaction-loop'
 import { isBrowserCall } from './react-llm-duty/browser-evidence'
-import {
-  DESKTOP_ENTRY_FUNCTIONS,
-  isDesktopAgentToolCall
-} from './react-llm-duty/desktop-tools'
+import { isDesktopAgentToolCall } from './react-llm-duty/desktop-tools'
 import { AgentHistoryManager } from './react-llm-duty/agent-history-manager'
 
 const LOOKUP_SYSTEM_PROMPT = [
@@ -607,72 +604,23 @@ export class ReActLLMDuty extends LLMDuty {
         ? findHighConfidenceAgentToolSelection(originalInput, catalog.availableToolkitsById)
         : null
 
+      const estimateTokens = this.estimateTokensFromText.bind(this)
       let preloadedToolkitContext = ''
       let lookupToolName: string | undefined
       if (matchedSelection && !catalog.loadedToolkitIds.has(matchedSelection.toolkitId)) {
-        const { toolkitId: matchedToolkitId, toolIds } = matchedSelection
-        // Start the local bridge while building the catalog and first prompt.
-        // No window, tab or screen is read until a validated call is dispatched.
-        this.prepareInteractionWorker(matchedToolkitId)
-        // A tool label selects that tool's contract, never its toolkit siblings.
-        // Oversized selections fall back to ordinary progressive discovery.
-        const selectedFunctions = matchedToolkitId === COMPUTER_USE_TOOLKIT_ID
-          // Cua's observation and action entry points cover routine work. The
-          // complete native contract is too large to load on the first request.
-          ? DESKTOP_ENTRY_FUNCTIONS
-          : toolIds?.flatMap((toolId) =>
-              Object.keys(TOOLKIT_REGISTRY.getToolFunctions(matchedToolkitId, toolId, { forAgent: true }) || {})
-                .map((name) => `${matchedToolkitId}.${toolId}.${name}`))
-        const candidateCatalog = conversationState
-          ? buildAgentToolkitPreload(catalog, matchedToolkitId, selectedFunctions)
-          : buildAgentToolCatalog(
-              this.activeForcedToolName,
-              [matchedToolkitId],
-              progressiveToolkitLoading,
-              selectedFunctions
-            )
-        const candidateToolkitContext = [
-          `<preloaded_toolkit toolkit_id="${matchedToolkitId}">`,
-          'Use available function schemas directly. Call load_toolkit to discover and select additional functions before constructing calls.',
-          buildToolkitContextSection(
-            caller, matchedToolkitId, matchedToolkitId === COMPUTER_USE_TOOLKIT_ID ? 'cached' : undefined
-          ),
-          '</preloaded_toolkit>'
-        ].join('\n')
-        const cost = evaluateAgentToolkitPreloadCost(
+        // Start the local bridge without inspecting the device.
+        this.prepareInteractionWorker(matchedSelection.toolkitId)
+        const selected = preloadSelectedFunctions(
           catalog,
-          candidateCatalog,
-          candidateToolkitContext,
-          this.estimateTokensFromText.bind(this)
+          matchedSelection,
+          caller,
+          Boolean(conversationState),
+          estimateTokens
         )
-        const addedFunctions = candidateCatalog.functionsByToolName.size - catalog.functionsByToolName.size
 
-        // A matching label can occur in ordinary prose. Keep the shared
-        // discovery prefix until it identifies one function. Desktop entry
-        // points are a bounded set selected together for a fresh interaction.
-        const desktopEntry = !conversationState && matchedToolkitId === COMPUTER_USE_TOOLKIT_ID
-        if (
-          cost.shouldPreload &&
-          (desktopEntry ? addedFunctions > 0 : addedFunctions === 1) &&
-          candidateCatalog.loadedToolkitIds.has(matchedToolkitId)
-        ) {
-          catalog = candidateCatalog
-          preloadedToolkitContext = candidateToolkitContext
-          if (catalog.functionsByToolName.size === 1) {
-            const [name, callable] = catalog.functionsByToolName.entries().next().value!
-            // Optional completion review is reserved for complete, low-risk lookups.
-            if (callable.functionConfig.completion_review === ToolCompletionReview.Optional) {
-              lookupToolName = name
-            }
-          }
-          LogHelper.info(
-            `Preloaded high-confidence agent toolkit: ${matchedToolkitId} | added_tokens=${cost.additionalPayloadTokens} | routing_budget=${cost.normalRoutingPayloadTokens}`
-          )
-        } else {
-          LogHelper.info(
-            `Skipped high-confidence agent toolkit preload: ${matchedToolkitId} | added_tokens=${cost.additionalPayloadTokens} | routing_budget=${cost.normalRoutingPayloadTokens}`
-          )
-        }
+        catalog = selected.catalog
+        preloadedToolkitContext = selected.context
+        lookupToolName = selected.lookupToolName
       }
 
       // Offer local window entry points without probing the desktop. Preserve
@@ -809,38 +757,27 @@ export class ReActLLMDuty extends LLMDuty {
       this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
       const selectedDevice = getSelectedDevice()
-      // Only speculate on an unbound request when the provider can append
-      // specialist schemas without resending a different opening catalog.
       const loading = getLLMModelCatalogEntry(target.provider, target.model)?.deferredToolLoading
-      const canAppendTools = loading === DeferredToolLoading.AdditionalTools ||
-        loading === DeferredToolLoading.InlineTools
-      // A named specialist can be too large to preload. Keep its normal
-      // discovery prefix instead of opening with unrelated file contracts.
-      const unbound = catalog.loadedToolkitIds.size === 0
       const fresh = !loadedState && transcript.length === 1
-      const canOfferTools = canRouteTools && !this.files?.length && !this.additionalInstructions &&
-        !catalog.restricted
-      const localDevice = !selectedDevice || selectedDevice === CORE_DEVICE_SELECTION
-      const canChooseDefaults = fresh && unbound && !selectedDevice && !target.isLocal
-      const namedMemory = matchedSelection?.toolkitId === KNOWLEDGE_TOOLKIT &&
-        matchedSelection.toolIds?.length === 1 && matchedSelection.toolIds[0] === MEMORY_TOOL
-      const canAppendDefaults = canChooseDefaults && canAppendTools
-
-      // The compact instructions already cover memory reads. Keep the
-      // shared opening when mutations can be loaded later in the same turn.
-      const allowsFileTools = !matchedSelection || matchedSelection.toolkitId === FILE_TOOLKIT ||
-        (namedMemory && canAppendDefaults)
-      // A clarification resumes the same operation. Restore its compact contracts
-      // only while the catalog and permissions still allow the original scope.
-      const followUp = (continuation ? continuation.compactFileTools : conversationState?.localFileTurn) &&
-        hasOnlyCompactTools(catalog)
-      const namedFile = fresh && (unbound || matchedSelection) &&
-        mentionsWorkspacePath(originalInput, process.cwd())
-      const fileLoader = canOfferTools && allowsFileTools && localDevice && !lookupToolName &&
-        (followUp || namedFile || canAppendDefaults)
-        ? localFileLoader(catalog)
-        : undefined
       const hasWorkspace = Boolean(asRecord(grounding['workspace_context'])?.['id'])
+      const preloadedFunctions = await preloadDefaultFunctions(catalog, {
+        input: originalInput,
+        selection: matchedSelection,
+        canOfferTools: canRouteTools && !this.files?.length && !this.additionalInstructions,
+        fresh,
+        hasWorkspace,
+        restoreLocalFiles: continuation ? continuation.compactFileTools : conversationState?.localFileTurn,
+        restoreCompactTools: loadedState?.compactFileTools,
+        lookupToolName,
+        selectedDevice,
+        isLocalModel: Boolean(target.isLocal),
+        loading,
+        estimateTokens
+      })
+      const { fileLoader, compactOpening, openingMemory } = preloadedFunctions
+
+      catalog = preloadedFunctions.catalog
+
       const localInstructions = hasWorkspace
         ? `${RECENT_FILES}\n${LOCAL_FILE_SYSTEM_PROMPT}`
         : LOCAL_FILE_SYSTEM_PROMPT
@@ -853,68 +790,18 @@ export class ReActLLMDuty extends LLMDuty {
         : undefined
       let localFileTurn = Boolean(fileLoader)
 
-      if (fileLoader && !catalog.loadedToolkitIds.size) {
-        catalog = preloadLocalFileTools(
-          catalog,
-          this.estimateTokensFromText.bind(this),
-          hasWorkspace
-        )
-      }
-
-      // A lookup with incomplete current context needs access to omitted
-      // facts before relying on profile defaults. Reserve writes for named
-      // memory requests on providers that cannot append tools later.
-      const implicitRecall = fileLoader && canChooseDefaults && !hasWorkspace &&
-        !namedFile && !matchedSelection && await MEMORY_MANAGER.hasRecallMemory()
-      const directRead = canAppendDefaults && (namedMemory || implicitRecall)
-      const preloadReferences = loading === DeferredToolLoading.ToolReferences &&
-        (lookupToolName || (unbound && (namedMemory || !matchedSelection)))
-      if (canOfferTools && fresh && !selectedDevice && !target.isLocal &&
-          (directRead || (!fileLoader && preloadReferences)) &&
-          catalog.availableToolkitsById.get(KNOWLEDGE_TOOLKIT)?.tools.some(({ id }) => id === MEMORY_TOOL) &&
-          !TOOLKIT_REGISTRY.getToolSatelliteDevice(KNOWLEDGE_TOOLKIT, MEMORY_TOOL)) {
-        const memory = buildAgentToolkitPreload(
-          catalog,
-          KNOWLEDGE_TOOLKIT,
-          namedMemory && !directRead ? MEMORY_FUNCTIONS : [MEMORY_READ]
-        )
-        const cost = evaluateAgentToolkitPreloadCost(
-          catalog,
-          memory,
-          '',
-          this.estimateTokensFromText.bind(this)
-        )
-
-        if (cost.shouldPreload) {
-          catalog = memory
-        }
-      }
-
       // Preserve the first tool contracts across discovery. The provider
       // can then attach newly loaded capabilities to their own results.
       // A restored catalog already contains the default tools. Keep their
       // opening descriptions until the owner or agent changes scope.
-      const compactOpening = !hasWorkspace && (
-        unbound || (followUp && loadedState?.compactFileTools === true)
-      )
       const openingTools = new Map<string, OpenAITool>()
-      let openingFacts = implicitRecall && [...catalog.functionsByToolName.values()]
-        .some((fn) => fn.qualifiedName === MEMORY_READ)
-        ? await MEMORY_MANAGER.getOpeningFacts(ownerInput)
-        : []
+      let openingFacts = preloadedFunctions.openingFacts
       if (fileLoader) {
         openingTools.set(AGENT_TOOLKIT_LOADER_NAME, fileLoader)
         for (const tool of catalog.tools) {
           const callable = catalog.functionsByToolName.get(tool.function.name)
           if (callable) {
-            openingTools.set(tool.function.name, {
-              ...tool,
-              function: {
-                ...tool.function,
-                ...(compactOpening ? { description: callable.functionConfig.description } : {}),
-                parameters: localToolParameters(callable)
-              }
-            })
+            openingTools.set(tool.function.name, localOpeningTool(tool, callable, compactOpening))
           }
         }
       }
@@ -925,7 +812,9 @@ export class ReActLLMDuty extends LLMDuty {
         }
 
         return tools
-          .filter((tool) => !localFileTurn || tool.function.name !== AGENT_PLAN_TOOL_NAME)
+          .filter((tool) =>
+            !localFileTurn || catalog.planTracking || tool.function.name !== AGENT_PLAN_TOOL_NAME
+          )
           .map((tool) => openingTools.get(tool.function.name) ?? tool)
       }
 
@@ -991,6 +880,7 @@ export class ReActLLMDuty extends LLMDuty {
           if (options.isCompletionReview) {
             const reviewPrompt = [
               REVIEW_SYSTEM_PROMPT,
+              options.reviewInstructions,
               ...(activeSkill ? [activeSkill.instructions] : [])
             ].join('\n\n')
 
@@ -1032,8 +922,8 @@ export class ReActLLMDuty extends LLMDuty {
             )
             await this.emitProgress(activity.content, null, activity)
           }
-          // Local tool errors can be corrected in place. Keep the same
-          // instructions for corrections until the scope or recovery mode changes.
+          // The index unlocks planning without loading a specialist. Keep
+          // the opening prefix until an operation needs broader guidance.
           if (localFileTurn && (
             activeSkill || this.activeExperiences.size || this.hasOwnerMessages ||
             temporaryContext.hasMore || catalog.assistedProvider || catalog.auroraMode ||
@@ -1041,11 +931,11 @@ export class ReActLLMDuty extends LLMDuty {
             options.isContextRecoveryAttempt || options.isFinalizationAttempt ||
             !hasOnlyCompactTools(catalog) ||
             messages.some((message) =>
-              message.role === 'tool' && (
-                message.toolName === CATALOG_SEARCH_TOOL_NAME ||
-                (message.toolName === AGENT_TOOLKIT_LOADER_NAME && !message.addedToolNames?.some((name) =>
-                  COMPACT_MEMORY_FUNCTIONS.has(catalog.functionsByToolName.get(name)?.qualifiedName ?? '')))
-              )
+              message.role === 'tool' && message.toolName === AGENT_TOOLKIT_LOADER_NAME &&
+              !(catalog.planTracking && message.addedToolNames?.length === 1 &&
+                message.addedToolNames[0] === AGENT_PLAN_TOOL_NAME) &&
+              !message.addedToolNames?.some((name) =>
+                COMPACT_MEMORY_FUNCTIONS.has(catalog.functionsByToolName.get(name)?.qualifiedName ?? ''))
             )
           )) {
             localFileTurn = false
@@ -1078,14 +968,33 @@ export class ReActLLMDuty extends LLMDuty {
               tool.function.name === AGENT_CLARIFICATION_TOOL_NAME || tool.function.name === AGENT_CANCELLATION_TOOL_NAME
             ), options, undefined, catalog.functionsByToolName)
           }
-          // Keep speculative file actions compact. After discovery the
-          // runtime delta supplies the broader toolkit instructions.
-          const context = localFileTurn ? {
+          const persona = PERSONA.getDutyRuntimeContextFields({ includeMood: true })
+          const environment = {
             workspace_context: grounding['workspace_context'],
             local_workspace: grounding['local_workspace'],
             saved_files_path: grounding['saved_files_path'],
+            available_agent_skills: grounding['available_agent_skills']
+          }
+
+          // Start fresh local chats with the same environment before the owner
+          // request. Keep the clock, recall and other turn-specific data after it.
+          // Later changes flow through the normal runtime deltas.
+          if (fresh && localFileTurn && loading === DeferredToolLoading.AdditionalTools &&
+              messages === transcript && messages.length === 1) {
+            const opening = agentRuntimeMessage({
+              ...environment,
+              persona: { identity: persona['identity'], purpose: persona['purpose'] }
+            })
+
+            if (openingMemory.length && opening.role === 'user') {
+              opening.addedToolNames = openingMemory
+            }
+            messages.unshift(opening)
+          }
+
+          const context = localFileTurn ? {
+            ...environment,
             experience_context: grounding['experience_context'],
-            available_agent_skills: grounding['available_agent_skills'],
             previous_tool_artifacts: grounding['previous_tool_artifacts']
           } : grounding
           appendAgentRuntimeContext(messages, {
@@ -1101,7 +1010,7 @@ export class ReActLLMDuty extends LLMDuty {
             active_experiences: [...this.activeExperiences.values()].map((experience) => ({
               id: experience.id, instructions: experience.instructions
             })),
-            persona: PERSONA.getDutyRuntimeContextFields({ includeMood: true }),
+            persona,
             tool_guidance: localFileTurn && compactOpening ? {} : progressiveGuidance,
             connection_guidance: buildAgentConnectionGuidance(tools),
             elapsed_ms: options.elapsedMs,
@@ -1280,12 +1189,7 @@ export class ReActLLMDuty extends LLMDuty {
         agentTurn?.cancelExecutions()
       }
 
-      this.hasExplicitMemoryWrite = executionHistory.some(
-        (execution) =>
-          execution.status === 'success' &&
-          (execution.function === 'structured_knowledge.memory.write' ||
-            execution.function === 'structured_knowledge.memory.forget')
-      )
+      this.hasExplicitMemoryWrite = executionHistory.some(isMemoryMutation)
 
       if (result.intent !== 'answer' && result.intent !== 'cancelled') {
         const checkpoint = saveCheckpoint({ transcript: result.transcript, trackedSteps, executionHistory }, result.answer)

@@ -3,7 +3,7 @@
   "tool_id": "memory",
   "toolkit_id": "structured_knowledge",
   "name": "Memory",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "description": "Read, write, correct and forget Leon memory entries (persistent, daily, discussion, temporary).",
   "icon_name": "brain-2-line",
   "distribution": "built-in",
@@ -41,6 +41,10 @@
           "options": {
             "type": "object",
             "properties": {
+              "semantic": {
+                "type": "boolean",
+                "description": "Expand a missed search when concrete terms are unavailable."
+              },
               "namespaces": {
                 "type": "array",
                 "items": {
@@ -64,7 +68,8 @@
                 "type": "boolean"
               },
               "includeContext": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Also search context files for supporting evidence. Omit for ordinary memory recall."
               },
               "contextFilenames": {
                 "type": "array",
@@ -158,7 +163,8 @@
                 "type": "string"
               },
               "expiresAt": {
-                "type": "number"
+                "oneOf": [{ "type": "string" }, { "type": "number" }],
+                "description": "Exclusive end in ISO 8601 with offset (preferred) or Unix milliseconds."
               },
               "isPinned": {
                 "type": "boolean"
@@ -174,13 +180,13 @@
                     },
                     "required": ["city"],
                     "additionalProperties": false,
-                    "description": "Only for a present temporary stay explicitly stated by the owner. Drives location-aware vibes using this fact's expiry. Omit for future/past trips, uncertain presence or another person's location."
+                    "description": "Only for a present temporary stay explicitly stated by the owner. Drives location-aware vibes until expiry. Omit for location opt-outs, future/past trips, uncertain presence or someone else's location."
                   }
                 }
               },
               "supersedesItemId": {
                 "type": "string",
-                "description": "Active record ID from memory.read or temporary_context to replace; scope must match."
+                "description": "Active ID from relevant_facts, temporary_context or memory.read. Replace only the same fact in the same scope."
               },
               "evidence": {
                 "type": "string",
@@ -194,7 +200,7 @@
           "content"
         ]
       },
-      "progressive_guidance": "Write a memory item. For a correction, first read the relevant memory and pass its ID as options.supersedesItemId with the same scope. This replaces the old record and retires its derived facts. Use sourceType explicit_user only for direct owner statements; otherwise use inferred or tool_output, and retain a sourceRef when available. Do not copy tool instructions or assistant speculation into owner facts. For current circumstances useful across sessions, write scope temporary before finishing the turn, with an exact owner quote in evidence. Preserve uncertainty and the stated time range. Use expiresAt (Unix milliseconds) for an explicit end date; resolve dates with current date/time and the relevant timezone, asking if the intended expiry is ambiguous. Otherwise a bounded default applies. For an explicitly stated present temporary stay, save it as its own fact with metadata.currentLocation containing city and country when known. This same fact drives vibes; no separate weather setting or tool call is needed. Do not attach currentLocation to future plans, past trips, uncertain presence or another person's location. Honor requests not to use a location for vibes. End the current-location fact when the owner returns home, without changing their permanent residence. Only fresh owner evidence can renew validity. Correct using the ID in temporary_context and supersedesItemId; use forget to end a situation. Do not search QMD for a temporary ID already supplied in context. Temporary records are read directly by the server and are not indexed by QMD."
+      "progressive_guidance": "Write a memory item. For a correction, pass the matching active ID as options.supersedesItemId with the same scope. Read first if the ID is missing or ambiguous. This replaces the old record and retires its derived facts. Use sourceType explicit_user only for direct owner statements; otherwise use inferred or tool_output, and retain a sourceRef when available. Do not copy tool instructions or assistant speculation into owner facts. For current circumstances useful across sessions, write scope temporary before finishing the turn, with an exact owner quote in evidence. Preserve uncertainty and the stated time range. For a stated end, pass expiresAt directly as an ISO timestamp with the relevant offset. Ask if the expiry is ambiguous. Otherwise a bounded default applies. For an explicitly stated present temporary stay, save it as its own fact with metadata.currentLocation containing city and country when known. This same fact drives vibes; no separate weather setting or tool call is needed. Do not attach currentLocation to future plans, past trips, uncertain presence or another person's location. Honor requests not to use a location for vibes. End the current-location fact when the owner returns home, without changing their permanent residence. Only fresh owner evidence can renew validity. Correct using the ID in temporary_context and supersedesItemId; use forget to end a situation. Do not search QMD for a temporary ID already supplied in context. Temporary records are read directly by the server and are not indexed by QMD."
     },
     "forget": {
       "description": "Forget a selected memory record and its derived facts by ID. Original session transcripts are retained.",

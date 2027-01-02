@@ -9,6 +9,8 @@ import { APICallError } from '@ai-sdk/provider'
 import { saveConnection } from '@/core/connections/connection-service'
 import { ConnectionStatus } from '@/core/connections/connection-store'
 import { AuroraMode } from '@/core/aurora/agent-ui-contract'
+import * as agentConstants from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
+import * as agentCatalog from '@/core/tool-manager/catalog/agent-catalog'
 import { ToolExecutionState } from '@/core/tool-manager/tool-execution-manager'
 import { TOOL_RESULT_INLINE_MAX_CHARS } from '@/constants'
 import fileTool from '../../../tools/file_system/file/tool.json' with { type: 'json' }
@@ -57,13 +59,15 @@ import {
   buildAgentToolkitPreload,
   evaluateAgentToolkitPreloadCost,
   findHighConfidenceAgentToolSelection,
+  runAgentLoop as runAgentLoopWithCompletionReview
+} from '@/core/llm-manager/llm-duties/react-llm-duty/agent-loop'
+import {
   hasOnlyCompactTools,
   localFileLoader,
   preloadLocalFileTools,
-  mentionsWorkspacePath,
-  offerInteractionTools,
-  runAgentLoop as runAgentLoopWithCompletionReview
-} from '@/core/llm-manager/llm-duties/react-llm-duty/agent-loop'
+  workspacePaths,
+  offerInteractionTools
+} from '@/core/llm-manager/llm-duties/react-llm-duty/preloaded-functions'
 import {
   AGENT_PLAN_GUIDANCE,
   createAgentPlanTool,
@@ -82,7 +86,8 @@ import {
   buildBoundedToolObservation,
   prepareAgentModelContext,
   resolveAgentContextRecoveryTriggerTokens,
-  retainRecentToolImages
+  retainRecentToolImages,
+  reuseToolContext
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-context-budget'
 import {
   AGENT_MAX_PARALLEL_TOOL_CALLS,
@@ -92,7 +97,8 @@ import {
   CHARS_PER_TOKEN,
   AGENT_MODEL_RESPONSE_TIMEOUT_MS,
   AGENT_COMPLETION_REVIEW_TIMEOUT_MS,
-  AGENT_MODEL_RESPONSE_MAX_DURATION_MS
+  AGENT_MODEL_RESPONSE_MAX_DURATION_MS,
+  SHELL_COMMAND
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import {
   LLMDuties,
@@ -118,6 +124,8 @@ const coreMocks = vi.hoisted(() => ({
   getToolAvailability: vi.fn(),
   getFlattenedTools: vi.fn(),
   getToolFunctions: vi.fn(),
+  hasRecallMemory: vi.fn().mockResolvedValue(false),
+  getOpeningFacts: vi.fn().mockResolvedValue([]),
   needsToolConnection: vi.fn().mockReturnValue(true),
   resolveToolById: vi.fn(),
   executeTool: vi.fn(),
@@ -150,7 +158,8 @@ vi.mock('@/core', () => ({
   CONVERSATION_LOGGER: { loadContextWindow: coreMocks.loadConversationLogs, upsert: vi.fn() },
   POST_TURN_MAINTENANCE_QUEUE: { enqueueIfNeeded: vi.fn() },
   MEMORY_MANAGER: {
-    hasRecallMemory: vi.fn().mockResolvedValue(false),
+    hasRecallMemory: coreMocks.hasRecallMemory,
+    getOpeningFacts: coreMocks.getOpeningFacts,
     getTemporaryContextSnapshot: vi.fn().mockResolvedValue({ entries: [], hasMore: false })
   },
   PERSONA: {
@@ -589,8 +598,15 @@ function toolCall(
   }
 }
 
-function runLongAgentTurn(params: AgentLoopParams): ReturnType<typeof runAgentLoopWithCompletionReview> {
-  return runAgentLoopWithCompletionReview({ ...params, turnStartedAt: Date.now() - 20_000 })
+// Exercise review without filling each transcript with unrelated tool calls.
+async function runLongAgentTurn(params: AgentLoopParams): ReturnType<typeof runAgentLoopWithCompletionReview> {
+  const threshold = vi.spyOn(agentConstants, 'AGENT_ANSWER_REVIEW_TOOL_ROUNDS', 'get').mockReturnValue(0)
+
+  try {
+    return await runAgentLoopWithCompletionReview(params)
+  } finally {
+    threshold.mockRestore()
+  }
 }
 
 // Protocol fixtures accept any review that the loop requests.
@@ -1834,7 +1850,7 @@ describe('continuous agent loop', () => {
 
   it.each([
     'optional', 'default', 'nondefault', 'required', 'failed', 'compacted', 'partial', 'retained',
-    'planned', 'resumed', 'recovered', 'steered', 'multiple', 'slow'
+    'planned', 'resumed', 'recovered', 'steered', 'multiple', 'slow', 'pending discovery'
   ])('applies the routine lookup policy to a %s result before streaming', async (scenario) => {
     const catalog = createCatalog()
     catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, {
@@ -1880,15 +1896,28 @@ describe('continuous agent loop', () => {
       callModel.mockResolvedValueOnce({ textContent: '' })
     }
     callModel.mockResolvedValueOnce({ toolCalls: calls })
+
+    if (scenario === 'pending discovery') {
+      catalog.tools.push(agentCatalog.createCatalogSearchTool())
+      vi.spyOn(agentCatalog, 'searchAgentCatalog').mockResolvedValue(JSON.stringify({ tools: [] }))
+      callModel.mockResolvedValueOnce({
+        toolCalls: [toolCall('discover', agentCatalog.CATALOG_SEARCH_TOOL_NAME, { query: 'handoff' })]
+      })
+    }
+
+    callModel
       .mockResolvedValueOnce({ textContent: 'The requested result.' })
       .mockResolvedValueOnce({ textContent: JSON.stringify({
         status: 'complete', reason: 'The result supports the answer.'
       }) })
     let delivered = false
-    const result = await runAgentLoopWithCompletionReview({
-      transcript: [{ role: 'user', content: 'Look up the value.' }],
+    const run = scenario === 'pending discovery' ? runAgentLoopWithCompletionReview : runLongAgentTurn
+    const result = await run({
+      transcript: [{
+        role: 'user',
+        content: scenario === 'pending discovery' ? 'Look up the value and draft a handoff.' : 'Look up the value.'
+      }],
       catalog, callModel, executeFunction,
-      turnStartedAt: Date.now() - (scenario === 'optional' ? 0 : 20_000),
       ...(scenario === 'planned' ? { initialTrackedSteps: [
         { label: 'Look up the value', status: 'completed' as const }
       ] } : {}),
@@ -1915,24 +1944,28 @@ describe('continuous agent loop', () => {
 
   it.each([
     'confirmed', 'draft', 'batch', 'rejected', 'ambiguous', 'empty', 'retained', 'expanded', 'replacement', 'steered',
-    'attached', 'unregistered', 'wrong-size'
+    'attached', 'unregistered', 'wrong-size', 'catalog', 'copy', 'mismatch', 'missing-hashes',
+    'complete command', 'command warning'
   ])(
     'only releases a prepared reply after every requested file is created (%s)',
     async (outcome) => {
       const catalog = createCatalog()
-      const name = 'file_system__file__write'
+      const copy = ['copy', 'mismatch', 'missing-hashes'].includes(outcome)
+      const operation = copy ? 'copyText' : 'write'
+      const name = `file_system__file__${operation}`
+      const source = copy ? 'sourcePath' : 'content'
       const destination = '/workspace/report.md'
       const content = 'Verified'
       const parameters = {
         type: 'object',
-        properties: { path: { type: 'string' }, content: { type: 'string' } },
-        required: ['path', 'content']
+        properties: { path: { type: 'string' }, [source]: { type: 'string' } },
+        required: ['path', source]
       }
       catalog.functionsByToolName.set(name, {
-        qualifiedName: 'file_system.file.write',
+        qualifiedName: `file_system.file.${operation}`,
         toolkitId: 'file_system',
         toolId: 'file',
-        functionName: 'write',
+        functionName: operation,
         functionConfig: { description: 'Write a file.', parameters }
       })
       catalog.tools.push({ type: 'function', function: { name, description: 'Write a file.', parameters } })
@@ -1941,7 +1974,7 @@ describe('continuous agent loop', () => {
       const attach = ['attached', 'unregistered', 'wrong-size'].includes(outcome)
       const calls = [toolCall('create', name, {
         path: destination,
-        content,
+        [source]: copy ? 'source.md' : content,
         ...(attach ? { options: { attachMimeType: 'text/markdown' } } : {}),
         ...(!['confirmed', 'batch'].includes(outcome) ? { answerOnSuccess } : {}),
         ...(['batch', 'ambiguous'].includes(outcome) ? { options: { answerOnSuccess } } : {})
@@ -1957,7 +1990,22 @@ describe('continuous agent loop', () => {
       }
 
       const callModel = vi.fn()
-        .mockResolvedValueOnce({ toolCalls: calls })
+
+      const command = outcome === 'complete command' || outcome === 'command warning'
+      if (command) {
+        callModel.mockResolvedValueOnce({
+          toolCalls: [toolCall('scan', CALLABLE_TOOL_NAME, { query: 'manifest' })]
+        })
+      }
+      if (outcome === 'catalog') {
+        catalog.tools.push(agentCatalog.createCatalogSearchTool())
+        vi.spyOn(agentCatalog, 'searchAgentCatalog').mockResolvedValue(JSON.stringify({ tools: [] }))
+        callModel.mockResolvedValueOnce({
+          toolCalls: [toolCall('check', agentCatalog.CATALOG_SEARCH_TOOL_NAME, { query: 'sharing' })]
+        })
+      }
+
+      callModel.mockResolvedValueOnce({ toolCalls: calls })
         .mockResolvedValueOnce({ textContent: 'I saved the report.' })
         .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
       const result = await runLongAgentTurn({
@@ -1975,28 +2023,51 @@ describe('continuous agent loop', () => {
         },
         executeFunction: async (_, input) => {
           const request = JSON.parse(input)
+          if (command && request.query) {
+            return {
+              execution: {
+                function: SHELL_COMMAND,
+                status: 'success',
+                observation: JSON.stringify({
+                  status: 'success',
+                  data: { output: { result: {
+                    success: true, commandSucceeded: true, returncode: 0, stdout: '7',
+                    stderr: outcome === 'command warning' ? 'Partial archive' : ''
+                  } } }
+                })
+              }
+            }
+          }
+
           expect(request).not.toHaveProperty('answerOnSuccess')
           expect(request).not.toHaveProperty('options.answerOnSuccess')
           written = true
 
           return {
             execution: {
-              function: 'file_system.file.write',
+              function: `file_system.file.${operation}`,
               requestedToolInput: input,
               status: 'success',
               observation: JSON.stringify({
                 status: 'success',
                 ...(outcome === 'retained' ? { execution: { id: 'pending' } } : {}),
                 data: {
-                  toolkit_id: 'file_system', tool_id: 'file', function_name: 'write',
+                  toolkit_id: 'file_system', tool_id: 'file', function_name: operation,
                   output: {
                     ...(attach && outcome !== 'unregistered' ? {
                       artifacts: [{ id: 'report', size_bytes: outcome === 'wrong-size' ? 1 : content.length }]
                     } : {}),
-                    result: { success: true, data: {
-                      path: request.path, bytesWritten: outcome === 'empty' ? 0 : request.content.length,
-                      ...(outcome === 'replacement' ? { backupPath: '/workspace/report.bak' } : {})
-                    } }
+                    result: {
+                      success: true,
+                      ...(copy && outcome !== 'missing-hashes' ? {
+                        sourceContentHash: 'original',
+                        destinationContentHash: outcome === 'mismatch' ? 'changed' : 'original'
+                      } : {}),
+                      data: {
+                        path: request.path, bytesWritten: outcome === 'empty' ? 0 : content.length,
+                        ...(outcome === 'replacement' ? { backupPath: '/workspace/report.bak' } : {})
+                      }
+                    }
                   }
                 }
               })
@@ -2007,20 +2078,21 @@ describe('continuous agent loop', () => {
       })
 
       expect(result.intent).toBe('answer')
-      const released = ['draft', 'batch', 'attached'].includes(outcome)
+      const released = ['draft', 'batch', 'attached', 'copy', 'complete command'].includes(outcome)
+      const priorCalls = outcome === 'catalog' || command ? 1 : 0
       expect(result.answer).toBe(released ? answerOnSuccess : 'I saved the report.')
       expect(callModel.mock.calls.filter(([, , options]) => !options.isCompletionReview))
-        .toHaveLength(released ? 1 : 2)
+        .toHaveLength(priorCalls + (released ? 1 : 2))
       expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview))
         .toBe(!released && !['confirmed', 'ambiguous'].includes(outcome))
     }
   )
 
   it.each([
-    { calls: 9, elapsed: 17_000, review: false },
-    { calls: 10, elapsed: 0, review: true },
-    { calls: 0, elapsed: 17_001, review: true }
-  ])('decides answer review before streaming after $calls executions and $elapsed ms', async ({ calls, elapsed, review }) => {
+    { calls: 9, batch: 1, elapsed: 60_000, review: false },
+    { calls: 10, batch: 1, elapsed: 0, review: true },
+    { calls: 10, batch: 5, elapsed: 60_000, review: false }
+  ])('decides review before streaming for $calls calls in batches of $batch', async ({ calls, batch, elapsed, review }) => {
     const clock = vi.spyOn(Date, 'now')
     const turnStartedAt = 50_000
     const executeFunction = vi.fn(async () => ({ execution: {
@@ -2033,7 +2105,7 @@ describe('continuous agent loop', () => {
 
       const executed = executeFunction.mock.calls.length
       if (executed < calls) {
-        const batchSize = Math.min(5, calls - executed)
+        const batchSize = Math.min(batch, calls - executed)
         return { toolCalls: Array.from({ length: batchSize }, (_, index) => {
           const id = String(executed + index)
           return toolCall(id, CALLABLE_TOOL_NAME, { query: id })
@@ -2062,27 +2134,19 @@ describe('continuous agent loop', () => {
     }
   })
 
-  it('reviews a synthesis retry that starts after the duration threshold', async () => {
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+  it('keeps a synthesis retry under the same review policy', async () => {
     const callModel = vi.fn<AgentLoopParams['callModel']>()
-      .mockImplementationOnce(async () => {
-        clock.mockReturnValue(18_000)
-        return { isTruncated: true, textContent: '' }
-      })
+      .mockResolvedValueOnce({ isTruncated: true, textContent: '' })
       .mockResolvedValueOnce({ textContent: 'Verified.' })
       .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
 
-    try {
-      const result = await runAgentLoopWithCompletionReview({
-        maxIterations: 0, transcript: [], catalog: createCatalog(), callModel,
-        executeFunction: vi.fn(), loadAgentSkill: async () => null
-      })
+    const result = await runLongAgentTurn({
+      maxIterations: 0, transcript: [], catalog: createCatalog(), callModel,
+      executeFunction: vi.fn(), loadAgentSkill: async () => null
+    })
 
-      expect(result.answer).toBe('Verified.')
-      expect(callModel.mock.calls[2]?.[2].isCompletionReview).toBe(true)
-    } finally {
-      clock.mockRestore()
-    }
+    expect(result.answer).toBe('Verified.')
+    expect(callModel.mock.calls[2]?.[2].isCompletionReview).toBe(true)
   })
 
   it.each(['context', 'truncated'])('recovers a %s completion review without repeating completed tools', async (failure) => {
@@ -3246,6 +3310,37 @@ describe('continuous agent loop', () => {
     expect(evidence[1].requested_input).toEqual({ path: 'report.md', content })
   })
 
+  it.each([false, true])('reviews search coverage and keeps diagnostics for incomplete listings (truncated %s)', async (truncated) => {
+    const search = toolCall('inventory', 'file_system__ripgrep__listFiles', { paths: ['/docs'] })
+    const result = {
+      files: [{ text: '/docs/report.txt' }],
+      summary: { complete: true, returnedRecords: 1 },
+      preview: { truncated },
+      truncated: false
+    }
+    const content = JSON.stringify({
+      status: 'success', execution: { id: 'saved', state: 'completed', progress: { message: 'Last batch' } },
+      data: { output: { result } }
+    })
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: 'I found report.txt.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+
+    await runLongAgentTurn({
+      transcript: [
+        { role: 'user', content: 'Find reports in docs.' },
+        { role: 'assistant', content: '', toolCalls: [search] },
+        { role: 'tool', toolName: search.function.name, toolCallId: search.id, content }
+      ],
+      catalog: createCatalog(), executeFunction: vi.fn(), loadAgentSkill: async () => null, callModel
+    })
+
+    const [entry] = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content).tool_evidence
+    expect(entry.execution_id).toBe('saved')
+    expect(entry.requested_input).toBe(search.function.arguments)
+    expect(entry.observation).toBe(truncated ? content : JSON.stringify(result))
+  })
+
   it('keeps earlier source evidence when the verified batches fit together in review', async () => {
     const source = 'Source record with verified authorization.\n'.repeat(120)
     const batchSize = 250
@@ -3857,13 +3952,13 @@ describe('continuous agent loop', () => {
     ]
     const callModel = vi.fn()
       .mockResolvedValueOnce({ textContent: 'The revised graphic is ready.' })
-      .mockImplementationOnce(async (messages: AgentToolTranscriptMessage[]) => {
+      .mockImplementationOnce(async (messages: AgentToolTranscriptMessage[], _tools, options) => {
         const review = messages.at(-2)!
         const evidence = JSON.parse(review.content)
         expect(evidence.creative_preview).toMatchObject({ tool_call_id: 'current',
           function: preview.qualifiedName, image_count: mode === 'unavailable' ? 0 : 3 })
         expect(evidence.creative_appearance).toEqual({ colorScheme: 'dark', accentColor: '#1c75db' })
-        expect(evidence.review_instructions).toContain('<creative_direction>')
+        expect(options.reviewInstructions).toContain('<creative_direction>')
         expect(review.role === 'user' ? review.files ?? [] : []).toEqual(
           mode === 'unavailable' ? [] : [frames[0], frames[2], frames[4]]
         )
@@ -3880,26 +3975,12 @@ describe('continuous agent loop', () => {
     expect(callModel).toHaveBeenCalledTimes(2)
   })
 
-  it.each([
-    {
-      status: 'revise',
-      observation: 'The checksums of both archives match.',
-      firstReason: 'Report the supported result for the second archive too.',
-      reason: 'State explicitly that both checksums match.',
-      finalAnswer: 'Both archive checksums match.',
-      intent: 'answer'
-    },
-    {
-      status: 'continue',
-      observation: 'The checksum of the first archive matches.',
-      firstReason: 'Verify the second archive.',
-      reason: 'Evidence for the second archive is still missing.',
-      finalAnswer: 'The first archive’s checksum matches. The second archive is still unverified.',
-      intent: 'blocked'
-    }
-  ])('delivers a final revision after repeated $status verdicts', async ({
-    status, observation, firstReason, reason, finalAnswer, intent
-  }) => {
+  it('delivers partial findings when the same missing work remains after review', async () => {
+    const status = 'continue'
+    const observation = 'The checksum of the first archive matches.'
+    const firstReason = 'Verify the second archive.'
+    const reason = 'Evidence for the second archive is still missing.'
+    const finalAnswer = 'The first archive’s checksum matches. The second archive is still unverified.'
     const firstDraft = 'I verified the first archive.'
     const revisedDraft = 'The first archive has been checked.'
     const onProgressMessage = vi.fn()
@@ -3936,7 +4017,7 @@ describe('continuous agent loop', () => {
       [{ intent: 'answer', verdict: status, revisionRequested: true, feedback: firstReason }],
       [{ intent: 'answer', verdict: status, revisionRequested: true, feedback: reason }]
     ])
-    expect(result.intent).toBe(intent)
+    expect(result.intent).toBe('blocked')
     expect(result.answer).toBe(finalAnswer)
     expect(result.transcript.at(-1)).toEqual({ role: 'assistant', content: finalAnswer })
     expect(result.transcript).toContainEqual(expect.objectContaining({
@@ -4189,6 +4270,41 @@ describe('continuous agent loop', () => {
     expect(executeFunction).not.toHaveBeenCalled()
   })
 
+  it.each([
+    null,
+    { textContent: '  ' },
+    { textContent: 'The shipment is', isTruncated: true },
+    { toolCalls: [toolCall('unexpected', CALLABLE_TOOL_NAME, { query: 'shipment' })] }
+  ])('preserves progress without publishing a rejected answer when correction fails (%j)', async (revision) => {
+    const draft = 'The shipment arrived.'
+    const feedback = 'Correct the status using the carrier receipt.'
+    const execution = {
+      function: callable.qualifiedName, status: 'success' as const, observation: 'In transit.'
+    }
+    const executeFunction = vi.fn()
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ textContent: draft })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'revise', reason: feedback }) })
+      .mockResolvedValueOnce(revision)
+
+    const result = await runLongAgentTurn({
+      transcript: [{ role: 'user', content: 'Where is my shipment?' }],
+      catalog: createCatalog(),
+      initialExecutionHistory: [execution],
+      callModel,
+      executeFunction,
+      loadAgentSkill: async () => null
+    })
+
+    expect(result.intent).toBe('error')
+    expect(result.answer).toContain('progress is saved')
+    expect(result.executionHistory).toEqual([execution])
+    expect(JSON.stringify([result.answer, result.transcript])).not.toContain(draft)
+    expect(JSON.stringify([result.answer, result.transcript])).not.toContain(feedback)
+    expect(executeFunction).not.toHaveBeenCalled()
+    expect(callModel).toHaveBeenCalledTimes(3)
+  })
+
   it('retries an unusable completion review before rejecting the proposed answer', async () => {
     const callModel = vi.fn()
       .mockResolvedValueOnce({ textContent: 'The OCR text is LEON AI 42.' })
@@ -4308,6 +4424,7 @@ describe('continuous agent loop', () => {
 
         if (turn === 1) {
           expect(schema).toContain('"collection"')
+          expect(schema).toContain('"final_answer"')
           expect(JSON.stringify(tools)).toBe(initialSchema)
 
           return {
@@ -4405,6 +4522,150 @@ describe('continuous agent loop', () => {
     }
   )
 
+  it.each(['complete', 'revise', 'blocked'])(
+    'reviews a final plan draft against the saved outcomes before delivery (%s)', async (verdict) => {
+      const catalog = createCatalog()
+      const label = 'Check the shipment'
+      const draft = verdict === 'blocked' ? 'The carrier withheld the location.' : 'The shipment arrived.'
+      const correction = 'The shipment is in transit.'
+      const reason = verdict === 'blocked' ? 'Tracking requires a recipient code.' : 'Check the receipt.'
+      const finish = toolCall('finish', AGENT_PLAN_TOOL_NAME, {
+        steps: [{ label, status: 'completed' }], final_answer: draft
+      })
+      const checkpoint = vi.fn()
+      const callModel = vi.fn<AgentLoopParams['callModel']>()
+        .mockResolvedValueOnce({ toolCalls: [
+          toolCall('start', AGENT_PLAN_TOOL_NAME, { steps: [{ label, status: 'in_progress' }] }),
+          toolCall('lookup', CALLABLE_TOOL_NAME, { query: 'shipment' })
+        ] })
+        .mockResolvedValueOnce({
+          toolCalls: [finish],
+          compactionContext: {
+            provider: LLMProviders.OpenAI, model: 'gpt-6.1-sol', binding: 'connection',
+            output: [
+              { type: 'compaction', id: 'cmp', encrypted_content: 'opaque' },
+              { type: 'function_call', call_id: finish.id, arguments: finish.function.arguments }
+            ],
+            estimatedTokens: 100,
+            sourceTranscript: [{ role: 'assistant', content: '', toolCalls: [finish] }]
+          }
+        })
+        .mockResolvedValueOnce({ textContent: JSON.stringify({ status: verdict, reason }) })
+        .mockResolvedValueOnce({ textContent: correction })
+
+      catalog.tools.push(createAgentPlanTool(AGENT_PLAN_TOOL_NAME))
+      const result = await runLongAgentTurn({
+        transcript: [{ role: 'user', content: 'Where is my shipment?' }],
+        catalog, callModel, loadAgentSkill: async () => null,
+        executeFunction: async () => ({ execution: {
+          function: callable.qualifiedName, status: 'success', observation: verdict === 'revise' ? correction : draft
+        } }),
+        onCheckpoint: async ({ transcript, trackedSteps }) => {
+          checkpoint(structuredClone(transcript), trackedSteps)
+        }
+      })
+
+      const [saved, steps] = checkpoint.mock.calls.at(-1)!
+      const [review, tools, options] = callModel.mock.calls[2]!
+
+      expect(steps).toEqual([{ label, status: 'completed' }])
+      expect(saved[0]).toMatchObject({ role: 'user', content: 'Where is my shipment?' })
+      expect(saved.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'finish' })
+      expect(JSON.stringify(saved)).not.toContain('final_answer')
+      expect(options.isCompletionReview).toBe(true)
+      expect(tools).toEqual([])
+      expect(JSON.parse(review.at(-2)!.content).reported_plan).toEqual(steps)
+      expect(JSON.parse(review.at(-1)!.content).proposed_ending).toBe(draft)
+      expect(callModel).toHaveBeenCalledTimes(verdict === 'revise' ? 4 : 3)
+      if (verdict === 'revise') {
+        const [messages, availableTools] = callModel.mock.calls[3]!
+
+        expect(availableTools).toEqual([])
+        expect(messages.at(-1)).toMatchObject({
+          runtimeContext: { final_answer_review: { feedback: reason } }
+        })
+        expect(result.transcript.at(-1)).toEqual({ role: 'assistant', content: correction })
+        expect(JSON.stringify(result.transcript)).not.toContain(reason)
+      }
+
+      expect(result.intent).toBe(verdict === 'blocked' ? 'blocked' : 'answer')
+      if (verdict === 'blocked') {
+        expect(result.answer).toContain(reason)
+      } else {
+        expect(result.answer).toBe(verdict === 'revise' ? correction : draft)
+      }
+    }
+  )
+
+  it.each([
+    'complete', 'incomplete', 'invalid', 'mixed', 'steering', 'cancelled', 'truncated',
+    'missing evidence', 'desktop handoff'
+  ])(
+    'requires a settled standalone plan before using its answer (%s)', async (mode) => {
+      const catalog = createCatalog()
+      const label = 'Verify the records'
+      const steps = [{ label, status: 'completed' }]
+      const controller = new AbortController()
+      let queued = false
+
+      catalog.tools.push(createAgentPlanTool(AGENT_PLAN_TOOL_NAME))
+      const callModel = vi.fn<AgentLoopParams['callModel']>()
+        .mockResolvedValueOnce({ toolCalls: [
+          toolCall('start', AGENT_PLAN_TOOL_NAME, { steps: [{ label, status: 'in_progress' }] }),
+          toolCall('records', CALLABLE_TOOL_NAME, { query: 'records' })
+        ] })
+        .mockResolvedValueOnce({
+          isTruncated: mode === 'truncated',
+          toolCalls: [
+            toolCall('finish', AGENT_PLAN_TOOL_NAME, {
+              steps: mode === 'invalid' ? [] : mode === 'incomplete' ? [{ label, status: 'pending' }] : steps,
+              final_answer: 'All records verified.'
+            }),
+            ...(mode === 'mixed' ? [toolCall('more', CALLABLE_TOOL_NAME, { query: 'more' })] : [])
+          ]
+        })
+        .mockResolvedValueOnce({ textContent: 'I need more evidence.' })
+
+      const pending = runAgentLoop({
+        transcript: [{ role: 'user', content: 'Verify all the records.' }],
+        catalog, callModel, signal: controller.signal, loadAgentSkill: async () => null,
+        executeFunction: async () => ({ execution: {
+          function: mode === 'desktop handoff' ? 'computer_use.cua.observe' : callable.qualifiedName,
+          status: mode === 'missing evidence' ? 'error' : 'success',
+          observation: mode === 'missing evidence' ? 'Unavailable.' : 'Records received.'
+        } }),
+        onCheckpoint: async ({ transcript }) => {
+          if (callModel.mock.calls.length === 2) {
+            expect(JSON.stringify(transcript)).not.toContain('All records verified.')
+            queued = mode === 'steering'
+            if (mode === 'cancelled') {
+              controller.abort()
+            }
+          }
+        },
+        drainOwnerMessages: async () => {
+          if (!queued) {
+            return []
+          }
+
+          queued = false
+          return [{ role: 'user', content: 'Check the archive too.' }]
+        }
+      })
+
+      if (mode === 'cancelled') {
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+        return
+      }
+
+      const result = await pending
+      expect(result.answer).toBe(mode === 'complete' ? 'All records verified.' : 'I need more evidence.')
+      if (mode === 'steering') {
+        expect(callModel.mock.calls[2]?.[0].some((message) => message.content === 'Check the archive too.')).toBe(true)
+      }
+    }
+  )
+
   it.each(['complete', 'incomplete', 'invalid', 'unchanged', 'truncated', 'mixed', 'collection', 'steering'])(
     'checks desktop plan completion before releasing a bundled answer (%s)', async (mode) => {
       const name = 'computer_use__cua__observe'
@@ -4439,7 +4700,9 @@ describe('continuous agent loop', () => {
           expect(request.interactionFocus).toBe('desktop')
           const schema = available.find((tool) => tool.function.name === AGENT_PLAN_TOOL_NAME)
           expect(JSON.stringify(schema)).toContain(mode === 'truncated' ? 'steps' : 'final_answer')
-          if (mode === 'truncated') expect(schema).toEqual(original)
+          if (mode === 'truncated') {
+            expect(JSON.stringify(schema)).not.toContain('final_answer')
+          }
           const steps = mode === 'invalid' ? [] : mode === 'unchanged' ? [{ label, status: 'in_progress' }] : [
             { label, status: 'completed', ...(mode === 'collection' ? {
               collection: { scope: 'All', enumeration: 'in_progress', evidence: 'Partial', items: [] }
@@ -5016,8 +5279,10 @@ describe('continuous agent loop', () => {
     const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
 
     expect(review.review_intent).toBe('clarification')
-    expect(review.review_instructions).toContain('<clarification_review>')
-    expect(review.review_instructions).not.toContain(INTERACTION_APPROVAL)
+    const instructions = callModel.mock.calls[1]![2].reviewInstructions
+    expect(instructions).toContain('<clarification_review>')
+    expect(instructions).not.toContain(INTERACTION_APPROVAL)
+    expect(callModel.mock.calls[4]![2].reviewInstructions).toContain('<completion_review>')
 
     const answerReviewMessages = callModel.mock.calls[4]![0] as AgentToolTranscriptMessage[]
 
@@ -5043,8 +5308,8 @@ describe('continuous agent loop', () => {
         ],
         catalog: createCatalog(), callModel, executeFunction: vi.fn(), loadAgentSkill: async () => null
       })
-      const review = JSON.parse(callModel.mock.calls[1]?.[0].at(-2).content)
-      expect(review.review_instructions.includes(INTERACTION_APPROVAL)).toBe(name !== CALLABLE_TOOL_NAME)
+      const instructions = callModel.mock.calls[1]![2].reviewInstructions
+      expect(instructions.includes(INTERACTION_APPROVAL)).toBe(name !== CALLABLE_TOOL_NAME)
     }
   )
 
@@ -5751,6 +6016,14 @@ describe('continuous agent loop', () => {
   })
 
   it('keeps optional plans and Agent Skills inside the same loop', async () => {
+    const skill = {
+      id: 'video-inspection',
+      name: 'Video Inspection',
+      description: 'Inspect a source video.',
+      rootPath: '/tmp/video-inspection',
+      skillPath: '/tmp/video-inspection/SKILL.md',
+      instructions: 'Inspect the direct source first.'
+    }
     const onPlanUpdated = vi.fn()
     const onAgentSkillLoaded = vi.fn()
     let modelTurn = 0
@@ -5788,14 +6061,7 @@ describe('continuous agent loop', () => {
       executeFunction: async () => {
         throw new Error('should not execute')
       },
-      loadAgentSkill: async () => ({
-        id: 'video-inspection',
-        name: 'Video Inspection',
-        description: 'Inspect a source video.',
-        rootPath: '/tmp/video-inspection',
-        skillPath: '/tmp/video-inspection/SKILL.md',
-        instructions: 'Inspect the direct source first.'
-      }),
+      loadAgentSkill: async () => skill,
       onPlanUpdated,
       onAgentSkillLoaded
     })
@@ -5805,6 +6071,32 @@ describe('continuous agent loop', () => {
     ])
     expect(onAgentSkillLoaded).toHaveBeenCalledOnce()
     expect(result.answer).toBe('Workflow complete.')
+
+    const receipt = result.transcript.find((message) =>
+      message.role === 'tool' && message.toolCallId === 'skill-1'
+    )!
+    const { name, skillPath, instructions } = skill
+    const otherResult = result.transcript.find((message) =>
+      message.role === 'tool' && message.toolCallId === 'plan-2'
+    )!
+    const messages: AgentToolTranscriptMessage[] = [receipt, otherResult]
+
+    appendAgentRuntimeContext(messages, {
+      active_skill: { name, path: skillPath, instructions }
+    })
+
+    const [loaded, plan, context] = reuseToolContext(messages)
+    expect(plan).toEqual(otherResult)
+    expect(loaded).toMatchObject({ role: 'tool', toolCallId: 'skill-1' })
+    expect(loaded?.content).not.toContain(instructions)
+    expect(context?.content).toContain(instructions)
+    expect(reuseToolContext([receipt])[0]?.content).toContain(instructions)
+
+    const changed: AgentToolTranscriptMessage[] = [receipt]
+    appendAgentRuntimeContext(changed, {
+      active_skill: { name, path: skillPath, instructions: 'Verify the format first.' }
+    })
+    expect(reuseToolContext(changed)[0]?.content).toContain(instructions)
   })
 
   it.each([
@@ -6108,6 +6400,40 @@ describe('continuous agent loop', () => {
       .toEqual(['test.lookup.run', 'test.lookup.change', 'test.lookup.run'])
   })
 
+  it('keeps a successful shell action from running again with a follow-up check', () => {
+    const command = 'orders submit "A & B"'
+    const input = (text: string, cwd = '/shop'): string => {
+      return JSON.stringify({ command: text, options: { cwd, captureOutput: true } })
+    }
+    const receipt = (stdout: string): string => {
+      return JSON.stringify({
+        status: 'success',
+        data: { output: { result: { success: true, commandSucceeded: true, returncode: 0, stdout, stderr: '' } } }
+      })
+    }
+    const submitted = {
+      function: SHELL_COMMAND,
+      status: 'success',
+      observation: receipt('Order submitted.'),
+      requestedToolInput: JSON.stringify({ command, options: { cwd: '/shop' } })
+    }
+    const check = 'orders status'
+    const chain = input(`${command} && ${check}`)
+    const match = (candidate: string, previous = submitted): ReturnType<typeof findDuplicateToolInputMatch> => {
+      return findDuplicateToolInputMatch([previous], SHELL_COMMAND, SHELL_COMMAND, candidate)
+    }
+
+    expect(match(chain)).toMatchObject({ stepNumber: 1 })
+    expect(match(input(command))).toMatchObject({ stepNumber: 1 })
+    expect(match(input(check))).toBeNull()
+    expect(match(input(`${command} --preview && ${check}`))).toBeNull()
+    expect(match(input(command, '/warehouse'))).toBeNull()
+    expect(match(chain, { ...submitted, status: 'error' })).toBeNull()
+    expect(match(input('cd items && ls'), {
+      ...submitted, observation: receipt(''), requestedToolInput: input('cd items')
+    })).toBeNull()
+  })
+
   it('blocks overlapping reads of the same tool artifact', () => {
     const previousInput = JSON.stringify({
       outputLogPath: '/tmp/tool-output.log',
@@ -6303,6 +6629,7 @@ describe('continuous agent loop', () => {
           role: 'tool',
           content: expect.stringContaining('Direct-source guidance')
         })
+        expect(messages.at(-1)?.content).not.toContain('Download video metadata and subtitles.')
         return { textContent: 'The video toolkit is ready.' }
       },
       executeFunction: async () => {
@@ -6573,6 +6900,71 @@ describe('continuous agent loop', () => {
     expect(turn).toBe(2)
   })
 
+  it('shares the discovery budget across tools without function guidance and restores selected functions', async () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      {
+        toolkitId: 'files', toolkitName: 'Files', toolId: 'local', toolName: 'Local',
+        toolDescription: 'Inspect local files.'
+      },
+      {
+        toolkitId: 'files', toolkitName: 'Files', toolId: 'sharing', toolName: 'Sharing',
+        toolDescription: 'Share selected files.',
+        toolProgressiveGuidance: 'Keep the host online.'
+      }
+    ])
+    const folders = Array.from({ length: 120 }, (_, index) => `folder-${index}`)
+    const config = {
+      description: 'Inspect files.',
+      parameters: {
+        type: 'object',
+        properties: { folder: { type: 'string', enum: folders } }
+      }
+    }
+    coreMocks.getToolFunctions.mockImplementation((_id: string, tool: string) =>
+      tool === 'local' ? { read: config } : { list: config, stop: config }
+    )
+    const catalog = buildAgentToolCatalog()
+    let turn = 0
+
+    await runAgentLoop({
+      transcript: [{ role: 'user', content: 'Check my active shares.' }],
+      catalog,
+      callModel: async (messages, tools) => {
+        turn += 1
+        if (turn === 1) {
+          return { toolCalls: [toolCall('discover', AGENT_TOOLKIT_LOADER_NAME, { toolkit_id: 'files' })] }
+        }
+
+        const names = tools.map((tool) => tool.function.name)
+        expect(names).toContain('files__local__read')
+        expect(names).not.toContain('files__sharing__stop')
+        if (turn === 2) {
+          expect(names).not.toContain('files__sharing__list')
+          expect(messages.at(-1)?.content).not.toContain('Inspect local files.')
+          expect(messages.at(-1)?.content).toContain('Share selected files.')
+          expect(messages.at(-1)?.content).toContain('sharing.list')
+          expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).not.toContain('Keep the host online.')
+
+          return { toolCalls: [toolCall('select', AGENT_TOOLKIT_LOADER_NAME, {
+            toolkit_id: 'files', functions: ['sharing.list']
+          })] }
+        }
+
+        expect(names).toContain('files__sharing__list')
+        expect(buildAgentProgressiveGuidanceSystemPrompt(catalog)).toContain('Keep the host online.')
+
+        return { textContent: 'Ready.' }
+      },
+      executeFunction: vi.fn(),
+      loadAgentSkill: async () => null
+    })
+
+    expect(turn).toBe(3)
+    const selected = [...catalog.functionsByToolName.values()].map((fn) => fn.qualifiedName)
+    const resumed = buildAgentToolCatalog(null, catalog.loadedToolkitIds, true, selected, catalog.loadedToolNames)
+    expect([...resumed.functionsByToolName.keys()]).toEqual(['files__local__read', 'files__sharing__list'])
+  })
+
   it('selectively loads large function contracts and preserves the selection on resume', async () => {
     coreMocks.getFlattenedTools.mockReturnValue(['first', 'other'].map((toolId) => ({
       toolkitId: 'test', toolkitName: 'Test', toolkitDescription: 'Test discovery.',
@@ -6595,6 +6987,7 @@ describe('continuous agent loop', () => {
     const loadToolkitContext = vi.fn(() => 'Toolkit context files.')
     await runAgentLoop({
       transcript: [{ role: 'user', content: 'Read something.' }], catalog,
+      isLocalFileTurn: () => hasOnlyCompactTools(catalog),
       callModel: async (messages, tools) => {
         turn += 1
         if (turn === 1) return { toolCalls: [toolCall('discover', AGENT_TOOLKIT_LOADER_NAME, {
@@ -6602,6 +6995,8 @@ describe('continuous agent loop', () => {
         })] }
         if (turn === 2) {
           expect(catalog.functionsByToolName.size).toBe(0)
+          expect(catalog.planTracking).toBe(true)
+          expect(hasOnlyCompactTools(catalog)).toBe(true)
           const loader = tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
           expect(loader).toEqual(initialLoader)
           expect(messages.at(-1)?.content).toContain('first: Tool routing summary.')
@@ -6630,6 +7025,7 @@ describe('continuous agent loop', () => {
           })] }
         }
         expect(catalog.functionsByToolName.size).toBe(2)
+        expect(hasOnlyCompactTools(catalog)).toBe(false)
         expect(tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)).toEqual(initialLoader)
         expect(JSON.stringify(tools)).toContain('Detailed read instructions.')
         expect(JSON.stringify(tools)).toContain('Detailed inspect instructions.')
@@ -6648,6 +7044,7 @@ describe('continuous agent loop', () => {
           })] }
         }
         expect(tools.filter((tool) => tool.function.name === 'test__first__read')).toHaveLength(1)
+        expect(messages.at(-1)?.content).toContain('Already loaded: first.read')
         return { textContent: 'Ready.' }
       },
       executeFunction: async () => { throw new Error('Discovery must not execute functions') },
@@ -6788,6 +7185,13 @@ describe('continuous agent loop', () => {
   })
 
   it('recognizes workspace paths without matching siblings, URLs or escaping paths', () => {
+    const mentionsWorkspacePath = (input: string, workspace: string): boolean =>
+      workspacePaths(input, workspace).length > 0
+
+    expect(workspacePaths('Save notes.md as drafts/notes.md.', '/work')).toEqual(['notes.md', 'drafts/notes.md'])
+    expect(workspacePaths('Read "sales summary.PDF" and ./revenue.pdf', '/work')).toEqual([
+      'sales summary.PDF', 'revenue.pdf'
+    ])
     expect(mentionsWorkspacePath('Compare `/work/reports`', '/work')).toBe(true)
     expect(mentionsWorkspacePath('Inspect "release notes.TXT"', '/work')).toBe(true)
     expect(mentionsWorkspacePath('Open report.csv.', 'C:/work')).toBe(true)
@@ -6810,13 +7214,16 @@ describe('continuous agent loop', () => {
       { toolkitId: 'weather', toolkitName: 'Weather', toolId: 'forecast', toolName: 'Forecast' }
     ])
     const config = { description: 'File operation.', parameters: { type: 'object', properties: {} } }
-    coreMocks.getToolFunctions.mockReturnValue({ read: config, patch: config })
+    coreMocks.getToolFunctions.mockReturnValue({ read: config, patch: config, copyText: config, readPdf: config })
     coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
     const catalog = buildAgentToolCatalog()
     const loader = localFileLoader(catalog)
     const general = catalog.tools.find((tool) => tool.function.name === AGENT_TOOLKIT_LOADER_NAME)
 
     expect(loader?.function.parameters).toEqual({ ...general?.function.parameters, required: [] })
+    expect(loader?.function.description).toContain('file.copyText')
+    expect(loader?.function.description).toContain('weather: forecast')
+    expect(loader?.function.description?.split(/[,\s]+/u)).not.toContain('file.read')
     expect(loader?.function.description).not.toContain('forecast.read')
     expect(general?.function.description).toContain('forecast.read')
     expect(general?.function.parameters['required']).toEqual(['toolkit_id'])
@@ -6826,13 +7233,57 @@ describe('continuous agent loop', () => {
       'file_system__file__read', 'file_system__file__patch'
     ])
     expect(catalog.functionsByToolName.size).toBe(0)
+    const pair = preloadLocalFileTools(catalog, (value) => value.length, false, [], ['a.txt', 'sub/b.txt'])
+    expect(pair.functionsByToolName.has('file_system__file__copyText')).toBe(true)
+    expect(pair.functionsByToolName.has('file_system__file__readPdf')).toBe(false)
+    const pdf = preloadLocalFileTools(catalog, (value) => value.length, false, [], ['notes.PDF'])
+    expect(pdf.functionsByToolName.has('file_system__file__readPdf')).toBe(true)
+    expect(pdf.functionsByToolName.has('file_system__file__copyText')).toBe(false)
+
     local.loadedToolNames.add('system_utilities.tool_executions')
     expect(hasOnlyCompactTools(local)).toBe(true)
     local.loadedToolNames.add('system_utilities.network')
     expect(hasOnlyCompactTools(local)).toBe(false)
 
+    const weather = catalog.availableToolkitsById.get('weather')!
+    const forecast = weather.tools[0]!
+
+    for (let i = 0; i < 200; i += 1) {
+      weather.tools.push({ ...forecast, id: `regional_forecast_${i}` })
+    }
+
+    const large = localFileLoader(catalog)
+
+    expect(large?.function.description).not.toContain('weather: forecast')
+    expect(large?.function.description).toContain('file.copyText')
+    expect(large?.function.description).toContain('{}')
+
     coreMocks.getToolSatelliteDevice.mockReturnValue('paired')
     expect(localFileLoader(catalog)).toBeUndefined()
+  })
+
+  it('budgets local reads by the guidance and parameters included in the opening', () => {
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' }
+    ])
+    const guidance = 'Inspect the file before editing. '.repeat(500)
+    const read = {
+      description: 'Read a file.',
+      progressive_guidance: guidance,
+      parameters: { type: 'object', properties: {} }
+    }
+    coreMocks.getToolFunctions.mockReturnValue({ read })
+    const catalog = buildAgentToolCatalog()
+    const estimate = (value: string): number => value.length
+    const name = 'file_system__file__read'
+
+    expect(preloadLocalFileTools(catalog, estimate).functionsByToolName.has(name)).toBe(true)
+    expect(preloadLocalFileTools(catalog, estimate, true).functionsByToolName.has(name)).toBe(false)
+
+    coreMocks.getToolFunctions.mockReturnValue({
+      read: { ...read, parameters: { ...read.parameters, description: guidance } }
+    })
+    expect(preloadLocalFileTools(catalog, estimate).functionsByToolName.has(name)).toBe(false)
   })
 
   it('keeps local memory updates compact and restores general guidance for wider profile access', () => {
@@ -6842,13 +7293,17 @@ describe('continuous agent loop', () => {
     ])
     const config = { description: 'Access facts.', parameters: { type: 'object', properties: {} } }
     coreMocks.getToolFunctions.mockImplementation((_id: string, tool: string) =>
-      tool === 'memory' ? { read: config, write: config } : { updateOwnerProfile: config, readContextFile: config }
+      tool === 'memory'
+        ? { read: config, write: config, forget: config }
+        : { updateOwnerProfile: config, readContextFile: config }
     )
     coreMocks.getToolSatelliteDevice.mockReturnValue(null)
     const local = buildAgentToolkitPreload(buildAgentToolCatalog(), 'structured_knowledge', [
-      'structured_knowledge.memory.write', 'structured_knowledge.context.updateOwnerProfile'
+      'structured_knowledge.memory.write',
+      'structured_knowledge.memory.forget',
+      'structured_knowledge.context.updateOwnerProfile'
     ])
-    expect(local.functionsByToolName.size).toBe(2)
+    expect(local.functionsByToolName.size).toBe(3)
     expect(hasOnlyCompactTools(local)).toBe(true)
     const broader = buildAgentToolkitPreload(local, 'structured_knowledge', [
       'structured_knowledge.context.readContextFile'
@@ -7111,7 +7566,7 @@ describe('continuous agent loop', () => {
     )
   })
 
-  it('keeps discovery when a matched toolkit exceeds the routing budget', () => {
+  it('keeps oversized functions discoverable and rejects them for automatic preloading', () => {
     coreMocks.getFlattenedTools.mockReturnValue([
       {
         toolkitId: 'operating_system_control',
@@ -7145,8 +7600,12 @@ describe('continuous agent loop', () => {
     }))
 
     const normalCatalog = buildAgentToolCatalog()
-    const preloadedCatalog = buildAgentToolCatalog(null, [
-      'operating_system_control'
+    const toolkitId = 'operating_system_control'
+    const discovered = buildAgentToolkitPreload(normalCatalog, toolkitId)
+    expect(discovered.functionsByToolName.size).toBe(0)
+
+    const preloadedCatalog = buildAgentToolkitPreload(normalCatalog, toolkitId, [
+      'operating_system_control.shell.run'
     ])
     const cost = evaluateAgentToolkitPreloadCost(
       normalCatalog,
@@ -7685,12 +8144,132 @@ describe('conversation protocol history', () => {
 
     const initial = coreMocks.prompt.mock.calls[0]
     const next = coreMocks.prompt.mock.calls.at(-1)
+    if (paused) {
+      const [messages, params] = coreMocks.prompt.mock.calls[1]!
+      expect(params.systemPrompt).toContain('<clarification_review>')
+      expect(params.systemPrompt).not.toContain(reply.message)
+      expect(JSON.stringify(messages)).not.toContain('<clarification_review>')
+      expect(JSON.parse(messages.at(-1).content).proposed_ending).toBe(reply.message)
+    }
+
+    expect(next?.[0].slice(0, initial?.[0].length)).toEqual(initial?.[0])
     expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
     expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
     expect(initial?.[1].tools).toContainEqual(expect.objectContaining({
       function: expect.objectContaining({ name: 'file_system__file__read' })
     }))
     expect(next?.[1].tools).toEqual(initial?.[1].tools)
+  })
+
+  const toolNames = (tools: OpenAITool[]): string[] => tools.map((tool) => tool.function.name)
+
+  async function runFreshRequest(input: string): Promise<void> {
+    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
+    const duty = new ReActLLMDuty({ input })
+    Object.assign(duty, {
+      createLLMCaller: () => ({}),
+      buildAgentGrounding: async () => ({ local_workspace: 'Project folder' }),
+      writeAgentPromptLog: vi.fn()
+    })
+
+    await duty.execute()
+  }
+
+  it('offers content search immediately when the owner names the local search tool', async () => {
+    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'ripgrep', toolName: 'ripgrep' }
+    ])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    const search = { description: 'Search contents.', parameters: { type: 'object', properties: {} } }
+    coreMocks.getToolFunctions.mockImplementation((_id: string, tool: string) =>
+      tool === 'ripgrep' ? { listFiles: search, search } : { read: fileTool.functions.read }
+    )
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+
+    for (const input of ['Read notes.txt.', 'Use ripgrep to find references to notes.txt.']) {
+      await runFreshRequest(input)
+    }
+
+    const [ordinary, requested] = coreMocks.prompt.mock.calls
+
+    expect(toolNames(ordinary?.[1].tools)).toContain('file_system__ripgrep__listFiles')
+    expect(toolNames(ordinary?.[1].tools)).not.toContain('file_system__ripgrep__search')
+    expect(toolNames(requested?.[1].tools)).toContain('file_system__ripgrep__search')
+    expect(requested?.[1].systemPrompt).toBe(ordinary?.[1].systemPrompt)
+  })
+
+  it('keeps the same opening before and after the first saved fact', async () => {
+    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
+      { toolkitId: memoryTool.toolkit_id, toolkitName: 'Knowledge', toolId: memoryTool.tool_id, toolName: memoryTool.name }
+    ])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    coreMocks.getToolFunctions.mockImplementation((toolkit: string) =>
+      toolkit === memoryTool.toolkit_id ? memoryTool.functions : { read: fileTool.functions.read }
+    )
+    coreMocks.hasRecallMemory.mockResolvedValueOnce(false)
+    const facts = [{ id: 'workshop', content: 'The workshop meets on Fridays.', source: 'explicit_user' }]
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+
+    await runFreshRequest('I meet on Fridays.')
+    for (const [input, matches] of [
+      ['When does the workshop meet?', facts],
+      ['What time is choir?', []],
+      ['Which dates in schedule.csv overlap my workshop?', facts],
+      ['Count the rows in schedule.csv.', []]
+    ] as const) {
+      coreMocks.hasRecallMemory.mockResolvedValueOnce(true)
+      coreMocks.getOpeningFacts.mockResolvedValueOnce(matches)
+      await runFreshRequest(input)
+    }
+
+    const [first, second, unrelated, personalFile, plainFile] = coreMocks.prompt.mock.calls
+    const read = 'structured_knowledge__memory__read'
+    const write = 'structured_knowledge__memory__write'
+
+    expect(toolNames(first?.[1].tools)).not.toContain(read)
+    expect(toolNames(first?.[1].tools)).not.toContain(write)
+    expect(toolNames(second?.[1].tools)).toEqual([...toolNames(first?.[1].tools), read, write])
+    expect(second?.[1].systemPrompt).toBe(first?.[1].systemPrompt)
+    expect(first?.[0][0]).toMatchObject({ runtimeContext: { local_workspace: 'Project folder' } })
+    expect(second?.[0][0]).toEqual({ ...first?.[0][0], addedToolNames: [read, write] })
+    expect(second?.[0][1].content).toContain('When does the workshop meet?')
+    expect(second?.[0][2].runtimeContext.relevant_facts).toEqual(facts)
+    expect(toolNames(unrelated?.[1].tools)).toEqual([...toolNames(first?.[1].tools), read])
+    expect(unrelated?.[0][0].addedToolNames).toEqual([read])
+    expect(personalFile?.[0][2].runtimeContext.relevant_facts).toEqual(facts)
+    expect(toolNames(first?.[1].tools)).toContain('file_system__file__read')
+    expect(toolNames(personalFile?.[1].tools)).toEqual(toolNames(first?.[1].tools))
+    expect(personalFile?.[0][0]).toEqual(first?.[0][0])
+    expect(toolNames(plainFile?.[1].tools)).toEqual(toolNames(first?.[1].tools))
+    expect(plainFile?.[0][2].runtimeContext.relevant_facts).toBeUndefined()
+  })
+
+  it('defers speculative recall on reference providers until there is a saved record', async () => {
+    useAgentModel(LLMProviders.DeepSeek, 'deepseek-flash')
+    coreMocks.getFlattenedTools.mockReturnValue([{
+      toolkitId: memoryTool.toolkit_id,
+      toolkitName: 'Knowledge',
+      toolId: memoryTool.tool_id,
+      toolName: memoryTool.name
+    }])
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    coreMocks.getToolFunctions.mockReturnValue(memoryTool.functions)
+    coreMocks.hasRecallMemory.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+
+    await runFreshRequest('My rehearsal is on Friday.')
+    await runFreshRequest('When is my rehearsal?')
+
+    const [empty, populated] = coreMocks.prompt.mock.calls
+    const read = 'structured_knowledge__memory__read'
+
+    expect(toolNames(empty?.[1].tools)).not.toContain(read)
+    expect(toolNames(empty?.[1].tools)).toContain(AGENT_TOOLKIT_LOADER_NAME)
+    expect(toolNames(populated?.[1].tools)).toContain(read)
   })
 
   it('offers a named memory read immediately and leaves writes available through discovery', async () => {
@@ -7719,15 +8298,7 @@ describe('conversation protocol history', () => {
       .mockResolvedValue({ output: answer.message })
 
     const input = 'Update my preferred editor in saved memory.'
-    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
-    const duty = new ReActLLMDuty({ input })
-    Object.assign(duty, {
-      createLLMCaller: () => ({}),
-      buildAgentGrounding: async () => ({}),
-      writeAgentPromptLog: vi.fn()
-    })
-
-    await duty.execute()
+    await runFreshRequest(input)
 
     const [initial, next] = coreMocks.prompt.mock.calls
     expect(opening).toContain('structured_knowledge__memory__read')
@@ -7738,10 +8309,8 @@ describe('conversation protocol history', () => {
     expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
   })
 
-  it('keeps a named specialist on the discovery prompt when several operations are available', async () => {
-    vi.spyOn(CONFIG_STATE.getModelState(), 'getAgentTarget').mockReturnValue({
-      provider: LLMProviders.OpenAI, model: 'gpt-6-sol'
-    })
+  it.each(['named', 'discovered', 'indexed'])('uses specialist guidance when a capability is %s and selected', async (route) => {
+    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
       { toolkitId: 'calendar', toolkitName: 'Calendar', toolId: 'events', toolName: 'Events' }
@@ -7752,30 +8321,68 @@ describe('conversation protocol history', () => {
       ? { list: operation, add: operation }
       : { read: fileTool.functions.read })
     coreMocks.prompt.mockReset()
-      .mockResolvedValueOnce({ output: '', toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
+    if (route === 'indexed') {
+      coreMocks.prompt.mockResolvedValueOnce({
+        output: '',
+        toolCalls: [toolCall('index', AGENT_TOOLKIT_LOADER_NAME, {})]
+      })
+    }
+
+    if (route === 'discovered') {
+      vi.spyOn(agentCatalog, 'searchAgentCatalog').mockResolvedValue(JSON.stringify({
+        tools: [{ id: 'calendar.events', state: 'ready' }]
+      }))
+      coreMocks.prompt.mockResolvedValueOnce({
+        output: '', toolCalls: [toolCall('lookup', agentCatalog.CATALOG_SEARCH_TOOL_NAME, { query: 'events' })]
+      })
+    }
+
+    coreMocks.prompt.mockResolvedValueOnce({
+      output: '', toolCalls: [toolCall('load', AGENT_TOOLKIT_LOADER_NAME, {
         toolkit_id: 'calendar', functions: ['events.list']
-      })] })
-      .mockResolvedValue({ output: answer.message })
-    const input = 'Check the calendar.'
-    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
-    const duty = new ReActLLMDuty({ input })
-    Object.assign(duty, {
-      createLLMCaller: () => ({}),
-      buildAgentGrounding: async () => ({}),
-      writeAgentPromptLog: vi.fn()
-    })
+      })]
+    }).mockResolvedValue({ output: answer.message })
+    const input = route === 'named' ? 'Check the calendar.' : 'Find the next meeting for the project in notes.txt.'
+    await runFreshRequest(input)
 
-    await duty.execute()
+    const initial = coreMocks.prompt.mock.calls[0]
+    const loaded = coreMocks.prompt.mock.calls.at(-1)
+    const read = expect.objectContaining({ function: expect.objectContaining({ name: 'file_system__file__read' }) })
 
-    const [initial, next] = coreMocks.prompt.mock.calls
-    expect(initial?.[1].tools).not.toContainEqual(expect.objectContaining({
-      function: expect.objectContaining({ name: 'file_system__file__read' })
-    }))
-    expect(next?.[1].tools).toContainEqual(expect.objectContaining({
+    expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
+    if (route === 'discovered') {
+      const afterSearch = coreMocks.prompt.mock.calls[1]
+
+      expect(initial?.[1].tools).toContainEqual(read)
+      expect(afterSearch?.[0].slice(0, initial?.[0].length)).toEqual(initial?.[0])
+      expect(afterSearch?.[0]).toContainEqual(expect.objectContaining({
+        role: 'tool', toolName: agentCatalog.CATALOG_SEARCH_TOOL_NAME
+      }))
+      expect(afterSearch?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
+      expect(afterSearch?.[1].tools).toEqual(initial?.[1].tools)
+      expect(loaded?.[1].systemPrompt).not.toBe(initial?.[1].systemPrompt)
+    } else if (route === 'indexed') {
+      const afterIndex = coreMocks.prompt.mock.calls[1]
+      const opening = toolNames(initial![1].tools)
+
+      expect(opening).not.toContain(AGENT_PLAN_TOOL_NAME)
+      expect(afterIndex?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
+      expect(afterIndex?.[0]).toContainEqual(expect.objectContaining({
+        role: 'tool',
+        toolName: AGENT_TOOLKIT_LOADER_NAME,
+        addedToolNames: [AGENT_PLAN_TOOL_NAME]
+      }))
+      expect(toolNames(afterIndex![1].tools)).toContain(AGENT_PLAN_TOOL_NAME)
+      expect(toolNames(afterIndex![1].tools).filter((name) => name !== AGENT_PLAN_TOOL_NAME)).toEqual(opening)
+      expect(loaded?.[1].systemPrompt).not.toBe(initial?.[1].systemPrompt)
+    } else {
+      expect(initial?.[1].tools).not.toContainEqual(read)
+      expect(loaded?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
+    }
+
+    expect(loaded?.[1].tools).toContainEqual(expect.objectContaining({
       function: expect.objectContaining({ name: 'calendar__events__list' })
     }))
-    expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
-    expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
   })
 
   it('reuses completed tool exchanges and catalog order while appending unseen chat', async () => {
@@ -7964,7 +8571,8 @@ describe('agent automatic compaction', () => {
     })
     coreMocks.getAgentNativeModelCapabilities.mockResolvedValueOnce({ contextWindowTokens: 16_384 })
     const answer = 'The verified receipt is release-42.'
-    const review = JSON.stringify({ completion_review: true, review_instructions: 'Verify the exact receipt against the tool evidence.' })
+    const instructions = 'Verify the exact receipt against the tool evidence.'
+    const review = JSON.stringify({ completion_review: true, proposed_ending: answer })
     const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Report the verified receipt.' }]
     for (let index = 0; index < 8; index += 1) {
       transcript.push(
@@ -7983,7 +8591,7 @@ describe('agent automatic compaction', () => {
     const duty = new ReActLLMDuty({ input: 'Report the verified receipt.' })
     Object.assign(duty, { writeAgentPromptLog: vi.fn() })
 
-    await duty['callAgentModel'](transcript, 'Follow the review instructions.', tools, {
+    await duty['callAgentModel'](transcript, instructions, tools, {
       isRecoveryAttempt: false, isCompletionReview: true,
       isCompletionReviewRetry: true, isContextRecoveryAttempt: true
     }, {
@@ -7998,6 +8606,7 @@ describe('agent automatic compaction', () => {
     expect(messages).toContainEqual({ role: 'assistant', content: answer })
     expect(messages).toContainEqual({ role: 'user', content: review })
     expect(messages.at(-1)).toEqual({ role: 'user', content: review })
+    expect(params.systemPrompt).toContain(instructions)
     expect(JSON.stringify(messages)).toContain('/tmp/receipt.log')
     expect(params.tools).toEqual(tools)
     expect(params.toolChoice).toBe('none')
@@ -8062,6 +8671,28 @@ describe('agent automatic compaction', () => {
     const compacted: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Retained summary.' }]
     appendAgentRuntimeContext(compacted, state)
     expect(compacted.at(-1)).toMatchObject({ runtimeContext: state })
+  })
+
+  it('omits inactive guidance until needed and explicitly clears it after use', () => {
+    const transcript: AgentToolTranscriptMessage[] = [{ role: 'user', content: 'Check my calendar.' }]
+    const inactive = { connection_guidance: '', active_skill: null }
+    const snapshot = {
+      temporary_context: [], temporary_context_has_more: false, remaining_operational_iterations: 0
+    }
+
+    appendAgentRuntimeContext(transcript, { ...inactive, tool_guidance: {}, ...snapshot })
+    const opening = transcript.at(-1)
+    expect(opening?.role === 'user' && opening.runtimeContext).toEqual(snapshot)
+
+    appendAgentRuntimeContext(transcript, {
+      connection_guidance: 'Connect the calendar first.',
+      active_skill: { name: 'schedule', instructions: 'Check for conflicts.' }
+    })
+    const prefix = structuredClone(transcript)
+
+    appendAgentRuntimeContext(transcript, inactive)
+    expect(transcript.slice(0, -1)).toEqual(prefix)
+    expect(transcript.at(-1)).toMatchObject({ runtimeContext: inactive })
   })
 
   it('deduplicates turn grounding and revokes temporary state without rewriting the cached prefix', async () => {

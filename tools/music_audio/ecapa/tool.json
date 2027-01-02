@@ -3,10 +3,10 @@
   "tool_id": "ecapa",
   "toolkit_id": "music_audio",
   "name": "ECAPA",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Classify speaker gender from audio with ECAPA-TDNN.",
   "icon_name": "voice-recognition-line",
-  "distribution": "built-in",
+  "distribution": "extension",
   "maintenance": "official",
   "maintainers": [
     {

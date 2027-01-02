@@ -1,6 +1,6 @@
 import type { OpenAITool } from '@/core/llm-manager/types'
 import { TOOLKIT_REGISTRY } from '@/core'
-import { BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL, ToolExecutionTarget } from '@@/bridges/runtime/contracts/device-execution'
+import { BROWSER_USE_DEVICE_TOOL, COMPUTER_USE_DEVICE_TOOL } from '@@/bridges/runtime/contracts/device-execution'
 import {
   normalizeSearchText, prepareSearchQuery, rankSearchFields, SearchRank
 } from '@/helpers/search-helper'
@@ -34,6 +34,26 @@ export function createCatalogSearchTool(): OpenAITool {
       }
     }
   }
+}
+
+/**
+ * Built-in packages can serve native skills without exposing agent functions.
+ * Check the same runtime and model constraints used by toolkit discovery.
+ */
+function getNativeUnavailableReason(id: string): string | undefined {
+  const [toolkitId, toolId] = id.split('.') as [string, string]
+  const availability = TOOLKIT_REGISTRY.getToolAvailability(toolkitId, toolId)
+
+  if (!availability.available) {
+    return availability.reason ?? 'Required tool settings are missing.'
+  }
+
+  const functions = TOOLKIT_REGISTRY.getToolFunctions(toolkitId, toolId, { forAgent: true })
+  if (!functions || !Object.keys(functions).length) {
+    return 'This tool exposes no functions to the current agent.'
+  }
+
+  return undefined
 }
 
 /**
@@ -88,17 +108,16 @@ export async function searchAgentCatalog(input: Record<string, unknown>): Promis
   return JSON.stringify({
     tools: matches.map(({ tool }) => {
       const state = getCatalogToolState(tool)
-      const [toolkitId, toolId] = tool.id.split('.')
-      const availability = state === CatalogToolState.Ready && toolkitId && toolId &&
-        TOOLKIT_REGISTRY.getToolExecutionTarget(toolkitId, toolId) === ToolExecutionTarget.Device
-        ? TOOLKIT_REGISTRY.getToolAvailability(toolkitId, toolId) : undefined
+      const reason = state === CatalogToolState.Ready && tool.kind === 'native'
+        ? getNativeUnavailableReason(tool.id)
+        : undefined
 
       return {
         id: tool.id, name: tool.name.slice(0, MAXIMUM_RESULT_NAME_LENGTH), description: tool.description,
-        kind: tool.kind, state: availability?.available === false ? 'unavailable' : state,
+        kind: tool.kind, state: reason ? 'unavailable' : state,
         restricted: isCatalogToolRestricted(tool),
-        ...(availability?.reason ? { reason: tool.id === selected?.id && deviceSetupInstruction
-          ? deviceSetupInstruction : availability.reason } : {})
+        ...(reason ? { reason: tool.id === selected?.id && deviceSetupInstruction
+          ? deviceSetupInstruction : reason } : {})
       }
     }),
     has_more: ranked.length > matches.length,

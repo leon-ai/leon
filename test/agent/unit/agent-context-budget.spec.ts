@@ -3,8 +3,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildBoundedToolObservation,
-  completeCommandEvidence,
-  isCompleteFileInventory,
   prepareAgentModelContext,
   projectCommandSession,
   projectImplicitSourcePage,
@@ -14,6 +12,10 @@ import {
   retainRecentToolImages,
   reuseToolContext
 } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-context-budget'
+import {
+  completeCommandEvidence,
+  completeFileInventory
+} from '@/core/llm-manager/llm-duties/react-llm-duty/agent-evidence'
 import { DesktopInteractionLoop } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-interaction-loop'
 import { AGENT_PLAN_TOOL_NAME, AGENT_SKILL_TOOL_NAME } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-constants'
 import { isNativeDesktopTurn, projectDesktopAgentContext, resumeDesktopContext } from '@/core/llm-manager/llm-duties/react-llm-duty/desktop-focus'
@@ -1488,9 +1490,42 @@ describe('agent context budget', () => {
       status: 'success', execution: { state: 'completed' }, data: { output: { result } }
     }
 
-    expect(isCompleteFileInventory(observation)).toBe(true)
+    expect(completeFileInventory(observation)).toEqual(result)
     result.files.pop()
-    expect(isCompleteFileInventory(observation)).toBe(false)
+    expect(completeFileInventory(observation)).toBeNull()
+  })
+
+  it('keeps provenance, expiry and correction IDs visible without repeating search inputs', () => {
+    const hit = {
+      id: 'visit', content: 'Staying in Nantes', expiresAt: '2027-05-23T00:00:00Z',
+      sourceType: 'explicit_user', sourceRef: 'session:visit', excerpted: false
+    }
+    const external = { ...hit, id: 'other', sourcePath: 'calendar.md', excerpted: true }
+    const data = {
+      query: 'visit', tokenBudget: 500, omittedCandidateCount: 1,
+      hits: [{ ...hit, sourcePath: 'memory-db://visit' }, external]
+    }
+    const observation = {
+      status: 'success', data: { output: { result: { success: true, data } } }
+    }
+    const read = (result: object): AgentToolTranscriptMessage => ({
+      role: 'tool', toolName: 'structured_knowledge__memory__read',
+      toolCallId: 'lookup', content: JSON.stringify(result)
+    })
+    const original = read(observation)
+    const [view] = reuseToolContext([original])
+
+    expect(JSON.parse(view!.content as string)).toEqual({
+      success: true, data: { omittedCandidateCount: 1, hits: [hit, external] }
+    })
+    expect(original).toEqual(read(observation))
+
+    const recovery = [
+      read({ ...observation, status: 'error', message: 'Index unavailable' }),
+      read({ ...observation, observation_compacted: true, output_log_path: '/logs/lookup' }),
+      read({ ...observation, execution: { id: 'live', state: 'running' } })
+    ]
+    expect(reuseToolContext(recovery)).toEqual(recovery)
   })
 
   it('shares repeated file prefixes without changing order, path spelling or retained records', () => {
@@ -1506,6 +1541,7 @@ describe('agent context budget', () => {
           output: {
             result: {
               files: entries, truncated: false,
+              retainedOutput: { path: '/internal/inventory.json' },
               summary: { complete: true, returnedRecords: entries.length },
               preview: { truncated: false }
             }
@@ -1520,6 +1556,7 @@ describe('agent context budget', () => {
 
     expect(groups.flatMap(({ directory, names }) => names.map((name) => directory + name))).toEqual(paths)
     expect(projected.execution).toEqual({ id: 'original', state: 'completed' })
+    expect(projected.data.output.result.retainedOutput).toBeUndefined()
     expect(original).toEqual(inventory(files))
 
     const encoded = inventory([...files, { bytes: '/w==' }])
@@ -1607,6 +1644,32 @@ describe('agent context budget', () => {
     expect(projected[2]!.content.length).toBeLessThan(fullResult.length)
     expect(projected[4]).toEqual(transcript[4])
     expect(projectSettledAgentEvidence(projected, true)).toBe(projected)
+  })
+
+  it('preserves shared sources when shortening saved results would expand the active request', () => {
+    const shared: AgentToolTranscriptMessage[] = []
+    const independent: AgentToolTranscriptMessage[] = []
+    const content = 'Observe the current policy. '.repeat(320)
+
+    for (let index = 0; index < 16; index += 1) {
+      const id = `read-${index}`
+      for (const transcript of [shared, independent]) {
+        const modelContextId = transcript === shared ? 'policy' : id
+        appendToolExchange(transcript, id, JSON.stringify({
+          status: 'success',
+          output_log_path: `/archive/${id}`,
+          data: { output: { result: { modelContextId, content } } }
+        }))
+      }
+    }
+
+    expect(projectSettledAgentEvidence(shared)).toBe(shared)
+    const reduced = projectSettledAgentEvidence(independent)
+    expect(JSON.parse(reduced[1]!.content)).toMatchObject({
+      output_log_path: '/archive/read-0',
+      observation_compacted: true
+    })
+    expect(reduced.at(-1)).toEqual(independent.at(-1))
   })
 
   it('bounds accumulated older results while keeping exact sources and current evidence', () => {

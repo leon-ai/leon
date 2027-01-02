@@ -116,7 +116,7 @@ describe('memory lifecycle', () => {
     await remember('The workshop entrance was closed last year.', { scope: 'discussion' })
 
     expect(await manager.getOpeningFacts('Where is the workshop entrance?')).toEqual([
-      { content: current.content, source: 'explicit_user' }
+      { id: current.id, content: current.content, source: 'explicit_user' }
     ])
     expect(await manager.getOpeningFacts('Is the shop on the way?')).toEqual([])
     repository.softDeleteById(current.id)
@@ -124,17 +124,70 @@ describe('memory lifecycle', () => {
     expect(state.prompt).not.toHaveBeenCalled()
   })
 
+  it('keeps the facts without a correction ID when several notes match or the ID would crowd out evidence', async () => {
+    const long = await remember('Workshop directions: '.padEnd(1_130, 'x'))
+    const query = 'What are the workshop directions?'
+
+    expect(await manager.getOpeningFacts(query)).toEqual([
+      { content: long.content, source: 'explicit_user' }
+    ])
+
+    const first = await remember('My violin lessons are at the music school.')
+    const second = await remember('I take extra violin lessons on Saturdays.')
+    const lessons = await manager.getOpeningFacts('Where are my violin lessons?')
+
+    expect(lessons).toHaveLength(2)
+    expect(lessons).toEqual(expect.arrayContaining([
+      { content: first.content, source: 'explicit_user' },
+      { content: second.content, source: 'explicit_user' }
+    ]))
+  })
+
+  it('uses a distinctive inflection only when it points to one current fact', async () => {
+    const current = await remember('My rehearsals are at the Civic Center.')
+    const query = 'Where is my rehearsal?'
+
+    expect(await manager.getOpeningFacts(query)).toEqual([
+      { id: current.id, content: current.content, source: 'explicit_user' }
+    ])
+    await remember('Summer rehearsals are at the park.')
+    expect(await manager.getOpeningFacts(query)).toEqual([])
+    const context = path.join(state.root, 'context')
+    await fs.promises.mkdir(context, { recursive: true })
+    await fs.promises.writeFile(path.join(context, 'OWNER.md'), '## Preferences\n- I prefer morning rehearsals.')
+
+    expect(await manager.getOpeningFacts(query)).toEqual([
+      { content: 'I prefer morning rehearsals.', source: 'OWNER.md' }
+    ])
+    expect(state.prompt).not.toHaveBeenCalled()
+  })
+
+  it('uses a short exact term with corroborating inflections only for a unique preference', async () => {
+    const current = await remember('Show Luna dates in lists.')
+    const query = 'List each Luna date.'
+
+    expect(await manager.getOpeningFacts('Showing a Nova date as a list.')).toEqual([])
+    expect(await manager.getOpeningFacts('Show a Nova date.')).toEqual([])
+    expect(await manager.getOpeningFacts(query)).toEqual([
+      { id: current.id, content: current.content, source: 'explicit_user' }
+    ])
+
+    await remember('For Luna, sort lists of dates by venue.')
+    expect(await manager.getOpeningFacts(query)).toEqual([])
+    expect(state.prompt).not.toHaveBeenCalled()
+  })
+
   it('uses older notes only for an unambiguous match missing from recent context', async () => {
     const location = await remember('My ceramics workshop meets at Linden Hall.')
     await remember('The visiting ceramics workshop meets at River Hall.')
-    await remember('The choir rehearsal is at Cedar Lodge.')
+    const choir = await remember('The choir rehearsal is at Cedar Lodge.')
 
     for (let i = 0; i < 50; i++) {
       await remember(`Archive box ${i} contains my project receipts.`)
     }
 
     expect(await manager.getOpeningFacts('Where is choir rehearsal?')).toEqual([
-      { content: 'The choir rehearsal is at Cedar Lodge.', source: 'explicit_user' }
+      { id: choir.id, content: choir.content, source: 'explicit_user' }
     ])
     expect(await manager.getOpeningFacts('What is my rehearsal budget?')).toEqual([])
     expect(await manager.getOpeningFacts('Where does my ceramics workshop meet?')).toEqual([])
@@ -144,7 +197,7 @@ describe('memory lifecycle', () => {
     })
 
     expect(await manager.getOpeningFacts('Where does my ceramics workshop meet?')).toEqual([
-      { content: current.content, source: 'explicit_user' }
+      { id: current.id, content: current.content, source: 'explicit_user' }
     ])
   })
 
@@ -458,7 +511,10 @@ describe('memory lifecycle', () => {
     }] } })
     expect(await manager.saveMemoryCandidatesFromTurn('My quiet work sessions are now in the evening.', 'Noted.', Date.now())).toBe(1)
     expect(repository.getActiveMemoryItem(old.id)).toBeNull()
-    expect(state.prompt.mock.calls[0]?.[0]).toContain(old.id)
+    const [prompt, options] = state.prompt.mock.calls[0]!
+    expect(prompt).toContain(old.id)
+    expect(prompt).not.toContain('forgetItemId')
+    expect(options.data.properties.items.items.properties).not.toHaveProperty('forgetItemId')
     state.prompt.mockResolvedValueOnce({ output: { items: [{ sourceSubject: 'owner', subject: 'owner',
       content: 'Owner lives in Lyon.', evidence: 'I moved to Lyon.'
     }] } })
@@ -489,6 +545,32 @@ describe('memory lifecycle', () => {
     }] } })
     expect(await manager.saveMemoryCandidatesFromTurn('Caldera contact is Tomas.', 'Noted.', current.updatedAt - 1)).toBe(0)
     expect(repository.getActiveMemoryItem(current.id)?.content).toBe('Caldera contact is Nora.')
+  })
+
+  it('orders inferred corrections by the owner turns when both saves finish later', async () => {
+    const first = Date.now() - 2_000
+    const saveContact = async (
+      name: string,
+      sentAt: number,
+      supersedesItemId?: string
+    ): Promise<number> => {
+      const message = `Caldera contact is ${name}.`
+      state.prompt.mockResolvedValueOnce({ output: { items: [{
+        sourceSubject: 'owner', subject: 'owner', content: message,
+        evidence: message, supersedesItemId
+      }] } })
+
+      return manager.saveMemoryCandidatesFromTurn(message, 'Noted.', sentAt)
+    }
+
+    expect(await saveContact('Mira', first)).toBe(1)
+    const original = repository.listPersistentMirrorRecords()[0]!
+    expect(await saveContact('Nora', first + 1_000, original.id)).toBe(1)
+
+    const current = repository.listPersistentMirrorRecords()[0]!
+    expect(await saveContact('Tomas', first + 500, current.id)).toBe(0)
+    expect(repository.listPersistentMirrorRecords().map((record) => record.content))
+      .toEqual(['Caldera contact is Nora.'])
   })
 
   it('validates the correction version inside its write transaction', async () => {
@@ -533,7 +615,7 @@ describe('memory lifecycle', () => {
     expect(repository.getActiveMemoryItem(current.id)?.content).toBe(current.content)
   })
 
-  it('retains independent temporary circumstances from every turn in a batch', async () => {
+  it('retains independent facts without requesting record IDs for a batch with no saved memories', async () => {
     const sentAt = Date.now() - 1_000
     state.prompt.mockResolvedValueOnce({ output: { items: [
       { sourceSubject: 'owner', subject: 'owner', turnIndex: 0, scope: 'temporary', content: 'Owner is visiting Lyon.', evidence: 'I am visiting Lyon.' },
@@ -543,6 +625,14 @@ describe('memory lifecycle', () => {
       { userMessage: 'I am visiting Lyon.', assistantMessage: 'Noted.', sentAt },
       { userMessage: 'My connection is slow this week.', assistantMessage: 'Noted.', sentAt }
     ])).toEqual([1, 1])
+    const [prompt, options] = state.prompt.mock.calls[0]!
+    const fields = options.data.properties.items.items.properties
+    expect(fields).toHaveProperty('turnIndex')
+    for (const field of ['supersedesItemId', 'forgetItemId']) {
+      expect(fields).not.toHaveProperty(field)
+      expect(prompt).not.toContain(field)
+    }
+
     expect(repository.listTemporaryItems(DEFAULT_TEMPORARY_MEMORY_POLICY.maxItems)).toHaveLength(2)
   })
 
@@ -792,6 +882,25 @@ describe('memory lifecycle', () => {
     expect(await manager.getTemporaryLocation()).toEqual({ city: '株洲', country: 'China' })
   })
 
+  it('keeps the stated expiry instant and rejects invalid dates without extending a temporary fact', async () => {
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+    const offset = new Date(Date.parse(expiresAt) + 2 * 3_600_000).toISOString().replace('Z', '+02:00')
+    const evidence = 'The studio is closed until tomorrow.'
+    const item = {
+      sourceSubject: 'other', subject: 'other',
+      scope: 'temporary', content: evidence, evidence
+    }
+    state.prompt
+      .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt: 'unknown' }] } })
+      .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt: expiresAt.slice(0, -1) }] } })
+      .mockResolvedValueOnce({ output: { items: [{ ...item, expiresAt: offset }] } })
+
+    expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Noted.', Date.now())).toBe(0)
+    expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Noted.', Date.now())).toBe(0)
+    expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Noted.', Date.now())).toBe(1)
+    expect(await manager.getTemporaryContext()).toMatchObject([{ expiresAt }])
+  })
+
   it('reads structured location independently of prompt limits without interpreting travel text', async () => {
     await remember('Next month I will visit Madrid.', {
       scope: 'temporary', metadata: { evidence: 'Next month I will visit Madrid.' }
@@ -855,6 +964,18 @@ describe('memory lifecycle', () => {
     }
   )
 
+  it('never saves a request to end a persistent record as a new fact', async () => {
+    const record = await remember('Caldera invoices are weekly.')
+    const evidence = 'Forget the Caldera billing schedule.'
+    state.prompt.mockResolvedValueOnce({ output: { items: [{
+      sourceSubject: 'owner', subject: 'owner', scope: 'persistent',
+      content: evidence, evidence, forgetItemId: record.id
+    }] } })
+
+    expect(await manager.saveMemoryCandidatesFromTurn(evidence, 'Understood.', Date.now())).toBe(0)
+    expect(repository.listPersistentMirrorRecords()).toEqual([expect.objectContaining({ id: record.id })])
+  })
+
   it('uses fresh background evidence to correct or end an existing temporary situation', async () => {
     const first = await remember('Staying in Lyon.', {
       scope: 'temporary', metadata: { evidence: 'Staying in Lyon.' }
@@ -873,6 +994,9 @@ describe('memory lifecycle', () => {
       scope: 'temporary', content: end, evidence: end, forgetItemId: current.id
     }] } })
     expect(await manager.saveMemoryCandidatesFromTurn(end, 'Noted.', Date.now() + 2_000)).toBe(1)
+    const [prompt, options] = state.prompt.mock.calls[1]!
+    expect(prompt).toContain(current.id)
+    expect(options.data.properties.items.items.required).toContain('forgetItemId')
     expect(await manager.getTemporaryContext()).toEqual([])
     expect(repository.getActiveMemoryItem(first.id)).toBeNull()
   })

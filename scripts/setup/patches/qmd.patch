@@ -1,0 +1,20 @@
+diff --git a/dist/llm.js b/dist/llm.js
+--- a/dist/llm.js
++++ b/dist/llm.js
+@@ -45,5 +45,5 @@
+     }
+ }
+-import { homedir } from "os";
++import { availableParallelism, homedir } from "os";
+ import { dirname, join } from "path";
+ import { accessSync, constants, existsSync, mkdirSync, statSync, unlinkSync, readdirSync, readFileSync, writeFileSync, openSync, readSync, closeSync } from "fs";
+@@ -1000,4 +1000,9 @@
+                 noGpuAccelerationWarningShown = true;
+                 process.stderr.write("QMD Warning: no GPU acceleration, running on CPU (slow). Run 'qmd doctor' for device diagnostics.\n");
++            }
++            // Native core detection can see the host even when CPU affinity limits this process.
++            const available = availableParallelism();
++            if (available < (llama.maxThreads || llama.cpuMathCores)) {
++                llama.maxThreads = available;
+             }
+             this.llama = llama;
