@@ -24,6 +24,7 @@ import { EXPERIENCE_PREFIX, ExperienceLoadLimit } from '@/core/experience-manage
 import { runWithConversationSession } from '@/core/session-manager/session-context'
 import { runWithTurnClient } from '@/core/leon-interface/turn-client'
 import { ConversationSessionManager } from '@/core/session-manager'
+import { DeferredToolLoading, type AgentToolLoading } from '@/core/llm-manager/llm-model-catalog'
 import { ReActLLMDuty } from '@/core/llm-manager/llm-duties/react-llm-duty'
 import type { AgentRunProgressEvent } from '@/core/llm-manager/llm-duties/react-llm-duty/agent-types'
 import Persona from '@/core/llm-manager/persona'
@@ -138,6 +139,7 @@ const coreMocks = vi.hoisted(() => ({
   consumeLastProviderErrorMessage: vi.fn(),
   prepareAgentTranscript: vi.fn(async (transcript: AgentToolTranscriptMessage[]) => transcript),
   getAgentNativeModelCapabilities: vi.fn<() => Promise<{
+    agentToolLoading?: AgentToolLoading
     contextWindowTokens?: number | undefined
     reasoningEffortLevels?: readonly string[]
   }>>().mockResolvedValue({})
@@ -7983,6 +7985,9 @@ describe('conversation protocol history', () => {
   }
 
   beforeEach(() => {
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValue({
+      agentToolLoading: { mode: DeferredToolLoading.AdditionalTools, supportsOpeningTools: true }
+    })
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'leon-conversation-history-'))
     const sessionState = new AgentSessionState()
     store = new ContextStateStore<AgentConversationState | null>(
@@ -7994,6 +7999,7 @@ describe('conversation protocol history', () => {
   })
 
   afterEach(() => {
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValue({})
     fs.rmSync(directory, { recursive: true, force: true })
   })
 
@@ -8179,9 +8185,13 @@ describe('conversation protocol history', () => {
 
   async function runFreshRequest(
     input: string,
-    onProgressEvent?: (event: AgentRunProgressEvent) => void
+    onProgressEvent?: (event: AgentRunProgressEvent) => void,
+    history: MessageLog[] = []
   ): Promise<void> {
-    coreMocks.loadConversationLogs.mockResolvedValue([{ ...owner, message: input }])
+    coreMocks.loadConversationLogs.mockResolvedValue([
+      ...history,
+      { ...owner, message: input, sentAt: history.length + 1 }
+    ])
     const duty = new ReActLLMDuty({ input, ...(onProgressEvent ? { onProgressEvent } : {}) })
     Object.assign(duty, {
       createLLMCaller: () => ({}),
@@ -8249,8 +8259,15 @@ describe('conversation protocol history', () => {
     expect(requested?.[1].systemPrompt).toBe(ordinary?.[1].systemPrompt)
   })
 
-  it('keeps the same opening before and after the first saved fact', async () => {
-    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
+  it.each([
+    [LLMProviders.OpenAI, 'gpt-6-sol', DeferredToolLoading.AdditionalTools],
+    [LLMProviders.DeepSeek, 'deepseek-flash', DeferredToolLoading.ToolReferences],
+    [LLMProviders.Anthropic, 'claude-sonnet-5-5', DeferredToolLoading.InlineTools]
+  ] as const)('keeps the same opening before and after the first saved fact on %s', async (provider, model, mode) => {
+    useAgentModel(provider, model)
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValue({
+      agentToolLoading: { mode, supportsOpeningTools: true }
+    })
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
       { toolkitId: memoryTool.toolkit_id, toolkitName: 'Knowledge', toolId: memoryTool.tool_id, toolName: memoryTool.name }
@@ -8298,7 +8315,10 @@ describe('conversation protocol history', () => {
   })
 
   it('defers speculative recall on reference providers until there is a saved record', async () => {
-    useAgentModel(LLMProviders.DeepSeek, 'deepseek-flash')
+    useAgentModel(LLMProviders.Anthropic, 'claude-sonnet-4-6')
+    coreMocks.getAgentNativeModelCapabilities.mockResolvedValue({
+      agentToolLoading: { mode: DeferredToolLoading.ToolReferences, supportsOpeningTools: false }
+    })
     coreMocks.getFlattenedTools.mockReturnValue([{
       toolkitId: memoryTool.toolkit_id,
       toolkitName: 'Knowledge',
@@ -8402,6 +8422,7 @@ describe('conversation protocol history', () => {
   })
 
   it.each(['named', 'discovered', 'indexed'])('uses specialist guidance when a capability is %s and selected', async (route) => {
+    vi.spyOn(AgentSessionState.prototype, 'getConversationStore').mockReturnValue(store)
     useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
@@ -8489,6 +8510,13 @@ describe('conversation protocol history', () => {
     expect(loaded?.[1].tools).toContainEqual(expect.objectContaining({
       function: expect.objectContaining({ name: 'calendar__events__list' })
     }))
+
+    if (route === 'discovered') {
+      await runFreshRequest('Summarize the meeting.', undefined, [{ ...owner, message: input }, answer])
+      const resumed = coreMocks.prompt.mock.calls.at(-1)
+      expect(resumed?.[1].systemPrompt).toBe(loaded?.[1].systemPrompt)
+      expect(resumed?.[1].tools).toEqual(loaded?.[1].tools)
+    }
   })
 
   it('reuses completed tool exchanges and catalog order while appending unseen chat', async () => {

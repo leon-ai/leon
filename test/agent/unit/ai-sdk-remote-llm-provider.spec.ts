@@ -2170,9 +2170,42 @@ describe('AISDKRemoteLLMProvider', () => {
             { type: 'tool_reference', tool_name: TOOL.function.name }
           ]
         })
-        expect(body.messages.at(-1).content[2]).toMatchObject({ type: 'text', text: 'Ready.' })
+        expect(body.messages.at(-1).content.slice(1)).toMatchObject([
+          { type: 'text', text: 'Ready.' },
+          { type: 'text', text: 'Read the latest copy.' }
+        ])
       }
       expect(JSON.stringify(body)).not.toContain('retired_tool')
+
+      const opening = {
+        role: 'user' as const, content: 'Local environment.', runtimeContext: {},
+        addedToolNames: [TOOL.function.name, 'retired_tool']
+      }
+      await provider.runChatCompletion([opening, ...transcript], {
+        ...PARAMS, shouldStream: false, tools: [loader, TOOL], promptCachePhase: AgentPromptPhase.Acting,
+        reasoningMode: 'off'
+      })
+      const replay = JSON.parse(fetch.mock.calls[1]![1].body)
+      expect(JSON.stringify(replay)).not.toContain('retired_tool')
+      if (inline || name === LLMProviders.DeepSeek) {
+        expect(replay.tools).toEqual(body.tools)
+        expect(replay.messages[0]).toMatchObject({
+          role: 'user', content: [{ text: opening.content }, { text: 'Read the source.' }]
+        })
+        expect(replay.messages[1]).toMatchObject({
+          role: 'system',
+          content: [{
+            type: 'tool_addition',
+            tool: inline
+              ? { type: 'tool_definition', definition: { name: TOOL.function.name } }
+              : { type: 'tool_reference', name: TOOL.function.name }
+          }]
+        })
+        expect(replay.messages[2].role).toBe('assistant')
+        expect(replay.messages.at(-1).content[0].content).toBe('Ready.')
+      } else {
+        expect(replay.messages.at(-1)).toEqual(body.messages.at(-1))
+      }
     } finally {
       provider.dispose()
     }
@@ -3472,6 +3505,32 @@ describe('AISDKRemoteLLMProvider', () => {
     expect(response.data.choices[0].message.tool_calls[0]).toMatchObject({
       id: 'call-1', function: { name: 'read_file', arguments: '{"path":"README.md"}' }
     })
+  })
+
+  it('keeps tools directly callable on a DeepSeek gateway without Messages support', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(CHAT_RESPONSE))
+    vi.stubGlobal('fetch', fetch)
+    const provider = new DeepSeekLLMProvider({
+      ...TARGET,
+      provider: LLMProviders.DeepSeek,
+      model: 'deepseek-flash',
+      accountCredentials: { api_key: 'fixture-key', base_url: 'https://gateway.example.test/v1' }
+    })
+
+    try {
+      expect(provider.agentToolLoading).toBeUndefined()
+      await provider.runChatCompletion([
+        { role: 'user', content: 'Local environment.', runtimeContext: {}, addedToolNames: [TOOL.function.name] },
+        { role: 'user', content: 'Read the file.' }
+      ], { ...PARAMS, tools: [TOOL], shouldStream: false, promptCachePhase: AgentPromptPhase.Acting })
+
+      const [url, request] = fetch.mock.calls[0]!
+      expect(String(url)).toBe('https://gateway.example.test/v1/chat/completions')
+      expect(JSON.parse(request.body).tools).toMatchObject([{ function: { name: TOOL.function.name } }])
+      expect(request.body).not.toContain('tool_addition')
+    } finally {
+      provider.dispose()
+    }
   })
 
   it('uses the native DeepSeek SDK for tool turns and Responses for schema-constrained output', async () => {

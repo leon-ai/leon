@@ -44,6 +44,12 @@ export enum DeferredToolLoading {
   ToolReferences = 'tool-references'
 }
 
+export interface AgentToolLoading {
+  mode: DeferredToolLoading
+  // Some endpoints accept new tools only in response to a discovery call.
+  supportsOpeningTools: boolean
+}
+
 export interface LLMModelCatalogEntry {
   provider: LLMProviders
   model: string

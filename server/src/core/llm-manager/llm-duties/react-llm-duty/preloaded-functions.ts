@@ -5,7 +5,7 @@ import {
   COMPUTER_USE_TOOLKIT_ID, COMPUTER_USE_TOOL_ID, CORE_DEVICE_SELECTION
 } from '@@/bridges/runtime/contracts/device-execution'
 import { MEMORY_MANAGER, TOOLKIT_REGISTRY } from '@/core'
-import { DeferredToolLoading } from '@/core/llm-manager/llm-model-catalog'
+import { DeferredToolLoading, type AgentToolLoading } from '@/core/llm-manager/llm-model-catalog'
 import type { OpenAITool } from '@/core/llm-manager/types'
 import type { OpeningFact } from '@/core/memory-manager/memory-manager'
 import { FileHelper, PDF_FILE_EXTENSION } from '@/helpers/file-helper'
@@ -152,7 +152,7 @@ interface DefaultPreloadOptions {
   temporaryContextHasMore: boolean
   selectedDevice: string | undefined
   isLocalModel: boolean
-  loading: DeferredToolLoading | undefined
+  loading: AgentToolLoading | undefined
   estimateTokens: EstimateTokens
 }
 
@@ -180,7 +180,7 @@ export async function preloadDefaultFunctions(
   }
 
   const unbound = catalog.loadedToolkitIds.size === 0
-  const followUp = options.restoreLocalFiles && hasOnlyCompactTools(catalog)
+  const followUp = options.restoreCompactTools || (options.restoreLocalFiles && hasOnlyCompactTools(catalog))
   const localDevice = !selectedDevice || selectedDevice === CORE_DEVICE_SELECTION
   const namedMemory = selection?.toolkitId === KNOWLEDGE_TOOLKIT &&
     selection.toolIds?.length === 1 && selection.toolIds[0] === MEMORY_TOOL
@@ -191,7 +191,7 @@ export async function preloadDefaultFunctions(
   // replacing the opening catalog. Leave other named tools to discovery.
   const canPreload = fresh && localDevice && !isLocalModel
   const canChooseDefaults = canPreload && unbound
-  const canAppend = loading === DeferredToolLoading.AdditionalTools || loading === DeferredToolLoading.InlineTools
+  const canAppend = loading?.supportsOpeningTools === true
   const canAppendDefaults = canChooseDefaults && canAppend
   const allowsFileTools = !selection || selection.toolkitId === FILE_TOOLKIT ||
     (namedMemory && canAppendDefaults)
@@ -210,7 +210,7 @@ export async function preloadDefaultFunctions(
 
   // An empty store has no durable evidence for a speculative lookup.
   // Explicit selections and ordinary discovery still support all scopes.
-  const references = loading === DeferredToolLoading.ToolReferences && !fileLoader
+  const references = loading?.mode === DeferredToolLoading.ToolReferences && !fileLoader
   const implicitRecall = canChooseDefaults && !selection &&
     (references || Boolean(canAppendDefaults && fileLoader && !hasWorkspace)) &&
     await MEMORY_MANAGER.hasRecallMemory()
@@ -252,7 +252,7 @@ export async function preloadDefaultFunctions(
 
   // Keep the shared file and recall prefix. Only append a write when the
   // owner can correct a known note without a discovery or lookup round.
-  if (openingMemory.length && loading === DeferredToolLoading.AdditionalTools &&
+  if (openingMemory.length && canAppend &&
       openingFacts.some((fact) => fact.id)) {
     const candidate = buildAgentToolkitPreload(catalog, KNOWLEDGE_TOOLKIT, MEMORY_FUNCTIONS)
     const added = candidate.tools.slice(catalog.tools.length)

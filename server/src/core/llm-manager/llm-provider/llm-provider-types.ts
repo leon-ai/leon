@@ -1,3 +1,4 @@
+import type { AgentToolLoading } from '../llm-model-catalog'
 import {
   LLMDuties,
   type CompletionParams,
@@ -73,6 +74,7 @@ export interface PromptAbortError extends Error {
  * Runtime capabilities used by the provider coordinator.
  */
 export interface Provider {
+  agentToolLoading?: AgentToolLoading | undefined
   modelName?: string
   usesChatGPTSubscription?: boolean
   videoInspectionTool?: string | undefined

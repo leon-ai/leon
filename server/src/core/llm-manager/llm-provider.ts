@@ -89,6 +89,7 @@ export default class LLMProvider {
    * Returns the active agent model's native capabilities for request preparation.
    */
   public async getAgentNativeModelCapabilities(): Promise<{
+    agentToolLoading: Provider['agentToolLoading']
     usesChatGPTSubscription: boolean
     videoInspectionTool: string | undefined
     contextWindowTokens: number | undefined
@@ -98,6 +99,7 @@ export default class LLMProvider {
     const provider = await this.resolveProviderForDuty(LLMDuties.ReAct)
 
     return {
+      agentToolLoading: provider?.agentToolLoading,
       usesChatGPTSubscription: provider?.usesChatGPTSubscription === true,
       videoInspectionTool: provider?.videoInspectionTool,
       contextWindowTokens: provider?.nativeContextWindowTokens,

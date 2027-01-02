@@ -64,7 +64,6 @@ import {
 } from '@/core/llm-manager/types'
 import { CONFIG_STATE } from '@/core/config-states/config-state'
 import {
-  DeferredToolLoading,
   getLLMModelCatalogEntry,
   getLLMModelDefaultReasoning,
   getLowestEnabledReasoning,
@@ -777,7 +776,7 @@ export class ReActLLMDuty extends LLMDuty {
       this.usesChatGPTSubscription = native?.usesChatGPTSubscription === true
 
       const selectedDevice = getSelectedDevice()
-      const loading = getLLMModelCatalogEntry(target.provider, target.model)?.deferredToolLoading
+      const loading = native?.agentToolLoading
       const fresh = !loadedState && transcript.length === 1
       const hasWorkspace = Boolean(asRecord(grounding['workspace_context'])?.['id'])
 
@@ -806,7 +805,7 @@ export class ReActLLMDuty extends LLMDuty {
       const localInstructions = hasWorkspace
         ? `${RECENT_FILES}\n${LOCAL_FILE_SYSTEM_PROMPT}`
         : LOCAL_FILE_SYSTEM_PROMPT
-      const fileSystemPrompt = fileLoader
+      const fileSystemPrompt = fileLoader && (!conversationState || conversationState.localFileTurn)
         ? PERSONA.getCompactDutySystemPrompt(localInstructions, {
             profile: 'lean',
             includePersonality: true,
@@ -814,19 +813,22 @@ export class ReActLLMDuty extends LLMDuty {
             includeRuntimeContext: false
           })
         : undefined
-      let localFileTurn = Boolean(fileLoader)
+      let localFileTurn = Boolean(fileSystemPrompt)
 
       // Preserve the first tool contracts across discovery. The provider
       // can then attach newly loaded capabilities to their own results.
-      // A restored catalog already contains the default tools. Keep their
-      // opening descriptions until the owner or agent changes scope.
+      // Broader instructions can outlive the local turn. On replay, keep
+      // the original compact schemas separate from specialist additions.
       const openingTools = new Map<string, OpenAITool>()
       let openingFacts = preloadedFunctions.openingFacts
       if (fileLoader) {
+        const discovered = new Set(transcript.flatMap((message) =>
+          message.role === 'tool' ? message.addedToolNames ?? [] : []
+        ))
         openingTools.set(AGENT_TOOLKIT_LOADER_NAME, fileLoader)
         for (const tool of catalog.tools) {
           const callable = catalog.functionsByToolName.get(tool.function.name)
-          if (callable) {
+          if (callable && !discovered.has(tool.function.name)) {
             openingTools.set(tool.function.name, localOpeningTool(tool, callable, compactOpening))
           }
         }
@@ -1021,7 +1023,7 @@ export class ReActLLMDuty extends LLMDuty {
           // Start fresh local chats with the same environment before the owner
           // request. Keep the clock, recall and other turn-specific data after it.
           // Later changes flow through the normal runtime deltas.
-          if (fresh && localFileTurn && loading === DeferredToolLoading.AdditionalTools &&
+          if (fresh && localFileTurn && loading?.supportsOpeningTools &&
               messages === transcript && messages.length === 1) {
             const opening = agentRuntimeMessage({
               ...environment,
@@ -1242,7 +1244,7 @@ export class ReActLLMDuty extends LLMDuty {
       } else if (!this.backgroundTools) {
         // Estimate and compact against the contracts the next turn can reuse.
         const historyPrompt = localFileTurn && fileSystemPrompt ? fileSystemPrompt : agentSystemPrompt
-        const historyTools = localFileTurn ? projectOpeningTools(catalog.tools) : catalog.tools
+        const historyTools = projectOpeningTools(catalog.tools)
 
         this.sessionContextTokens = await ReActLLMDuty.historyManager.saveConversationState(
           {
@@ -1256,7 +1258,7 @@ export class ReActLLMDuty extends LLMDuty {
             toolOrder: catalog.tools.map((tool) => tool.function.name),
             planTracking: catalog.planTracking === true,
             ...(localFileTurn ? { localFileTurn } : {}),
-            ...(localFileTurn && compactOpening ? { compactFileTools: true } : {}),
+            ...(fileLoader && compactOpening ? { compactFileTools: true } : {}),
             ...(catalog.auroraMode ? { auroraMode: catalog.auroraMode } : {})
           },
           StringHelper.normalizeUserFacingText(result.answer),
