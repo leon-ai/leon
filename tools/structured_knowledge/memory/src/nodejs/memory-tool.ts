@@ -553,9 +553,10 @@ export default class MemoryTool extends Tool {
         return []
       }
 
-      const key = JSON.stringify([
-        MemoryTool.lastIndexUpdateAt, mode, query, collections, limit
+      const searchKey = (names: string[], count: number): string => JSON.stringify([
+        MemoryTool.lastIndexUpdateAt, mode, query, names, count
       ])
+      const key = searchKey(collections, limit)
       const previous = completedSearches.get(key)
       if (previous) {
         return previous
@@ -563,7 +564,16 @@ export default class MemoryTool extends Tool {
 
       const stage = `${mode}:${collections.join(',')}`
 
-      // A scoped retry can repeat expensive query expansion after a miss.
+      // A narrower search can recover hits displaced by other collections,
+      // but a completed hybrid search with no candidates displaced nothing.
+      // Keep the scoped lexical lookup and retry hybrid search on errors.
+      if (mode === 'query' && collections.length < collectionNames.length &&
+          completedSearches.get(searchKey(collectionNames, globalLimit))?.length === 0) {
+        retrievalStages.push(`${stage}:covered`)
+
+        return []
+      }
+
       // Remember populated collections only. Another writer may populate an
       // empty collection between the broad search and a scoped retry.
       if (mode === 'query' && !collections.some((name) => populatedCollections.has(name))) {
