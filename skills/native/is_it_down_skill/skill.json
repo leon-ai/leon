@@ -35,7 +35,7 @@
       "parameters": {
         "domain": {
           "type": "string",
-          "description": "The website domain or URL to test, for example github.com."
+          "description": "The website domain or URL to test, for example github.com. A popular website name such as github is also accepted."
         }
       }
     }

@@ -1,1 +1,21 @@
-{}
+{
+  "popular_websites": {
+    "amazon": "amazon.com",
+    "apple": "apple.com",
+    "discord": "discord.com",
+    "facebook": "facebook.com",
+    "github": "github.com",
+    "google": "google.com",
+    "instagram": "instagram.com",
+    "linkedin": "linkedin.com",
+    "microsoft": "microsoft.com",
+    "netflix": "netflix.com",
+    "openai": "openai.com",
+    "reddit": "reddit.com",
+    "stackoverflow": "stackoverflow.com",
+    "twitch": "twitch.tv",
+    "twitter": "twitter.com",
+    "wikipedia": "wikipedia.org",
+    "youtube": "youtube.com"
+  }
+}
