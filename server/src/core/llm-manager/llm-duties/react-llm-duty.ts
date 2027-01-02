@@ -908,6 +908,16 @@ export class ReActLLMDuty extends LLMDuty {
           const temporaryContext = await MEMORY_MANAGER.getTemporaryContextSnapshot()
           options.signal?.throwIfAborted()
           const temporaryDurationMs = performance.now() - temporaryStartedAt
+          // The compact lookup path has no planning prompt. Give both paths
+          // the same evidence and precedence when resolving missing inputs.
+          const temporaryFields = {
+            temporary_context: temporaryContext.entries,
+            temporary_context_has_more: temporaryContext.hasMore,
+            temporary_context_guidance: [
+              temporaryContext.entries.length && 'For low-risk lookups, use the most recent applicable owner evidence, even when indirect. Use only the best-supported interpretation and state uncertain assumptions conditionally. Defaults apply only when that context is absent or has ended.',
+              temporaryContext.hasMore && 'Before using a profile default for a missing current circumstance, read memory with options.scope temporary. Wait for the result before any dependent call. Reuse established facts.'
+            ].filter(Boolean).join(' ') || null
+          }
           const fingerprint = JSON.stringify(temporaryContext.entries)
           if (fingerprint !== this.temporaryContextActivity?.fingerprint &&
             (temporaryContext.entries.length > 0 || this.temporaryContextActivity)) {
@@ -957,8 +967,7 @@ export class ReActLLMDuty extends LLMDuty {
           if (lookupToolName) {
             const { clock } = PERSONA.getDutyRuntimeContextFields()
             appendAgentRuntimeContext(messages, {
-              temporary_context: temporaryContext.entries,
-              temporary_context_has_more: temporaryContext.hasMore,
+              ...temporaryFields,
               persona: { clock },
               tool_guidance: progressiveGuidance
             })
@@ -1002,11 +1011,7 @@ export class ReActLLMDuty extends LLMDuty {
             ...(openingFacts.length || messages.some((message) =>
               message.role === 'user' && message.runtimeContext?.['relevant_facts'])
               ? { relevant_facts: openingFacts } : {}),
-            temporary_context: temporaryContext.entries,
-            temporary_context_has_more: temporaryContext.hasMore,
-            temporary_context_guidance: temporaryContext.hasMore
-              ? 'Before using a profile default for a missing current circumstance, read memory with options.scope temporary. Wait for the result before any dependent call. Reuse established facts.'
-              : null,
+            ...temporaryFields,
             active_experiences: [...this.activeExperiences.values()].map((experience) => ({
               id: experience.id, instructions: experience.instructions
             })),
