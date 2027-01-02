@@ -8316,7 +8316,7 @@ describe('conversation protocol history', () => {
     expect(next?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
   })
 
-  it.each(['named', 'discovered', 'indexed'])('uses specialist guidance when a capability is %s and selected', async (route) => {
+  it.each(['named', 'discovered', 'indexed', 'unavailable'])('keeps specialist guidance tied to the selected capability (%s)', async (route) => {
     useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
     coreMocks.getFlattenedTools.mockReturnValue([
       { toolkitId: 'file_system', toolkitName: 'Files', toolId: 'file', toolName: 'File' },
@@ -8328,10 +8328,12 @@ describe('conversation protocol history', () => {
       ? { list: operation, add: operation }
       : { read: fileTool.functions.read })
     coreMocks.prompt.mockReset()
-    if (route === 'indexed') {
+    if (route === 'indexed' || route === 'unavailable') {
+      const lookup = route === 'indexed' ? {} : { toolkit_id: 'missing' }
+
       coreMocks.prompt.mockResolvedValueOnce({
         output: '',
-        toolCalls: [toolCall('index', AGENT_TOOLKIT_LOADER_NAME, {})]
+        toolCalls: [toolCall('lookup', AGENT_TOOLKIT_LOADER_NAME, lookup)]
       })
     }
 
@@ -8357,14 +8359,15 @@ describe('conversation protocol history', () => {
     const read = expect.objectContaining({ function: expect.objectContaining({ name: 'file_system__file__read' }) })
 
     expect(initial?.[1].systemPrompt).toEqual(expect.any(String))
-    if (route === 'discovered') {
+    if (route === 'discovered' || route === 'unavailable') {
+      const lookup = route === 'discovered' ? agentCatalog.CATALOG_SEARCH_TOOL_NAME : AGENT_TOOLKIT_LOADER_NAME
       const afterSearch = coreMocks.prompt.mock.calls[1]
+      const receipt = afterSearch?.[0].find((message: AgentToolTranscriptMessage) => message.role === 'tool')
 
       expect(initial?.[1].tools).toContainEqual(read)
       expect(afterSearch?.[0].slice(0, initial?.[0].length)).toEqual(initial?.[0])
-      expect(afterSearch?.[0]).toContainEqual(expect.objectContaining({
-        role: 'tool', toolName: agentCatalog.CATALOG_SEARCH_TOOL_NAME
-      }))
+      expect(receipt?.toolName).toBe(lookup)
+      expect(receipt).not.toHaveProperty('addedToolNames')
       expect(afterSearch?.[1].systemPrompt).toBe(initial?.[1].systemPrompt)
       expect(afterSearch?.[1].tools).toEqual(initial?.[1].tools)
       expect(loaded?.[1].systemPrompt).not.toBe(initial?.[1].systemPrompt)

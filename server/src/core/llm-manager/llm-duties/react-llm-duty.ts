@@ -923,8 +923,8 @@ export class ReActLLMDuty extends LLMDuty {
             )
             await this.emitProgress(activity.content, null, activity)
           }
-          // The index unlocks planning without loading a specialist. Keep
-          // the opening prefix until an operation needs broader guidance.
+          // A lookup can return an index or fail without adding any operations.
+          // Preserve the opening prefix until a function needs broader guidance.
           if (localFileTurn && (
             activeSkill || this.activeExperiences.size || this.hasOwnerMessages ||
             temporaryContext.hasMore || catalog.assistedProvider || catalog.auroraMode ||
@@ -933,10 +933,9 @@ export class ReActLLMDuty extends LLMDuty {
             !hasOnlyCompactTools(catalog) ||
             messages.some((message) =>
               message.role === 'tool' && message.toolName === AGENT_TOOLKIT_LOADER_NAME &&
-              !(catalog.planTracking && message.addedToolNames?.length === 1 &&
-                message.addedToolNames[0] === AGENT_PLAN_TOOL_NAME) &&
-              !message.addedToolNames?.some((name) =>
-                COMPACT_MEMORY_FUNCTIONS.has(catalog.functionsByToolName.get(name)?.qualifiedName ?? ''))
+              message.addedToolNames?.some((name) =>
+                name !== AGENT_PLAN_TOOL_NAME &&
+                !COMPACT_MEMORY_FUNCTIONS.has(catalog.functionsByToolName.get(name)?.qualifiedName ?? ''))
             )
           )) {
             localFileTurn = false

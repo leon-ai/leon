@@ -2007,9 +2007,10 @@ export async function runAgentLoop(
           }
         }
         trackedSteps = toolResult.trackedSteps
-        // The compact opening omits the planning schema. Bind it to
-        // discovery so deferred providers can retain the opening prefix.
-        const addedToolNames = params.isLocalFileTurn?.() && toolCall.function.name === AGENT_TOOLKIT_LOADER_NAME
+        // Bind planning to successful discovery so deferred providers
+        // can retain the opening prefix without advertising unavailable tools.
+        const addedToolNames = params.isLocalFileTurn?.() &&
+          toolCall.function.name === AGENT_TOOLKIT_LOADER_NAME && !toolResult.rejected
           ? [AGENT_PLAN_TOOL_NAME, ...(toolResult.addedToolNames ?? [])]
           : toolResult.addedToolNames
         transcript.push({
