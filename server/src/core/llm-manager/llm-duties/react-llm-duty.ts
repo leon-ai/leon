@@ -265,6 +265,21 @@ import {
 } from './react-llm-duty/agent-image-batches'
 
 /**
+ * Measure the snapshot read independently of tool selection and model preparation.
+ */
+async function readTemporaryContext(): Promise<{
+  snapshot: Awaited<ReturnType<typeof MEMORY_MANAGER.getTemporaryContextSnapshot>>
+  createdAt: number
+  durationMs: number
+}> {
+  const createdAt = Date.now()
+  const startedAt = performance.now()
+  const snapshot = await MEMORY_MANAGER.getTemporaryContextSnapshot()
+
+  return { snapshot, createdAt, durationMs: performance.now() - startedAt }
+}
+
+/**
  * Keep the reusable prefix identical for local prefill and the first agent call.
  */
 function getAgentSystemPrompt(prompt: string): string {
@@ -765,7 +780,12 @@ export class ReActLLMDuty extends LLMDuty {
       const loading = getLLMModelCatalogEntry(target.provider, target.model)?.deferredToolLoading
       const fresh = !loadedState && transcript.length === 1
       const hasWorkspace = Boolean(asRecord(grounding['workspace_context'])?.['id'])
+
+      // A bounded lookup can need a fact outside the snapshot. Use the same
+      // evidence for opening tool selection and the first model request.
+      let openingContext = fresh && lookupToolName ? await readTemporaryContext() : undefined
       const preloadedFunctions = await preloadDefaultFunctions(catalog, {
+        temporaryContextHasMore: openingContext?.snapshot.hasMore ?? false,
         input: originalInput,
         selection: matchedSelection,
         canOfferTools: canRouteTools && !this.files?.length && !this.additionalInstructions,
@@ -908,11 +928,13 @@ export class ReActLLMDuty extends LLMDuty {
           const remainingMs = this.runBudget?.remainingMs
           // Keep changing task state after the conversation prefix. Rewriting
           // the system prompt prevents reuse of the history that follows it.
-          const temporaryCreatedAt = Date.now()
-          const temporaryStartedAt = performance.now()
-          const temporaryContext = await MEMORY_MANAGER.getTemporaryContextSnapshot()
+          const {
+            snapshot: temporaryContext,
+            createdAt: temporaryCreatedAt,
+            durationMs: temporaryDurationMs
+          } = openingContext ?? await readTemporaryContext()
+          openingContext = undefined
           options.signal?.throwIfAborted()
-          const temporaryDurationMs = performance.now() - temporaryStartedAt
           // The compact lookup path has no planning prompt. Give both paths
           // the same evidence and precedence when resolving missing inputs.
           const temporaryFields = {

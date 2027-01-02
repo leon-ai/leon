@@ -126,6 +126,7 @@ const coreMocks = vi.hoisted(() => ({
   getFlattenedTools: vi.fn(),
   getToolFunctions: vi.fn(),
   hasRecallMemory: vi.fn().mockResolvedValue(false),
+  getTemporaryContextSnapshot: vi.fn().mockResolvedValue({ entries: [], hasMore: false }),
   getOpeningFacts: vi.fn().mockResolvedValue([]),
   needsToolConnection: vi.fn().mockReturnValue(true),
   resolveToolById: vi.fn(),
@@ -161,7 +162,7 @@ vi.mock('@/core', () => ({
   MEMORY_MANAGER: {
     hasRecallMemory: coreMocks.hasRecallMemory,
     getOpeningFacts: coreMocks.getOpeningFacts,
-    getTemporaryContextSnapshot: vi.fn().mockResolvedValue({ entries: [], hasMore: false })
+    getTemporaryContextSnapshot: coreMocks.getTemporaryContextSnapshot
   },
   PERSONA: {
     getDutyRuntimeContextFields: (): object => ({}),
@@ -8318,6 +8319,49 @@ describe('conversation protocol history', () => {
     expect(toolNames(empty?.[1].tools)).not.toContain(read)
     expect(toolNames(empty?.[1].tools)).toContain(AGENT_TOOLKIT_LOADER_NAME)
     expect(toolNames(populated?.[1].tools)).toContain(read)
+  })
+
+  it('offers only a memory reader alongside a local lookup when active context is incomplete', async () => {
+    useAgentModel(LLMProviders.OpenAI, 'gpt-6-sol')
+    coreMocks.getFlattenedTools.mockReturnValue([
+      { toolkitId: 'weather', toolkitName: 'Weather', toolId: 'forecast', toolName: 'Forecast' },
+      {
+        toolkitId: memoryTool.toolkit_id, toolkitName: 'Knowledge',
+        toolId: memoryTool.tool_id, toolName: memoryTool.name
+      }
+    ])
+    coreMocks.getToolFunctions.mockImplementation((toolkit: string) => {
+      if (toolkit === memoryTool.toolkit_id) {
+        return memoryTool.functions
+      }
+
+      return { current: {
+        description: 'Get a forecast.',
+        completion_review: ToolCompletionReview.Optional,
+        parameters: { type: 'object', properties: {} }
+      } }
+    })
+    coreMocks.getToolSatelliteDevice.mockReturnValue(undefined)
+    coreMocks.prompt.mockReset().mockResolvedValue({ output: answer.message })
+    coreMocks.getTemporaryContextSnapshot.mockClear()
+
+    for (const [device, hasMore] of [
+      [CORE_DEVICE_SELECTION, false], [CORE_DEVICE_SELECTION, true], ['paired', true]
+    ] as const) {
+      coreMocks.getTemporaryContextSnapshot.mockResolvedValueOnce({ entries: [], hasMore })
+      await runWithSelectedDevice(device, () => runFreshRequest('How is the weather?'))
+    }
+
+    const [complete, overflow, paired] = coreMocks.prompt.mock.calls
+    const read = 'structured_knowledge__memory__read'
+    expect(toolNames(complete?.[1].tools)).toContain('weather__forecast__current')
+    expect(toolNames(complete?.[1].tools)).not.toContain(read)
+    expect(toolNames(overflow?.[1].tools)).toContain('weather__forecast__current')
+    expect(toolNames(overflow?.[1].tools)).toContain(read)
+    expect(toolNames(overflow?.[1].tools)).not.toContain('structured_knowledge__memory__write')
+    expect(overflow?.[0].at(-1).runtimeContext.temporary_context_has_more).toBe(true)
+    expect(toolNames(paired?.[1].tools)).not.toContain(read)
+    expect(coreMocks.getTemporaryContextSnapshot).toHaveBeenCalledTimes(3)
   })
 
   it('offers a named memory read immediately and leaves writes available through discovery', async () => {

@@ -149,6 +149,7 @@ interface DefaultPreloadOptions {
   restoreLocalFiles: boolean | undefined
   restoreCompactTools: boolean | undefined
   lookupToolName: string | undefined
+  temporaryContextHasMore: boolean
   selectedDevice: string | undefined
   isLocalModel: boolean
   loading: DeferredToolLoading | undefined
@@ -190,9 +191,8 @@ export async function preloadDefaultFunctions(
   // replacing the opening catalog. Leave other named tools to discovery.
   const canPreload = fresh && localDevice && !isLocalModel
   const canChooseDefaults = canPreload && unbound
-  const canAppendDefaults = canChooseDefaults && (
-    loading === DeferredToolLoading.AdditionalTools || loading === DeferredToolLoading.InlineTools
-  )
+  const canAppend = loading === DeferredToolLoading.AdditionalTools || loading === DeferredToolLoading.InlineTools
+  const canAppendDefaults = canChooseDefaults && canAppend
   const allowsFileTools = !selection || selection.toolkitId === FILE_TOOLKIT ||
     (namedMemory && canAppendDefaults)
   const fileLoader = allowsFileTools && localDevice && !lookupToolName &&
@@ -214,7 +214,11 @@ export async function preloadDefaultFunctions(
   const implicitRecall = canChooseDefaults && !selection &&
     (references || Boolean(canAppendDefaults && fileLoader && !hasWorkspace)) &&
     await MEMORY_MANAGER.hasRecallMemory()
-  const directRead = canAppendDefaults && (namedMemory || implicitRecall)
+
+  // A selected lookup already owns its toolkit. Offer a reader when the
+  // model must check omitted evidence before relying on profile defaults.
+  const overflowLookup = Boolean(lookupToolName) && options.temporaryContextHasMore && canAppend
+  const directRead = overflowLookup || (canAppendDefaults && (namedMemory || implicitRecall))
   const preloadReferences = references && (lookupToolName || (unbound && namedMemory) || implicitRecall)
   const openingMemory: string[] = []
   let openingFacts: OpeningFact[] = []
