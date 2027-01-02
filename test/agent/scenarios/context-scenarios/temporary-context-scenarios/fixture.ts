@@ -36,11 +36,12 @@ export async function rememberTemporary(content: string, supersedesItemId?: stri
 }
 
 /**
- * Keep a valid fact stored while enough higher-priority facts exclude it from injection.
+ * Put higher-priority work commitments ahead of an existing circumstance.
  */
-export async function omitFromTemporarySnapshot(record: MemoryRecord): Promise<void> {
+export async function addWorkCommitments(count: number): Promise<void> {
   const { MEMORY_MANAGER } = await import('@/core')
-  for (let index = 0; index < DEFAULT_TEMPORARY_MEMORY_POLICY.maxItems; index += 1) {
+
+  for (let index = 0; index < count; index += 1) {
     const content = `For this week, project work item ${index + 1} has a confirmed review slot.`
     await MEMORY_MANAGER.remember({
       scope: 'temporary', kind: 'note', content,
@@ -49,7 +50,18 @@ export async function omitFromTemporarySnapshot(record: MemoryRecord): Promise<v
       metadata: { evidence: content }
     })
   }
-  const snapshot = await MEMORY_MANAGER.getTemporaryContext()
+}
+
+/**
+ * Keep the target outside both the ordinary snapshot and local lookup coverage.
+ */
+export async function omitFromTemporarySnapshot(record: MemoryRecord): Promise<void> {
+  const { MEMORY_MANAGER } = await import('@/core')
+
+  await addWorkCommitments(DEFAULT_TEMPORARY_MEMORY_POLICY.maxItems * 2)
+  const { entries: snapshot, hasMore } = await MEMORY_MANAGER.getTemporaryContextSnapshot({ forLookup: true })
+
+  assert.ok(hasMore)
   assert.ok(!snapshot.some((entry) => entry.id === record.id))
   assert.ok(getTemporaryContextSize(snapshot) <= DEFAULT_TEMPORARY_MEMORY_POLICY.tokenBudget)
 }

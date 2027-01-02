@@ -938,16 +938,19 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
   }
 
   /**
-   * Report omitted active evidence without increasing the injected fact budget.
+   * Read the active snapshot and report any omitted evidence. A read-only
+   * lookup can also resolve one page of overflow within the same byte budget.
    */
-  public async getTemporaryContextSnapshot(): Promise<{
+  public async getTemporaryContextSnapshot(options: { forLookup?: boolean } = {}): Promise<{
     entries: TemporaryContextEntry[]
     hasMore: boolean
+    lookupFacts?: Array<Omit<TemporaryContextEntry, 'id' | 'source'>>
   }> {
     await this.repository.load(this.memoryDbPath)
     const policy = this.getTemporaryPolicy()
     const snapshot: TemporaryContextEntry[] = []
-    const records = this.repository.listTemporaryItems(policy.maxItems + 1)
+    const limit = options.forLookup ? policy.maxItems * 2 : policy.maxItems
+    const records = this.repository.listTemporaryItems(limit + 1)
 
     // A paraphrase of a current stay remains inferred. Keep it ahead of
     // other inferences so the agent and ambient weather use the same city,
@@ -965,9 +968,10 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
       }
     }
 
-    for (const record of records.slice(0, policy.maxItems)) {
+    const entries = records.slice(0, limit).map((record) => {
       const currentLocation = normalizeTemporaryLocation(record.metadata['currentLocation'])
-      const entry = {
+
+      return {
         id: record.id,
         content: record.content,
         source: record.sourceRef,
@@ -975,13 +979,32 @@ Return {itemId,currentLocation,evidence}. For a present temporary stay, currentL
         expiresAt: new Date(record.expiresAt as number).toISOString(),
         ...(currentLocation ? { currentLocation } : {})
       }
+    })
+
+    for (const entry of entries.slice(0, policy.maxItems)) {
       // UTF-8 bytes conservatively bound token usage across languages without
       // loading a tokenizer. Keep complete facts rather than truncating meaning.
       if (getTemporaryContextSize([...snapshot, entry]) <= policy.tokenBudget) {
         snapshot.push(entry)
       }
     }
-    return { entries: snapshot, hasMore: records.length > snapshot.length }
+
+    const omitted = records.length - snapshot.length
+
+    // Only the feed needs record IDs and provenance during a read-only lookup.
+    // Preserve whole facts, expiry and attribution. Partial coverage still
+    // requires the full agent and its explicit recall path.
+    if (options.forLookup && omitted > 0 && omitted <= policy.maxItems) {
+      const lookupFacts = entries.map(({ content, sourceType, expiresAt, currentLocation }) => ({
+        content, sourceType, expiresAt, ...(currentLocation ? { currentLocation } : {})
+      }))
+
+      if (getTemporaryContextSize(lookupFacts) <= policy.tokenBudget) {
+        return { entries, lookupFacts, hasMore: false }
+      }
+    }
+
+    return { entries: snapshot, hasMore: omitted > 0 }
   }
 
   public async rememberExplicit(

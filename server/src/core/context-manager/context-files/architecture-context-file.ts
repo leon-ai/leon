@@ -101,7 +101,7 @@ export class ArchitectureContextFile extends ContextFile {
       '- Context-first policy: for runtime/environment questions (VPN, system state, apps, browsing), Leon inspects context before memory/shell.',
       '- Persona environment context includes real-time weather snapshots that can influence mood state.',
       '## Memory System',
-      '- Temporary context uses profile-local SQLite. The bounded snapshot prioritizes explicit statements, then inferred current location ahead of other inferences. An overflow flag prompts a temporary memory read before using a profile default for a missing fact.',
+      '- Temporary context uses profile-local SQLite. The bounded snapshot prioritizes explicit statements, then inferred current location ahead of other inferences. Read-only lookups can include one more page of whole facts when all active evidence fits the same byte budget. If evidence remains outside the snapshot, the agent checks temporary memory before using a profile default for a missing fact.',
       '- Memory is layered into persistent, daily, and discussion stores, with context files available as a separate grounding source.',
       '- `OWNER.md` is a canonical curated owner-profile document updated from owner-relevant turns; `.owner-profile.json` is derived from it, while memory remains the broader layered recall system.',
       '- Conversation turns feed daily and discussion memory; background extraction reconciles durable corrections against a bounded set of relevant active records, rejecting stale replacements.',

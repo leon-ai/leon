@@ -267,14 +267,14 @@ import {
 /**
  * Measure the snapshot read independently of tool selection and model preparation.
  */
-async function readTemporaryContext(): Promise<{
+async function readTemporaryContext(forLookup: boolean): Promise<{
   snapshot: Awaited<ReturnType<typeof MEMORY_MANAGER.getTemporaryContextSnapshot>>
   createdAt: number
   durationMs: number
 }> {
   const createdAt = Date.now()
   const startedAt = performance.now()
-  const snapshot = await MEMORY_MANAGER.getTemporaryContextSnapshot()
+  const snapshot = await MEMORY_MANAGER.getTemporaryContextSnapshot({ forLookup })
 
   return { snapshot, createdAt, durationMs: performance.now() - startedAt }
 }
@@ -783,7 +783,7 @@ export class ReActLLMDuty extends LLMDuty {
 
       // A bounded lookup can need a fact outside the snapshot. Use the same
       // evidence for opening tool selection and the first model request.
-      let openingContext = fresh && lookupToolName ? await readTemporaryContext() : undefined
+      let openingContext = fresh && lookupToolName ? await readTemporaryContext(true) : undefined
       const preloadedFunctions = await preloadDefaultFunctions(catalog, {
         temporaryContextHasMore: openingContext?.snapshot.hasMore ?? false,
         input: originalInput,
@@ -925,6 +925,17 @@ export class ReActLLMDuty extends LLMDuty {
             catalog.loadedProgressiveGuidance
           )
 
+          if (lookupToolName && (
+            this.hasOwnerMessages || catalog.assistedProvider ||
+            options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
+            options.isOutputRecoveryAttempt || options.isFinalizationAttempt || state.trackedSteps.length ||
+            state.executionHistory.some((execution) => execution.status !== 'success') ||
+            messages.some((message) => message.role === 'tool' && message.toolName !== lookupToolName)
+          )) {
+            openingContext = undefined
+            lookupToolName = undefined
+          }
+
           const remainingMs = this.runBudget?.remainingMs
           // Keep changing task state after the conversation prefix. Rewriting
           // the system prompt prevents reuse of the history that follows it.
@@ -932,13 +943,18 @@ export class ReActLLMDuty extends LLMDuty {
             snapshot: temporaryContext,
             createdAt: temporaryCreatedAt,
             durationMs: temporaryDurationMs
-          } = openingContext ?? await readTemporaryContext()
+          } = openingContext ?? await readTemporaryContext(Boolean(lookupToolName))
           openingContext = undefined
           options.signal?.throwIfAborted()
+
+          if (temporaryContext.hasMore) {
+            lookupToolName = undefined
+          }
+
           // The compact lookup path has no planning prompt. Give both paths
           // the same evidence and precedence when resolving missing inputs.
           const temporaryFields = {
-            temporary_context: temporaryContext.entries,
+            temporary_context: temporaryContext.lookupFacts ?? temporaryContext.entries,
             temporary_context_has_more: temporaryContext.hasMore,
             temporary_context_guidance: [
               temporaryContext.entries.length && 'For low-risk lookups, use the most recent applicable owner evidence, even when indirect. Use only the best-supported interpretation and state uncertain assumptions conditionally. Defaults apply only when that context is absent or has ended.',
@@ -980,17 +996,6 @@ export class ReActLLMDuty extends LLMDuty {
 
           tools = projectOpeningTools(tools)
 
-          if (lookupToolName && (
-            temporaryContext.hasMore || this.hasOwnerMessages || catalog.assistedProvider ||
-            options.isRecoveryAttempt || options.isContextRecoveryAttempt ||
-            options.isOutputRecoveryAttempt || options.isFinalizationAttempt || state.trackedSteps.length ||
-            state.executionHistory.some((execution) => execution.status !== 'success') ||
-            messages.some((message) => message.role === 'tool' && message.toolName !== lookupToolName)
-          )) {
-            // The full agent can recover facts omitted from the bounded snapshot.
-            // Keep it available when the lookup may need broader work.
-            lookupToolName = undefined
-          }
           if (lookupToolName) {
             const { clock } = PERSONA.getDutyRuntimeContextFields()
             appendAgentRuntimeContext(messages, {

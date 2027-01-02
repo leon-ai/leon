@@ -847,6 +847,48 @@ describe('memory lifecycle', () => {
     expect(hasMore).toBe(true)
   })
 
+  it('covers an extra page of active facts for a lookup only when the complete evidence fits', async () => {
+    state.settings = { temporaryContext: { maxItems: 2 } }
+    const content = 'I am visiting Lyon.'
+    const stay = await remember(content, {
+      scope: 'temporary',
+      sourceType: 'inferred',
+      metadata: { evidence: content, currentLocation: { city: 'Lyon' } }
+    })
+
+    for (const text of ['The report is due on Monday.', 'My office is closed.']) {
+      await remember(text, { scope: 'temporary', metadata: { evidence: text } })
+    }
+
+    const regular = await manager.getTemporaryContextSnapshot()
+    expect(regular.hasMore).toBe(true)
+    expect(regular.entries.map(({ id }) => id)).not.toContain(stay.id)
+
+    const lookup = await manager.getTemporaryContextSnapshot({ forLookup: true })
+    expect(lookup.hasMore).toBe(false)
+    expect(lookup.entries).toHaveLength(3)
+    expect(lookup.lookupFacts).toHaveLength(3)
+    expect(lookup.lookupFacts?.at(-1)).toEqual({
+      content, currentLocation: { city: 'Lyon' }, sourceType: 'inferred',
+      expiresAt: new Date(stay.expiresAt!).toISOString()
+    })
+    expect(lookup.entries.at(-1)?.id).toBe(stay.id)
+    expect(await manager.getTemporaryContextSnapshot()).toEqual(regular)
+
+    state.settings = {
+      temporaryContext: {
+        maxItems: 2,
+        tokenBudget: getTemporaryContextSize(lookup.lookupFacts!) - 1
+      }
+    }
+    expect(await manager.getTemporaryContextSnapshot({ forLookup: true }))
+      .toEqual(await manager.getTemporaryContextSnapshot())
+
+    state.settings = { temporaryContext: { maxItems: 1 } }
+    expect(await manager.getTemporaryContextSnapshot({ forLookup: true }))
+      .toEqual(await manager.getTemporaryContextSnapshot())
+  })
+
   it('fits ten concise multilingual circumstances in the default context budget', async () => {
     const contents = [
       'I am staying in Lyon with my family until the end of the week.',
