@@ -1,8 +1,8 @@
-import { Icon } from '@/components/icon'
-import type { ComponentType, MouseEvent , ReactNode } from 'react'
+import type { ComponentType } from 'react'
 import { Link } from '@tanstack/react-router'
 import { clsx } from 'clsx'
 
+import { Icon } from '@/components/icon'
 import { Tooltip } from '@/components/tooltip'
 
 import './menu-item.sass'
@@ -13,31 +13,25 @@ type MenuItemShortcutKey = string | {
   label: string
 }
 
-function renderShortcutHint(
-  shortcutKeys: MenuItemShortcutKey[] | undefined
-): ReactNode {
-  if (shortcutKeys === undefined) {
-    return undefined
-  }
+function renderShortcutKeys(keys: MenuItemShortcutKey[], hint: boolean) {
+  return keys.map((key) => {
+    const text = typeof key === 'string'
+    const className = hint ? 'menu-item-tooltip-shortcut' : clsx('menu-item-shortcut-key', {
+      'menu-item-shortcut-key-wide': text && key.length > 3
+    })
 
-  return shortcutKeys.map((shortcutKey, shortcutKeyIndex) => (
-    <span className="menu-item-tooltip-shortcut" key={
-      typeof shortcutKey === 'string'
-        ? `${shortcutKey}-${shortcutKeyIndex}`
-        : shortcutKey.label
-    }>
-      {shortcutKeyIndex > 0 && (
-        <span className="menu-item-tooltip-shortcut-separator">
-          +
-        </span>
-      )}
-      {typeof shortcutKey === 'string' ? (
-        <span>{shortcutKey}</span>
-      ) : (
-        <Icon name={`${shortcutKey.iconName}-line`} className="tooltip-hint-icon" ariaLabel={shortcutKey.label} />
-      )}
-    </span>
-  ))
+    return (
+      <span className={className} key={text ? key : key.label}>
+        {text ? key : (
+          <Icon
+            name={`${key.iconName}-line`}
+            className={hint ? 'tooltip-hint-icon' : 'menu-item-shortcut-icon'}
+            ariaLabel={key.label}
+          />
+        )}
+      </span>
+    )
+  })
 }
 
 interface MenuItemBaseProps {
@@ -53,20 +47,25 @@ interface MenuItemBaseProps {
 }
 
 type MenuItemProps = MenuItemBaseProps & (
-  | {
-    to?: undefined
-    href?: undefined
-  }
-  | {
-    to: AppRouteTo
-    href?: never
-  }
-  | {
-    to?: never
-    href: string
-  }
+  | { to?: AppRouteTo, href?: never }
+  | { to?: never, href: string }
 )
 
+/**
+ * Shares icon sizing and label truncation between actions and routed links.
+ */
+export function MenuItemLabel({ icon, label }: { icon: string, label: string }) {
+  return (
+    <>
+      <Icon name={icon} className="menu-item-icon" />
+      <span className="menu-item-label">{label}</span>
+    </>
+  )
+}
+
+/**
+ * Renders an action or link with optional shortcuts and a collapsed tooltip.
+ */
 export function MenuItem({
   iconName,
   label,
@@ -80,104 +79,34 @@ export function MenuItem({
   onClick,
   onIntent
 }: MenuItemProps) {
-  const className = clsx(
-    'menu-item',
-    { 'menu-item-collapsed': collapsed }
-  )
+  const props = {
+    className: clsx('menu-item', { 'menu-item-collapsed': collapsed }),
+    'aria-keyshortcuts': ariaKeyShortcuts,
+    onClick: disabled ? undefined : onClick,
+    onMouseEnter: disabled ? undefined : onIntent,
+    onFocus: disabled ? undefined : onIntent
+  }
   const content = (
     <>
-      <Icon name={`${iconName}-line`} className="menu-item-icon" />
-      <span className="menu-item-label">{label}</span>
+      <MenuItemLabel icon={`${iconName}-line`} label={label} />
       {shortcutKeys !== undefined && (
         <span className="menu-item-shortcut" aria-hidden="true">
-          {shortcutKeys.map((shortcutKey) => {
-            if (typeof shortcutKey === 'string') {
-              return (
-                <span
-                  className={clsx('menu-item-shortcut-key', {
-                    'menu-item-shortcut-key-wide': shortcutKey.length > 3
-                  })}
-                  key={shortcutKey}
-                >
-                  {shortcutKey}
-                </span>
-              )
-            }
-
-            return (
-              <span className="menu-item-shortcut-key" key={shortcutKey.label}>
-                <Icon name={`${shortcutKey.iconName}-line`} className="menu-item-shortcut-icon" />
-              </span>
-            )
-          })}
+          {renderShortcutKeys(shortcutKeys, false)}
         </span>
       )}
       {Status && <Status />}
     </>
   )
 
-  const item = (() => {
-    if (to !== undefined) {
-      return (
-        <Link
-          to={to}
-          className={className}
-          activeProps={{ className: 'menu-item-active' }}
-          aria-disabled={disabled}
-          aria-keyshortcuts={ariaKeyShortcuts}
-          onMouseEnter={disabled ? undefined : onIntent}
-          onFocus={disabled ? undefined : onIntent}
-          onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-            if (disabled) {
-              event.preventDefault()
-              return
-            }
+  let item
 
-            onClick?.()
-          }}
-        >
-          {content}
-        </Link>
-      )
-    }
-
-    if (href !== undefined) {
-      return (
-        <a
-          href={href}
-          className={className}
-          aria-disabled={disabled}
-          aria-keyshortcuts={ariaKeyShortcuts}
-          onMouseEnter={disabled ? undefined : onIntent}
-          onFocus={disabled ? undefined : onIntent}
-          onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-            if (disabled) {
-              event.preventDefault()
-              return
-            }
-
-            onClick?.()
-          }}
-        >
-          {content}
-        </a>
-      )
-    }
-
-    return (
-      <button
-        type="button"
-        className={className}
-        disabled={disabled}
-        aria-keyshortcuts={ariaKeyShortcuts}
-        onClick={onClick}
-        onMouseEnter={onIntent}
-        onFocus={onIntent}
-      >
-        {content}
-      </button>
-    )
-  })()
+  if (to !== undefined) {
+    item = <Link to={to} disabled={disabled} {...props}>{content}</Link>
+  } else if (href !== undefined) {
+    item = <a href={disabled ? undefined : href} aria-disabled={disabled} {...props}>{content}</a>
+  } else {
+    item = <button type="button" disabled={disabled} {...props}>{content}</button>
+  }
 
   if (!collapsed) {
     return item
@@ -186,7 +115,7 @@ export function MenuItem({
   return (
     <Tooltip
       message={label}
-      hint={renderShortcutHint(shortcutKeys)}
+      hint={shortcutKeys && renderShortcutKeys(shortcutKeys, true)}
       position="right"
     >
       {item}

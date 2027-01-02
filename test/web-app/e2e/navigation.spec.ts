@@ -2981,3 +2981,59 @@ for (const theme of ['light', 'dark']) {
     await expect(dialog).toHaveCount(0)
   })
 }
+
+test('keeps dialog navigation as compact and responsive as the main menu', async ({ page, ui }) => {
+  void ui
+
+  async function measureMenu(name: string, next: Locator): Promise<{
+    inset: number
+    height: number
+    gap: number
+    padding: string
+    background: string
+    fading: boolean
+  }> {
+    const menu = page.getByRole('navigation', { name, exact: true })
+
+    await next.hover()
+    const feedback = await next.evaluate((row) => {
+      const style = getComputedStyle(row)
+
+      return {
+        background: style.backgroundColor,
+        padding: style.padding,
+        fading: row.getAnimations().some((animation) =>
+          animation instanceof CSSTransition && animation.transitionProperty === 'background-color')
+      }
+    })
+    const geometry = await menu.evaluate((nav) => {
+      const first = nav.children[0]!.getBoundingClientRect()
+      const second = nav.children[1]!.getBoundingClientRect()
+
+      return { inset: first.left - nav.getBoundingClientRect().left, height: first.height, gap: second.top - first.bottom }
+    })
+
+    expect(feedback.fading).toBe(false)
+    expect(feedback.background).not.toBe('rgba(0, 0, 0, 0)')
+    return { ...geometry, ...feedback }
+  }
+
+  for (const theme of ['dark', 'light']) {
+    await page.goto('./')
+    await setFixtureTheme(page, theme)
+    const main = await measureMenu('Main menu', page.getByRole('button', { name: 'Search sessions', exact: true }))
+
+    for (const [path, name, label] of [
+      ['settings/general', 'Settings', 'Appearance'],
+      ['insights/overview', 'Insights', 'Sessions']
+    ] as const) {
+      await page.goto(path)
+      await setFixtureTheme(page, theme)
+      const link = page.getByRole('navigation', { name, exact: true }).getByRole('link', { name: label, exact: true })
+
+      expect(await measureMenu(name, link)).toEqual(main)
+      await link.press('Enter')
+      await expect(link).toHaveAttribute('aria-current', 'page')
+    }
+  }
+})

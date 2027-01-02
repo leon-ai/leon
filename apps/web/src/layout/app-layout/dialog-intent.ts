@@ -3,7 +3,7 @@ import { useEffect, useRef, type DOMAttributes } from 'react'
 
 import { canPrefetch } from '@/utils/prefetch'
 
-type IntentHandlers = Pick<DOMAttributes<HTMLElement>, 'onPointerMove' | 'onPointerLeave' | 'onPointerDown' | 'onFocus' | 'onBlur'>
+export type IntentHandlers = Pick<DOMAttributes<HTMLElement>, 'onPointerMove' | 'onPointerLeave' | 'onPointerDown' | 'onFocus' | 'onBlur'>
 
 /**
  * Masked dialogs keep the conversation route mounted. Warm the selected panel

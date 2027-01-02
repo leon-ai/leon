@@ -1,3 +1,6 @@
+import { clsx } from 'clsx'
+import type { ReactNode } from 'react'
+
 import { Status } from '@/components/status'
 import { MenuItem } from '@/layout/sidebar/menu-item'
 import { AppShortcutKey, APP_MODIFIER_LABEL, getAppShortcutAria, NEW_SESSION_REQUIRES_SHIFT } from '@/utils/keyboard-shortcuts'
@@ -18,13 +21,28 @@ function SoonStatus() {
   return <Status variant="secondary" label="Soon" />
 }
 
+/**
+ * Keeps sidebar navigation rows aligned across the app and routed dialogs.
+ */
+export function SidebarMenu({ label, className, children }: {
+  label: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <nav className={clsx('menu', className)} aria-label={label}>
+      {children}
+    </nav>
+  )
+}
+
 export function Menu({
   collapsed = false,
   onSearchSessions,
   onSearchIntent
 }: MenuProps) {
   return (
-    <nav className="menu menu-fixed" aria-label="Main menu">
+    <SidebarMenu className="menu-fixed" label="Main menu">
       <MenuItem iconName="edit-box" label="New session" to="/" shortcutKeys={NEW_SESSION_KEYS}
         ariaKeyShortcuts={NEW_SESSION_ARIA} collapsed={collapsed} />
       <MenuItem
@@ -36,7 +54,7 @@ export function Menu({
         onIntent={onSearchIntent}
         {...(onSearchSessions === undefined ? {} : { onClick: onSearchSessions })}
       />
-    </nav>
+    </SidebarMenu>
   )
 }
 
@@ -45,7 +63,7 @@ export function Menu({
  */
 export function ScrollableMenu({ collapsed = false }: Pick<MenuProps, 'collapsed'>) {
   return (
-    <nav className="menu menu-scrollable" aria-label="Inbox and files">
+    <SidebarMenu className="menu-scrollable" label="Inbox and files">
       <MenuItem
         iconName="inbox-2"
         label="Inbox"
@@ -60,6 +78,6 @@ export function ScrollableMenu({ collapsed = false }: Pick<MenuProps, 'collapsed
         status={SoonStatus}
         collapsed={collapsed}
       />
-    </nav>
+    </SidebarMenu>
   )
 }

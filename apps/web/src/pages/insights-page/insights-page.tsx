@@ -1,20 +1,22 @@
 import { useQuery } from '@tanstack/react-query'
-import { lazyRouteComponent, Link } from '@tanstack/react-router'
+import { lazyRouteComponent } from '@tanstack/react-router'
 import { Suspense, useLayoutEffect, useRef, useState } from 'react'
 
 import { getModelProviderLabel } from '@/data/model-catalog'
 import { Button } from '@/components/button'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
-import { Icon, PULSE_ICON_NAME, resolveIconName } from '@/components/icon'
+import { PULSE_ICON_NAME, resolveIconName } from '@/components/icon'
 import { DelayedLoader } from '@/components/loader'
 import { ScrollContainer } from '@/components/scroll-container/scroll-container'
 import { ScrollList } from '@/components/scroll-list'
 import { DEFAULT_USAGE_FILTERS, breakdownOptions, prefetchOverview, pulseOptions, usageOptions } from '@/data/insights'
 import { useProfile } from '@/data/profile'
 import { prefetchDialogQuery } from '@/query-client'
+import { SidebarMenu } from '@/layout/sidebar/menu'
+import { DialogMenuItem } from '@/layout/app-layout/dialog-menu-item'
 import { useDialogIntent } from '@/layout/app-layout/dialog-intent'
 import {
-  INSIGHTS_TABS, usageDrilldownTarget, type DialogView, type InsightsTab, type UsageDrilldownView
+  INSIGHTS_TABS, type DialogView, type InsightsTab, type UsageDrilldownView
 } from '@/layout/app-layout/dialog-navigation'
 import { INSIGHTS_INTERVALS, type InsightsInterval } from '../../../../../server/src/core/insights/insights-contract'
 
@@ -115,22 +117,18 @@ export function Insights({ view, open }: {
   return <div className="routed-dialog-layout">
     <div className="routed-dialog-sidebar">
       <ScrollList className="routed-dialog-navigation" aria-label="Insights navigation">
-        <nav className="routed-dialog-nav" aria-label="Insights">{INSIGHTS_TABS.map((section) => {
-          const { label, icon } = SECTIONS[section]
-          const target = section === 'sessions' ? usageDrilldownTarget(sessions) : {
-            to: '/insights/$tab' as const, params: { tab: section }
-          }
-
-          return <Link key={section} {...target} {...intent(() => prepare(section))} className={`menu-item${section === tab ? ' menu-item-active' : ''}`}
-            aria-current={section === tab ? 'page' : undefined} onClick={(event) => {
-              if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-                event.preventDefault()
-                selectSection(section)
-              }
-            }}>
-            <Icon name={icon} className="menu-item-icon" /><span className="menu-item-label">{label}</span>
-          </Link>
-        })}</nav>
+        <SidebarMenu label="Insights">
+          {INSIGHTS_TABS.map((section) => (
+            <DialogMenuItem
+              key={section}
+              view={section === 'sessions' ? sessions : { kind: 'insights', tab: section }}
+              {...SECTIONS[section]}
+              current={section === tab}
+              intent={intent(() => prepare(section))}
+              onSelect={() => selectSection(section)}
+            />
+          ))}
+        </SidebarMenu>
       </ScrollList>
       <div className="routed-dialog-section-picker">
         <DropdownPicker label="Insights section" value={tab} stretch onChange={selectSection}

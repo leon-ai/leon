@@ -152,16 +152,12 @@
   flex-direction: column
   gap: var(--space-sm)
   min-height: 0
-  padding: var(--space-lg) var(--space-md)
+  padding-block: var(--space-lg)
   border-inline-end: 1px solid var(--color-border-secondary)
-  background-color: var(--color-surface)
+  background-color: var(--color-surface-elevated)
 
-.routed-dialog-nav
-  display: grid
-  gap: var(--space-xs)
-
-  .menu-item.menu-item-active
-    background-color: var(--color-sidebar-background-active)
+  .menu-item[aria-current='page']
+    --list-row-hover-background: var(--color-sidebar-background-active)
 
 .routed-dialog-navigation
   flex: 1 1 auto

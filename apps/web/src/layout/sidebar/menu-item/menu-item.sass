@@ -1,4 +1,7 @@
+@use '../../../styles/_includes/list-row'
+
 .menu-item
+  @include list-row.interactions
   display: flex
   align-items: center
   gap: var(--space-sm)
@@ -10,7 +13,6 @@
   color: var(--color-text)
   text-align: left
   text-decoration: none
-  transition: color var(--transition-duration-main) var(--transition-timing-main), background-color var(--transition-duration-main) var(--transition-timing-main), gap var(--transition-duration-sidebar) var(--transition-timing-sidebar), padding var(--transition-duration-sidebar) var(--transition-timing-sidebar)
 
   .menu-item-icon
     flex: 0 0 auto
@@ -54,37 +56,15 @@
   .menu-item-shortcut-icon
     color: currentColor
 
-  &:hover:not(:disabled):not([aria-disabled='true'])
-    background-color: var(--color-surface-hover)
-    color: var(--color-text)
-
-    .menu-item-shortcut
-      display: inline-flex
-
-  &.menu-item-active
-    background-color: var(--color-surface-hover)
-    color: var(--color-text)
-
-  &:active:not(:disabled):not([aria-disabled='true'])
-    background-color: var(--color-surface-active)
-    box-shadow: var(--shadow-control-pressed)
-    color: var(--color-text)
+  &:hover:not(:disabled):not([aria-disabled='true']) .menu-item-shortcut
+    display: inline-flex
 
   &:hover:active:not(:disabled):not([aria-disabled='true']) .menu-item-icon
     animation: none
     transform: none
 
-  &:disabled
-    color: var(--color-text-disabled)
-    cursor: not-allowed
-
-    .menu-item-icon
-      color: var(--color-text-disabled)
-
+  &:disabled,
   &[aria-disabled='true']
-    color: var(--color-text-disabled)
-    cursor: not-allowed
-
     .menu-item-icon
       color: var(--color-text-disabled)
 
@@ -109,14 +89,12 @@
   align-items: center
   gap: var(--space-xs)
 
-.menu-item-tooltip-shortcut-separator
-  color: var(--color-text-secondary)
+  & + &::before
+    content: '+'
+    color: var(--color-text-secondary)
 
 @media (prefers-reduced-motion: reduce)
-  .menu-item .menu-item-icon
-    transition: none
-
-  .menu-item,
+  .menu-item .menu-item-icon,
   .menu-item .menu-item-label
     transition: none
 

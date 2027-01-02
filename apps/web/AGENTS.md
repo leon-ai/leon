@@ -18,6 +18,7 @@ Root instructions apply; these are web-specific additions.
 ## Design tokens and shared styles
 
 - Treat design-system consistency as a requirement for every UI change. Reuse the actual Aurora and shared web components for equivalent jobs. Routed dialog sections share Settings' section structure, 600-weight section headings, 400-weight row titles, borders and spacing. Dropdowns and nested menus share the same rows, item spacing, selection indicators and interaction states. Extend the shared component when a behavior is missing and keep its existing callers consistent.
+- Use `SidebarMenu` with `MenuItem` or `DialogMenuItem` for sidebar navigation. Keep spacing and sizing in the shared menu styles. Use `list-row.interactions` for instant hover, focus and press feedback on interactive lists. Keep preload delays independent of visual feedback.
 - Use the shared scroll container’s top and bottom fades for vertically scrolling panels and dialog bodies. Fade an edge only when more content is available in that direction, and keep headers and actions outside the scroll area.
 - Compare the rendered UI side by side with the canonical component in both themes before calling it complete. Check typography, spacing, borders, controls, hover, selection and focus. Verify narrow screens and long labels with the same shared defaults.
 - Use sentence case for authored titles, headings, labels, tooltips and toasts; preserve proper names, acronyms, filenames and user/model-authored content.

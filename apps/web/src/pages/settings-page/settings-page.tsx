@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { lazyRouteComponent, Link } from '@tanstack/react-router'
+import { lazyRouteComponent } from '@tanstack/react-router'
 
 import { SETTINGS_SECTIONS } from '@/data/settings-sections'
 import { DropdownPicker } from '@/components/dropdown/dropdown-picker'
@@ -14,6 +14,8 @@ import { skillCatalogOptions } from '@/data/skill-catalog'
 import { toolCatalogOptions } from '@/data/tool-catalog'
 import { telemetryOptions } from '@/data/insights'
 import { prefetchDialogQuery } from '@/query-client'
+import { SidebarMenu } from '@/layout/sidebar/menu'
+import { DialogMenuItem } from '@/layout/app-layout/dialog-menu-item'
 import { useDialogIntent } from '@/layout/app-layout/dialog-intent'
 import { useProfile } from '@/data/profile'
 import type { DialogView } from '@/layout/app-layout/dialog-navigation'
@@ -24,7 +26,6 @@ import { createSearchIndex, searchIndex } from '@/utils/search'
 import { AppearanceSettings } from './appearance-settings'
 import { GeneralSettings } from './general-settings'
 import { SettingSection } from './setting-section'
-import '@/layout/sidebar/menu-item/menu-item.sass'
 import './settings-page.sass'
 
 const ModelProviders = lazyRouteComponent(() => import('./model-providers'))
@@ -197,18 +198,19 @@ export function SettingsPage({ view, open }: { view: SettingsView, open: (view: 
         {expanded && query.trim() && results.length === 0 && <div className="settings-search-empty" role="status">No matching settings.</div>}
       </div>
       <ScrollList className="routed-dialog-navigation" aria-label="Settings navigation">
-        <nav className="routed-dialog-nav" aria-label="Settings">{SETTINGS_SECTIONS.map((entry) => <Link key={entry.id}
-          {...intent(() => prepare(entry.id))} to="/settings/$section" params={{ section: entry.id }}
-          className={`menu-item${section === entry.id ? ' menu-item-active' : ''}`}
-          aria-current={section === entry.id ? 'page' : undefined}
-          onClick={(event) => {
-            if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-              event.preventDefault()
-              select(entry.id)
-            }
-          }}>
-          <Icon name={entry.icon} className="menu-item-icon" /><span className="menu-item-label">{entry.label}</span>
-        </Link>)}</nav>
+        <SidebarMenu label="Settings">
+          {SETTINGS_SECTIONS.map((entry) => (
+            <DialogMenuItem
+              key={entry.id}
+              view={{ kind: 'settings', section: entry.id }}
+              icon={entry.icon}
+              label={entry.label}
+              current={section === entry.id}
+              intent={intent(() => prepare(entry.id))}
+              onSelect={() => select(entry.id)}
+            />
+          ))}
+        </SidebarMenu>
       </ScrollList>
       <div className="routed-dialog-section-picker">
         <DropdownPicker label="Settings section" value={section} stretch options={sectionOptions} onChange={select} />

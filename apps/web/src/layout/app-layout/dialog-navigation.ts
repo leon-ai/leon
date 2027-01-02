@@ -28,6 +28,12 @@ type UsageDrilldownTarget = { search: UsageBreakdownScope & UsageDrilldownPages 
   | { to: typeof INSIGHTS_TURN_PATH, params: { session: string, turn: string } }
 )
 
+type DialogTarget =
+  | UsageDrilldownTarget
+  | { to: '/insights/$tab', params: { tab: Exclude<InsightsTab, 'sessions'> } }
+  | { to: '/settings/$section', params: { section: string } }
+  | { to: '/settings/$section/$target', params: { section: string, target: string } }
+
 export type DialogView =
   | { kind: 'settings', section: string, target?: string }
   | { kind: 'insights', tab: Exclude<InsightsTab, 'sessions'> }
@@ -87,6 +93,21 @@ declare module '@tanstack/react-router' {
 }
 
 /**
+ * Keep modified clicks and masked navigation on the same shareable URL.
+ */
+export function dialogTarget(next: DialogView): DialogTarget {
+  if (next.kind === 'insights') {
+    return next.tab === 'sessions'
+      ? usageDrilldownTarget(next)
+      : { to: '/insights/$tab', params: { tab: next.tab } }
+  }
+
+  return next.target
+    ? { to: '/settings/$section/$target', params: { section: next.section, target: next.target } }
+    : { to: '/settings/$section', params: { section: next.section } }
+}
+
+/**
  * Maps a shareable dialog path to its selected content. An in-app mask
  * preserves the real conversation route until the owner closes the dialog.
  */
@@ -137,11 +158,7 @@ export function useDialogNavigation(): {
   }, [isOpen])
 
   async function navigateTo(next: DialogView, push = false): Promise<void> {
-    const target = next.kind === 'insights'
-      ? next.tab === 'sessions' ? usageDrilldownTarget(next) : { to: '/insights/$tab' as const, params: { tab: next.tab } }
-      : next.target
-        ? { to: '/settings/$section/$target' as const, params: { section: next.section, target: next.target } }
-        : { to: '/settings/$section' as const, params: { section: next.section } }
+    const target = dialogTarget(next)
     const replace = view !== undefined && !push
     const session = match({ to: '/session/$sessionId', fuzzy: false })
     const root = match({ to: '/', fuzzy: false })
