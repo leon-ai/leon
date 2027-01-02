@@ -165,7 +165,7 @@ describe('experience retention and adoption', () => {
     expect(manager.load(record.id, 'task', workspace)).not.toBeNull()
   })
 
-  it('skips procedure extraction for a single file lookup and keeps recovery and follow-up work', async () => {
+  it('skips procedure extraction for file lookups and keeps recovery and follow-up work', async () => {
     vi.spyOn(SkillDomainHelper, 'getAgentSkillCatalogContentSync').mockReturnValue('')
     vi.mocked(runInference).mockResolvedValue({
       output: JSON.stringify({ experience: null }), usedInputTokens: 1, usedOutputTokens: 1
@@ -179,6 +179,9 @@ describe('experience retention and adoption', () => {
 
     expect(outcome.outcome).toBe('skipped')
     expect(runInference).not.toHaveBeenCalled()
+    const correction = { ...read, observation: 'Meeting moved to 14:00.' }
+    expect(hasExperienceLearningEvidence([read, correction])).toBe(false)
+    expect(hasExperienceLearningEvidence([inventory, read, correction])).toBe(false)
     expect(hasExperienceLearningEvidence([
       { ...inventory, status: 'error', observation: 'Directory listing unavailable.' }, read
     ])).toBe(true)

@@ -123,10 +123,11 @@ export function hasExperienceLearningEvidence(executions: ExecutionRecord[]): bo
     return true
   }
 
-  // Finding and reading one file is ordinary discovery. Additional steps
-  // can establish a reusable method even if they are also read-only.
-  if (executions.length === 2 && executions[0]?.function === FILE_INVENTORY &&
-      executions[1]?.function === TEXT_FILE_READ) {
+  // Reading more sources can establish facts without teaching a new procedure.
+  // Failed lookups and workflows that act on the files still reach learning.
+  if (executions.every((execution) =>
+    execution.function === FILE_INVENTORY || execution.function === TEXT_FILE_READ
+  )) {
     return false
   }
 
