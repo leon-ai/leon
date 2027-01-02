@@ -5,6 +5,9 @@ packages:
 # Server and browser installs do not need Electron's development dependencies.
 recursiveInstall: false
 
+patchedDependencies:
+  '@tobilu/qmd@2.9.0': scripts/setup/patches/qmd.patch
+
 dangerouslyAllowAllBuilds: true
 
 # Link contributor skills from the dependencies that provide them.
