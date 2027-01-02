@@ -2103,6 +2103,34 @@ describe('continuous agent loop', () => {
     }
   })
 
+  it.each(['', 'Partial archive'])('uses a complete local command result before streaming (stderr=%s)', async (stderr) => {
+    const catalog = createCatalog()
+    const callModel = vi.fn()
+      .mockResolvedValueOnce({ toolCalls: [toolCall('scan', CALLABLE_TOOL_NAME, { query: 'manifest' })] })
+      .mockResolvedValueOnce({ textContent: 'Seven records.' })
+      .mockResolvedValueOnce({ textContent: JSON.stringify({ status: 'complete', reason: 'Verified.' }) })
+    const observation = JSON.stringify({
+      status: 'success',
+      data: { output: { result: {
+        success: true, commandSucceeded: true, returncode: 0, stdout: '7', stderr
+      } } }
+    })
+
+    catalog.functionsByToolName.set(CALLABLE_TOOL_NAME, { ...callable, qualifiedName: SHELL_COMMAND })
+    await runLongAgentTurn({
+      transcript: [{ role: 'user', content: 'Count the records in this archive.' }],
+      catalog, callModel,
+      isLocalFileTurn: () => true,
+      executeFunction: async () => ({
+        execution: { function: SHELL_COMMAND, status: 'success', observation }
+      }),
+      loadAgentSkill: async () => null
+    })
+
+    expect(Boolean(callModel.mock.calls[1]?.[2].deferAnswerStream)).toBe(Boolean(stderr))
+    expect(callModel.mock.calls.some(([, , options]) => options.isCompletionReview)).toBe(Boolean(stderr))
+  })
+
   it('reviews a synthesis retry that starts after the duration threshold', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
     const callModel = vi.fn<AgentLoopParams['callModel']>()

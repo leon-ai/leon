@@ -1302,10 +1302,11 @@ export async function runAgentLoop(
     UI_TOOLKIT_IDS.some((id) => entry.function.startsWith(`${id}.`))
   )
 
-  // A file receipt cannot confirm a service action. Catalog lookups leave
-  // no execution record, so keep the normal answer path after discovery.
-  const canConfirmLocalDelivery = (): boolean =>
-    catalogSearchAt === undefined && Boolean(params.isLocalFileTurn?.()) && hasConfirmedLocalDelivery(executionHistory)
+  // The clock includes model and tool latency. A short local workflow can
+  // finish directly once the model has complete results for every operation.
+  const hasLocalEvidence = (): boolean =>
+    catalogSearchAt === undefined && Boolean(params.isLocalFileTurn?.()) &&
+    hasCompleteLocalEvidence(executionHistory)
 
   const lastQueuedSource = transcript.findLastIndex((message) =>
     message.role !== 'assistant' && message.files?.some((file) => file.inspectionPending)
@@ -1500,7 +1501,8 @@ export async function runAgentLoop(
           params.initialTrackedSteps === undefined && trackedSteps.length === 0
         routineLookup = uninterrupted && !hasPendingDiscovery() &&
           isCompleteOptionalLookup(params.catalog, executionHistory)
-        shouldReviewAnswer = !routineLookup && requiresAnswerReview(elapsedMs)
+        shouldReviewAnswer = !routineLookup && requiresAnswerReview(elapsedMs) &&
+          !(uninterrupted && hasLocalEvidence())
 
         modelResult = await params.callModel(
           imageBatch
@@ -1746,7 +1748,7 @@ export async function runAgentLoop(
 
         const result = await finishAnswer(
           { role: 'assistant', content: textContent, ...reasoning },
-          shouldReviewAnswer && !modelResult.isInteractionAnswer && !(uninterrupted && canConfirmLocalDelivery()),
+          shouldReviewAnswer && !modelResult.isInteractionAnswer,
           remainingIterations,
           routineLookup
         )
@@ -2056,7 +2058,7 @@ export async function runAgentLoop(
     const fileAnswer = deliveryReply && uninterrupted &&
       executionHistory.length === priorExecutions + emittedToolCalls.length &&
       executionHistory.slice(priorExecutions).every((record) => FILE_CREATIONS.has(record.function)) &&
-      canConfirmLocalDelivery() ? deliveryReply : undefined
+      hasLocalEvidence() ? deliveryReply : undefined
 
     if ((fileAnswer || planAnswer || modelResult.verifyToolAnswer) &&
         !terminalSignal && !wasSteered && !hasOwnerUpdates &&
@@ -2216,11 +2218,10 @@ async function appendPendingOwnerMessages(
 }
 
 /**
- * The acting model has the complete source transcript. Let it verify a
- * fresh file delivery in place when all operations returned final receipts.
+ * Local results must be complete and all source reads must precede delivery.
  * Edits, incomplete observations and specialist workflows keep full review.
  */
-function hasConfirmedLocalDelivery(executions: ExecutionRecord[]): boolean {
+function hasCompleteLocalEvidence(executions: ExecutionRecord[]): boolean {
   let written = false
   for (const execution of executions) {
     if (execution.status !== 'success') {
@@ -2234,7 +2235,7 @@ function hasConfirmedLocalDelivery(executions: ExecutionRecord[]): boolean {
 
     if (execution.function === SHELL_COMMAND) {
       // Only evidence seen before creating the file can support its contents.
-      if (written || !completeCommandEvidence(observation)) {
+      if (written || completeCommandEvidence(observation)?.stderr !== '') {
         return false
       }
 
@@ -2290,7 +2291,7 @@ function hasConfirmedLocalDelivery(executions: ExecutionRecord[]): boolean {
     written = true
   }
 
-  return written
+  return written || (executions.length > 0 && executions.length < ANSWER_REVIEW_TOOL_COUNT)
 }
 
 /**
