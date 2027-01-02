@@ -104,6 +104,7 @@ import {
   CHARS_PER_TOKEN,
   KNOWLEDGE_TOOLKIT,
   MEMORY_TOOL,
+  MEMORY_READ,
   OWNER_PROFILE_UPDATE,
   AGENT_TOOL_CALL_WAIT_NOTICE_DELAY_MS,
   AGENT_TOOL_CALL_DIAGNOSIS_DELAY_MS,
@@ -163,7 +164,6 @@ import {
 } from './react-llm-duty/agent-loop'
 import {
   COMPACT_MEMORY_FUNCTIONS,
-  MEMORY_READ,
   hasOnlyCompactTools,
   offerInteractionTools,
   preloadDefaultFunctions,

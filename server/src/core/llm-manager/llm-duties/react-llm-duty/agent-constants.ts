@@ -8,6 +8,7 @@ export const FILE_SEARCH_TOOL = 'ripgrep'
 export const FILE_INVENTORY = `${FILE_TOOLKIT}.${FILE_SEARCH_TOOL}.listFiles`
 export const KNOWLEDGE_TOOLKIT = 'structured_knowledge'
 export const MEMORY_TOOL = 'memory'
+export const MEMORY_READ = `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.read`
 export const MEMORY_WRITE = `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.write`
 export const MEMORY_FORGET = `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.forget`
 export const OWNER_PROFILE_UPDATE = `${KNOWLEDGE_TOOLKIT}.context.updateOwnerProfile`

@@ -20,6 +20,7 @@ import {
   FILE_TOOLKIT,
   KNOWLEDGE_TOOLKIT,
   MEMORY_FORGET,
+  MEMORY_READ,
   MEMORY_TOOL,
   MEMORY_WRITE,
   OWNER_PROFILE_UPDATE,
@@ -57,7 +58,6 @@ const DEFAULT_PRELOADED_FILE_FUNCTIONS = [
   `${FILE_TOOLKIT}.file.attach`
 ]
 const LOCAL_TOOL_INDEX_MAX_CHARS = 1_024
-export const MEMORY_READ = `${KNOWLEDGE_TOOLKIT}.${MEMORY_TOOL}.read`
 const MEMORY_FUNCTIONS = [MEMORY_READ, MEMORY_WRITE]
 // Removal uses the same record IDs and guidance, but stays on demand.
 export const COMPACT_MEMORY_FUNCTIONS = new Set([

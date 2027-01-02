@@ -28,6 +28,9 @@ import {
   AGENT_TOOL_IMAGE_REMOVAL_BATCH_SIZE,
   AGENT_MODEL_IMAGE_ESTIMATED_TOKENS,
   FILE_INVENTORY,
+  MEMORY_READ,
+  MEMORY_WRITE,
+  TEXT_FILE_WRITE,
   SHELL_COMMAND,
   CHARS_PER_TOKEN
 } from './agent-constants'
@@ -35,6 +38,12 @@ import {
 const TOOL_NAME_SEPARATOR = '__'
 const COMMAND_TOOL_NAME = SHELL_COMMAND.replaceAll('.', TOOL_NAME_SEPARATOR)
 const FILE_INVENTORY_TOOL_NAME = FILE_INVENTORY.replaceAll('.', TOOL_NAME_SEPARATOR)
+const MEMORY_READ_TOOL_NAME = MEMORY_READ.replaceAll('.', TOOL_NAME_SEPARATOR)
+const RECEIPT_TOOLS = new Set([
+  MEMORY_READ_TOOL_NAME,
+  MEMORY_WRITE.replaceAll('.', TOOL_NAME_SEPARATOR),
+  TEXT_FILE_WRITE.replaceAll('.', TOOL_NAME_SEPARATOR)
+])
 export const UI_TOOLKIT_IDS = [COMPUTER_USE_TOOLKIT_ID, BROWSER_USE_TOOLKIT_ID] as const
 const SUMMARY_RECENT_EXCHANGES = 8
 const RETAINED_RESULT_PREVIEW_MAX_CHARS = 4_096
@@ -885,6 +894,12 @@ function projectFileInventory(
   // handle for follow-up queries and preserve all paths and coverage details.
   const complete = completeFileInventory(observation)
   const execution = readRecord(observation['execution']) ?? readRecord(output['execution'])
+  // The completed handle opens the full inventory. Its private storage
+  // path adds no evidence when every file is already visible.
+  if (complete && execution?.['id']) {
+    delete result['retainedOutput']
+  }
+
   delete result['files']
   result['filesByDirectory'] = groups
   const content = JSON.stringify(complete ? {
@@ -933,6 +948,43 @@ export function buildAgentSkillObservation(
 }
 
 /**
+ * Show the result of a completed lookup or write without the worker envelope.
+ * The saved observation keeps the log path, execution metadata and search budget.
+ */
+function projectReceipt(
+  message: ToolTranscriptMessage,
+  observation: Record<string, unknown>,
+  output: Record<string, unknown>
+): ToolTranscriptMessage {
+  const result = readRecord(output['result'])
+  const data = readRecord(result?.['data'])
+  if (observation['status'] !== 'success' || observation['observed_tool_failure'] ||
+      observation['observation_compacted'] || observation['execution'] ||
+      observation['toolkit_context'] || observation['computer_use_convergence'] ||
+      Object.keys(output).length !== 1 || result?.['success'] !== true || !data) {
+    return message
+  }
+
+  if (message.toolName === MEMORY_READ_TOOL_NAME && Array.isArray(data['hits'])) {
+    delete data['query']
+    delete data['topK']
+    delete data['tokenBudget']
+    delete data['usedTokenEstimate']
+
+    // Preserve external sources and every correction ID. A database URI
+    // containing only the same ID provides no additional provenance.
+    for (const hit of data['hits']) {
+      const record = readRecord(hit)
+      if (record?.['id'] && record['sourcePath'] === `memory-db://${record['id']}`) {
+        delete record['sourcePath']
+      }
+    }
+  }
+
+  return { ...message, content: JSON.stringify(result) }
+}
+
+/**
  * References identical tool-owned context only when its latest full version is
  * still in this request. Rebuilding from raw history restores it after compaction
  * without sharing state across conversations or changing saved evidence.
@@ -969,7 +1021,7 @@ export function reuseToolContext(
 
     if (message.role !== 'tool' ||
         (message.toolName !== FILE_INVENTORY_TOOL_NAME && message.toolName !== COMMAND_TOOL_NAME &&
-          !message.content.includes('"modelContextId"'))) {
+          !RECEIPT_TOOLS.has(message.toolName) && !message.content.includes('"modelContextId"'))) {
       return message
     }
 
@@ -1020,6 +1072,10 @@ export function reuseToolContext(
 
       if (!observation || !data || !output) {
         return message
+      }
+
+      if (RECEIPT_TOOLS.has(message.toolName)) {
+        return projectReceipt(message, observation, output)
       }
 
       if (message.toolName === FILE_INVENTORY_TOOL_NAME) {

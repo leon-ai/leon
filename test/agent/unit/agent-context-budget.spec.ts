@@ -1495,6 +1495,39 @@ describe('agent context budget', () => {
     expect(completeFileInventory(observation)).toBeNull()
   })
 
+  it('keeps provenance, expiry and correction IDs visible without repeating search inputs', () => {
+    const hit = {
+      id: 'visit', content: 'Staying in Nantes', expiresAt: '2027-05-23T00:00:00Z',
+      sourceType: 'explicit_user', sourceRef: 'session:visit', excerpted: false
+    }
+    const external = { ...hit, id: 'other', sourcePath: 'calendar.md', excerpted: true }
+    const data = {
+      query: 'visit', tokenBudget: 500, omittedCandidateCount: 1,
+      hits: [{ ...hit, sourcePath: 'memory-db://visit' }, external]
+    }
+    const observation = {
+      status: 'success', data: { output: { result: { success: true, data } } }
+    }
+    const read = (result: object): AgentToolTranscriptMessage => ({
+      role: 'tool', toolName: 'structured_knowledge__memory__read',
+      toolCallId: 'lookup', content: JSON.stringify(result)
+    })
+    const original = read(observation)
+    const [view] = reuseToolContext([original])
+
+    expect(JSON.parse(view!.content as string)).toEqual({
+      success: true, data: { omittedCandidateCount: 1, hits: [hit, external] }
+    })
+    expect(original).toEqual(read(observation))
+
+    const recovery = [
+      read({ ...observation, status: 'error', message: 'Index unavailable' }),
+      read({ ...observation, observation_compacted: true, output_log_path: '/logs/lookup' }),
+      read({ ...observation, execution: { id: 'live', state: 'running' } })
+    ]
+    expect(reuseToolContext(recovery)).toEqual(recovery)
+  })
+
   it('shares repeated file prefixes without changing order, path spelling or retained records', () => {
     const folders = ['/reports/daily/', 'C:\\work\\reports\\', '/reports/daily/']
     const paths = folders.flatMap((folder) => ['draft.txt', 'final.txt', 'notes.txt'].map((name) => folder + name))
@@ -1508,6 +1541,7 @@ describe('agent context budget', () => {
           output: {
             result: {
               files: entries, truncated: false,
+              retainedOutput: { path: '/internal/inventory.json' },
               summary: { complete: true, returnedRecords: entries.length },
               preview: { truncated: false }
             }
@@ -1522,6 +1556,7 @@ describe('agent context budget', () => {
 
     expect(groups.flatMap(({ directory, names }) => names.map((name) => directory + name))).toEqual(paths)
     expect(projected.execution).toEqual({ id: 'original', state: 'completed' })
+    expect(projected.data.output.result.retainedOutput).toBeUndefined()
     expect(original).toEqual(inventory(files))
 
     const encoded = inventory([...files, { bytes: '/w==' }])
